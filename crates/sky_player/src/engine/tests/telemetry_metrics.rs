@@ -581,6 +581,9 @@ fn progress_snapshot_freezes_for_manual_pause_and_resumes_afterward() {
 
 #[test]
 fn manual_pause_verifies_active_cleanup_before_immediate_same_key_resume() {
+    // Observer fault/cost tests mutate process-global test hooks. Hold their
+    // guard while this session's observer runs so it sees the default policy.
+    let _observer_test_hook_guard = crate::engine::observer_test_hooks::observer_test_hook_guard();
     let chords = [
         OnsetChordInput {
             source_action_index: 0,
@@ -768,7 +771,11 @@ fn manual_pause_verifies_active_cleanup_before_immediate_same_key_resume() {
     );
     assert!(session.join(Duration::from_secs(5)).expect("worker join"));
     let final_snapshot = session.snapshot();
-    assert_eq!(final_snapshot.status, EnginePollStatus::Finished.as_str());
+    assert_eq!(
+        final_snapshot.status,
+        EnginePollStatus::Finished.as_str(),
+        "final snapshot after immediate resume: {final_snapshot:?}"
+    );
     assert_eq!(final_snapshot.active_count, 0);
     assert_eq!(final_snapshot.possibly_active_count, 0);
     assert_eq!(final_snapshot.failed_release_count, 0);
