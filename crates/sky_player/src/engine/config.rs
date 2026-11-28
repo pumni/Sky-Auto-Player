@@ -212,6 +212,8 @@ pub struct StartupOrderingHook {
     focus_restore_observed_count: AtomicU64,
     focus_gate_rejected_count: AtomicU64,
     interrupted_wait_count: AtomicU64,
+    focus_gate_with_manual_pause_count: AtomicU64,
+    focus_gate_without_manual_pause_count: AtomicU64,
     interrupted_wait_evidence: std::sync::Mutex<Option<InterruptedWaitEvidence>>,
     prepared_schedule_executor_consumption_count: AtomicU64,
     watchdog_hold: AtomicBool,
@@ -529,9 +531,16 @@ impl StartupOrderingHook {
             .fetch_add(1, Ordering::AcqRel);
     }
 
-    pub(crate) fn record_focus_gate_rejected(&self) {
+    pub(crate) fn record_focus_gate_rejected(&self, manual_pause: bool) {
         self.focus_gate_rejected_count
             .fetch_add(1, Ordering::AcqRel);
+        if !manual_pause {
+            self.focus_gate_without_manual_pause_count
+                .fetch_add(1, Ordering::AcqRel);
+        } else {
+            self.focus_gate_with_manual_pause_count
+                .fetch_add(1, Ordering::AcqRel);
+        }
     }
 
     #[cfg(test)]
@@ -542,6 +551,18 @@ impl StartupOrderingHook {
     #[cfg(test)]
     pub(crate) fn focus_gate_rejected_count(&self) -> u64 {
         self.focus_gate_rejected_count.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focus_gate_without_manual_pause_count(&self) -> u64 {
+        self.focus_gate_without_manual_pause_count
+            .load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focus_gate_with_manual_pause_count(&self) -> u64 {
+        self.focus_gate_with_manual_pause_count
+            .load(Ordering::Acquire)
     }
 
     /// Hold the real watchdog before its first age check for the delayed-watchdog

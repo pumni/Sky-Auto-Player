@@ -153,6 +153,17 @@ async function renderOrdinaryAppWithSmokeSpies() {
   return { bridge, patchSettings, setDiagnosticsEnabled, shutdown };
 }
 
+async function settleSmokeHookEffects() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function expectNoSmokeEventListenerRegistration(calls: readonly (readonly unknown[])[]) {
+  expect(calls.some(([eventName]) => eventName === 'sky-desktop-gui-smoke')).toBe(false);
+}
+
 function authorizeGuiSmoke(bridge: DesktopBridge) {
   const originalBootstrap = bridge.bootstrap.bind(bridge);
   bridge.bootstrap = vi.fn(async () => {
@@ -606,11 +617,9 @@ describe('desktop application shell', () => {
           window.dispatchEvent(new Event('sky-desktop-gui-smoke'));
         }
       });
+      await settleSmokeHookEffects();
 
-      expect(addEventListener).not.toHaveBeenCalledWith(
-        'sky-desktop-gui-smoke',
-        expect.any(Function),
-      );
+      expectNoSmokeEventListenerRegistration(addEventListener.mock.calls);
       expect(patchSettings).not.toHaveBeenCalled();
       expect(setDiagnosticsEnabled).not.toHaveBeenCalled();
       expect(shutdown).not.toHaveBeenCalled();
@@ -622,11 +631,9 @@ describe('desktop application shell', () => {
     window.dispatchEvent(new Event('sky-desktop-gui-smoke'));
     const { patchSettings, setDiagnosticsEnabled, shutdown } =
       await renderOrdinaryAppWithSmokeSpies();
+    await settleSmokeHookEffects();
 
-    expect(addEventListener).not.toHaveBeenCalledWith(
-      'sky-desktop-gui-smoke',
-      expect.any(Function),
-    );
+    expectNoSmokeEventListenerRegistration(addEventListener.mock.calls);
     expect(patchSettings).not.toHaveBeenCalled();
     expect(setDiagnosticsEnabled).not.toHaveBeenCalled();
     expect(shutdown).not.toHaveBeenCalled();
@@ -651,11 +658,9 @@ describe('desktop application shell', () => {
     await act(async () => {
       window.dispatchEvent(new Event('sky-desktop-gui-smoke'));
     });
+    await settleSmokeHookEffects();
 
-    expect(addEventListener).not.toHaveBeenCalledWith(
-      'sky-desktop-gui-smoke',
-      expect.any(Function),
-    );
+    expectNoSmokeEventListenerRegistration(addEventListener.mock.calls);
     expect(patchSettings).not.toHaveBeenCalled();
     expect(setDiagnosticsEnabled).not.toHaveBeenCalled();
     expect(shutdown).not.toHaveBeenCalled();
@@ -675,11 +680,9 @@ describe('desktop application shell', () => {
     await act(async () => {
       window.dispatchEvent(new Event('sky-desktop-gui-smoke'));
     });
+    await settleSmokeHookEffects();
 
-    expect(addEventListener).not.toHaveBeenCalledWith(
-      'sky-desktop-gui-smoke',
-      expect.any(Function),
-    );
+    expectNoSmokeEventListenerRegistration(addEventListener.mock.calls);
     expect(shutdown).not.toHaveBeenCalled();
   });
 
@@ -692,11 +695,9 @@ describe('desktop application shell', () => {
       window.dispatchEvent(new Event('sky-desktop-gui-smoke'));
       window.dispatchEvent(new Event('sky-desktop-gui-smoke'));
     });
+    await settleSmokeHookEffects();
 
-    expect(addEventListener).not.toHaveBeenCalledWith(
-      'sky-desktop-gui-smoke',
-      expect.any(Function),
-    );
+    expectNoSmokeEventListenerRegistration(addEventListener.mock.calls);
     expect(fixture.patchSettings).not.toHaveBeenCalled();
     expect(fixture.setDiagnosticsEnabled).not.toHaveBeenCalled();
     expect(fixture.shutdown).not.toHaveBeenCalled();

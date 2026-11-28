@@ -19,6 +19,7 @@ const mockParams = new URLSearchParams(window.location.search);
 const mockLibraryState = mockParams.get('mockLibraryState');
 const mockCatalogCount = Number(mockParams.get('mockCatalogCount'));
 const mockSearchDelay = Number(mockParams.get('mockSearchDelayMs'));
+const mockSearchControlled = mockParams.get('mockSearchControlled') === '1';
 const mockNavigationFailures = Number(mockParams.get('mockNavigationFailures'));
 const diagnosticsStatuses = ['healthy', 'degraded', 'unavailable', 'error'] as const;
 const mockDiagnosticsStatus = diagnosticsStatuses.find(
@@ -58,6 +59,37 @@ const createBrowserBridge = async () => {
       : {}),
     ...(Number.isFinite(mockSearchDelay) && mockSearchDelay > 0
       ? { searchDelayMs: Math.min(mockSearchDelay, 5_000) }
+      : {}),
+    ...(mockSearchControlled
+      ? {
+          searchControl: {
+            started: (requestId: number, request: { query: string }) => {
+              window.dispatchEvent(
+                new CustomEvent('sky-desktop-mock-search', {
+                  detail: { phase: 'started', requestId, query: request.query },
+                }),
+              );
+            },
+            waitForResponse: (requestId: number) =>
+              new Promise<void>((resolve) => {
+                const releaseEvent = 'sky-desktop-mock-search-release';
+                const release = (event: Event) => {
+                  if ((event as CustomEvent<{ requestId: number }>).detail.requestId !== requestId)
+                    return;
+                  window.removeEventListener(releaseEvent, release);
+                  resolve();
+                };
+                window.addEventListener(releaseEvent, release);
+              }),
+            resolved: (requestId: number, request: { query: string }) => {
+              window.dispatchEvent(
+                new CustomEvent('sky-desktop-mock-search', {
+                  detail: { phase: 'resolved', requestId, query: request.query },
+                }),
+              );
+            },
+          },
+        }
       : {}),
     ...(Number.isFinite(mockNavigationFailures) && mockNavigationFailures > 0
       ? { libraryNavigationFailures: Math.min(mockNavigationFailures, 3) }

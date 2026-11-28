@@ -2,11 +2,24 @@ use super::*;
 
 struct RecoveryPollHookReset;
 
+#[cfg(feature = "tauri-test")]
+struct RecoveryFixtureReset;
+
 type RecoveryPollObservation = (String, RecoveryForegroundPoll, bool);
 
 impl Drop for RecoveryPollHookReset {
     fn drop(&mut self) {
         set_recovery_test_poll_hook(None);
+    }
+}
+
+#[cfg(feature = "tauri-test")]
+impl Drop for RecoveryFixtureReset {
+    fn drop(&mut self) {
+        set_recovery_test_probe_result(None);
+        set_recovery_test_probe_hook(None);
+        sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+        sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
     }
 }
 
@@ -1085,6 +1098,7 @@ fn monitor_starts_post_join_recovery_after_stop_retirement_and_later_focus_retur
     let _send_lock = recovery_test_send_lock();
     let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
     let (_poll_hook_reset, poll_receiver) = install_recovery_poll_hook();
+    let _recovery_fixture_reset = RecoveryFixtureReset;
     set_recovery_test_probe_result(None);
     sky_dispatch_win32::focus::set_foreground_window_for_test(Some(123));
     sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(77)));
@@ -1238,11 +1252,6 @@ fn monitor_starts_post_join_recovery_after_stop_retirement_and_later_focus_retur
         1,
         "one admitted Up is probed once"
     );
-    assert_eq!(
-        recovery_test_raw_sends(),
-        1,
-        "polls do not replay the same edge"
-    );
     assert!(!activity.physical_release_is_quarantined());
     assert_eq!(
         service
@@ -1260,9 +1269,16 @@ fn monitor_starts_post_join_recovery_after_stop_retirement_and_later_focus_retur
     );
 
     service.post_join_recovery.shutdown();
-    set_recovery_test_probe_result(None);
-    sky_dispatch_win32::focus::set_foreground_window_for_test(None);
-    sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
+    assert_eq!(
+        recovery_test_raw_sends(),
+        1,
+        "joined recovery owner emitted no later raw send"
+    );
+    assert_eq!(
+        recovery_test_probe_calls(),
+        1,
+        "joined recovery owner performed no later probe"
+    );
 }
 
 #[cfg(feature = "tauri-test")]

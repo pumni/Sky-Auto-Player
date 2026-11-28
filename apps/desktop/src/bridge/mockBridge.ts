@@ -352,6 +352,11 @@ export interface MockBridgeOptions {
   builtinAvailable?: boolean;
   libraryNavigationFailures?: number;
   searchDelayMs?: number;
+  searchControl?: {
+    started: (requestId: number, request: SearchRequest) => void;
+    waitForResponse: (requestId: number, request: SearchRequest) => Promise<void>;
+    resolved: (requestId: number, request: SearchRequest) => void;
+  };
   diagnosticsBackendStatus?: DiagnosticsBackend;
   readyPlanAdvisoryStatus?: GenerationTimingAdvisoryDto['status'];
   playbackDurationMs?: number;
@@ -416,6 +421,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     ? Math.max(0, Math.min(Math.floor(options.libraryNavigationFailures ?? 0), 3))
     : 0;
   const searchDelayMs = Math.max(0, Math.min(options.searchDelayMs ?? 0, 5_000));
+  let searchRequestSequence = 0;
   const defaultPlaybackDurationMs = Math.max(50, options.playbackDurationMs ?? 15_000);
   const playbackDurationsMs = options.playbackDurationsMs?.map((duration) =>
     Math.max(50, duration),
@@ -737,7 +743,12 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       };
     },
     async searchSongs(request: SearchRequest) {
-      if (searchDelayMs > 0) {
+      const requestId = ++searchRequestSequence;
+      const controlled = options.searchControl && request.query.trim().length > 0;
+      if (controlled) {
+        options.searchControl.started(requestId, request);
+        await options.searchControl.waitForResponse(requestId, request);
+      } else if (searchDelayMs > 0) {
         await new Promise<void>((resolve) => setTimeout(resolve, searchDelayMs));
       }
       if (request.source.kind === 'smart' && request.source.id === 'builtin' && !builtinAvailable) {
@@ -757,7 +768,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       const filtered = query
         ? sourceRows.filter((item) => item.title.toLocaleLowerCase().includes(query))
         : sourceRows;
-      return {
+      const result = {
         items: filtered
           .slice(request.offset, request.offset + request.limit)
           .map((item) => ({ ...item, liked: likedSongIds.has(item.song_id) })),
@@ -767,6 +778,8 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         liked_total: likedSongIds.size,
         generation,
       };
+      if (controlled) options.searchControl.resolved(requestId, request);
+      return result;
     },
     async getSongDetail(request: DetailRequest) {
       const found = allRows().find((item) => item.song_id === request.songId);

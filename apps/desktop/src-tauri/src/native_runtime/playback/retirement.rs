@@ -325,22 +325,33 @@ fn post_join_recovery_loop(
             // reordered callbacks/polls while still foreground cannot repeat
             // this transition's single bounded attempt.
             let _ = recover_quarantined_release_once(&active, &last_terminal);
-        }
-        #[cfg(all(test, feature = "tauri-test"))]
-        acknowledge_recovery_test_poll(
-            &active.session_id,
-            match foreground {
-                Some(true) => RecoveryForegroundPoll::ForegroundMatch,
-                Some(false) => RecoveryForegroundPoll::NotForeground,
-                None => RecoveryForegroundPoll::OwnerQueryUnavailable,
-            },
-            recovery_attempted,
-        );
-        if !active
-            .activity
-            .quarantined_session_is_current(&active.session_id)
-        {
-            break;
+            #[cfg(all(test, feature = "tauri-test"))]
+            acknowledge_recovery_test_poll(
+                &active.session_id,
+                match foreground {
+                    Some(true) => RecoveryForegroundPoll::ForegroundMatch,
+                    Some(false) => RecoveryForegroundPoll::NotForeground,
+                    None => RecoveryForegroundPoll::OwnerQueryUnavailable,
+                },
+                true,
+            );
+            if !active
+                .activity
+                .quarantined_session_is_current(&active.session_id)
+            {
+                break;
+            }
+        } else {
+            #[cfg(all(test, feature = "tauri-test"))]
+            acknowledge_recovery_test_poll(
+                &active.session_id,
+                match foreground {
+                    Some(true) => RecoveryForegroundPoll::ForegroundMatch,
+                    Some(false) => RecoveryForegroundPoll::NotForeground,
+                    None => RecoveryForegroundPoll::OwnerQueryUnavailable,
+                },
+                false,
+            );
         }
         if watcher.is_none() || message_loop_failed {
             // The hook is unavailable or failed. Preserve the same bounded

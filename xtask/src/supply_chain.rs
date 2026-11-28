@@ -70,7 +70,8 @@ pub fn run(attestation_path: Option<&Path>) -> Result<()> {
 }
 
 fn is_supported_cargo_audit_version(version: &str) -> bool {
-    matches!(version, "cargo-audit 0.22.2" | "cargo-audit-audit 0.22.2")
+    version == format!("cargo-audit {CARGO_AUDIT_VERSION}")
+        || version == format!("cargo-audit-audit {CARGO_AUDIT_VERSION}")
 }
 
 fn evidence(root: &Path, relative: &str) -> Result<FileEvidence> {
@@ -126,20 +127,26 @@ mod tests {
 
     #[test]
     fn cargo_audit_accepts_only_the_two_pinned_complete_banners() {
-        assert!(is_supported_cargo_audit_version("cargo-audit 0.22.2"));
-        assert!(is_supported_cargo_audit_version("cargo-audit-audit 0.22.2"));
+        let supported = [
+            format!("cargo-audit {CARGO_AUDIT_VERSION}"),
+            format!("cargo-audit-audit {CARGO_AUDIT_VERSION}"),
+        ];
+        for banner in &supported {
+            assert!(is_supported_cargo_audit_version(banner));
+        }
 
-        for unsupported in [
-            "",
-            "cargo-audit 0.22.1",
-            "cargo-audit-audit 0.22.1",
-            "cargo-audit-other 0.22.2",
-            "other-cargo-audit 0.22.2",
-            "cargo-audit 0.22.2 extra",
-            "cargo-audit-audit 0.22.2 extra",
-            "cargo-audit 0.22.2\nnoise",
-            "cargo-audit-audit 0.22.2\nnoise",
-        ] {
+        let unsupported = [
+            String::new(),
+            format!("cargo-audit {CARGO_AUDIT_VERSION}.1"),
+            format!("cargo-audit-audit {CARGO_AUDIT_VERSION}.1"),
+            format!("cargo-audit-other {CARGO_AUDIT_VERSION}"),
+            format!("other-cargo-audit {CARGO_AUDIT_VERSION}"),
+            format!("cargo-audit {CARGO_AUDIT_VERSION} extra"),
+            format!("cargo-audit-audit {CARGO_AUDIT_VERSION} extra"),
+            format!("cargo-audit {CARGO_AUDIT_VERSION}\nnoise"),
+            format!("cargo-audit-audit {CARGO_AUDIT_VERSION}\nnoise"),
+        ];
+        for unsupported in &unsupported {
             assert!(
                 !is_supported_cargo_audit_version(unsupported),
                 "unexpectedly accepted cargo-audit banner {unsupported:?}"

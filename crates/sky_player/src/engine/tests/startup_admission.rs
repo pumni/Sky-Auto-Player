@@ -1,6 +1,14 @@
 use super::support::*;
 use super::*;
 
+struct StartupCheckpointReleaseGuard(Arc<StartupOrderingHook>);
+
+impl Drop for StartupCheckpointReleaseGuard {
+    fn drop(&mut self) {
+        self.0.release_startup_checkpoint();
+    }
+}
+
 #[cfg(feature = "real-input-acceptance")]
 #[test]
 fn native_acceptance_start_evidence_tracks_worker_armed_publication() {
@@ -1239,6 +1247,7 @@ fn production_worker_focus_restore_resumes_after_grace_with_mock_sender() {
     sky_dispatch_win32::focus::set_foreground_window_for_test(Some(123));
     sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(1)));
     let session = NativeDispatchSession::new(options).expect("test session admission");
+    let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
     session.bind_initial_target_for_test(123);
     session
         .bind_window_identity_authority_for_test(
@@ -1310,9 +1319,8 @@ fn production_worker_focus_restore_resumes_after_grace_with_mock_sender() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(startup_hook.focus_restore_observed_count(), 1);
-    // This real-duration observation stays inside the configured 120 ms focus
-    // restore grace; policy deadline arithmetic is covered with controlled QPC.
-    std::thread::sleep(Duration::from_millis(30));
+    // The acknowledgement is emitted before the configured 120 ms grace can
+    // expire; policy deadline arithmetic is covered with controlled QPC.
     assert!(
         session.snapshot_lite().is_paused,
         "focus grace remains active"

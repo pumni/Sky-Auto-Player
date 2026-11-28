@@ -135,13 +135,14 @@ fn production_worker_modifier_replan_backoff_preserves_due_up_and_fresh_chord_ga
     let admission_checks = Arc::new(AtomicUsize::new(0));
     let captures = Arc::new(Mutex::new(Vec::new()));
     let send_calls = Arc::new(AtomicU64::new(0));
+    let focus_hook = Arc::new(StartupOrderingHook::default());
     let session = mock_session(
         held_modifier_mixed_schedule(),
         &held,
         &admission_checks,
         &captures,
         &send_calls,
-        None,
+        Some(Arc::clone(&focus_hook)),
     );
     session.arm(0).expect("arm production worker loop");
 
@@ -215,7 +216,20 @@ fn production_worker_modifier_replan_backoff_preserves_due_up_and_fresh_chord_ga
         "focus-loss pause during modifier hold",
     );
     let checks_at_modifier_release = admission_checks.load(Ordering::Acquire);
+    let manual_focus_rejections_at_modifier_release =
+        focus_hook.focus_gate_with_manual_pause_count();
     held.store(false, Ordering::Release);
+    session
+        .pause()
+        .expect("manual pause checkpoint after modifier release");
+    wait_until(
+        Duration::from_secs(2),
+        || {
+            focus_hook.focus_gate_with_manual_pause_count()
+                > manual_focus_rejections_at_modifier_release
+        },
+        "worker processes a focus-gated decision after modifier release",
+    );
     assert_eq!(
         captured_packets(&captures).len(),
         2,
@@ -223,6 +237,7 @@ fn production_worker_modifier_replan_backoff_preserves_due_up_and_fresh_chord_ga
     );
     install_foreground(TARGET_HWND, TARGET_PID);
     session.set_focus_hint(true);
+    session.resume().expect("resume after focus restoration");
 
     wait_until(
         Duration::from_secs(3),
@@ -1164,7 +1179,6 @@ fn quit_concurrent_with_modifier_timeout_honors_quit() {
 
     let startup_hook = Arc::new(StartupOrderingHook::default());
     startup_hook.arm_startup_checkpoint(StartupCheckpoint::ModifierTimeoutBoundary, 1);
-    let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
     let sched = schedule(
         &[OnsetChordInput {
             source_action_index: 0,
@@ -1197,6 +1211,7 @@ fn quit_concurrent_with_modifier_timeout_honors_quit() {
         ));
 
     let session = NativeDispatchSession::new(options).expect("session admission");
+    let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
     session.bind_initial_target_for_test(TARGET_HWND);
     session
         .bind_window_identity_authority_for_test(
@@ -1251,7 +1266,6 @@ fn skip_concurrent_with_modifier_timeout_honors_skip() {
 
     let startup_hook = Arc::new(StartupOrderingHook::default());
     startup_hook.arm_startup_checkpoint(StartupCheckpoint::ModifierTimeoutBoundary, 1);
-    let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
     let sched = schedule(
         &[OnsetChordInput {
             source_action_index: 0,
@@ -1284,6 +1298,7 @@ fn skip_concurrent_with_modifier_timeout_honors_skip() {
         ));
 
     let session = NativeDispatchSession::new(options).expect("session admission");
+    let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
     session.bind_initial_target_for_test(TARGET_HWND);
     session
         .bind_window_identity_authority_for_test(

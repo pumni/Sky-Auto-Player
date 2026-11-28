@@ -3,7 +3,7 @@ use super::*;
 use crate::engine::snapshot::WorkerProgressState;
 use sky_dispatch_win32::focus::WindowIdentityContinuity;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 
@@ -36,34 +36,72 @@ fn wait_until(timeout: Duration, condition: impl Fn() -> bool, description: &'st
 
 struct TerminalReasonLockBlocker {
     acquired: Receiver<()>,
+    acquire_permit: Option<SyncSender<()>>,
     release: Option<SyncSender<()>>,
     worker: Option<std::thread::JoinHandle<()>>,
+    worker_finished: Arc<AtomicBool>,
 }
 
 impl TerminalReasonLockBlocker {
     fn start(shared: Arc<crate::engine::shared::SessionShared>) -> Self {
-        let (acquired_sender, acquired) = sync_channel(0);
+        Self::start_inner(shared, None)
+    }
+
+    fn start_waiting_to_acquire(shared: Arc<crate::engine::shared::SessionShared>) -> Self {
+        let (acquire_permit, permit_receiver) = sync_channel(1);
+        Self::start_inner(shared, Some((acquire_permit, permit_receiver)))
+    }
+
+    fn start_inner(
+        shared: Arc<crate::engine::shared::SessionShared>,
+        acquire_gate: Option<(SyncSender<()>, Receiver<()>)>,
+    ) -> Self {
+        let (acquired_sender, acquired) = sync_channel(1);
         let (release, release_receiver) = sync_channel(1);
+        let worker_finished = Arc::new(AtomicBool::new(false));
+        let worker_finished_for_thread = Arc::clone(&worker_finished);
+        let (acquire_permit, permit_receiver) = match acquire_gate {
+            Some((permit, receiver)) => (Some(permit), Some(receiver)),
+            None => (None, None),
+        };
         let worker = std::thread::spawn(move || {
+            if let Some(permit_receiver) = permit_receiver
+                && permit_receiver.recv().is_err()
+            {
+                worker_finished_for_thread.store(true, Ordering::Release);
+                return;
+            }
             let _guard = shared.publication.metrics.terminal_trigger_reason.lock();
             let _ = acquired_sender.send(());
             let _ = release_receiver.recv_timeout(Duration::from_secs(10));
+            drop(_guard);
+            worker_finished_for_thread.store(true, Ordering::Release);
         });
         Self {
             acquired,
+            acquire_permit,
             release: Some(release),
             worker: Some(worker),
+            worker_finished,
         }
     }
 
     fn wait_until_held(&self, shared: &crate::engine::shared::SessionShared) {
-        self.acquired
-            .recv_timeout(Duration::from_secs(2))
+        self.wait_until_held_for(shared, Duration::from_secs(2))
             .expect("terminal reason lock acquisition signal");
+    }
+
+    fn wait_until_held_for(
+        &self,
+        shared: &crate::engine::shared::SessionShared,
+        timeout: Duration,
+    ) -> Result<(), std::sync::mpsc::RecvTimeoutError> {
+        self.acquired.recv_timeout(timeout)?;
         assert!(
             self.remains_held(shared),
             "signaled terminal reason mutex remains held"
         );
+        Ok(())
     }
 
     fn remains_held(&self, shared: &crate::engine::shared::SessionShared) -> bool {
@@ -76,6 +114,9 @@ impl TerminalReasonLockBlocker {
     }
 
     fn release_and_join(&mut self) {
+        if let Some(permit) = self.acquire_permit.take() {
+            let _ = permit.send(());
+        }
         if let Some(release) = self.release.take() {
             let _ = release.send(());
         }
@@ -89,6 +130,46 @@ impl Drop for TerminalReasonLockBlocker {
     fn drop(&mut self) {
         self.release_and_join();
     }
+}
+
+#[test]
+fn terminal_reason_lock_blocker_joins_after_timeout_unwind() {
+    let session = NativeDispatchSession::new(test_session_options(
+        schedule_long(&[0x15]),
+        1,
+        BackendConfig::Mock {
+            latency_base_us: 0,
+            latency_per_key_us: 0,
+            fault_script: FaultInjectionScript::none(),
+        },
+    ))
+    .expect("session admission");
+    let shared = session.shared_arc_for_test();
+    let blocker = TerminalReasonLockBlocker::start_waiting_to_acquire(Arc::clone(&shared));
+    let worker_finished = Arc::clone(&blocker.worker_finished);
+    let failure_shared = Arc::clone(&shared);
+    let readiness_failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        assert!(matches!(
+            blocker.wait_until_held_for(&failure_shared, Duration::from_millis(1)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        panic!("injected failure after delayed acquisition acknowledgement");
+    }));
+
+    assert!(readiness_failure.is_err(), "failure path must be exercised");
+    assert!(
+        worker_finished.load(Ordering::Acquire),
+        "unwinding drops the blocker, releases the delayed worker, and joins it"
+    );
+    assert!(
+        shared
+            .publication
+            .metrics
+            .terminal_trigger_reason
+            .try_lock()
+            .is_some(),
+        "delayed acquisition releases the terminal reason mutex"
+    );
 }
 
 fn schedule_long(keys: &[u16]) -> sky_dispatch_core::model::OnsetPlan {
@@ -691,7 +772,7 @@ fn resume_fails_closed_when_target_continuity_broken() {
 }
 
 #[test]
-fn signal_supervisor_expiry_prompt_without_locks_under_contention() {
+fn signal_supervisor_expiry_completes_while_terminal_reason_lock_is_held() {
     use crate::engine::session::signal_supervisor_expiry_with_reason;
 
     let sched = schedule_long(&[0x15]);
@@ -712,36 +793,41 @@ fn signal_supervisor_expiry_prompt_without_locks_under_contention() {
 
     // Run the candidate call on a joined thread so the watchdog can release
     // the contended lock before reporting a blocking regression.
-    let (started_sender, started_receiver) = sync_channel(0);
+    let (started_sender, started_receiver) = sync_channel(1);
     let (result_sender, result_receiver) = sync_channel(1);
     let signal_shared = Arc::clone(&shared);
     let signal_worker = std::thread::spawn(move || {
-        let start = Instant::now();
-        started_sender.send(()).expect("signal start receiver");
+        let _ = started_sender.send(());
         let signaled =
             signal_supervisor_expiry_with_reason(&signal_shared, "supervisor_unwind_or_exit");
-        let _ = result_sender.send((signaled, start.elapsed()));
+        let _ = result_sender.send(signaled);
     });
-    started_receiver
+    let started = started_receiver
         .recv_timeout(Duration::from_secs(2))
-        .expect("signal worker started");
-    let result = result_receiver.recv_timeout(Duration::from_secs(2));
+        .is_ok();
+    let result_before_release = started
+        .then(|| result_receiver.recv_timeout(Duration::from_secs(2)).ok())
+        .flatten();
     let lock_held_at_completion = blocker.remains_held(&shared);
 
     blocker.release_and_join();
-    signal_worker.join().expect("bounded signal worker join");
+    let result_after_release = result_before_release
+        .is_none()
+        .then(|| result_receiver.recv_timeout(Duration::from_secs(2)).ok());
+    let signal_join = signal_worker.join();
 
+    assert!(started, "signal worker start acknowledgement");
+    assert!(signal_join.is_ok(), "signal candidate must not panic");
     assert!(
         lock_held_at_completion,
         "completion must precede lock release"
     );
-    let (signaled, duration) = result.expect("signal completes while metrics mutex is held");
-    assert!(signaled, "first signal must win CAS");
     assert!(
-        duration < Duration::from_millis(50),
-        "signaling must not block on held metrics lock; took {:?}",
-        duration
+        result_before_release.is_some(),
+        "signal completes while metrics mutex is held; after-release result was {result_after_release:?}"
     );
+    let signaled = result_before_release.expect("checked signal result");
+    assert!(signaled, "first signal must win CAS");
     assert!(
         shared.commands.supervisor_expired.is_expired(),
         "supervisor lease must be latched expired immediately"
@@ -1031,34 +1117,38 @@ fn active_worker_contested_reason_lock_preserves_supervisor_unwind_reason_after_
     let mut blocker = TerminalReasonLockBlocker::start(Arc::clone(&shared));
     blocker.wait_until_held(&shared);
 
-    // Drop the real guard on a joined thread. A blocking regression is bounded
-    // by the receiver timeout, then the held mutex is released before joining.
-    let (started_sender, started_receiver) = sync_channel(0);
+    // Drop the real guard on a joined thread. The receiver deadline is only a
+    // watchdog; cleanup releases the blocker before joining on every outcome.
+    let (started_sender, started_receiver) = sync_channel(1);
     let (result_sender, result_receiver) = sync_channel(1);
     let drop_worker = std::thread::spawn(move || {
-        let start = Instant::now();
-        started_sender.send(()).expect("guard drop start receiver");
+        let _ = started_sender.send(());
         drop(guard);
-        let _ = result_sender.send(start.elapsed());
+        let _ = result_sender.send(());
     });
-    started_receiver
+    let started = started_receiver
         .recv_timeout(Duration::from_secs(2))
-        .expect("guard drop worker started");
-    let result = result_receiver.recv_timeout(Duration::from_secs(2));
+        .is_ok();
+    let result_before_release = started
+        .then(|| result_receiver.recv_timeout(Duration::from_secs(2)).ok())
+        .flatten();
     let lock_held_at_completion = blocker.remains_held(&shared);
 
     blocker.release_and_join();
-    drop_worker.join().expect("bounded guard drop worker join");
+    let result_after_release = result_before_release
+        .is_none()
+        .then(|| result_receiver.recv_timeout(Duration::from_secs(2)).ok());
+    let drop_join = drop_worker.join();
 
+    assert!(started, "guard drop worker start acknowledgement");
+    assert!(drop_join.is_ok(), "guard drop candidate must not panic");
     assert!(
         lock_held_at_completion,
         "guard drop must complete before lock release"
     );
-    let duration = result.expect("guard drop completes while metrics mutex is held");
     assert!(
-        duration < Duration::from_millis(50),
-        "supervisor guard drop must not block on held metrics lock; took {:?}",
-        duration
+        result_before_release.is_some(),
+        "guard drop completes while metrics mutex is held; after-release result was {result_after_release:?}"
     );
 
     // Join the worker thread to wait for completed finalization:
@@ -1291,23 +1381,31 @@ fn overlapping_focus_and_manual_pause_manual_resumed_first_remains_paused() {
 
     // 2. Also enter manual pause:
     let rejected_before_pause = focus_hook.focus_gate_rejected_count();
-    session.pause().expect("manual pause");
+    let pause_token = session
+        .pause_with_timing_token()
+        .expect("manual pause request");
     wait_until(
         Duration::from_secs(2),
-        || focus_hook.focus_gate_rejected_count() > rejected_before_pause,
-        "worker processed focus gate after manual pause was requested",
+        || {
+            focus_hook.focus_gate_rejected_count() > rejected_before_pause
+                && session
+                    .pause_timing_result(pause_token)
+                    .expect("manual pause timing")
+                    .is_some()
+        },
+        "worker acknowledged the manual pause and processed the focus gate",
     );
     assert_eq!(session.worker_progress(), WorkerProgressState::Paused);
 
     // 3. Resume manual pause FIRST:
-    let rejected_before_resume = focus_hook.focus_gate_rejected_count();
+    let no_manual_pause_before_resume = focus_hook.focus_gate_without_manual_pause_count();
     session.resume().expect("manual resume");
     // Worker loop processes manual resume, but focus is still lost!
     // Worker progress MUST remain Paused, NOT Active!
     wait_until(
         Duration::from_secs(2),
-        || focus_hook.focus_gate_rejected_count() > rejected_before_resume,
-        "worker processed focus gate after manual resume while focus remained lost",
+        || focus_hook.focus_gate_without_manual_pause_count() > no_manual_pause_before_resume,
+        "worker observed the manual resume while focus remained lost",
     );
     assert_eq!(
         session.worker_progress(),
