@@ -363,6 +363,18 @@ fn check_desktop_native(root: &Path) -> Result<()> {
     bindings::bindings_with_env(&native_env)
 }
 
+const RUST_TEST_THREAD_CAP: usize = 2;
+
+fn bounded_rust_test_threads(available: usize) -> usize {
+    available.clamp(1, RUST_TEST_THREAD_CAP)
+}
+
+fn rust_test_thread_count() -> usize {
+    bounded_rust_test_threads(
+        std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get),
+    )
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct GitObservation {
     pub head: Option<String>,
@@ -702,6 +714,9 @@ fn run_static_group(skip_supply_chain: bool, session: &mut CheckSession) -> Resu
 fn run_rust_group(session: &mut CheckSession) -> Result<()> {
     let root = repo::root();
     verify_builtin_catalog(&root, session)?;
+    let test_threads = rust_test_thread_count().to_string();
+    let test_thread_arg = format!("--test-threads={test_threads}");
+    let test_args = ["--", test_thread_arg.as_str(), "--skip", "export_bindings_"];
     let test_env = [("CARGO_TARGET_DIR", "target/check-all-rust-tests")];
 
     record_step(session, "rust-fmt", || {
@@ -751,9 +766,10 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
                 "--workspace",
                 "--all-features",
                 "--locked",
-                "--",
-                "--skip",
-                "export_bindings_",
+                test_args[0],
+                test_args[1],
+                test_args[2],
+                test_args[3],
             ],
             &root,
             &test_env,
@@ -774,9 +790,10 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
                 "--features",
                 "tauri-test",
                 "--locked",
-                "--",
-                "--skip",
-                "export_bindings_",
+                test_args[0],
+                test_args[1],
+                test_args[2],
+                test_args[3],
             ],
             &root,
             &test_env,
@@ -796,9 +813,10 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
                 "--features",
                 "tauri-test",
                 "--locked",
-                "--",
-                "--skip",
-                "export_bindings_",
+                test_args[0],
+                test_args[1],
+                test_args[2],
+                test_args[3],
             ],
             &root,
             &test_env,
@@ -812,6 +830,14 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rust_test_worker_count_is_bounded_to_two_and_never_zero() {
+        assert_eq!(bounded_rust_test_threads(0), 1);
+        assert_eq!(bounded_rust_test_threads(1), 1);
+        assert_eq!(bounded_rust_test_threads(2), 2);
+        assert_eq!(bounded_rust_test_threads(12), 2);
+    }
 
     #[test]
     fn static_check_inventory_includes_locked_tauri_builder_contract() {
