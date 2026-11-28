@@ -63,7 +63,7 @@ Separate worktrees use independent ephemeral ports without polling, attaching to
 
 ### Worktree isolation boundaries and limitations
 - **Ephemeral network listeners:** Test servers bind OS-allocated IPv4 loopback ports (`127.0.0.1:0`), avoiding cross-worktree port collisions.
-- **Concurrent writes:** Concurrent execution within the *same* checkout is unsupported for fixed output paths, including generated IPC bindings (`apps/desktop/src/bridge/generated`), staged native resources (`apps/desktop/src-tauri/resources/`), and build distribution outputs.
+- **Concurrent writes:** `cargo xtask bindings check` and canonical check routes use invocation-owned binding export directories under ignored `target/xtask-binding-exports` and remove them on success or failure. `cargo xtask bindings generate` stages output there, then updates only the generated DTO files and `command_names.ts`; the three frontend support files remain outside generator ownership. Direct Cargo tests default to ignored `target/ts-rs-test-exports`, so they do not write into the tracked bridge. Concurrent direct Cargo test invocations in one checkout still share that default export directory and are unsupported; use separate worktrees or run them one at a time. Concurrent execution in one checkout also remains unsupported for fixed native resource and distribution outputs.
 - **Environment inheritance:** Inherited environment variables (such as `CARGO_TARGET_DIR`, `TS_RS_EXPORT_DIR`, or `TAURI_CONFIG`) must remain checkout-relative; global overrides break worktree isolation.
 - **Native OS singletons:** Native Windows user application state (e.g. `%APPDATA%/com.pumni.sky-auto-player`) and physical Win32 input sinks (`SendInput`) are global to the user desktop session and are not worktree-isolated.
 - **Process containment & sandbox disposition:** Host sandbox, credential separation, and process containment are not guaranteed by repository tooling or scripts. Multi-tenant or adversarial isolation requires external platform boundaries (such as OS containers, virtual machines, or dedicated user accounts).
@@ -83,7 +83,12 @@ frozen install, Vite checks, browser E2E, native feature checks and generated
 TypeScript binding comparison. The website's Astro and Playwright commands
 remain independently runnable from `apps/website/` and are also enforced by
 the site CI lane. `cargo xtask bindings check` checks generated Tauri DTO and
-command-name output from the repository root.
+command-name output from the repository root in all three shell test feature
+configurations. The Rust behavior route excludes only the 89 `ts-rs`
+`export_bindings_` selectors; `bindings check` runs those selectors separately.
+The workspace all-features behavior tests and the default plus no-default
+`tauri-test` shell behavior configurations remain covered, including
+configuration-only selectors.
 
 ## Desktop formatter and lint gates
 

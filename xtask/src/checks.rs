@@ -50,10 +50,11 @@ pub(crate) const STATIC_LEAF_CHECKS: &[&str] = &[
 
 pub(crate) const RUST_LEAF_CHECKS: &[&str] = &[
     "builtin-catalog",
-    "binding-prep",
     "rust-fmt",
     "rust-clippy",
-    "rust-tests",
+    "workspace-tests",
+    "desktop-no-default-tests",
+    "desktop-default-tests",
 ];
 
 pub(crate) const DESKTOP_LEAF_CHECKS: &[&str] = &[
@@ -77,7 +78,6 @@ fn contract_pointer(check_name: &str) -> Option<&'static str> {
         "tauri-config" => Some("apps/desktop/src-tauri/tauri.conf.json"),
         "tauri-build-freshness" => Some("docs/v4-tauri-packaging.md"),
         "builtin-catalog" => Some("docs/architecture.md"),
-        "binding-prep" => Some("xtask/src/checks/bindings.rs"),
         "trust-material" => Some("docs/v4-release-authority.md"),
         "bun-pin" => Some(".bun-version"),
         "rust-toolchain" => Some("rust-toolchain.toml"),
@@ -90,11 +90,13 @@ fn contract_pointer(check_name: &str) -> Option<&'static str> {
         "legacy-updater-retirement" => Some("docs/distribution-and-update.md"),
         "rust-fmt" => Some("rust-toolchain.toml"),
         "rust-clippy" => Some("rust-toolchain.toml"),
-        "rust-tests" => Some("docs/playback-verification.md"),
         "desktop-install" => Some(".bun-version"),
         "desktop-check" => Some("docs/desktop-tooling.md"),
         "desktop-e2e" => Some("docs/desktop-tooling.md"),
         "desktop-native" => Some("docs/architecture.md"),
+        "workspace-tests" => Some("docs/desktop-tooling.md"),
+        "desktop-no-default-tests" => Some("docs/desktop-tooling.md"),
+        "desktop-default-tests" => Some("docs/desktop-tooling.md"),
         _ => None,
     }
 }
@@ -700,21 +702,7 @@ fn run_static_group(skip_supply_chain: bool, session: &mut CheckSession) -> Resu
 fn run_rust_group(session: &mut CheckSession) -> Result<()> {
     let root = repo::root();
     verify_builtin_catalog(&root, session)?;
-
-    let mut export_dir_str = String::new();
-    record_step(session, "binding-prep", || {
-        let export_dir = bindings::prepare_binding_export_dir(&root)?;
-        export_dir_str = export_dir
-            .to_str()
-            .ok_or("binding export directory is not valid UTF-8")?
-            .to_owned();
-        Ok(())
-    })?;
-    let test_env = [
-        ("CARGO_TARGET_DIR", "target/check-all-rust-tests"),
-        ("RUST_TEST_THREADS", "1"),
-        ("TS_RS_EXPORT_DIR", export_dir_str.as_str()),
-    ];
+    let test_env = [("CARGO_TARGET_DIR", "target/check-all-rust-tests")];
 
     record_step(session, "rust-fmt", || {
         process::run(
@@ -753,7 +741,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
         )
     })?;
 
-    record_step(session, "rust-tests", || {
+    record_step(session, "workspace-tests", || {
         process::run(
             "cargo",
             &[
@@ -763,6 +751,54 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
                 "--workspace",
                 "--all-features",
                 "--locked",
+                "--",
+                "--skip",
+                "export_bindings_",
+            ],
+            &root,
+            &test_env,
+        )
+    })?;
+
+    record_step(session, "desktop-no-default-tests", || {
+        process::run(
+            "cargo",
+            &[
+                "test",
+                "--manifest-path",
+                "Cargo.toml",
+                "-p",
+                "sky_desktop_shell",
+                "--lib",
+                "--no-default-features",
+                "--features",
+                "tauri-test",
+                "--locked",
+                "--",
+                "--skip",
+                "export_bindings_",
+            ],
+            &root,
+            &test_env,
+        )
+    })?;
+
+    record_step(session, "desktop-default-tests", || {
+        process::run(
+            "cargo",
+            &[
+                "test",
+                "--manifest-path",
+                "Cargo.toml",
+                "-p",
+                "sky_desktop_shell",
+                "--lib",
+                "--features",
+                "tauri-test",
+                "--locked",
+                "--",
+                "--skip",
+                "export_bindings_",
             ],
             &root,
             &test_env,
@@ -989,8 +1025,12 @@ mod tests {
             Some("docs/desktop-tooling.md")
         );
         assert_eq!(
-            contract_pointer("binding-prep"),
-            Some("xtask/src/checks/bindings.rs")
+            contract_pointer("workspace-tests"),
+            Some("docs/desktop-tooling.md")
+        );
+        assert_eq!(
+            contract_pointer("desktop-no-default-tests"),
+            Some("docs/desktop-tooling.md")
         );
     }
 
