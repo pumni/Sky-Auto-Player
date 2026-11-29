@@ -1,0 +1,167 @@
+{
+  "duration_ms": 820876,
+  "group": "all",
+  "groups": [
+    {
+      "checks": [
+        {
+          "name": "app-boundaries",
+          "status": "passed"
+        },
+        {
+          "name": "docs-integrity",
+          "status": "passed"
+        },
+        {
+          "name": "architecture",
+          "status": "passed"
+        },
+        {
+          "name": "security",
+          "status": "passed"
+        },
+        {
+          "name": "tauri-feature-contract",
+          "status": "passed"
+        },
+        {
+          "name": "tauri-locked-build-contract",
+          "status": "passed"
+        },
+        {
+          "name": "supply-chain",
+          "status": "passed"
+        },
+        {
+          "name": "branding",
+          "status": "passed"
+        },
+        {
+          "name": "tauri-config",
+          "status": "passed"
+        },
+        {
+          "name": "tauri-build-freshness",
+          "status": "passed"
+        },
+        {
+          "name": "builtin-catalog",
+          "status": "passed"
+        },
+        {
+          "name": "trust-material",
+          "status": "passed"
+        },
+        {
+          "name": "bun-pin",
+          "status": "passed"
+        },
+        {
+          "name": "rust-toolchain",
+          "status": "passed"
+        },
+        {
+          "name": "ci-control-plane",
+          "status": "passed"
+        },
+        {
+          "name": "release-metadata",
+          "status": "passed"
+        },
+        {
+          "name": "release-runner",
+          "status": "passed"
+        },
+        {
+          "name": "hosted-signing",
+          "status": "passed"
+        },
+        {
+          "name": "release-pipeline",
+          "status": "passed"
+        },
+        {
+          "name": "packaged-ci",
+          "status": "passed"
+        },
+        {
+          "name": "legacy-updater-retirement",
+          "status": "passed"
+        }
+      ],
+      "name": "group-static",
+      "status": "passed"
+    },
+    {
+      "checks": [
+        {
+          "name": "builtin-catalog",
+          "reason": "reused-prior-step",
+          "status": "reused"
+        },
+        {
+          "name": "rust-fmt",
+          "status": "passed"
+        },
+        {
+          "name": "rust-clippy",
+          "status": "passed"
+        },
+        {
+          "name": "workspace-tests",
+          "status": "passed"
+        },
+        {
+          "name": "desktop-no-default-tests",
+          "status": "passed"
+        },
+        {
+          "name": "desktop-default-tests",
+          "status": "passed"
+        }
+      ],
+      "name": "group-rust",
+      "status": "passed"
+    },
+    {
+      "checks": [
+        {
+          "name": "desktop-install",
+          "status": "passed"
+        },
+        {
+          "name": "desktop-check",
+          "status": "passed"
+        },
+        {
+          "name": "desktop-e2e",
+          "status": "passed"
+        },
+        {
+          "name": "desktop-native",
+          "status": "passed"
+        }
+      ],
+      "name": "group-desktop",
+      "status": "passed"
+    }
+  ],
+  "merge_readiness": "not assessed",
+  "schema_version": 1,
+  "source": {
+    "end": {
+      "head": "e7c18a662e2f6f2b9851f53deb48bf8e42ddf997",
+      "status": "clean",
+      "tree": "d715bdcbf1be47e81f07be370369c3a37ce0c3f9"
+    },
+    "overall_status": "clean",
+    "start": {
+      "head": "e7c18a662e2f6f2b9851f53deb48bf8e42ddf997",
+      "status": "clean",
+      "tree": "d715bdcbf1be47e81f07be370369c3a37ce0c3f9"
+    }
+  },
+  "source_identity": "e7c18a662e2f6f2b9851f53deb48bf8e42ddf997",
+  "status": "passed",
+  "unlisted_checks": "not-run or outside requested group"
+}
