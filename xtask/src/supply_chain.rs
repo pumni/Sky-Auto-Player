@@ -42,7 +42,7 @@ pub fn run(attestation_path: Option<&Path>) -> Result<()> {
         )
         .into());
     }
-    process::run("cargo", &["audit", "--file", "Cargo.lock"], &root, &[])?;
+    process::run_development_streaming("cargo", &["audit", "--file", "Cargo.lock"], &root, &[])?;
     println!("[xtask] cargo-audit supply-chain: PASS");
     let version = process::capture_text("cargo", &["vet", "--version"], &root, &[])?;
     if version != format!("cargo-vet {CARGO_VET_VERSION}") {
@@ -61,7 +61,7 @@ pub fn run(attestation_path: Option<&Path>) -> Result<()> {
         args.push("--cache-dir".to_owned());
         args.push(cache_dir.to_string_lossy().into_owned());
     }
-    process::run_owned(Path::new("cargo"), &args, &root, &[])?;
+    process::run_development_streaming_owned(Path::new("cargo").as_os_str(), &args, &root, &[])?;
     if let Some(attestation_path) = attestation_path {
         write_attestation(&root, attestation_path)?;
     }

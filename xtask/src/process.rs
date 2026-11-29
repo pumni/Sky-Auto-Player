@@ -5,6 +5,8 @@ use std::ffi::{OsStr, OsString};
 use std::fs::OpenOptions;
 #[cfg(any(test, windows, unix))]
 use std::io::Read;
+#[cfg(any(windows, unix))]
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 #[cfg(any(test, windows, unix))]
@@ -26,6 +28,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const READER_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 #[cfg(any(test, windows, unix))]
 const PROCESS_TEARDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(any(windows, unix))]
+const DEVELOPMENT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 const RUNTIME_CHILD_ENV_ALLOWLIST: &[&str] = &[
     "PATH",
@@ -79,20 +83,6 @@ fn set_environment_value(environment: &mut Vec<(String, String)>, name: String, 
     }
 }
 
-pub fn run(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Result<()> {
-    let output = capture(program, args, cwd, env)?;
-    if !output.status.success() {
-        return Err(format!(
-            "{program} failed with {}\nstdout: {}\nstderr: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
-    }
-    Ok(())
-}
-
 pub fn capture(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Result<Output> {
     eprintln!("[xtask] {} {}", program, args.join(" "));
     let mut command = Command::new(program);
@@ -126,45 +116,229 @@ pub fn capture_text(
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
-pub fn run_owned(
-    program: &Path,
-    args: &[String],
+pub fn run_development_streaming(
+    program: &str,
+    args: &[&str],
     cwd: &Path,
-    env: &[(String, String)],
+    env: &[(&str, &str)],
 ) -> Result<()> {
-    let output = capture_owned(program.as_os_str(), args, cwd, env)?;
-    if !output.status.success() {
-        return Err(format!(
-            "{} failed with {}\nstdout: {}\nstderr: {}",
-            program.display(),
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
-    }
-    Ok(())
+    let owned_args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+    let owned_env = env
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect::<Vec<_>>();
+    run_development_streaming_owned(OsStr::new(program), &owned_args, cwd, &owned_env)
 }
 
-pub fn capture_owned(
+pub fn run_development_streaming_owned(
     program: &OsStr,
     args: &[String],
     cwd: &Path,
     env: &[(String, String)],
-) -> Result<Output> {
-    let rendered = args.join(" ");
-    eprintln!("[xtask] {} {rendered}", program.to_string_lossy());
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .current_dir(cwd)
-        .envs(env.iter().map(|(key, value)| (key, value)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    command
-        .output()
-        .map_err(|error| format!("failed to execute {}: {error}", program.to_string_lossy()).into())
+) -> Result<()> {
+    #[cfg(any(windows, unix))]
+    {
+        run_development_streaming_with_output(
+            program,
+            args,
+            cwd,
+            env,
+            DEVELOPMENT_COMMAND_TIMEOUT,
+            std::io::stdout(),
+            std::io::stderr(),
+        )
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = (program, args, cwd, env);
+        Err("owned streaming development commands are unavailable on this platform".into())
+    }
+}
+
+#[cfg(any(windows, unix))]
+fn run_development_streaming_with_output<WOut, WErr>(
+    program: &OsStr,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+    timeout: Duration,
+    stdout: WOut,
+    stderr: WErr,
+) -> Result<()>
+where
+    WOut: Write + Send + 'static,
+    WErr: Write + Send + 'static,
+{
+    let started = Instant::now();
+    eprintln!(
+        "[xtask-command] START program={program:?} argv={args:?} cwd={:?}",
+        cwd
+    );
+    let result = run_streaming_owned_timeout(program, args, cwd, env, timeout, stdout, stderr);
+    let duration_ms = started.elapsed().as_millis();
+    match result {
+        Ok(status) if status.success() => {
+            eprintln!(
+                "[xtask-command] END status=passed program={program:?} argv={args:?} cwd={cwd:?} exit_code={:?} duration_ms={duration_ms}",
+                status.code(),
+            );
+            Ok(())
+        }
+        Ok(status) => {
+            eprintln!(
+                "[xtask-command] END status=failed program={program:?} argv={args:?} cwd={cwd:?} exit_code={:?} exit_status={status:?} duration_ms={duration_ms}",
+                status.code(),
+            );
+            Err(format!(
+                "{} exited with {status} (exit code: {:?})",
+                program.to_string_lossy(),
+                status.code()
+            )
+            .into())
+        }
+        Err(error) => {
+            eprintln!(
+                "[xtask-command] END status=failed program={program:?} argv={args:?} cwd={cwd:?} exit_code=unavailable error={error} duration_ms={duration_ms}"
+            );
+            Err(error)
+        }
+    }
+}
+
+#[cfg(any(windows, unix))]
+fn run_streaming_owned_timeout<WOut, WErr>(
+    program: &OsStr,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+    timeout: Duration,
+    stdout: WOut,
+    stderr: WErr,
+) -> Result<std::process::ExitStatus>
+where
+    WOut: Write + Send + 'static,
+    WErr: Write + Send + 'static,
+{
+    #[cfg(windows)]
+    {
+        run_streaming_windows(program, args, cwd, env, timeout, stdout, stderr)
+    }
+    #[cfg(unix)]
+    {
+        unix::run_streaming(program, args, cwd, env, timeout, stdout, stderr)
+    }
+}
+
+#[cfg(any(windows, unix))]
+struct StreamingReader {
+    finished: mpsc::Receiver<std::io::Result<()>>,
+    handle: JoinHandle<()>,
+}
+
+#[cfg(any(windows, unix))]
+fn spawn_streaming_reader<R, W>(mut reader: R, mut writer: W) -> StreamingReader
+where
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
+    let (finished_sender, finished) = mpsc::channel();
+    let handle = thread::spawn(move || {
+        let mut buffer = [0u8; 8192];
+        let mut write_error = None;
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => {
+                    if write_error.is_none() {
+                        if let Err(error) = writer.write_all(&buffer[..count]) {
+                            write_error = Some(error);
+                        } else if let Err(error) = writer.flush() {
+                            write_error = Some(error);
+                        }
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    write_error = Some(error);
+                    break;
+                }
+            }
+        }
+        let result = write_error.map_or(Ok(()), Err);
+        let _ = finished_sender.send(result);
+    });
+    StreamingReader { finished, handle }
+}
+
+#[cfg(any(windows, unix))]
+fn finish_streaming_reader(
+    reader: &mut Option<StreamingReader>,
+    timeout: Duration,
+    stream: &str,
+) -> Result<Option<()>> {
+    let Some(active) = reader.as_ref() else {
+        return Ok(Some(()));
+    };
+    match active.finished.recv_timeout(timeout) {
+        Ok(result) => {
+            let active = reader.take().expect("stream reader exists above");
+            if active.handle.join().is_err() {
+                return Err(format!("child {stream} streaming thread panicked").into());
+            }
+            result.map(Some).map_err(|error| {
+                format!("failed to write child {stream} to the parent stream: {error}").into()
+            })
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            let active = reader.take().expect("stream reader exists above");
+            let panicked = active.handle.join().is_err();
+            Err(if panicked {
+                format!("child {stream} streaming thread panicked").into()
+            } else {
+                format!("child {stream} streaming thread ended without reporting completion").into()
+            })
+        }
+    }
+}
+
+#[cfg(any(windows, unix))]
+fn finish_streaming_pipes(
+    stdout: &mut Option<StreamingReader>,
+    stderr: &mut Option<StreamingReader>,
+    mut terminate: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    let mut stdout_result = finish_streaming_reader(stdout, READER_DRAIN_TIMEOUT, "stdout");
+    let mut stderr_result = finish_streaming_reader(stderr, READER_DRAIN_TIMEOUT, "stderr");
+    let stdout_pending = matches!(&stdout_result, Ok(None));
+    let stderr_pending = matches!(&stderr_result, Ok(None));
+    let mut termination_error = None;
+    if stdout_pending || stderr_pending {
+        termination_error = terminate().err().map(|error| error.to_string());
+        if stdout_pending {
+            stdout_result = finish_streaming_reader(stdout, PROCESS_TEARDOWN_TIMEOUT, "stdout");
+        }
+        if stderr_pending {
+            stderr_result = finish_streaming_reader(stderr, PROCESS_TEARDOWN_TIMEOUT, "stderr");
+        }
+    }
+
+    let mut failures = Vec::new();
+    for (name, result) in [("stdout", stdout_result), ("stderr", stderr_result)] {
+        match result {
+            Ok(Some(())) => (),
+            Ok(None) => failures.push(format!("child {name} pipe remained open after teardown")),
+            Err(error) => failures.push(error.to_string()),
+        }
+    }
+    if let Some(error) = termination_error {
+        failures.push(format!("owned process teardown failed: {error}"));
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; ").into())
+    }
 }
 
 #[cfg(any(test, windows, unix))]
@@ -325,7 +499,7 @@ impl OwnedChild {
                 let remaining =
                     remaining.map_or_else(|| "unavailable".to_owned(), |count| count.to_string());
                 return Err(format!(
-                    "owned Windows process tree for process {} retained {active} active process(es) after {}ms (root exit: {root_status}); teardown: {}; active after teardown: {remaining}",
+                    "owned Windows process tree for process {} timed out after {}ms and retained {active} active process(es) (root exit: {root_status}); teardown: {}; active after teardown: {remaining}",
                     self.child.id(),
                     timeout.as_millis(),
                     teardown.map_or_else(|error| format!("failed: {error}"), |_| "requested".to_owned())
@@ -371,6 +545,106 @@ fn spawn_owned(
         .spawn()
         .map_err(|error| format!("failed to execute {}: {error}", program.to_string_lossy()))?;
     OwnedChild::attach(child)
+}
+
+#[cfg(windows)]
+fn run_streaming_windows<WOut, WErr>(
+    program: &OsStr,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+    timeout: Duration,
+    stdout: WOut,
+    stderr: WErr,
+) -> Result<std::process::ExitStatus>
+where
+    WOut: Write + Send + 'static,
+    WErr: Write + Send + 'static,
+{
+    let mut child = spawn_owned(
+        program,
+        args,
+        cwd,
+        ChildEnvironment {
+            values: env,
+            remove: &[],
+            clear_inherited: false,
+        },
+        Stdio::piped(),
+        Stdio::piped(),
+    )?;
+    let Some(stdout_pipe) = child.child.stdout.take() else {
+        let _ = terminate_and_wait_windows_tree(&mut child);
+        return Err("streaming Windows child has no stdout pipe".into());
+    };
+    let Some(stderr_pipe) = child.child.stderr.take() else {
+        let _ = terminate_and_wait_windows_tree(&mut child);
+        return Err("streaming Windows child has no stderr pipe".into());
+    };
+    let mut stdout_reader = Some(spawn_streaming_reader(stdout_pipe, stdout));
+    let mut stderr_reader = Some(spawn_streaming_reader(stderr_pipe, stderr));
+
+    let started = Instant::now();
+    let wait_result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let remaining = timeout.saturating_sub(started.elapsed());
+                break child.wait_tree_timeout(remaining).map(|()| status);
+            }
+            Ok(None) if started.elapsed() < timeout => {
+                thread::sleep(POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed())));
+            }
+            Ok(None) => {
+                break Err(format!(
+                    "process {} timed out after {}ms",
+                    child.child.id(),
+                    timeout.as_millis()
+                )
+                .into());
+            }
+            Err(error) => break Err(error),
+        }
+    };
+
+    match wait_result {
+        Ok(status) => {
+            finish_streaming_pipes(&mut stdout_reader, &mut stderr_reader, || {
+                terminate_and_wait_windows_tree(&mut child)
+            })?;
+            Ok(status)
+        }
+        Err(error) => {
+            let teardown = terminate_and_wait_windows_tree(&mut child);
+            let error = match teardown {
+                Ok(()) => format!("{error}; active after teardown: 0"),
+                Err(teardown_error) => {
+                    format!("{error}; process-tree teardown failed: {teardown_error}")
+                }
+            };
+            match finish_streaming_pipes(&mut stdout_reader, &mut stderr_reader, || {
+                terminate_and_wait_windows_tree(&mut child)
+            }) {
+                Ok(()) => Err(error.into()),
+                Err(stream_error) => {
+                    Err(format!("{error}; output cleanup failed: {stream_error}").into())
+                }
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn terminate_and_wait_windows_tree(child: &mut OwnedChild) -> Result<()> {
+    let terminate = child.terminate();
+    let wait_tree = child.wait_tree_timeout(PROCESS_TEARDOWN_TIMEOUT);
+    match (terminate, wait_tree) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
+        (Err(terminate_error), Err(wait_error)) => {
+            Err(format!("{terminate_error}; process-tree cleanup failed: {wait_error}").into())
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -788,6 +1062,35 @@ pub(crate) fn run_owned_timeout_filtered(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::sync::mpsc::Sender;
+
+    struct StreamTestRoot(PathBuf);
+
+    impl Drop for StreamTestRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct ObservableWriter {
+        stream: &'static str,
+        sender: Sender<(&'static str, Vec<u8>)>,
+    }
+
+    impl Write for ObservableWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.sender
+                .send((self.stream, bytes.to_vec()))
+                .map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::BrokenPipe, "observer closed")
+                })?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
 
     fn command(args: &[&str]) -> (PathBuf, Vec<String>) {
         if cfg!(windows) {
@@ -808,6 +1111,391 @@ mod tests {
                     .map(str::to_owned)
                     .collect(),
             )
+        }
+    }
+
+    fn stream_test_root(prefix: &str) -> StreamTestRoot {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("sky-{prefix}-{}-{nonce:x}", std::process::id()));
+        std::fs::create_dir(&root).expect("create streaming fixture directory");
+        StreamTestRoot(root)
+    }
+
+    fn streaming_fixture_args() -> (PathBuf, Vec<String>) {
+        (
+            std::env::current_exe().expect("test executable path"),
+            [
+                "--exact",
+                "process::tests::development_stream_fixture_child",
+                "--nocapture",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        )
+    }
+
+    fn observe_stream_events(
+        receiver: &mpsc::Receiver<(&'static str, Vec<u8>)>,
+        stdout: &mut Vec<u8>,
+        stderr: &mut Vec<u8>,
+        ready_stdout: &[u8],
+        ready_stderr: &[u8],
+        timeout: Duration,
+    ) -> bool {
+        let deadline = Instant::now() + timeout;
+        while !stdout
+            .windows(ready_stdout.len())
+            .any(|window| window == ready_stdout)
+            || !stderr
+                .windows(ready_stderr.len())
+                .any(|window| window == ready_stderr)
+        {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            match receiver.recv_timeout(remaining) {
+                Ok(("stdout", bytes)) => stdout.extend_from_slice(&bytes),
+                Ok(("stderr", bytes)) => stderr.extend_from_slice(&bytes),
+                Ok((_, _)) => unreachable!("stream writer only uses stdout and stderr"),
+                Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn development_streaming_forwards_large_stdout_and_stderr_before_exit() {
+        let root = stream_test_root("development-stream-gate");
+        let release = root.0.join("release.marker");
+        let (program, args) = streaming_fixture_args();
+        let env = [
+            (
+                "SKY_XTASK_DEVELOPMENT_STREAM_FIXTURE".to_owned(),
+                "gated".to_owned(),
+            ),
+            (
+                "SKY_XTASK_STREAM_RELEASE".to_owned(),
+                release.to_string_lossy().into_owned(),
+            ),
+            (
+                "SKY_XTASK_STREAM_VALUE".to_owned(),
+                "synthetic-development-context".to_owned(),
+            ),
+        ];
+        let (sender, receiver) = mpsc::channel();
+        let stdout = ObservableWriter {
+            stream: "stdout",
+            sender: sender.clone(),
+        };
+        let stderr = ObservableWriter {
+            stream: "stderr",
+            sender: sender.clone(),
+        };
+        let runner = thread::spawn(move || {
+            run_development_streaming_with_output(
+                program.as_os_str(),
+                &args,
+                &root.0,
+                &env,
+                Duration::from_secs(10),
+                stdout,
+                stderr,
+            )
+        });
+        drop(sender);
+
+        let mut captured_stdout = Vec::new();
+        let mut captured_stderr = Vec::new();
+        let ready = observe_stream_events(
+            &receiver,
+            &mut captured_stdout,
+            &mut captured_stderr,
+            b"TR3-STREAM-READY-OUT",
+            b"TR3-STREAM-READY-ERR",
+            Duration::from_secs(10),
+        );
+        if !ready {
+            std::fs::write(&release, b"release after failed readiness assertion")
+                .expect("release child after failed readiness assertion");
+            let result = runner.join().expect("streaming runner thread");
+            panic!("child stdout and stderr did not arrive before exit: {result:?}");
+        }
+        assert!(
+            !runner.is_finished(),
+            "both output streams must be observable while the gated child remains alive"
+        );
+        std::fs::write(&release, b"continue")
+            .expect("release gated streaming child after observing both streams");
+        assert!(runner.join().expect("streaming runner thread").is_ok());
+        while let Ok((stream, bytes)) = receiver.try_recv() {
+            match stream {
+                "stdout" => captured_stdout.extend_from_slice(&bytes),
+                "stderr" => captured_stderr.extend_from_slice(&bytes),
+                _ => unreachable!("stream writer only uses stdout and stderr"),
+            }
+        }
+
+        assert!(
+            String::from_utf8_lossy(&captured_stdout)
+                .contains("TR3-STREAM-READY-OUT synthetic-development-context")
+        );
+        assert!(String::from_utf8_lossy(&captured_stderr).contains("TR3-STREAM-READY-ERR"));
+        assert!(captured_stdout.iter().filter(|&&byte| byte == b'O').count() >= 1024 * 1024);
+        assert!(captured_stderr.iter().filter(|&&byte| byte == b'E').count() >= 1024 * 1024);
+    }
+
+    #[test]
+    fn development_streaming_reports_spawn_and_nonzero_failures() {
+        let spawn_error = run_development_streaming_with_output(
+            OsStr::new("xtask-streaming-program-that-does-not-exist"),
+            &[],
+            Path::new("."),
+            &[],
+            Duration::from_secs(1),
+            std::io::sink(),
+            std::io::sink(),
+        )
+        .expect_err("missing program must fail before a child starts");
+        assert!(spawn_error.to_string().contains("failed to execute"));
+
+        let (program, args) = streaming_fixture_args();
+        let env = [(
+            "SKY_XTASK_DEVELOPMENT_STREAM_FIXTURE".to_owned(),
+            "nonzero".to_owned(),
+        )];
+        let (sender, receiver) = mpsc::channel();
+        let result = run_development_streaming_with_output(
+            program.as_os_str(),
+            &args,
+            Path::new("."),
+            &env,
+            Duration::from_secs(10),
+            ObservableWriter {
+                stream: "stdout",
+                sender: sender.clone(),
+            },
+            ObservableWriter {
+                stream: "stderr",
+                sender: sender.clone(),
+            },
+        );
+        drop(sender);
+        let error = result.expect_err("nonzero child must fail");
+        assert!(error.to_string().contains("exit code: Some(23)"));
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        while let Ok((stream, bytes)) = receiver.try_recv() {
+            match stream {
+                "stdout" => stdout.extend_from_slice(&bytes),
+                "stderr" => stderr.extend_from_slice(&bytes),
+                _ => unreachable!("stream writer only uses stdout and stderr"),
+            }
+        }
+        assert!(String::from_utf8_lossy(&stdout).contains("TR3-NONZERO-OUT"));
+        assert!(String::from_utf8_lossy(&stderr).contains("TR3-NONZERO-ERR"));
+    }
+
+    #[test]
+    fn development_streaming_terminates_owned_descendants_at_deadline() {
+        let root = stream_test_root("development-stream-timeout");
+        let descendant_started = root.0.join("descendant-started.marker");
+        let release_descendant = root.0.join("release-descendant.marker");
+        let (program, args) = streaming_fixture_args();
+        let env = [
+            (
+                "SKY_XTASK_DEVELOPMENT_STREAM_FIXTURE".to_owned(),
+                "spawn-descendant".to_owned(),
+            ),
+            (
+                "SKY_XTASK_STREAM_DESCENDANT_STARTED".to_owned(),
+                descendant_started.to_string_lossy().into_owned(),
+            ),
+            (
+                "SKY_XTASK_STREAM_DESCENDANT_RELEASE".to_owned(),
+                release_descendant.to_string_lossy().into_owned(),
+            ),
+        ];
+        let (sender, receiver) = mpsc::channel();
+        let result = run_development_streaming_with_output(
+            program.as_os_str(),
+            &args,
+            &root.0,
+            &env,
+            Duration::from_millis(500),
+            ObservableWriter {
+                stream: "stdout",
+                sender: sender.clone(),
+            },
+            ObservableWriter {
+                stream: "stderr",
+                sender: sender.clone(),
+            },
+        );
+        drop(sender);
+        let error = result.expect_err("the owned descendant must exceed the command deadline");
+        std::fs::write(&release_descendant, b"cleanup release")
+            .expect("release any fixture left after cleanup");
+        assert!(descendant_started.is_file(), "fixture descendant started");
+        assert!(error.to_string().contains("timed out"));
+        assert!(error.to_string().contains("active after teardown: 0"));
+
+        let mut stdout = Vec::new();
+        while let Ok((stream, bytes)) = receiver.try_recv() {
+            if stream == "stdout" {
+                stdout.extend_from_slice(&bytes);
+            }
+        }
+        assert!(String::from_utf8_lossy(&stdout).contains("TR3-STREAM-PARENT-EXIT"));
+    }
+
+    #[test]
+    fn development_streaming_cleans_owned_tree_when_root_times_out() {
+        let root = stream_test_root("development-stream-root-timeout");
+        let descendant_started = root.0.join("descendant-started.marker");
+        let release_descendant = root.0.join("release-descendant.marker");
+        let (program, args) = streaming_fixture_args();
+        let env = [
+            (
+                "SKY_XTASK_DEVELOPMENT_STREAM_FIXTURE".to_owned(),
+                "spawn-descendant-and-wait-root".to_owned(),
+            ),
+            (
+                "SKY_XTASK_STREAM_DESCENDANT_STARTED".to_owned(),
+                descendant_started.to_string_lossy().into_owned(),
+            ),
+            (
+                "SKY_XTASK_STREAM_DESCENDANT_RELEASE".to_owned(),
+                release_descendant.to_string_lossy().into_owned(),
+            ),
+        ];
+        let result = run_development_streaming_with_output(
+            program.as_os_str(),
+            &args,
+            &root.0,
+            &env,
+            Duration::from_millis(500),
+            std::io::sink(),
+            std::io::sink(),
+        );
+        let error = result.expect_err("root and descendant must exceed the command deadline");
+        std::fs::write(&release_descendant, b"cleanup release")
+            .expect("release any fixture left after cleanup");
+        assert!(descendant_started.is_file(), "fixture descendant started");
+        assert!(error.to_string().contains("timed out"));
+        assert!(error.to_string().contains("active after teardown: 0"));
+    }
+
+    fn spawn_stream_fixture_descendant(started: &Path, release: &Path) {
+        let executable = std::env::current_exe().expect("test executable path");
+        Command::new(executable)
+            .args([
+                "--exact",
+                "process::tests::development_stream_fixture_child",
+                "--nocapture",
+            ])
+            .env("SKY_XTASK_DEVELOPMENT_STREAM_FIXTURE", "descendant")
+            .env("SKY_XTASK_STREAM_DESCENDANT_STARTED", started)
+            .env("SKY_XTASK_STREAM_DESCENDANT_RELEASE", release)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn owned stream descendant");
+        assert!(
+            wait_for_test_marker(started, Duration::from_secs(10)),
+            "descendant must complete its startup handshake"
+        );
+    }
+
+    #[test]
+    fn development_stream_fixture_child() {
+        const MODE: &str = "SKY_XTASK_DEVELOPMENT_STREAM_FIXTURE";
+        let Ok(mode) = env::var(MODE) else {
+            return;
+        };
+        match mode.as_str() {
+            "gated" => {
+                use std::io::Write as _;
+
+                let release = PathBuf::from(
+                    env::var_os("SKY_XTASK_STREAM_RELEASE").expect("release marker path"),
+                );
+                let value = env::var("SKY_XTASK_STREAM_VALUE").expect("development marker value");
+                writeln!(std::io::stdout(), "TR3-STREAM-READY-OUT {value}").unwrap();
+                writeln!(std::io::stderr(), "TR3-STREAM-READY-ERR").unwrap();
+                assert!(
+                    wait_for_test_marker(&release, Duration::from_secs(30)),
+                    "outer test must release gated stream child"
+                );
+                let large_stdout = vec![b'O'; 1024 * 1024];
+                let large_stderr = vec![b'E'; 1024 * 1024];
+                std::io::stdout().write_all(&large_stdout).unwrap();
+                std::io::stdout().flush().unwrap();
+                std::io::stderr().write_all(&large_stderr).unwrap();
+                std::io::stderr().flush().unwrap();
+            }
+            "nonzero" => {
+                use std::io::Write as _;
+
+                std::io::stdout().write_all(b"TR3-NONZERO-OUT\n").unwrap();
+                std::io::stdout().flush().unwrap();
+                std::io::stderr().write_all(b"TR3-NONZERO-ERR\n").unwrap();
+                std::io::stderr().flush().unwrap();
+                std::process::exit(23);
+            }
+            "spawn-descendant" => {
+                let started = PathBuf::from(
+                    env::var_os("SKY_XTASK_STREAM_DESCENDANT_STARTED")
+                        .expect("descendant started marker path"),
+                );
+                let release = PathBuf::from(
+                    env::var_os("SKY_XTASK_STREAM_DESCENDANT_RELEASE")
+                        .expect("descendant release marker path"),
+                );
+                spawn_stream_fixture_descendant(&started, &release);
+                use std::io::Write as _;
+                writeln!(std::io::stdout(), "TR3-STREAM-PARENT-EXIT").unwrap();
+            }
+            "spawn-descendant-and-wait-root" => {
+                let started = PathBuf::from(
+                    env::var_os("SKY_XTASK_STREAM_DESCENDANT_STARTED")
+                        .expect("descendant started marker path"),
+                );
+                let release = PathBuf::from(
+                    env::var_os("SKY_XTASK_STREAM_DESCENDANT_RELEASE")
+                        .expect("descendant release marker path"),
+                );
+                spawn_stream_fixture_descendant(&started, &release);
+                assert!(
+                    wait_for_test_marker(&release, Duration::from_secs(30)),
+                    "outer timeout test must stop the root process"
+                );
+            }
+            "descendant" => {
+                let started = PathBuf::from(
+                    env::var_os("SKY_XTASK_STREAM_DESCENDANT_STARTED")
+                        .expect("descendant started marker path"),
+                );
+                let release = PathBuf::from(
+                    env::var_os("SKY_XTASK_STREAM_DESCENDANT_RELEASE")
+                        .expect("descendant release marker path"),
+                );
+                std::fs::write(started, b"started").expect("write descendant startup marker");
+                assert!(
+                    wait_for_test_marker(&release, Duration::from_secs(30)),
+                    "outer test cleanup must release surviving descendant"
+                );
+            }
+            other => panic!("unknown streaming fixture mode {other}"),
         }
     }
 
@@ -1055,7 +1743,7 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     fn wait_for_test_marker(path: &Path, timeout: Duration) -> bool {
         let started = Instant::now();
         while started.elapsed() < timeout {

@@ -13,6 +13,7 @@ mod workflow;
 use crate::{Result, audits, branding, builtin_catalog, process, repo, supply_chain, tauri_bundle};
 use serde::Serialize;
 use std::path::Path;
+use std::time::Instant;
 
 pub(crate) use bindings::{bindings, bindings_generate};
 
@@ -107,12 +108,17 @@ pub struct CheckEntry {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct GroupEntry {
     pub name: String,
     pub status: String,
+    pub coverage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     pub checks: Vec<CheckEntry>,
 }
 
@@ -121,25 +127,44 @@ pub struct CheckSession {
     pub builtin_catalog_verified: bool,
     pub groups: Vec<GroupEntry>,
     current_group: Option<GroupEntry>,
+    current_group_started: Option<Instant>,
 }
 
 impl CheckSession {
     pub fn start_group(&mut self, name: &'static str, planned_leaves: &[&str]) {
+        if self.current_group.is_some() {
+            panic!("Cannot start check group '{name}' before finishing the current group");
+        }
+        eprintln!("[xtask-group] START name={name} planned_leaves={planned_leaves:?}");
         self.current_group = Some(GroupEntry {
             name: name.to_owned(),
             status: "not-run".to_owned(),
+            coverage: "not-run".to_owned(),
+            duration_ms: None,
             checks: planned_leaves
                 .iter()
                 .map(|&leaf| CheckEntry {
                     name: leaf.to_owned(),
                     status: "not-run".to_owned(),
                     reason: None,
+                    duration_ms: None,
                 })
                 .collect(),
         });
+        self.current_group_started = Some(Instant::now());
     }
 
     pub fn record_leaf(&mut self, name: &str, status: &str, reason: Option<String>) {
+        self.record_leaf_timed(name, status, reason, None);
+    }
+
+    fn record_leaf_timed(
+        &mut self,
+        name: &str,
+        status: &str,
+        reason: Option<String>,
+        duration_ms: Option<u64>,
+    ) {
         if let Some(group) = &mut self.current_group {
             if let Some(entry) = group.checks.iter_mut().find(|c| c.name == name) {
                 if entry.status != "not-run" {
@@ -150,6 +175,7 @@ impl CheckSession {
                 }
                 entry.status = status.to_owned();
                 entry.reason = reason;
+                entry.duration_ms = duration_ms;
             } else {
                 panic!(
                     "Unexpected unlisted check leaf '{name}' for group '{}'",
@@ -161,6 +187,10 @@ impl CheckSession {
 
     pub fn finish_group(&mut self, execution_result: Result<()>) -> Result<()> {
         if let Some(mut group) = self.current_group.take() {
+            group.duration_ms = self
+                .current_group_started
+                .take()
+                .map(|started| started.elapsed().as_millis() as u64);
             let unexecuted: Vec<&str> = group
                 .checks
                 .iter()
@@ -168,12 +198,31 @@ impl CheckSession {
                 .map(|c| c.name.as_str())
                 .collect();
 
+            let has_any_recorded_leaf = group.checks.iter().any(|check| check.status != "not-run");
+            let has_incomplete_or_skipped_leaf = group
+                .checks
+                .iter()
+                .any(|check| !matches!(check.status.as_str(), "passed" | "failed" | "reused"));
+            group.coverage = if !has_any_recorded_leaf {
+                "not-run".to_owned()
+            } else if has_incomplete_or_skipped_leaf {
+                "partial".to_owned()
+            } else {
+                "complete".to_owned()
+            };
+
             if execution_result.is_ok() && !unexecuted.is_empty() {
                 group.status = "failed".to_owned();
                 let err_msg = format!(
                     "Incomplete check inventory in group '{}': unexecuted leaves: {}",
                     group.name,
                     unexecuted.join(", ")
+                );
+                eprintln!(
+                    "[xtask-group] END name={} execution=failed coverage={} duration_ms={}",
+                    group.name,
+                    group.coverage,
+                    group.duration_ms.unwrap_or_default()
                 );
                 self.groups.push(group);
                 return Err(err_msg.into());
@@ -184,6 +233,13 @@ impl CheckSession {
             } else {
                 "failed".to_owned()
             };
+            eprintln!(
+                "[xtask-group] END name={} execution={} coverage={} duration_ms={}",
+                group.name,
+                group.status,
+                group.coverage,
+                group.duration_ms.unwrap_or_default()
+            );
             self.groups.push(group);
         }
         execution_result
@@ -193,12 +249,15 @@ impl CheckSession {
         self.groups.push(GroupEntry {
             name: name.to_owned(),
             status: "not-run".to_owned(),
+            coverage: "not-run".to_owned(),
+            duration_ms: None,
             checks: planned_leaves
                 .iter()
                 .map(|&leaf| CheckEntry {
                     name: leaf.to_owned(),
                     status: "not-run".to_owned(),
                     reason: None,
+                    duration_ms: None,
                 })
                 .collect(),
         });
@@ -220,12 +279,14 @@ fn run_once_per_check_session(
 
 fn verify_builtin_catalog(root: &Path, session: &mut CheckSession) -> Result<()> {
     if session.builtin_catalog_verified {
+        eprintln!("[xtask-leaf] START name=builtin-catalog execution=reused");
         session.record_leaf(
             "builtin-catalog",
             "reused",
             Some("reused-prior-step".to_owned()),
         );
-        println!("Built-in catalog verification: PASS (reused in this check session)");
+        eprintln!("[xtask-leaf] END name=builtin-catalog status=reused duration_ms=not-measured");
+        println!("Built-in catalog verification: REUSED (already verified in this check session)");
         return Ok(());
     }
     match record_step(session, "builtin-catalog", || {
@@ -253,7 +314,7 @@ const PRODUCTION_LIBRARY_PACKAGES: &[&str] = &[
 
 fn check_production_rust(root: &Path) -> Result<()> {
     for package in PRODUCTION_LIBRARY_PACKAGES {
-        process::run(
+        process::run_development_streaming(
             "cargo",
             &[
                 "clippy",
@@ -274,7 +335,7 @@ fn check_production_rust(root: &Path) -> Result<()> {
             &[],
         )?;
     }
-    process::run(
+    process::run_development_streaming(
         "cargo",
         &[
             "clippy",
@@ -300,7 +361,7 @@ fn check_desktop_native(root: &Path) -> Result<()> {
     let native_env = [("TAURI_CONFIG", NATIVE_TAURI_CONFIG)];
     // Check both development-runtime and packaged production configurations
     // without tauri-test, test-support, or dev targets.
-    process::run(
+    process::run_development_streaming(
         "cargo",
         &[
             "clippy",
@@ -322,7 +383,7 @@ fn check_desktop_native(root: &Path) -> Result<()> {
         root,
         &native_env,
     )?;
-    process::run(
+    process::run_development_streaming(
         "cargo",
         &[
             "clippy",
@@ -346,7 +407,7 @@ fn check_desktop_native(root: &Path) -> Result<()> {
         root,
         &native_env,
     )?;
-    process::run(
+    process::run_development_streaming(
         "cargo",
         &[
             "check",
@@ -467,6 +528,134 @@ pub fn evaluate_source_observation(
     ("clean", head)
 }
 
+fn parse_desktop_browser_skip(value: Option<&str>) -> Result<bool> {
+    match value.map(str::trim) {
+        None | Some("0") => Ok(false),
+        Some(value) if value.eq_ignore_ascii_case("false") => Ok(false),
+        Some("1") => Ok(true),
+        Some(value) if value.eq_ignore_ascii_case("true") => Ok(true),
+        Some(_) => Err(
+            "SKY_DESKTOP_SKIP_BROWSER must be absent, 0/false, or 1/true"
+                .to_owned()
+                .into(),
+        ),
+    }
+}
+
+fn desktop_browser_skip_from_env() -> Result<bool> {
+    let value = match std::env::var("SKY_DESKTOP_SKIP_BROWSER") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err("SKY_DESKTOP_SKIP_BROWSER is not valid Unicode".into());
+        }
+    };
+    parse_desktop_browser_skip(value.as_deref())
+}
+
+fn build_preflight_result(
+    result: Result<bool>,
+    duration_ms: u64,
+) -> (bool, serde_json::Value, Option<String>) {
+    match result {
+        Ok(skip) => (
+            skip,
+            serde_json::json!({
+                "status": "passed",
+                "desktop_browser": if skip { "skip" } else { "run" },
+                "duration_ms": duration_ms
+            }),
+            None,
+        ),
+        Err(error) => (
+            false,
+            serde_json::json!({
+                "status": "failed",
+                "desktop_browser": "invalid",
+                "duration_ms": duration_ms,
+                "reason": "invalid-desktop-browser-skip-setting"
+            }),
+            Some(error.to_string()),
+        ),
+    }
+}
+
+fn add_requested_groups_not_run(group: &str, session: &mut CheckSession) {
+    match group {
+        "static" => session.add_not_run_group("group-static", STATIC_LEAF_CHECKS),
+        "rust" => session.add_not_run_group("group-rust", RUST_LEAF_CHECKS),
+        "desktop" => session.add_not_run_group("group-desktop", DESKTOP_LEAF_CHECKS),
+        "desktop-native" => {
+            session.add_not_run_group("group-desktop-native", DESKTOP_NATIVE_LEAF_CHECKS)
+        }
+        "all" => {
+            session.add_not_run_group("group-static", STATIC_LEAF_CHECKS);
+            session.add_not_run_group("group-rust", RUST_LEAF_CHECKS);
+            session.add_not_run_group("group-desktop", DESKTOP_LEAF_CHECKS);
+        }
+        _ => (),
+    }
+}
+
+fn summary_coverage(source_status: &str, groups: &[GroupEntry]) -> &'static str {
+    if source_status != "clean" {
+        return "unknown";
+    }
+    if groups.is_empty() || groups.iter().all(|group| group.coverage == "not-run") {
+        return "not-run";
+    }
+    if groups.iter().any(|group| group.coverage != "complete") {
+        return "partial";
+    }
+    "complete"
+}
+
+struct SummarySource<'a> {
+    identity: String,
+    status: &'static str,
+    start: &'a GitObservation,
+    end: &'a GitObservation,
+}
+
+impl<'a> SummarySource<'a> {
+    fn observe(start: &'a GitObservation, end: &'a GitObservation) -> Self {
+        let (status, identity) = evaluate_source_observation(start, end);
+        Self {
+            identity,
+            status,
+            start,
+            end,
+        }
+    }
+}
+
+fn build_summary_json(
+    group: &str,
+    execution_status: &str,
+    duration_ms: u64,
+    source: &SummarySource<'_>,
+    preflight: &serde_json::Value,
+    groups: &[GroupEntry],
+) -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": 1,
+        "group": group,
+        "status": execution_status,
+        "coverage": summary_coverage(source.status, groups),
+        "duration_ms": duration_ms,
+        "source_identity": source.identity,
+        "source": {
+            "start": source.start,
+            "end": source.end,
+            "overall_status": source.status
+        },
+        "preflight": preflight,
+        "groups": groups,
+        "unlisted_checks": "not-run or outside requested group",
+        "merge_readiness": "not assessed"
+    })
+}
+
 pub fn run(group: &str, skip_supply_chain: bool, json_summary: bool) -> Result<()> {
     let root = repo::root();
     let start_obs = if json_summary {
@@ -475,43 +664,43 @@ pub fn run(group: &str, skip_supply_chain: bool, json_summary: bool) -> Result<(
         None
     };
     let start_instant = std::time::Instant::now();
+    eprintln!("[xtask-preflight] START name=desktop-browser-skip-config");
+    let preflight_started = Instant::now();
+    let browser_skip = desktop_browser_skip_from_env();
+    let preflight_duration_ms = preflight_started.elapsed().as_millis() as u64;
 
     let mut session = CheckSession::default();
-    let result = run_with_session(group, skip_supply_chain, &mut session);
+    let (skip_browser, preflight, preflight_error) =
+        build_preflight_result(browser_skip, preflight_duration_ms);
+    eprintln!(
+        "[xtask-preflight] END status={} desktop_browser={} duration_ms={preflight_duration_ms}",
+        preflight["status"].as_str().unwrap_or("unknown"),
+        preflight["desktop_browser"].as_str().unwrap_or("unknown")
+    );
+
+    let result = if let Some(error) = preflight_error {
+        add_requested_groups_not_run(group, &mut session);
+        eprintln!("[xtask-preflight] failed: {error}");
+        Err(error.into())
+    } else {
+        run_with_session(group, skip_supply_chain, skip_browser, &mut session)
+    };
 
     let elapsed_ms = start_instant.elapsed().as_millis() as u64;
 
     if json_summary {
         let start = start_obs.unwrap();
         let end = observe_git_state(&root);
-        let (overall_status, source_identity) = evaluate_source_observation(&start, &end);
-
-        println!(
-            "[xtask-summary] {}",
-            serde_json::json!({
-                "schema_version": 1,
-                "group": group,
-                "status": if result.is_ok() { "passed" } else { "failed" },
-                "duration_ms": elapsed_ms,
-                "source_identity": source_identity,
-                "source": {
-                    "start": {
-                        "head": start.head,
-                        "tree": start.tree,
-                        "status": start.status
-                    },
-                    "end": {
-                        "head": end.head,
-                        "tree": end.tree,
-                        "status": end.status
-                    },
-                    "overall_status": overall_status
-                },
-                "groups": session.groups,
-                "unlisted_checks": "not-run or outside requested group",
-                "merge_readiness": "not assessed"
-            })
+        let source = SummarySource::observe(&start, &end);
+        let summary = build_summary_json(
+            group,
+            if result.is_ok() { "passed" } else { "failed" },
+            elapsed_ms,
+            &source,
+            &preflight,
+            &session.groups,
         );
+        println!("[xtask-summary] {summary}");
     }
     result
 }
@@ -521,9 +710,14 @@ fn record_step(
     name: &'static str,
     check: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    match check() {
+    let started = Instant::now();
+    eprintln!("[xtask-leaf] START name={name}");
+    let result = check();
+    let duration_ms = started.elapsed().as_millis() as u64;
+    match result {
         Ok(()) => {
-            session.record_leaf(name, "passed", None);
+            session.record_leaf_timed(name, "passed", None, Some(duration_ms));
+            eprintln!("[xtask-leaf] END name={name} status=passed duration_ms={duration_ms}");
             Ok(())
         }
         Err(error) => {
@@ -537,42 +731,41 @@ fn record_step(
                 Some(ptr) => format!("check-failed: {ptr}"),
                 None => "check-failed".to_owned(),
             };
-            session.record_leaf(name, "failed", Some(reason_code));
+            session.record_leaf_timed(name, "failed", Some(reason_code), Some(duration_ms));
+            eprintln!("[xtask-leaf] END name={name} status=failed duration_ms={duration_ms}");
             Err(error)
         }
     }
 }
 
+fn record_skipped_leaf(session: &mut CheckSession, name: &str, reason: &'static str) {
+    session.record_leaf(name, "skipped", Some(reason.to_owned()));
+    eprintln!("[xtask-leaf] SKIP name={name} reason={reason}");
+}
+
 fn run_with_session(
     group: &str,
     skip_supply_chain: bool,
+    skip_browser: bool,
     session: &mut CheckSession,
 ) -> Result<()> {
     match group {
         "static" => {
             session.start_group("group-static", STATIC_LEAF_CHECKS);
             let res = run_static_group(skip_supply_chain, session);
-            let outcome = session.finish_group(res);
-            if outcome.is_ok() {
-                println!("[xtask] check static: PASS");
-            }
-            outcome
+            session.finish_group(res)
         }
         "rust" => {
             session.start_group("group-rust", RUST_LEAF_CHECKS);
             let res = run_rust_group(session);
-            let outcome = session.finish_group(res);
-            if outcome.is_ok() {
-                println!("[xtask] check rust: PASS");
-            }
-            outcome
+            session.finish_group(res)
         }
         "desktop" => {
             session.start_group("group-desktop", DESKTOP_LEAF_CHECKS);
             let res = (|| -> Result<()> {
                 let root = repo::root();
                 record_step(session, "desktop-install", || {
-                    process::run(
+                    process::run_development_streaming(
                         "bun",
                         &["install", "--frozen-lockfile"],
                         &root.join("apps/desktop"),
@@ -580,40 +773,36 @@ fn run_with_session(
                     )
                 })?;
                 record_step(session, "desktop-check", || {
-                    process::run("bun", &["run", "check"], &root.join("apps/desktop"), &[])
+                    process::run_development_streaming(
+                        "bun",
+                        &["run", "check"],
+                        &root.join("apps/desktop"),
+                        &[],
+                    )
                 })?;
-                if std::env::var_os("SKY_DESKTOP_SKIP_BROWSER").is_none() {
+                if !skip_browser {
                     record_step(session, "desktop-e2e", || {
-                        process::run("bun", &["run", "test:e2e"], &root.join("apps/desktop"), &[])
+                        process::run_development_streaming(
+                            "bun",
+                            &["run", "test:e2e"],
+                            &root.join("apps/desktop"),
+                            &[],
+                        )
                     })?;
                 } else {
-                    session.record_leaf(
-                        "desktop-e2e",
-                        "skipped",
-                        Some("SKY_DESKTOP_SKIP_BROWSER set".to_owned()),
-                    );
-                    println!(
-                        "[xtask] desktop browser E2E: SKIP (not required for this validation)"
-                    );
+                    record_skipped_leaf(session, "desktop-e2e", "explicit-desktop-browser-skip");
+                    println!("[xtask] desktop browser E2E: SKIP (explicitly requested)");
                 }
                 record_step(session, "desktop-native", || check_desktop_native(&root))?;
                 Ok(())
             })();
-            let outcome = session.finish_group(res);
-            if outcome.is_ok() {
-                println!("[xtask] check desktop: PASS");
-            }
-            outcome
+            session.finish_group(res)
         }
         "desktop-native" => {
             session.start_group("group-desktop-native", DESKTOP_NATIVE_LEAF_CHECKS);
             let root = repo::root();
             let res = record_step(session, "desktop-native", || check_desktop_native(&root));
-            let outcome = session.finish_group(res);
-            if outcome.is_ok() {
-                println!("[xtask] check desktop-native: PASS");
-            }
-            outcome
+            session.finish_group(res)
         }
         "all" => {
             session.start_group("group-static", STATIC_LEAF_CHECKS);
@@ -633,11 +822,7 @@ fn run_with_session(
                 return Err(e);
             }
 
-            let desktop_res = run_with_session("desktop", skip_supply_chain, session);
-            if desktop_res.is_ok() {
-                println!("[xtask] check all: PASS");
-            }
-            desktop_res
+            run_with_session("desktop", skip_supply_chain, skip_browser, session)
         }
         other => Err(format!("unknown check group: {other}").into()),
     }
@@ -665,10 +850,10 @@ fn run_static_group(skip_supply_chain: bool, session: &mut CheckSession) -> Resu
     if !skip_supply_chain {
         record_step(session, "supply-chain", || supply_chain::run(None))?;
     } else {
-        session.record_leaf(
+        record_skipped_leaf(
+            session,
             "supply-chain",
-            "skipped",
-            Some("verified by dedicated supply-chain gate or explicit skip".to_owned()),
+            "verified-by-dedicated-hosted-gate-or-explicit-skip",
         );
         println!("[xtask] Rust dependency checks: SKIP (dedicated hosted gate or explicit skip)");
     }
@@ -720,7 +905,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
     let test_env = [("CARGO_TARGET_DIR", "target/check-all-rust-tests")];
 
     record_step(session, "rust-fmt", || {
-        process::run(
+        process::run_development_streaming(
             "cargo",
             &[
                 "fmt",
@@ -737,7 +922,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
 
     record_step(session, "rust-clippy", || {
         check_production_rust(&root)?;
-        process::run(
+        process::run_development_streaming(
             "cargo",
             &[
                 "clippy",
@@ -757,7 +942,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
     })?;
 
     record_step(session, "workspace-tests", || {
-        process::run(
+        process::run_development_streaming(
             "cargo",
             &[
                 "test",
@@ -777,7 +962,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
     })?;
 
     record_step(session, "desktop-no-default-tests", || {
-        process::run(
+        process::run_development_streaming(
             "cargo",
             &[
                 "test",
@@ -801,7 +986,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
     })?;
 
     record_step(session, "desktop-default-tests", || {
-        process::run(
+        process::run_development_streaming(
             "cargo",
             &[
                 "test",
@@ -823,7 +1008,6 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
         )
     })?;
 
-    println!("[xtask] check rust: PASS");
     Ok(())
 }
 
@@ -1129,6 +1313,223 @@ mod tests {
         let (status, ident) = evaluate_source_observation(&invalid, &clean_a);
         assert_eq!(status, "unknown");
         assert_eq!(ident, "unqualified-unknown-source");
+    }
+
+    #[test]
+    fn desktop_browser_skip_setting_accepts_only_documented_boolean_values() {
+        assert!(!parse_desktop_browser_skip(None).unwrap());
+        assert!(!parse_desktop_browser_skip(Some("0")).unwrap());
+        assert!(!parse_desktop_browser_skip(Some(" false ")).unwrap());
+        assert!(!parse_desktop_browser_skip(Some("FALSE")).unwrap());
+        assert!(parse_desktop_browser_skip(Some("1")).unwrap());
+        assert!(parse_desktop_browser_skip(Some(" true ")).unwrap());
+        assert!(parse_desktop_browser_skip(Some("TRUE")).unwrap());
+        assert!(parse_desktop_browser_skip(Some("")).is_err());
+        assert!(parse_desktop_browser_skip(Some(" ")).is_err());
+        assert!(parse_desktop_browser_skip(Some("yes")).is_err());
+        assert!(parse_desktop_browser_skip(Some("2")).is_err());
+    }
+
+    #[test]
+    fn summary_reports_execution_coverage_and_leaf_timings_independently() {
+        let clean = GitObservation {
+            head: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+            tree: Some("fedcba9876543210fedcba9876543210fedcba98".to_owned()),
+            status: "clean".to_owned(),
+        };
+        let source = SummarySource::observe(&clean, &clean);
+        let preflight = serde_json::json!({
+            "status": "passed",
+            "desktop_browser": "run",
+            "duration_ms": 1
+        });
+
+        let mut passed = CheckSession::default();
+        passed.start_group("group-fixture", &["leaf-pass"]);
+        assert!(record_step(&mut passed, "leaf-pass", || Ok(())).is_ok());
+        assert!(passed.finish_group(Ok(())).is_ok());
+        let passed_summary =
+            build_summary_json("fixture", "passed", 7, &source, &preflight, &passed.groups);
+        assert_eq!(passed_summary["schema_version"], 1);
+        assert_eq!(passed_summary["status"], "passed");
+        assert_eq!(passed_summary["coverage"], "complete");
+        assert_eq!(passed_summary["groups"][0]["coverage"], "complete");
+        assert_eq!(passed_summary["groups"][0]["checks"][0]["status"], "passed");
+        assert!(passed_summary["groups"][0]["checks"][0]["duration_ms"].is_number());
+
+        let mut failed = CheckSession::default();
+        failed.start_group("group-fixture", &["leaf-failed"]);
+        let failure = record_step(&mut failed, "leaf-failed", || {
+            Err("fixture failure".to_owned().into())
+        });
+        assert!(failure.is_err());
+        assert!(failed.finish_group(failure).is_err());
+        let failed_summary =
+            build_summary_json("fixture", "failed", 8, &source, &preflight, &failed.groups);
+        assert_eq!(failed_summary["status"], "failed");
+        assert_eq!(failed_summary["coverage"], "complete");
+        assert_eq!(failed_summary["groups"][0]["checks"][0]["status"], "failed");
+
+        let mut partial = CheckSession::default();
+        partial.start_group("group-fixture", &["leaf-run", "leaf-skipped"]);
+        assert!(record_step(&mut partial, "leaf-run", || Ok(())).is_ok());
+        record_skipped_leaf(&mut partial, "leaf-skipped", "fixture-explicit-skip");
+        assert!(partial.finish_group(Ok(())).is_ok());
+        let partial_summary =
+            build_summary_json("fixture", "passed", 9, &source, &preflight, &partial.groups);
+        assert_eq!(partial_summary["status"], "passed");
+        assert_eq!(partial_summary["coverage"], "partial");
+        assert_eq!(partial_summary["groups"][0]["status"], "passed");
+        assert_eq!(partial_summary["groups"][0]["coverage"], "partial");
+        assert!(
+            partial_summary["groups"][0]["checks"][1]
+                .get("duration_ms")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn invalid_browser_preflight_stops_work_and_reports_not_run_coverage() {
+        let invalid = parse_desktop_browser_skip(Some("synthetic-secret"));
+        let (skip_browser, preflight, error) = build_preflight_result(invalid, 2);
+        assert!(!skip_browser);
+        assert!(error.is_some());
+
+        let mut session = CheckSession::default();
+        add_requested_groups_not_run("desktop", &mut session);
+        let source = GitObservation {
+            head: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+            tree: Some("fedcba9876543210fedcba9876543210fedcba98".to_owned()),
+            status: "clean".to_owned(),
+        };
+        let source_summary = SummarySource::observe(&source, &source);
+        let summary = build_summary_json(
+            "desktop",
+            "failed",
+            2,
+            &source_summary,
+            &preflight,
+            &session.groups,
+        );
+        let rendered = summary.to_string();
+        assert_eq!(summary["status"], "failed");
+        assert_eq!(summary["coverage"], "not-run");
+        assert_eq!(summary["preflight"]["status"], "failed");
+        assert_eq!(
+            summary["preflight"]["reason"],
+            "invalid-desktop-browser-skip-setting"
+        );
+        assert_eq!(summary["groups"][0]["status"], "not-run");
+        assert_eq!(summary["groups"][0]["coverage"], "not-run");
+        assert!(!rendered.contains("synthetic-secret"));
+    }
+
+    #[test]
+    fn incomplete_and_unqualified_sources_never_claim_complete_coverage() {
+        let mut incomplete = CheckSession::default();
+        incomplete.start_group("group-fixture", &["leaf-run", "leaf-not-run"]);
+        incomplete.record_leaf("leaf-run", "passed", None);
+        assert!(incomplete.finish_group(Ok(())).is_err());
+        assert_eq!(incomplete.groups[0].status, "failed");
+        assert_eq!(incomplete.groups[0].coverage, "partial");
+        assert_eq!(incomplete.groups[0].checks[1].status, "not-run");
+
+        let clean = GitObservation {
+            head: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+            tree: Some("fedcba9876543210fedcba9876543210fedcba98".to_owned()),
+            status: "clean".to_owned(),
+        };
+        let preflight = serde_json::json!({ "status": "passed" });
+        let clean_summary = SummarySource::observe(&clean, &clean);
+        let missing_summary = build_summary_json(
+            "fixture",
+            "failed",
+            1,
+            &clean_summary,
+            &preflight,
+            &incomplete.groups,
+        );
+        assert_eq!(missing_summary["status"], "failed");
+        assert_eq!(missing_summary["coverage"], "partial");
+        assert_eq!(
+            missing_summary["groups"][0]["checks"][1]["status"],
+            "not-run"
+        );
+
+        let dirty = GitObservation {
+            status: "dirty".to_owned(),
+            ..clean.clone()
+        };
+        let dirty_source = SummarySource::observe(&clean, &dirty);
+        let dirty_summary = build_summary_json(
+            "fixture",
+            "passed",
+            1,
+            &dirty_source,
+            &preflight,
+            &incomplete.groups,
+        );
+        assert_eq!(dirty_summary["coverage"], "unknown");
+
+        let changed = GitObservation {
+            head: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()),
+            ..clean.clone()
+        };
+        let changed_source = SummarySource::observe(&clean, &changed);
+        let changed_summary = build_summary_json(
+            "fixture",
+            "passed",
+            1,
+            &changed_source,
+            &preflight,
+            &incomplete.groups,
+        );
+        assert_eq!(changed_summary["coverage"], "unknown");
+    }
+
+    #[test]
+    fn duplicate_attempt_remains_failed_and_partial_in_serialized_summary() {
+        let mut session = CheckSession::default();
+        session.start_group("group-fixture", &["leaf-a", "leaf-b"]);
+        session.record_leaf("leaf-a", "passed", None);
+        let duplicate = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            session.record_leaf("leaf-a", "passed", None);
+        }));
+        assert!(duplicate.is_err());
+        assert!(
+            session
+                .finish_group(Err("duplicate execution rejected".to_owned().into()))
+                .is_err()
+        );
+
+        let source = GitObservation {
+            head: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+            tree: Some("fedcba9876543210fedcba9876543210fedcba98".to_owned()),
+            status: "clean".to_owned(),
+        };
+        let source_summary = SummarySource::observe(&source, &source);
+        let summary = build_summary_json(
+            "fixture",
+            "failed",
+            1,
+            &source_summary,
+            &serde_json::json!({ "status": "passed" }),
+            &session.groups,
+        );
+        assert_eq!(summary["status"], "failed");
+        assert_eq!(summary["coverage"], "partial");
+        assert_eq!(summary["groups"][0]["checks"][0]["status"], "passed");
+        assert_eq!(summary["groups"][0]["checks"][1]["status"], "not-run");
+    }
+
+    #[test]
+    fn unknown_leaf_status_cannot_claim_complete_coverage() {
+        let mut session = CheckSession::default();
+        session.start_group("group-fixture", &["leaf-a"]);
+        session.record_leaf("leaf-a", "future-status", None);
+        assert!(session.finish_group(Ok(())).is_ok());
+        assert_eq!(session.groups[0].status, "passed");
+        assert_eq!(session.groups[0].coverage, "partial");
     }
 
     fn temp_dir_fixture(prefix: &str) -> std::path::PathBuf {

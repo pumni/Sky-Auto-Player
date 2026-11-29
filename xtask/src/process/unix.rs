@@ -1,6 +1,6 @@
 use super::*;
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -78,6 +78,92 @@ impl OwnedUnixChild {
             thread::sleep(POLL_INTERVAL);
         }
         Err("Unix child did not exit within the process teardown deadline".into())
+    }
+
+    fn process_group_active(&self) -> std::result::Result<bool, Errno> {
+        match test_kill_process_group(self.process_group) {
+            Ok(()) => Ok(true),
+            Err(Errno::SRCH) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn wait_process_group_empty(&self, timeout: Duration) -> Result<()> {
+        let started = Instant::now();
+        loop {
+            match self.process_group_active() {
+                Ok(false) => return Ok(()),
+                Ok(true) if started.elapsed() < timeout => (),
+                Ok(true) => {
+                    return Err(format!(
+                        "owned Unix process group for process {} remained active after {}ms",
+                        self.child.id(),
+                        timeout.as_millis()
+                    )
+                    .into());
+                }
+                Err(error) => {
+                    return Err(format!(
+                        "failed to inspect owned Unix process group for process {}: {error}",
+                        self.child.id()
+                    )
+                    .into());
+                }
+            }
+            thread::sleep(POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed())));
+        }
+    }
+
+    fn terminate_and_wait_process_group(&mut self) -> Result<()> {
+        let terminate = self.terminate();
+        let group_wait = self.wait_process_group_empty(PROCESS_TEARDOWN_TIMEOUT);
+        match (terminate, group_wait) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) => Err(error),
+            (Ok(()), Err(error)) => Err(error),
+            (Err(terminate_error), Err(group_error)) => Err(format!(
+                "{terminate_error}; process-group cleanup failed: {group_error}"
+            )
+            .into()),
+        }
+    }
+
+    fn wait_process_group_timeout(&mut self, timeout: Duration) -> Result<()> {
+        let started = Instant::now();
+        loop {
+            match self.process_group_active() {
+                Ok(false) => return Ok(()),
+                Ok(true) if started.elapsed() < timeout => (),
+                Ok(true) => {
+                    let teardown = self.terminate_and_wait_process_group();
+                    let active_after_teardown = if teardown.is_ok() { "0" } else { "unknown" };
+                    return Err(format!(
+                        "owned Unix process group for process {} timed out after {}ms{}; active after teardown: {active_after_teardown}",
+                        self.child.id(),
+                        timeout.as_millis(),
+                        teardown
+                            .as_ref()
+                            .err()
+                            .map(|error| format!("; process-group teardown failed: {error}"))
+                            .unwrap_or_default()
+                    )
+                    .into());
+                }
+                Err(error) => {
+                    let teardown = self.terminate_and_wait_process_group();
+                    return Err(format!(
+                        "failed to inspect owned Unix process group for process {}: {error}{}",
+                        self.child.id(),
+                        teardown
+                            .err()
+                            .map(|error| format!("; process-group teardown failed: {error}"))
+                            .unwrap_or_default()
+                    )
+                    .into());
+                }
+            }
+            thread::sleep(POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed())));
+        }
     }
 
     fn wait_timeout(&mut self, timeout: Duration) -> Result<ExitStatus> {
@@ -187,6 +273,95 @@ pub(super) fn capture_timeout(
         stdout: stdout.expect("stdout checked above"),
         stderr: stderr.expect("stderr checked above"),
     })
+}
+
+pub(super) fn run_streaming<WOut, WErr>(
+    program: &OsStr,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+    timeout: Duration,
+    stdout: WOut,
+    stderr: WErr,
+) -> Result<ExitStatus>
+where
+    WOut: std::io::Write + Send + 'static,
+    WErr: std::io::Write + Send + 'static,
+{
+    let mut child = OwnedUnixChild::spawn(
+        program,
+        args,
+        cwd,
+        env,
+        &[],
+        false,
+        Stdio::piped(),
+        Stdio::piped(),
+    )?;
+    let Some(stdout_pipe) = child.child.stdout.take() else {
+        let _ = child.terminate_and_wait_process_group();
+        return Err("streaming Unix child has no stdout pipe".into());
+    };
+    let Some(stderr_pipe) = child.child.stderr.take() else {
+        let _ = child.terminate_and_wait_process_group();
+        return Err("streaming Unix child has no stderr pipe".into());
+    };
+    let mut stdout_reader = Some(spawn_streaming_reader(stdout_pipe, stdout));
+    let mut stderr_reader = Some(spawn_streaming_reader(stderr_pipe, stderr));
+
+    let started = Instant::now();
+    let wait_result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let remaining = timeout.saturating_sub(started.elapsed());
+                break child.wait_process_group_timeout(remaining).map(|()| status);
+            }
+            Ok(None) if started.elapsed() < timeout => {
+                thread::sleep(POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed())));
+            }
+            Ok(None) => {
+                let teardown = child.terminate_and_wait_process_group();
+                break Err(format!(
+                    "process {} timed out after {}ms{}",
+                    child.child.id(),
+                    timeout.as_millis(),
+                    teardown.map_or_else(
+                        |error| format!("; process-group teardown failed: {error}"),
+                        |_| "; active after teardown: 0".to_owned()
+                    )
+                )
+                .into());
+            }
+            Err(error) => {
+                let teardown = child.terminate_and_wait_process_group();
+                break Err(format!(
+                    "{error}{}",
+                    teardown
+                        .err()
+                        .map(|error| format!("; process-group teardown failed: {error}"))
+                        .unwrap_or_default()
+                )
+                .into());
+            }
+        }
+    };
+
+    match wait_result {
+        Ok(status) => {
+            finish_streaming_pipes(&mut stdout_reader, &mut stderr_reader, || {
+                child.terminate_and_wait_process_group()
+            })?;
+            Ok(status)
+        }
+        Err(error) => match finish_streaming_pipes(&mut stdout_reader, &mut stderr_reader, || {
+            child.terminate_and_wait_process_group()
+        }) {
+            Ok(()) => Err(error),
+            Err(stream_error) => {
+                Err(format!("{error}; output cleanup failed: {stream_error}").into())
+            }
+        },
+    }
 }
 
 pub(super) fn capture_timeout_to_file(

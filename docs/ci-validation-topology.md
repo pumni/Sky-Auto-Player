@@ -159,13 +159,26 @@ advisory impact hint, not a replacement for the canonical merge gate or a
 behavioral risk assessment.
 
 `cargo xtask check <group> --json-summary` emits an `[xtask-summary]` JSON record
-with monotonic `duration_ms`, observed leaf and group outcomes, bounded failure reasons, not-run steps, explicit supply-chain/browser
-skips and catalog reuse. The summary reports start and finish source observations (`head`, `tree`, and `status`),
-along with `overall_status` (`"clean"`, `"dirty"`, `"changed-head-or-tree"`, or `"unknown"`); it records working tree cleanliness at start and finish without
-asserting continuous immutability throughout execution. Non-clean inputs are explicitly identified with an `unqualified-` prefix on `source_identity` rather than
-asserting clean HEAD evidence. Group success does not imply unexecuted children ran; ordinary failures still emit the summary while
-preserving non-zero exit semantics.
-Preserve the raw command log, exit code, and source identity separately. This summary is not merge authorization.
+using schema version 1. `status` reports execution (`"passed"` or `"failed"`);
+additive `coverage` fields distinguish `"complete"`, `"partial"`, `"not-run"`,
+and source-unqualified `"unknown"`. Groups and executed leaves include
+`duration_ms`; explicit skips and not-run leaves have no invented duration.
+Catalog reuse remains explicit. Browser skip configuration is preflighted before
+check commands and is recorded without exposing its environment value.
+
+The summary reports start and finish source observations (`head`, `tree`, and
+`status`), along with `overall_status` (`"clean"`, `"dirty"`,
+`"changed-head-or-tree"`, or `"unknown"`); it records working tree cleanliness
+at start and finish without asserting continuous immutability throughout
+execution. Non-clean inputs are identified with an `unqualified-` prefix on
+`source_identity`, and top-level coverage is `"unknown"`. A successful group
+with an explicit skip has execution status `"passed"` and coverage `"partial"`.
+Ordinary failures still emit the summary while preserving non-zero exit
+semantics. Development verification commands stream stdout and stderr live;
+stderr records exact program, arguments, working directory, exit outcome, and
+elapsed time, without logging environment values. Preserve the raw command log,
+exit code, and source identity separately. This summary is not merge
+authorization.
 
 ## Local command roots
 
