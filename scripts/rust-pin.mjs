@@ -110,10 +110,29 @@ function toolOutput(command, args, cwd) {
   return (result.stdout ?? '').trim();
 }
 
+// Rustup and Cargo propagate the resolved toolchain as a fully qualified name such
+// as `1.99.1-x86_64-pc-windows-msvc` when a `rust-toolchain.toml` override is
+// active, so exact string equality against the bare pin would reject the compiler
+// the build actually selected. Only toolchain names may carry a host suffix;
+// version output may not. Both reject floating channel names such as `stable`.
+function toolchainNamePattern(version) {
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escaped}(?:-|\\s|$)`);
+}
+
+function versionLinePattern(prefix, version) {
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${prefix}${escaped}(?:\\s|$)`);
+}
+
+export function selectsPinnedVersion(value, version) {
+  return typeof value === 'string' && toolchainNamePattern(version).test(value);
+}
+
 function assertNoConflictingCompilerSelection(version, environment) {
   const rustupKeys = Object.keys(environment).filter((key) => key.toUpperCase() === 'RUSTUP_TOOLCHAIN');
   if (rustupKeys.length > 1) invalid('Inherited RUSTUP_TOOLCHAIN override is ambiguous');
-  if (rustupKeys.length === 1 && environment[rustupKeys[0]] !== version) {
+  if (rustupKeys.length === 1 && !toolchainNamePattern(version).test(environment[rustupKeys[0]])) {
     invalid(`RUSTUP_TOOLCHAIN conflicts with ${rustToolchainPath} (${environment[rustupKeys[0]]})`);
   }
   for (const key of Object.keys(environment)) {
@@ -129,10 +148,9 @@ export function verifyInstalledRust(version, environment = process.env, cwd) {
   const rustup = toolOutput('rustup', ['--version'], cwd);
   const rustc = toolOutput('rustc', ['--version'], cwd);
   const cargo = toolOutput('cargo', ['--version'], cwd);
-  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (!new RegExp(`^${escaped}(?:-|\\s|$)`).test(active)) invalid(`Active Rustup toolchain mismatch: ${active}`);
-  if (!new RegExp(`^rustc ${escaped}(?:\\s|$)`).test(rustc)) invalid(`rustc version mismatch: ${rustc}`);
-  if (!new RegExp(`^cargo ${escaped}(?:\\s|$)`).test(cargo)) invalid(`Cargo version mismatch: ${cargo}`);
+  if (!toolchainNamePattern(version).test(active)) invalid(`Active Rustup toolchain mismatch: ${active}`);
+  if (!versionLinePattern('rustc ', version).test(rustc)) invalid(`rustc version mismatch: ${rustc}`);
+  if (!versionLinePattern('cargo ', version).test(cargo)) invalid(`Cargo version mismatch: ${cargo}`);
   console.log(`rustup: ${rustup}`);
   console.log(`active toolchain: ${active}`);
   console.log(rustc);

@@ -18,9 +18,29 @@ not define the current build contract.
   and `node scripts/rust-pin.mjs verify` fails closed unless the active Rustup
   toolchain, `rustc`, and Cargo all report that exact version and no inherited
   `RUSTUP_TOOLCHAIN`, `RUSTC`, or `CARGO_BUILD_RUSTC` selection conflicts.
+  Rustup and Cargo propagate the resolved toolchain as a fully qualified name
+  such as `1.99.1-x86_64-pc-windows-msvc`, so the verifier accepts the pinned
+  version with a host suffix and rejects any other version or floating channel.
+- `cargo xtask check all`, `rust`, `desktop`, and `desktop-native` run that same
+  verification once as a preflight, before any leaf executes. A conflicting
+  selection fails the invocation with `rust_toolchain: failed` and
+  `reason: rust-toolchain-verification-failed` in the JSON summary, and every
+  requested group is reported `not-run`. `cargo xtask check static` is a
+  source-only contract and does not run the compiler probe, so it stays usable
+  without a Rust toolchain. The preflight needs Node; direct `cargo fmt`,
+  `cargo test`, and `cargo build` invocations do not.
+- Root override detection parses `.cargo/config.toml` or `.cargo/config` as TOML
+  rather than scanning lines, so quoted keys, inline tables, and dotted keys
+  cannot hide a `build.rustc` or `env.RUSTUP_TOOLCHAIN` selection. The scope is
+  the trusted local checkout only: Cargo also merges user-level configuration,
+  parent-directory configuration, and `--config` command-line overrides, which
+  this guard neither inspects nor proves absent. The runtime preflight above is
+  the check that reports the compiler actually selected.
 - Native packaged-app provenance checks continue to compare embedded compiler metadata
   with the actual compiler used by the source-bound build; `build.rs` reads the
-  compiler Cargo supplied through `RUSTC`.
+  compiler Cargo supplied through `RUSTC`. If Cargo supplies no `RUSTC`, the build
+  script emits `unknown` instead of reporting whatever `rustc` happens to be on
+  `PATH`, so release provenance cannot authenticate a guessed compiler.
 
 Rustup searches for a toolchain file from the process's current directory upward through
 its parents. The root pin therefore applies to commands started at the repository root,

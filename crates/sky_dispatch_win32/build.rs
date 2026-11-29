@@ -32,9 +32,19 @@ fn main() {
     } else {
         head
     };
-    let rustc_program = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let rustc_version = git_metadata::command_output(&rustc_program, &["--version"])
-        .unwrap_or_else(|| "unknown".to_string());
+    // Bind provenance to the compiler Cargo selected. Falling back to `rustc`
+    // from `PATH` would report a compiler that may not be the one used, so an
+    // unavailable `RUSTC` yields `unknown` instead of a guessed version.
+    let rustc_version = std::env::var("RUSTC")
+        .map_err(|_| "Cargo did not supply RUSTC for the selected toolchain".to_string())
+        .and_then(|rustc_program| {
+            git_metadata::command_output(&rustc_program, &["--version"])
+                .ok_or_else(|| format!("failed to read --version from RUSTC={rustc_program}"))
+        })
+        .unwrap_or_else(|error| {
+            println!("cargo:warning=compiler provenance unavailable: {error}");
+            "unknown".to_string()
+        });
     let source_fingerprint =
         std::env::var("SKY_NATIVE_SOURCE_FINGERPRINT").unwrap_or_else(|_| "unknown".to_string());
 

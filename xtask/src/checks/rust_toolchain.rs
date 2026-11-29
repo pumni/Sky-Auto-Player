@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::process;
 use semver::Version;
 use std::collections::BTreeSet;
 use std::fs;
@@ -77,6 +78,30 @@ fn canonical_rust_version(source: &str) -> Result<String> {
     Ok(version.to_string())
 }
 
+// Parse the root Cargo configuration instead of scanning lines so alternative
+// TOML spellings (quoted keys, inline tables, dotted keys) cannot hide a
+// compiler selection. Only the repository-root config is in scope; Cargo also
+// reads user-level, parent-directory, and `--config` overrides, so this guard
+// does not prove that no override exists outside the trusted local checkout.
+fn cargo_config_selects_compiler(source: &str) -> Result<bool> {
+    let document: toml::Value = toml::from_str(source)?;
+    if document
+        .get("build")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|build| build.contains_key("rustc"))
+    {
+        return Ok(true);
+    }
+    Ok(document
+        .get("env")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|env| {
+            env.keys().any(|key| {
+                key.eq_ignore_ascii_case("RUSTUP_TOOLCHAIN") || key.eq_ignore_ascii_case("RUSTC")
+            })
+        }))
+}
+
 fn validate_root_overrides(root: &Path) -> Result<()> {
     for candidate in [
         "rust-toolchain",
@@ -95,16 +120,10 @@ fn validate_root_overrides(root: &Path) -> Result<()> {
             continue;
         }
         let config = fs::read_to_string(&config_path)?;
-        for line in config.lines() {
-            let code = line.split('#').next().unwrap_or_default().trim();
-            if let Some((key, _)) = code.split_once('=')
-                && matches!(key.trim(), "rustc" | "RUSTUP_TOOLCHAIN")
-            {
-                return contract_error(format!(
-                    "{config_name} contains a conflicting Rust override: {}",
-                    key.trim()
-                ));
-            }
+        if cargo_config_selects_compiler(&config)? {
+            return contract_error(format!(
+                "{config_name} contains a conflicting Rust compiler override"
+            ));
         }
     }
     Ok(())
@@ -531,249 +550,35 @@ pub(crate) fn rust_toolchain_contract(root: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ci_artifacts;
+/// Verify, once at canonical check entry, that the process that will run the
+/// Rust leaves actually selected the pinned compiler. Rustup resolves the
+/// version from `rust-toolchain.toml`; reading `rustup show active-toolchain`
+/// and the tool versions reports the compiler in use rather than the contents
+/// of the pin file. The same resolver script backs the hosted bootstrap so
+/// there is one definition of "pinned" in both places. This requires Node,
+/// but only for `check` groups that compile Rust; direct `cargo fmt`, `cargo
+/// test`, and `cargo build` invocations stay Node-free.
+const RUST_PIN_VERIFIER: &str = "scripts/rust-pin.mjs";
 
-    const FIXTURE_PIN: &str = "[toolchain]\nchannel = \"7.8.9\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n";
-    const VALID_ACTION: &str = "inputs:\n  targets:\n    description: Targets\n    required: false\n    default: \"\"\n  components:\n    description: Components\n    required: false\n    default: \"\"\nruns:\n  using: composite\n  steps:\n    - name: Install\n      shell: pwsh\n      run: |\n        $resolved = & node scripts/rust-pin.mjs read\n        $readExit = $LASTEXITCODE\n        if ($readExit -ne 0) { exit $readExit }\n        $version = (@($resolved) -join \"`n\").Trim()\n        & rustup @rustupInstallArgs 'toolchain', 'install', $version\n        $installExit = $LASTEXITCODE\n        if ($installExit -ne 0) { exit $installExit }\n        \"RUSTUP_TOOLCHAIN=$version\" | Add-Content -LiteralPath $env:GITHUB_ENV\n    - name: Verify\n      shell: pwsh\n      run: |\n        & node scripts/rust-pin.mjs verify\n        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n";
-    const VALID_WORKFLOW: &str = "jobs:\n  check:\n    steps:\n      - name: Checkout\n        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n        with:\n          ref: ${{ github.sha }}\n      - name: Rust setup\n        uses: ./.github/actions/setup-rust-pinned\n        with:\n          targets: x86_64-pc-windows-msvc\n      - name: Run checks\n        run: cargo xtask check static\n";
-
-    fn assert_rejected<T>(result: Result<T>, label: &str) {
-        assert!(result.is_err(), "{label}");
+pub(crate) fn verify_runtime_toolchain(root: &Path) -> Result<()> {
+    let script = root.join(RUST_PIN_VERIFIER);
+    if !script.is_file() {
+        return contract_error(format!(
+            "canonical Rust toolchain verifier is missing: {RUST_PIN_VERIFIER}"
+        ));
     }
-
-    #[test]
-    fn accepts_exact_root_rust_pin_and_ordered_shared_setup() {
-        assert_eq!(canonical_rust_version(FIXTURE_PIN).unwrap(), "7.8.9");
-        validate_action_source(VALID_ACTION).unwrap();
-        assert_eq!(
-            validate_workflow_source(VALID_WORKFLOW, Path::new("fixture.yml")).unwrap(),
-            1
-        );
-    }
-
-    #[test]
-    fn rejects_missing_floating_duplicate_and_ambiguous_pins() {
-        for source in [
-            "",
-            "[toolchain]\nchannel = \"stable\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n",
-            "[toolchain]\nchannel = \"7.8\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n",
-            "[toolchain]\nchannel = \"7.8.9\"\nchannel = \"7.8.10\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n",
-            "[toolchain]\nchannel = \"7.8.9\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n\n[toolchain]\nchannel = \"7.8.9\"\n",
-            "[toolchain]\nchannel = \"7.8.9-beta.1\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n",
-            "[toolchain]\nchannel = \"7.8.9\"\nprofile = \"complete\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n",
-            "[toolchain]\nchannel = \"7.8.9\"\nprofile = \"minimal\"\ntargets = []\ncomponents = [\"clippy\"]\n",
-            "[toolchain]\nchannel = \"7.8.9\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\", \"clippy\"]\n",
-        ] {
-            assert_rejected(canonical_rust_version(source), source);
-        }
-    }
-
-    #[test]
-    fn rejects_missing_or_ambiguous_setup_and_stale_selection() {
-        let missing = VALID_WORKFLOW.replace(LOCAL_SETUP, "uses: actions/checkout@deadbeef");
-        assert_rejected(
-            validate_workflow_source(&missing, Path::new("missing.yml")),
-            "missing setup",
-        );
-        let duplicate = VALID_WORKFLOW.replace(
-            "      - name: Run checks",
-            "      - name: Second Rust setup\n        uses: ./.github/actions/setup-rust-pinned\n      - name: Run checks",
-        );
-        assert_rejected(
-            validate_workflow_source(&duplicate, Path::new("duplicate.yml")),
-            "duplicate setup",
-        );
-        let conditional = VALID_WORKFLOW.replace(
-            "      - name: Rust setup\n",
-            "      - name: Rust setup\n        if: false\n",
-        );
-        assert_rejected(
-            validate_workflow_source(&conditional, Path::new("conditional.yml")),
-            "conditional setup",
-        );
-        let ignored = VALID_WORKFLOW.replace(
-            "      - name: Rust setup\n",
-            "      - name: Rust setup\n        continue-on-error: true\n",
-        );
-        assert_rejected(
-            validate_workflow_source(&ignored, Path::new("ignored.yml")),
-            "ignored setup failure",
-        );
-        let unsupported_input = VALID_WORKFLOW.replace(
-            "          targets: x86_64-pc-windows-msvc",
-            "          targets: x86_64-pc-windows-msvc\n          version: 7.8.9",
-        );
-        assert_rejected(
-            validate_workflow_source(&unsupported_input, Path::new("override.yml")),
-            "unsupported version override",
-        );
-        let wrong_source = VALID_WORKFLOW.replace("${{ github.sha }}", "refs/heads/main");
-        assert_rejected(
-            validate_workflow_source(&wrong_source, Path::new("wrong-source.yml")),
-            "non-exact checkout",
-        );
-        let setup_before_checkout = "jobs:\n  check:\n    steps:\n      - name: Rust setup\n        uses: ./.github/actions/setup-rust-pinned\n      - name: Checkout\n        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n        with:\n          ref: ${{ github.sha }}\n      - name: Run checks\n        run: cargo xtask check static\n";
-        assert_rejected(
-            validate_workflow_source(setup_before_checkout, Path::new("order.yml")),
-            "setup before exact checkout",
-        );
-        for stale in [
-            VALID_WORKFLOW.replace(
-                "run: cargo xtask",
-                "env:\n          RUSTUP_TOOLCHAIN: stable\n        run: cargo xtask",
-            ),
-            VALID_WORKFLOW.replace("run: cargo xtask", "run: cargo +stable xtask"),
-            VALID_WORKFLOW.replace("run: cargo xtask", "run: rustup toolchain install nightly"),
-            VALID_WORKFLOW.replace(
-                "run: cargo xtask",
-                "run: cargo --config build.rustc=other xtask",
-            ),
-        ] {
-            assert_rejected(
-                validate_workflow_source(&stale, Path::new("stale.yml")),
-                "stale selection",
-            );
-        }
-    }
-
-    #[test]
-    fn rejects_unrecognized_rust_setup_workflow_consumers() {
-        let path = Path::new(".github/workflows/future-rust.yml");
-        for source in [
-            "jobs:\n  build:\n    steps:\n      - uses: actions-rust-lang/setup-rust@v1\n",
-            "jobs:\n  build:\n    steps:\n      - run: cargo test\n",
-        ] {
-            assert_rejected(
-                validate_unrecognized_workflow(path, source),
-                "unrecognized Rust consumer workflow",
-            );
-        }
-        validate_unrecognized_workflow(
-            Path::new(".github/workflows/non-rust.yml"),
-            "jobs:\n  build:\n    steps:\n      - run: npm run build\n",
+    let output = process::capture("node", &[RUST_PIN_VERIFIER, "verify"], root, &[])?;
+    if !output.status.success() {
+        return Err(format!(
+            "Rust toolchain verification failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
         )
-        .unwrap();
+        .into());
     }
-
-    #[test]
-    fn rejects_rust_setup_split_across_job_boundaries() {
-        let split = "jobs:\n  cargo_job:\n    steps:\n      - name: Checkout\n        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n        with:\n          ref: ${{ github.sha }}\n      - name: Cargo\n        run: cargo test\n  setup_job:\n    steps:\n      - name: Checkout\n        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n        with:\n          ref: ${{ github.sha }}\n      - name: Rust setup\n        uses: ./.github/actions/setup-rust-pinned\n      - name: Rust verifier\n        run: rustc --version\n";
-        assert!(validate_workflow_source(split, Path::new("split.yml")).is_err());
-    }
-
-    #[test]
-    fn canonical_root_toolchain_is_accepted_and_legacy_or_compiler_overrides_are_rejected() {
-        let root = ci_artifacts::unique_sibling(&std::env::temp_dir().join("sky-rust-pin"), "test");
-        fs::create_dir_all(root.join(".cargo")).unwrap();
-        fs::write(root.join("rust-toolchain.toml"), FIXTURE_PIN).unwrap();
-        validate_root_overrides(&root).unwrap();
-        fs::write(root.join("rust-toolchain"), "7.8.10\n").unwrap();
-        assert_rejected(validate_root_overrides(&root), "root legacy toolchain file");
-        fs::remove_file(root.join("rust-toolchain")).unwrap();
-        fs::create_dir_all(root.join("rust")).unwrap();
-        fs::write(root.join("rust/rust-toolchain.toml"), FIXTURE_PIN).unwrap();
-        assert!(validate_root_overrides(&root).is_err());
-        fs::remove_file(root.join("rust/rust-toolchain.toml")).unwrap();
-        fs::write(root.join("rust/rust-toolchain"), "7.8.10\n").unwrap();
-        assert!(validate_root_overrides(&root).is_err());
-        fs::remove_dir_all(root.join("rust")).unwrap();
-        fs::write(
-            root.join(".cargo/config.toml"),
-            "[env]\nRUSTUP_TOOLCHAIN=\"stable\"",
-        )
-        .unwrap();
-        assert_rejected(validate_root_overrides(&root), "cargo compiler override");
-        fs::remove_file(root.join(".cargo/config.toml")).unwrap();
-        fs::write(root.join(".cargo/config"), "[build]\nrustc=\"rustc.exe\"").unwrap();
-        assert!(validate_root_overrides(&root).is_err());
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn resolver_tests_are_wired_once_and_cover_their_modules() {
-        let root =
-            ci_artifacts::unique_sibling(&std::env::temp_dir().join("sky-rust-pin"), "wiring");
-        fs::create_dir_all(root.join("scripts")).unwrap();
-        fs::write(root.join("scripts/rust-pin.mjs"), "export const x = 1;\n").unwrap();
-        fs::write(root.join("scripts/bun-pin.mjs"), "export const y = 1;\n").unwrap();
-        fs::write(
-            root.join("scripts/rust-pin.test.mjs"),
-            "import { x } from './rust-pin.mjs';\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("scripts/bun-pin.test.mjs"),
-            "import { y } from './bun-pin.mjs';\n",
-        )
-        .unwrap();
-        let ci = "        run: node --test scripts/rust-pin.test.mjs scripts/bun-pin.test.mjs\n";
-        validate_resolver_test_wiring(&root, ci).unwrap();
-        assert_rejected(
-            validate_resolver_test_wiring(&root, "        run: node --test other.test.mjs\n"),
-            "resolver tests not wired into CI",
-        );
-        assert_rejected(
-            validate_resolver_test_wiring(&root, &format!("{ci}{ci}")),
-            "resolver tests wired twice",
-        );
-        fs::remove_file(root.join("scripts/bun-pin.test.mjs")).unwrap();
-        assert_rejected(
-            validate_resolver_test_wiring(&root, ci),
-            "resolver test file removed",
-        );
-        fs::write(
-            root.join("scripts/bun-pin.test.mjs"),
-            "import { y } from './bun-pin.mjs';\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("scripts/toolchain-pin.mjs"),
-            "export const z = 1;\n",
-        )
-        .unwrap();
-        assert_rejected(
-            validate_resolver_test_wiring(&root, ci),
-            "retired command wrapper reintroduced",
-        );
-        fs::remove_file(root.join("scripts/toolchain-pin.mjs")).unwrap();
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn setup_action_cannot_bypass_pin_install_or_verification() {
-        for (label, invalid) in [
-            (
-                "missing source read",
-                VALID_ACTION.replace("node scripts/rust-pin.mjs read", "echo 7.8.9"),
-            ),
-            (
-                "missing environment export",
-                VALID_ACTION.replace("RUSTUP_TOOLCHAIN=$version", "echo skipped"),
-            ),
-            (
-                "missing runtime verification",
-                VALID_ACTION.replace("node scripts/rust-pin.mjs verify", "Write-Host ready"),
-            ),
-            (
-                "unsupported input",
-                VALID_ACTION.replace("  components:\n", "  components:\n  version: 7.8.9\n"),
-            ),
-            (
-                "non-failing read",
-                VALID_ACTION.replace("if ($readExit -ne 0) { exit $readExit }", ""),
-            ),
-            (
-                "verification before export",
-                VALID_ACTION.replace(
-                    "\"RUSTUP_TOOLCHAIN=$version\" | Add-Content -LiteralPath $env:GITHUB_ENV\n",
-                    "",
-                ),
-            ),
-        ] {
-            assert_rejected(validate_action_source(&invalid), label);
-        }
-    }
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "rust_toolchain/tests.rs"]
+mod tests;

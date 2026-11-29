@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { parseRustToolchain, readRustPin } from './rust-pin.mjs';
+import { parseRustToolchain, readRustPin, selectsPinnedVersion } from './rust-pin.mjs';
 
 const validRust = `[toolchain]\nchannel = "7.8.9"\nprofile = "minimal"\ntargets = ["x86_64-pc-windows-msvc"]\ncomponents = ["rustfmt", "clippy"]\n`;
 
@@ -95,6 +95,18 @@ test('verifyInstalledRust rejects conflicting inherited compiler selection', asy
     /conflicts/,
   );
   assert.throws(
+    () => verifyInstalledRust('7.8.9', isolatedEnvironment({ RUSTUP_TOOLCHAIN: '7.8.10' })),
+    /conflicts/,
+  );
+  assert.throws(
+    () => verifyInstalledRust('7.8.9', isolatedEnvironment({ RUSTUP_TOOLCHAIN: 'stable-7.8.9' })),
+    /conflicts/,
+  );
+  assert.throws(
+    () => verifyInstalledRust('7.8.9', isolatedEnvironment({ RUSTUP_TOOLCHAIN: '7.8.90' })),
+    /conflicts/,
+  );
+  assert.throws(
     () => verifyInstalledRust('7.8.9', isolatedEnvironment({ RUSTUP_TOOLCHAIN: '7.8.9', rustup_toolchain: '7.8.9' })),
     /ambiguous/,
   );
@@ -103,4 +115,28 @@ test('verifyInstalledRust rejects conflicting inherited compiler selection', asy
     () => verifyInstalledRust('7.8.9', isolatedEnvironment({ CARGO_BUILD_RUSTC: 'rustc.exe' })),
     /CARGO_BUILD_RUSTC/,
   );
+});
+
+test('verifyInstalledRust accepts legitimate fully qualified pinned toolchain selection', () => {
+  // Cargo and Rustup export the resolved host-qualified name to child processes. A
+  // canonical check must accept that value while still rejecting a real conflict.
+  for (const accepted of ['7.8.9', '7.8.9-x86_64-pc-windows-msvc', '7.8.9-x86_64-unknown-linux-gnu']) {
+    assert.ok(selectsPinnedVersion(accepted, '7.8.9'), accepted);
+  }
+  for (const rejected of [
+    'stable',
+    'stable-x86_64-pc-windows-msvc',
+    'stable-7.8.9',
+    '7.8.10',
+    '7.8.10-x86_64-pc-windows-msvc',
+    '7.8.90',
+    '',
+    undefined,
+  ]) {
+    assert.equal(selectsPinnedVersion(rejected, '7.8.9'), false, String(rejected));
+  }
+  // A decoy alias sharing the pinned prefix only passes this fast pre-filter; the
+  // authoritative `rustc --version` and `cargo --version` checks still reject it,
+  // so the pre-filter is never treated as proof of the selected compiler.
+  assert.ok(selectsPinnedVersion('7.8.9-linked-alias', '7.8.9'));
 });

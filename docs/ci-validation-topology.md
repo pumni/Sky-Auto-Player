@@ -166,6 +166,18 @@ and source-unqualified `"unknown"`. Groups and executed leaves include
 Catalog reuse remains explicit. Browser skip configuration is preflighted before
 check commands and is recorded without exposing its environment value.
 
+Preflight runs before any leaf and reports its own `status`. For `all`, `rust`,
+`desktop`, and `desktop-native` it also verifies once — not per nested dispatch —
+that the compiler this process will use is the pinned one, recording
+`rust_toolchain: "passed"`. A conflicting `RUSTUP_TOOLCHAIN`, `RUSTC`, or
+`CARGO_BUILD_RUSTC` selection fails the whole invocation with
+`rust_toolchain: "failed"` and `reason: "rust-toolchain-verification-failed"`;
+every requested group and leaf is reported `not-run` and the exit status is
+nonzero. `static` is a source-only contract, so it records
+`rust_toolchain: "source-only"` and stays runnable without a Rust toolchain. The
+preflight requires Node; direct `cargo fmt`, `cargo test`, and `cargo build`
+invocations do not.
+
 The summary reports start and finish source observations (`head`, `tree`, and
 `status`), along with `overall_status` (`"clean"`, `"dirty"`,
 `"changed-head-or-tree"`, or `"unknown"`); it records working tree cleanliness

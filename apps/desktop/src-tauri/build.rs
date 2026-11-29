@@ -39,10 +39,19 @@ fn main() {
     };
     // Record the compiler Cargo actually invoked. Cargo exports `RUSTC` for the
     // selected toolchain, so reading it keeps embedded provenance bound to the
-    // build rather than to whatever `rustc` resolves to on `PATH`.
-    let rustc_program = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let rustc_version = git_metadata::command_output(&rustc_program, &["--version"])
-        .unwrap_or_else(|| "unknown".to_string());
+    // build rather than to whatever `rustc` resolves to on `PATH`. Required
+    // artifact provenance must fail closed: if Cargo did not supply `RUSTC`, do
+    // not fall back to a guessed `PATH` compiler and call it authentic.
+    let rustc_version = std::env::var("RUSTC")
+        .map_err(|_| "Cargo did not supply RUSTC for the selected toolchain".to_string())
+        .and_then(|rustc_program| {
+            git_metadata::command_output(&rustc_program, &["--version"])
+                .ok_or_else(|| format!("failed to read --version from RUSTC={rustc_program}"))
+        })
+        .unwrap_or_else(|error| {
+            println!("cargo:warning=compiler provenance unavailable: {error}");
+            "unknown".to_string()
+        });
     let source_fingerprint =
         std::env::var("SKY_NATIVE_SOURCE_FINGERPRINT").unwrap_or_else(|_| "unknown".to_string());
     println!("cargo:rustc-env=SKY_NATIVE_BUILD_COMMIT={build_commit}");
