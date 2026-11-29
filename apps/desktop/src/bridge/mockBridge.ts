@@ -362,6 +362,11 @@ export interface MockBridgeOptions {
   playbackDurationMs?: number;
   startDelayMs?: number;
   startResponseDelayMs?: number;
+  autoPlayHandoffControl?: {
+    waitForPredecessorFinish: () => Promise<void>;
+    predecessorFinished: (session: { sessionId: string; title: string }) => void;
+    waitForSuccessorStart: (session: { sessionId: string; title: string }) => Promise<void>;
+  };
   statusQueryFailures?: number;
   neverCreateSession?: boolean;
   startFailure?: { code: string; message: string };
@@ -1445,8 +1450,15 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
           ? (playbackDurationsMs[playbackSessionSequence] ?? defaultPlaybackDurationMs)
           : defaultPlaybackDurationMs;
       playbackSessionSequence += 1;
+      const sessionId = playbackSessionSequence.toString(16).padStart(32, '0');
+      const handoffControl = options.autoPlayHandoffControl;
+      if (handoffControl && playbackSessionSequence === 2) {
+        // Hold both the start response and the playing event. Either can advance
+        // the real frontend's state once the mock admits the successor.
+        await handoffControl.waitForSuccessorStart({ sessionId, title: song.title });
+      }
       const session = {
-        sessionId: playbackSessionSequence.toString(16).padStart(32, '0'),
+        sessionId,
         preparedId: request.preparedId,
         songId,
         title: song.title,
@@ -1458,6 +1470,13 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         pausedTotalMs: 0,
         state: 'starting' as 'starting' | 'playing' | 'paused' | 'stopping',
       };
+      const controlPredecessor = handoffControl !== undefined && playbackSessionSequence === 1;
+      let finishPredecessor = false;
+      if (controlPredecessor) {
+        void handoffControl.waitForPredecessorFinish().then(() => {
+          finishPredecessor = true;
+        });
+      }
       activeSession = session;
       emitPlaybackState(session, 'starting');
       stopPlaybackTimer();
@@ -1475,9 +1494,12 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         }
         if (
           session.state === 'playing' &&
-          playbackElapsedMs(session) >= session.playbackDurationMs
+          (controlPredecessor
+            ? finishPredecessor
+            : playbackElapsedMs(session) >= session.playbackDurationMs)
         ) {
           retirePlaybackSession(session, 'finished', 'Playback finished');
+          if (controlPredecessor) handoffControl.predecessorFinished(session);
         }
       }, 40);
       if (options.startResponseDelayMs && options.startResponseDelayMs > 0) {

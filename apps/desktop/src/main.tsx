@@ -47,6 +47,28 @@ const mockStartFailures: Record<string, { code: string; message: string }> = {
       'The validated Sky window could not be focused. Bring Sky to the foreground and try again.',
   },
 };
+function publishMockAutoPlayHandoff(
+  phase: 'predecessor-finished' | 'successor-requested',
+  { sessionId, title }: { sessionId: string; title: string },
+) {
+  window.dispatchEvent(
+    new CustomEvent('sky-desktop-mock-auto-play', { detail: { phase, sessionId, title } }),
+  );
+}
+
+function waitForMockAutoPlayRelease(phase: 'finish-predecessor' | 'start-successor') {
+  return new Promise<void>((resolve) => {
+    const releaseEvent = 'sky-desktop-mock-auto-play-release';
+    const release = (event: Event) => {
+      const requested = (event as CustomEvent<string>).detail;
+      if (requested !== phase && requested !== 'all') return;
+      window.removeEventListener(releaseEvent, release);
+      resolve();
+    };
+    window.addEventListener(releaseEvent, release);
+  });
+}
+
 const createBrowserBridge = async () => {
   const { createMockBridge } = await import('./bridge/mockBridge');
   return createMockBridge({
@@ -118,6 +140,20 @@ const createBrowserBridge = async () => {
             state: 'current' as const,
             current_version: '4.0.0-alpha.1-mock',
             available_version: null,
+          },
+        }
+      : {}),
+    ...(mockParams.get('mockAutoPlayHandoff') === '1'
+      ? {
+          autoPlayHandoffControl: {
+            waitForPredecessorFinish: () => waitForMockAutoPlayRelease('finish-predecessor'),
+            predecessorFinished: (session: { sessionId: string; title: string }) =>
+              publishMockAutoPlayHandoff('predecessor-finished', session),
+            waitForSuccessorStart: (session: { sessionId: string; title: string }) => {
+              const released = waitForMockAutoPlayRelease('start-successor');
+              publishMockAutoPlayHandoff('successor-requested', session);
+              return released;
+            },
           },
         }
       : {}),

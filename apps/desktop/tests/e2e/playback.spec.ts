@@ -1,4 +1,4 @@
-import { expect, type Locator, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import {
   expectFiveTransportControls,
   expectNoSeriousAccessibilityViolations,
@@ -378,6 +378,55 @@ test('Player transport geometry stays fixed when song timing labels appear', asy
   expect(Math.abs(selectedGeometry.timelineY - idleGeometry.timelineY)).toBeLessThanOrEqual(1);
 });
 
+type AutoPlayCheckpoint = {
+  phase: 'predecessor-finished' | 'successor-requested';
+  sessionId: string;
+  title: string;
+};
+
+type AutoPlayWindow = Window & { __autoPlayCheckpoints?: AutoPlayCheckpoint[] };
+
+async function openControlledAutoPlay(page: Page, successorDurationMs = 120_000) {
+  await page.addInitScript(() => {
+    const checkpoints: AutoPlayCheckpoint[] = [];
+    (window as AutoPlayWindow).__autoPlayCheckpoints = checkpoints;
+    window.addEventListener('sky-desktop-mock-auto-play', (event) => {
+      checkpoints.push((event as CustomEvent<AutoPlayCheckpoint>).detail);
+    });
+  });
+  await page.goto(
+    `/?mockAutoPlayHandoff=1&mockPlaybackDurationMs=${successorDurationMs}&mockStartDelayMs=10`,
+  );
+}
+
+async function releaseAutoPlay(
+  page: Page,
+  phase: 'finish-predecessor' | 'start-successor' | 'all',
+) {
+  await page.evaluate((detail) => {
+    window.dispatchEvent(new CustomEvent('sky-desktop-mock-auto-play-release', { detail }));
+  }, phase);
+}
+
+async function holdAutoPlaySuccessor(
+  page: Page,
+  predecessor: string,
+  successor: string,
+  timeout: number,
+) {
+  await releaseAutoPlay(page, 'finish-predecessor');
+  await expect
+    .poll(() => page.evaluate(() => (window as AutoPlayWindow).__autoPlayCheckpoints), { timeout })
+    .toEqual([
+      { phase: 'predecessor-finished', sessionId: expect.any(String), title: predecessor },
+      { phase: 'successor-requested', sessionId: expect.any(String), title: successor },
+    ]);
+  const sessionIds = await page.evaluate(() =>
+    (window as AutoPlayWindow).__autoPlayCheckpoints?.map(({ sessionId }) => sessionId),
+  );
+  expect(new Set(sessionIds).size).toBe(2);
+}
+
 test('natural finish retires the old session and starts the next context song', async ({
   page,
 }) => {
@@ -470,51 +519,57 @@ test('natural Auto Play preserves the Built-in page and selection while advancin
   page,
 }) => {
   await page.setViewportSize({ width: 1200, height: 760 });
-  await page.goto('/?mockPlaybackDurationMs=850,120000&mockStartDelayMs=10');
-  const list = page.locator('[role="grid"]');
-  await page.getByRole('button', { name: 'Next page' }).click();
-  await expect(page.getByRole('grid', { name: 'Built-in Songs, page 2' })).toBeVisible();
-  await page.getByRole('button', { name: 'Next page' }).click();
-  await expect(page.getByRole('grid', { name: 'Built-in Songs, page 3' })).toBeVisible();
-  await list.evaluate((element) => {
-    element.scrollTop = 48 * 46;
-    element.dispatchEvent(new Event('scroll'));
-  });
-  const selectedRow = page.getByRole('row', { name: /Song 249/ });
-  await expect(selectedRow).toBeVisible();
-  await selectedRow.click();
-  const player = page.getByRole('contentinfo', { name: 'Player controls' });
-  await player.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect(player.getByText('Playing', { exact: true })).toBeVisible();
-  await expect(selectedRow).toHaveAttribute('aria-current', 'true');
+  await openControlledAutoPlay(page);
+  try {
+    const list = page.locator('[role="grid"]');
+    await page.getByRole('button', { name: 'Next page' }).click();
+    await expect(page.getByRole('grid', { name: 'Built-in Songs, page 2' })).toBeVisible();
+    await page.getByRole('button', { name: 'Next page' }).click();
+    await expect(page.getByRole('grid', { name: 'Built-in Songs, page 3' })).toBeVisible();
+    await list.evaluate((element) => {
+      element.scrollTop = 48 * 46;
+      element.dispatchEvent(new Event('scroll'));
+    });
+    const selectedRow = page.getByRole('row', { name: /Song 249/ });
+    await expect(selectedRow).toBeVisible();
+    await selectedRow.click();
+    const player = page.getByRole('contentinfo', { name: 'Player controls' });
+    await player.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect(player.getByText('Playing', { exact: true })).toBeVisible();
+    await expect(selectedRow).toHaveAttribute('aria-current', 'true');
 
-  await list.evaluate((element) => {
-    element.scrollTop = 0;
-    element.dispatchEvent(new Event('scroll'));
-  });
-  await expect(player.locator('[data-slot="player-transport"] [role="status"]')).toHaveText(
-    'Starting next song',
-    { timeout: 5_000 },
-  );
-  await expect(player.locator('[role="group"][aria-label^="Playback for"] strong')).toHaveText(
-    'Song 250',
-    {
-      timeout: 5_000,
-    },
-  );
+    await list.evaluate((element) => {
+      element.scrollTop = 0;
+      element.dispatchEvent(new Event('scroll'));
+    });
+    await holdAutoPlaySuccessor(page, 'Song 249', 'Song 250', 5_000);
+    await expect(player.locator('[data-slot="player-transport"] [role="status"]')).toHaveText(
+      'Starting next song',
+      { timeout: 5_000 },
+    );
+    await releaseAutoPlay(page, 'start-successor');
+    await expect(player.locator('[role="group"][aria-label^="Playback for"] strong')).toHaveText(
+      'Song 250',
+      {
+        timeout: 5_000,
+      },
+    );
 
-  const nowPlayingRow = page.getByRole('row', { name: /Song 250/ });
-  await expect(page.getByRole('grid', { name: 'Built-in Songs, page 3' })).toBeVisible();
-  await expect(nowPlayingRow).toHaveCount(0);
-  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(0);
-  await list.evaluate((element) => {
-    element.scrollTop = 48 * 46;
-    element.dispatchEvent(new Event('scroll'));
-  });
-  await expect(nowPlayingRow).toHaveAttribute('aria-current', 'true');
-  await expect(nowPlayingRow).toHaveAttribute('aria-selected', 'false');
-  await expect(nowPlayingRow).toBeInViewport();
-  await expect(selectedRow).toHaveAttribute('aria-selected', 'true');
+    const nowPlayingRow = page.getByRole('row', { name: /Song 250/ });
+    await expect(page.getByRole('grid', { name: 'Built-in Songs, page 3' })).toBeVisible();
+    await expect(nowPlayingRow).toHaveCount(0);
+    await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(0);
+    await list.evaluate((element) => {
+      element.scrollTop = 48 * 46;
+      element.dispatchEvent(new Event('scroll'));
+    });
+    await expect(nowPlayingRow).toHaveAttribute('aria-current', 'true');
+    await expect(nowPlayingRow).toHaveAttribute('aria-selected', 'false');
+    await expect(nowPlayingRow).toBeInViewport();
+    await expect(selectedRow).toHaveAttribute('aria-selected', 'true');
+  } finally {
+    if (!page.isClosed()) await releaseAutoPlay(page, 'all');
+  }
 });
 
 test('Now Playing does not pull a browsed search context back to the playback context', async ({
@@ -542,234 +597,266 @@ test('Now Playing does not pull a browsed search context back to the playback co
 });
 
 test('natural Auto Play continues its frozen context after browsing a search', async ({ page }) => {
-  await page.goto('/?mockPlaybackDurationMs=2000&mockStartDelayMs=10');
-  const player = page.getByRole('contentinfo', { name: 'Player controls' });
-  await page.getByRole('row', { name: /Blue Bird/ }).click();
-  await player.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect(player.getByText('Playing', { exact: true })).toBeVisible();
+  await openControlledAutoPlay(page, 2_000);
+  try {
+    const player = page.getByRole('contentinfo', { name: 'Player controls' });
+    await page.getByRole('row', { name: /Blue Bird/ }).click();
+    await player.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect(player.getByText('Playing', { exact: true })).toBeVisible();
 
-  const search = page.getByLabel('Search Built-in Songs');
-  await search.fill('Moonlit');
-  await expect(page.getByRole('row', { name: /Moonlit Village/ })).toBeVisible();
+    const search = page.getByLabel('Search Built-in Songs');
+    await search.fill('Moonlit');
+    await expect(page.getByRole('row', { name: /Moonlit Village/ })).toBeVisible();
 
-  await expect(player.locator('[data-slot="player-transport"] [role="status"]')).toHaveText(
-    'Starting next song',
-    { timeout: 10_000 },
-  );
-  await expect(player.locator('[role="group"][aria-label^="Playback for"] strong')).toHaveText(
-    'Candle Run',
-    {
-      timeout: 10_000,
-    },
-  );
-  await expect(search).toHaveValue('Moonlit');
-  await expect(page.getByRole('row', { name: /Moonlit Village/ })).toBeVisible();
+    await holdAutoPlaySuccessor(page, 'Blue Bird', 'Candle Run', 10_000);
+    await expect(player.locator('[data-slot="player-transport"] [role="status"]')).toHaveText(
+      'Starting next song',
+      { timeout: 10_000 },
+    );
+    await releaseAutoPlay(page, 'start-successor');
+    await expect(player.locator('[role="group"][aria-label^="Playback for"] strong')).toHaveText(
+      'Candle Run',
+      {
+        timeout: 10_000,
+      },
+    );
+    await expect(search).toHaveValue('Moonlit');
+    await expect(page.getByRole('row', { name: /Moonlit Village/ })).toBeVisible();
+  } finally {
+    if (!page.isClosed()) await releaseAutoPlay(page, 'all');
+  }
 });
 
 test('natural Auto Play keeps a newly browsed Library source during its handoff', async ({
   page,
 }) => {
-  await page.goto(
-    '/?mockPlaybackDurationMs=3000,120000&mockStartDelayMs=10&mockStartResponseDelayMs=600',
-  );
-  const player = page.getByRole('contentinfo', { name: 'Player controls' });
-  await page.getByRole('row', { name: /Blue Bird/ }).click();
-  await player.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect(player.getByText('Playing', { exact: true })).toBeVisible();
-  const transition = player.locator('[data-slot="player-transport"] [role="status"]');
-  await expect(transition).toHaveText('Starting next song', { timeout: 10_000 });
+  await openControlledAutoPlay(page);
+  try {
+    const player = page.getByRole('contentinfo', { name: 'Player controls' });
+    await page.getByRole('row', { name: /Blue Bird/ }).click();
+    await player.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect(player.getByText('Playing', { exact: true })).toBeVisible();
+    const transition = player.locator('[data-slot="player-transport"] [role="status"]');
 
-  const likedSongs = page.locator('[data-slot="library-navigator"]').getByRole('button', {
-    name: 'Liked Songs',
-  });
-  const likedSongsButton = await likedSongs.elementHandle();
-  if (!likedSongsButton) throw new Error('Liked Songs button was not attached');
+    const likedSongs = page.locator('[data-slot="library-navigator"]').getByRole('button', {
+      name: 'Liked Songs',
+    });
+    const likedSongsButton = await likedSongs.elementHandle();
+    if (!likedSongsButton) throw new Error('Liked Songs button was not attached');
 
-  await page.evaluate((button) => {
-    type HandoffTimingState = {
-      clickAtMs: number | null;
-      clickTrusted: boolean | null;
-      clickDetail: number | null;
-      completedAtMs: number | null;
-      durationMs: number | null;
-      headingText: string | null;
-      mutationCount: number;
-      framePending: boolean;
-      cleanup: () => void;
-    };
-    const timingWindow = window as Window & { __sapHandoffTiming?: HandoffTimingState };
-    const state: HandoffTimingState = {
-      clickAtMs: null,
-      clickTrusted: null,
-      clickDetail: null,
-      completedAtMs: null,
-      durationMs: null,
-      headingText: null,
-      mutationCount: 0,
-      framePending: false,
-      cleanup: () => undefined,
-    };
-    let observer: MutationObserver | undefined;
-    let pendingFrame: number | undefined;
-    let headingAtClick: Element | null = null;
+    await page.evaluate((button) => {
+      type HandoffTimingState = {
+        clickAtMs: number | null;
+        clickTrusted: boolean | null;
+        clickDetail: number | null;
+        handoffAtClick: string | null;
+        completedAtMs: number | null;
+        durationMs: number | null;
+        headingText: string | null;
+        mutationCount: number;
+        framePending: boolean;
+        cleanup: () => void;
+      };
+      const timingWindow = window as Window & { __sapHandoffTiming?: HandoffTimingState };
+      const state: HandoffTimingState = {
+        clickAtMs: null,
+        clickTrusted: null,
+        clickDetail: null,
+        handoffAtClick: null,
+        completedAtMs: null,
+        durationMs: null,
+        headingText: null,
+        mutationCount: 0,
+        framePending: false,
+        cleanup: () => undefined,
+      };
+      let observer: MutationObserver | undefined;
+      let pendingFrame: number | undefined;
+      let headingAtClick: Element | null = null;
 
-    const isVisible = (element: Element) => {
-      const style = window.getComputedStyle(element);
-      const bounds = element.getBoundingClientRect();
-      return (
-        style.display !== 'none' &&
-        style.visibility !== 'hidden' &&
-        bounds.width > 0 &&
-        bounds.height > 0
-      );
-    };
-    const findVisibleHeading = () =>
-      Array.from(document.querySelectorAll('h1')).find(
-        (heading) => heading.textContent?.trim() === 'Liked Songs' && isVisible(heading),
-      );
-    const cleanup = () => {
-      observer?.disconnect();
-      document.removeEventListener('click', onClick, true);
-      if (pendingFrame !== undefined) window.cancelAnimationFrame(pendingFrame);
-    };
-    const inspectHeading = () => {
-      state.mutationCount += 1;
-      if (state.clickAtMs === null || state.completedAtMs !== null || state.framePending) return;
-      const visibleHeading = findVisibleHeading();
-      if (!visibleHeading || visibleHeading === headingAtClick) return;
+      const isVisible = (element: Element) => {
+        const style = window.getComputedStyle(element);
+        const bounds = element.getBoundingClientRect();
+        return (
+          style.display !== 'none' &&
+          style.visibility !== 'hidden' &&
+          bounds.width > 0 &&
+          bounds.height > 0
+        );
+      };
+      const findVisibleHeading = () =>
+        Array.from(document.querySelectorAll('h1')).find(
+          (heading) => heading.textContent?.trim() === 'Liked Songs' && isVisible(heading),
+        );
+      const cleanup = () => {
+        observer?.disconnect();
+        document.removeEventListener('click', onClick, true);
+        if (pendingFrame !== undefined) window.cancelAnimationFrame(pendingFrame);
+      };
+      const inspectHeading = () => {
+        state.mutationCount += 1;
+        if (state.clickAtMs === null || state.completedAtMs !== null || state.framePending) return;
+        const visibleHeading = findVisibleHeading();
+        if (!visibleHeading || visibleHeading === headingAtClick) return;
 
-      state.framePending = true;
-      pendingFrame = window.requestAnimationFrame(() => {
-        pendingFrame = undefined;
-        state.framePending = false;
-        const heading = findVisibleHeading();
+        state.framePending = true;
+        pendingFrame = window.requestAnimationFrame(() => {
+          pendingFrame = undefined;
+          state.framePending = false;
+          const heading = findVisibleHeading();
+          if (
+            !heading ||
+            heading === headingAtClick ||
+            state.clickAtMs === null ||
+            state.completedAtMs !== null
+          ) {
+            return;
+          }
+          state.headingText = heading.textContent?.trim() ?? null;
+          state.completedAtMs = performance.now();
+          state.durationMs = state.completedAtMs - state.clickAtMs;
+          cleanup();
+        });
+      };
+      const onClick = (event: MouseEvent) => {
         if (
-          !heading ||
-          heading === headingAtClick ||
-          state.clickAtMs === null ||
-          state.completedAtMs !== null
+          state.clickAtMs !== null ||
+          !(event.target instanceof Node) ||
+          !button.contains(event.target)
         ) {
           return;
         }
-        state.headingText = heading.textContent?.trim() ?? null;
-        state.completedAtMs = performance.now();
-        state.durationMs = state.completedAtMs - state.clickAtMs;
-        cleanup();
+        state.clickAtMs = performance.now();
+        headingAtClick = findVisibleHeading() ?? null;
+        state.clickTrusted = event.isTrusted;
+        state.clickDetail = event.detail;
+        state.handoffAtClick =
+          document
+            .querySelector('[data-slot="player-transport"] [role="status"]')
+            ?.textContent?.trim() ?? null;
+      };
+
+      observer = new MutationObserver(inspectHeading);
+      observer.observe(document.documentElement, {
+        attributes: true,
+        childList: true,
+        characterData: true,
+        subtree: true,
       });
-    };
-    const onClick = (event: MouseEvent) => {
-      if (
-        state.clickAtMs !== null ||
-        !(event.target instanceof Node) ||
-        !button.contains(event.target)
-      ) {
-        return;
-      }
-      state.clickAtMs = performance.now();
-      headingAtClick = findVisibleHeading() ?? null;
-      state.clickTrusted = event.isTrusted;
-      state.clickDetail = event.detail;
-    };
+      state.cleanup = cleanup;
+      timingWindow.__sapHandoffTiming = state;
+      document.addEventListener('click', onClick, true);
+    }, likedSongsButton);
 
-    observer = new MutationObserver(inspectHeading);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      childList: true,
-      characterData: true,
-      subtree: true,
-    });
-    state.cleanup = cleanup;
-    timingWindow.__sapHandoffTiming = state;
-    document.addEventListener('click', onClick, true);
-  }, likedSongsButton);
-
-  const likedSongsHeading = page.getByRole('heading', { name: 'Liked Songs' });
-  try {
-    await likedSongs.click();
-    await expect(likedSongsHeading).toBeVisible();
-    const browserTiming = await page.evaluate(() => {
-      type HandoffTimingState = {
-        clickAtMs: number | null;
-        clickTrusted: boolean | null;
-        clickDetail: number | null;
-        completedAtMs: number | null;
-        durationMs: number | null;
-        headingText: string | null;
-        mutationCount: number;
-      };
-      const timingWindow = window as Window & { __sapHandoffTiming?: HandoffTimingState };
-      const state = timingWindow.__sapHandoffTiming;
-      return {
-        clickObserved: state?.clickAtMs !== null && state?.clickAtMs !== undefined,
-        clickTrusted: state?.clickTrusted ?? null,
-        clickDetail: state?.clickDetail ?? null,
-        completed: state?.completedAtMs !== null && state?.completedAtMs !== undefined,
-        durationMs: state?.durationMs ?? null,
-        headingText: state?.headingText ?? null,
-        mutationCount: state?.mutationCount ?? 0,
-      };
-    });
-    console.info(`[handoff browser timing] ${JSON.stringify(browserTiming)}`);
-    expect(browserTiming.clickObserved).toBe(true);
-    expect(browserTiming.clickTrusted).toBe(true);
-    expect(browserTiming.completed).toBe(true);
-    expect(browserTiming.headingText).toBe('Liked Songs');
-    expect(browserTiming.durationMs).not.toBeNull();
-    expect(browserTiming.durationMs!).toBeLessThan(450);
-  } catch (error) {
-    const diagnostics = await page.evaluate(() => {
-      type HandoffTimingState = {
-        clickAtMs: number | null;
-        clickTrusted: boolean | null;
-        clickDetail: number | null;
-        completedAtMs: number | null;
-        durationMs: number | null;
-        headingText: string | null;
-        mutationCount: number;
-      };
-      const timingWindow = window as Window & { __sapHandoffTiming?: HandoffTimingState };
-      const state = timingWindow.__sapHandoffTiming;
-      const headings = Array.from(document.querySelectorAll('h1')).map((heading) => {
-        const style = window.getComputedStyle(heading);
-        const bounds = heading.getBoundingClientRect();
+    const likedSongsHeading = page.getByRole('heading', { name: 'Liked Songs' });
+    try {
+      await holdAutoPlaySuccessor(page, 'Blue Bird', 'Candle Run', 10_000);
+      await expect(transition).toHaveText('Starting next song', { timeout: 10_000 });
+      await likedSongs.click();
+      await expect(likedSongsHeading).toBeVisible();
+      await page.waitForFunction(
+        () => {
+          const state = (
+            window as Window & {
+              __sapHandoffTiming?: { completedAtMs: number | null };
+            }
+          ).__sapHandoffTiming;
+          return state?.completedAtMs != null;
+        },
+        undefined,
+        { timeout: 5_000 },
+      );
+      const browserTiming = await page.evaluate(() => {
+        type HandoffTimingState = {
+          clickAtMs: number | null;
+          clickTrusted: boolean | null;
+          clickDetail: number | null;
+          completedAtMs: number | null;
+          durationMs: number | null;
+          headingText: string | null;
+          mutationCount: number;
+        };
+        const timingWindow = window as Window & { __sapHandoffTiming?: HandoffTimingState };
+        const state = timingWindow.__sapHandoffTiming;
         return {
-          text: heading.textContent?.trim() ?? '',
-          visible:
-            style.display !== 'none' &&
-            style.visibility !== 'hidden' &&
-            bounds.width > 0 &&
-            bounds.height > 0,
+          clickObserved: state?.clickAtMs !== null && state?.clickAtMs !== undefined,
+          clickTrusted: state?.clickTrusted ?? null,
+          clickDetail: state?.clickDetail ?? null,
+          handoffAtClick: state?.handoffAtClick ?? null,
+          completed: state?.completedAtMs !== null && state?.completedAtMs !== undefined,
+          durationMs: state?.durationMs ?? null,
+          headingText: state?.headingText ?? null,
+          mutationCount: state?.mutationCount ?? 0,
         };
       });
-      return {
-        clickObserved: state?.clickAtMs !== null && state?.clickAtMs !== undefined,
-        clickTrusted: state?.clickTrusted ?? null,
-        clickDetail: state?.clickDetail ?? null,
-        completed: state?.completedAtMs !== null && state?.completedAtMs !== undefined,
-        durationMs: state?.durationMs ?? null,
-        headingText: state?.headingText ?? null,
-        mutationCount: state?.mutationCount ?? 0,
-        headings,
-      };
-    });
-    console.info(`[handoff browser timing failure] ${JSON.stringify(diagnostics)}`);
-    throw error;
-  } finally {
-    await page.evaluate(() => {
-      type HandoffTimingState = { cleanup: () => void };
-      const timingWindow = window as Window & { __sapHandoffTiming?: HandoffTimingState };
-      timingWindow.__sapHandoffTiming?.cleanup();
-      delete timingWindow.__sapHandoffTiming;
-    });
-  }
+      console.info(`[handoff browser timing] ${JSON.stringify(browserTiming)}`);
+      expect(browserTiming.clickObserved).toBe(true);
+      expect(browserTiming.clickTrusted).toBe(true);
+      expect(browserTiming.handoffAtClick).toBe('Starting next song');
+      expect(browserTiming.completed).toBe(true);
+      expect(browserTiming.headingText).toBe('Liked Songs');
+      expect(browserTiming.durationMs).not.toBeNull();
+      expect(browserTiming.durationMs!).toBeLessThan(450);
+      await expect(transition).toHaveText('Starting next song');
+      await releaseAutoPlay(page, 'start-successor');
 
-  await expect(player.locator('[role="group"][aria-label^="Playback for"] strong')).toHaveText(
-    'Candle Run',
-    {
-      timeout: 10_000,
-    },
-  );
-  await expect(likedSongsHeading).toBeVisible();
+      await expect(player.locator('[role="group"][aria-label^="Playback for"] strong')).toHaveText(
+        'Candle Run',
+        { timeout: 10_000 },
+      );
+      await expect(player.getByText('Playing', { exact: true })).toBeVisible();
+      await expect(likedSongsHeading).toBeVisible();
+    } catch (error) {
+      const diagnostics = await page.evaluate(() => {
+        type HandoffTimingState = {
+          clickAtMs: number | null;
+          clickTrusted: boolean | null;
+          clickDetail: number | null;
+          completedAtMs: number | null;
+          durationMs: number | null;
+          headingText: string | null;
+          mutationCount: number;
+        };
+        const timingWindow = window as Window & { __sapHandoffTiming?: HandoffTimingState };
+        const state = timingWindow.__sapHandoffTiming;
+        const headings = Array.from(document.querySelectorAll('h1')).map((heading) => {
+          const style = window.getComputedStyle(heading);
+          const bounds = heading.getBoundingClientRect();
+          return {
+            text: heading.textContent?.trim() ?? '',
+            visible:
+              style.display !== 'none' &&
+              style.visibility !== 'hidden' &&
+              bounds.width > 0 &&
+              bounds.height > 0,
+          };
+        });
+        return {
+          clickObserved: state?.clickAtMs !== null && state?.clickAtMs !== undefined,
+          clickTrusted: state?.clickTrusted ?? null,
+          clickDetail: state?.clickDetail ?? null,
+          handoffAtClick: state?.handoffAtClick ?? null,
+          completed: state?.completedAtMs !== null && state?.completedAtMs !== undefined,
+          durationMs: state?.durationMs ?? null,
+          headingText: state?.headingText ?? null,
+          mutationCount: state?.mutationCount ?? 0,
+          headings,
+        };
+      });
+      console.info(`[handoff browser timing failure] ${JSON.stringify(diagnostics)}`);
+      throw error;
+    } finally {
+      if (!page.isClosed())
+        await page.evaluate(() => {
+          type HandoffTimingState = { cleanup: () => void };
+          const timingWindow = window as Window & { __sapHandoffTiming?: HandoffTimingState };
+          timingWindow.__sapHandoffTiming?.cleanup();
+          delete timingWindow.__sapHandoffTiming;
+        });
+    }
+  } finally {
+    if (!page.isClosed()) await releaseAutoPlay(page, 'all');
+  }
 });
 
 test('browsing and liking another Library row keeps Player Bar identity on Now Playing', async ({
