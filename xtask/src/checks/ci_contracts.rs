@@ -503,9 +503,9 @@ fn website_validation_contract(action: &str, package: &str) -> Result<()> {
             "bunx playwright install chromium --with-deps",
         ),
         (
-            "Run Functional E2E and accessibility tests",
+            "Run browser E2E and accessibility tests",
             "apps/website",
-            "bun run test:functional",
+            "bun run test:e2e",
         ),
     ];
     let mut previous_position = None;
@@ -578,7 +578,7 @@ fn website_validation_contract(action: &str, package: &str) -> Result<()> {
         ("verify:seo", "bun scripts/verify-seo.mjs"),
         ("test:unit", "bun test tests/unit"),
         (
-            "test:functional",
+            "test:e2e",
             "bun scripts/run-e2e.mjs tests/e2e/accessibility.spec.ts tests/e2e/locale-switch-contrast.spec.ts tests/e2e/navigation.spec.ts tests/e2e/site-contracts.spec.ts",
         ),
     ] {
@@ -1386,7 +1386,7 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             "Pages recovery workflow must retain workflow_dispatch as its only trigger".into(),
         );
     }
-    if pages.contains("./.github/actions/site-validate") || pages.contains("test:functional") {
+    if pages.contains("./.github/actions/site-validate") || pages.contains("test:e2e") {
         return Err("Pages deploy workflow must not repeat the full site validation suite".into());
     }
 

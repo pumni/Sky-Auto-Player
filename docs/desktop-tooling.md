@@ -49,14 +49,14 @@ bun run verify:dist
 bun run verify:seo
 # Install the pinned Playwright browser once, then run functional browser tests
 bunx playwright install chromium
-bun run test:functional
+bun run test:e2e
 ```
 
 ## Isolated desktop and website browser checks
 
 `bun run test:e2e` and `bun run test:e2e:bundle` in `apps/desktop/` start their own loopback Vite
 server and pass its actual bound URL to Playwright.
-Similarly, `bun run test:functional` / `test:e2e` in `apps/website/` starts an owned Astro preview
+Similarly, `bun run test:e2e` in `apps/website/` starts an owned Astro preview
 server on an OS-allocated IPv4 loopback port (`127.0.0.1:0`).
 Local website test runs rebuild the static distribution fresh by default to prevent silent stale validation; CI and explicit invocations reuse prebuilt distributions via `--reuse-existing-build`.
 Separate worktrees use independent ephemeral ports without polling, attaching to unrelated servers, or using broad process kills.
@@ -75,7 +75,7 @@ Separate worktrees use independent ephemeral ports without polling, attaching to
 Run the canonical pre-review gate from the repository root on Windows:
 
 ```powershell
-node scripts/toolchain-pin.mjs exec -- cargo xtask check all
+cargo xtask check all
 ```
 
 It runs Rust static contracts, workspace checks and tests, then the desktop

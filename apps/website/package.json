@@ -18,7 +18,6 @@
     "verify:seo": "bun scripts/verify-seo.mjs",
     "test:unit": "bun test tests/unit",
     "test:e2e": "bun scripts/run-e2e.mjs tests/e2e/accessibility.spec.ts tests/e2e/locale-switch-contrast.spec.ts tests/e2e/navigation.spec.ts tests/e2e/site-contracts.spec.ts",
-    "test:functional": "bun scripts/run-e2e.mjs tests/e2e/accessibility.spec.ts tests/e2e/locale-switch-contrast.spec.ts tests/e2e/navigation.spec.ts tests/e2e/site-contracts.spec.ts",
     "astro": "astro"
   },
   "dependencies": {
