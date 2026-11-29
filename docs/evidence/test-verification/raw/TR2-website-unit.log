@@ -1,0 +1,24 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+command=bun run test:unit
+exit_code=0
+wall_ms=259
+
+$ bun test tests/unit
+bun test v1.4.4 (38afee6c8)
+
+tests\unit\site-foundation.test.mjs:
+(pass) English and Vietnamese homepage data keep every section structurally aligned [5.08ms]
+(pass) homepage composes the five approved chapters once in order [5.89ms]
+(pass) the signature demo uses the approved event intervals, keys, and visible time format [0.85ms]
+(pass) the hero leads with concise product value and both locales disclose the release journey [1.95ms]
+(pass) website copy contains no retired instructions, adaptive-lead claims, or unsupported guarantees [33.43ms]
+(pass) every CSS custom property reference resolves to a declared or inline property [2.35ms]
+(pass) every shared foundation token is reachable from a live consumer [3.69ms]
+(pass) fallback colors and the declared cascade remain available before optional OKLCH overrides [0.86ms]
+(pass) localized technical copy follows the current playback, install, import, and safety contracts [3.16ms]
+(pass) localized setup and help copy matches current distribution, import, and safety contracts [0.66ms]
+
+ 10 pass
+ 0 fail
+ 93 expect() calls
+Ran 10 tests across 1 file. [198.00ms]

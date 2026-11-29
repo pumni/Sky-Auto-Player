@@ -38,8 +38,6 @@ The `changes` job projects these classifier outputs:
 - `release_required`: the Windows release-contract lane is required.
 - `signing_proof_required`: the independent unsigned-before-sign test-key proof
   is required.
-- `malware_proof_required`: the hosted ClamAV and real NSIS positive-control
-  proof is required.
 - `supply_chain_required`: advisory and dependency-policy checks are required.
 - `site_required`: website validation and Pages artifact packaging are
   required.
@@ -98,11 +96,14 @@ unselected proof job to report `skipped`.
 | Any `apps/desktop/**` change on a `main` push | Desktop web/browser and E2E plus Windows candidate/package qualification |
 | `apps/desktop/package.json`, `bun.lock` | Desktop web/browser, Windows candidate/package, updater and dependency checks |
 | `apps/desktop/src-tauri/**` production source/config/hooks/resources | Windows native and package qualification; updater lane for updater identity/behavior changes |
-| NSIS hooks, installer format or packaged payload | Windows package qualification plus signing and malware proofs |
-| Shipping `rust/crates/**` source | Rust/native and Windows package qualification; manifest changes also run dependency checks |
+| `supply-chain/**` policy or audit data, `rustfmt.toml`, and unknown root configuration | Full validation, including static/security and supply-chain policy checks |
+| `.cargo/**` configuration | Existing Rust, desktop, package, updater and release lanes plus supply-chain checks |
+| `apps/website/package.json`, `apps/website/bun.lock` | Site validation and supply-chain checks |
+| `xtask/Cargo.toml` | Rust validation and supply-chain checks |
+| NSIS hooks, installer format or packaged payload | Windows package qualification plus signing proof |
+| Shipping `crates/**` source | Rust/native and Windows package qualification; manifest changes also run dependency checks |
 | Signing adapter, updater trust, Authenticode scripts/contracts | Signing proof plus related Rust, updater, package, and release lanes |
-| Malware scanner, policy, bootstrap, or policy tests | Malware proof and release/security contracts, without an unnecessary Windows NSIS candidate |
-| `.github/workflows/release-v4.yml` | Release contract plus independent signing and malware proofs |
+| `.github/workflows/release-v4.yml` | Release contract plus independent signing proof |
 | `ci.yml`, classifier, Rust toolchain pin, unknown path | Full validation across all lanes |
 | Retired root `desktop/**` or `site/**` | Unknown path; fail-closed full validation |
 | Release executable or policy script | Release contract and its selected Windows/security lanes |
@@ -158,28 +159,62 @@ advisory impact hint, not a replacement for the canonical merge gate or a
 behavioral risk assessment.
 
 `cargo xtask check <group> --json-summary` emits an `[xtask-summary]` JSON record
-with monotonic `duration_ms`, observed leaf and group outcomes, bounded failure reasons, not-run steps, explicit supply-chain/browser
-skips and catalog reuse. The summary reports start and finish source observations (`head`, `tree`, and `status`),
-along with `overall_status` (`"clean"`, `"dirty"`, `"changed-head-or-tree"`, or `"unknown"`); it records working tree cleanliness at start and finish without
-asserting continuous immutability throughout execution. Non-clean inputs are explicitly identified with an `unqualified-` prefix on `source_identity` rather than
-asserting clean HEAD evidence. Group success does not imply unexecuted children ran; ordinary failures still emit the summary while
-preserving non-zero exit semantics.
-Preserve the raw command log, exit code, and source identity separately. This summary is not merge authorization.
+using schema version 1. `status` reports execution (`"passed"` or `"failed"`);
+additive `coverage` fields distinguish `"complete"`, `"partial"`, `"not-run"`,
+and source-unqualified `"unknown"`. Groups and executed leaves include
+`duration_ms`; explicit skips and not-run leaves have no invented duration.
+Catalog reuse remains explicit. Browser skip configuration is preflighted before
+check commands and is recorded without exposing its environment value.
+
+Preflight runs before any leaf and reports its own `status`. For `all`, `rust`,
+`desktop`, and `desktop-native` it also verifies once — not per nested dispatch —
+that the compiler this process will use is the pinned one, recording
+`rust_toolchain: "passed"`. A conflicting `RUSTUP_TOOLCHAIN`, `RUSTC`, or
+`CARGO_BUILD_RUSTC` selection fails the whole invocation with
+`rust_toolchain: "failed"` and `reason: "rust-toolchain-verification-failed"`;
+every requested group and leaf is reported `not-run` and the exit status is
+nonzero. `static` is a source-only contract, so it records
+`rust_toolchain: "source-only"` and skips the compiler probe; an already-built
+`xtask` binary can run that group without a compiler, while the `cargo xtask`
+alias itself still builds with the pinned toolchain. The preflight requires Node;
+direct `cargo fmt`, `cargo test`, and `cargo build` invocations do not.
+
+The summary reports start and finish source observations (`head`, `tree`, and
+`status`), along with `overall_status` (`"clean"`, `"dirty"`,
+`"changed-head-or-tree"`, or `"unknown"`); it records working tree cleanliness
+at start and finish without asserting continuous immutability throughout
+execution. Non-clean inputs are identified with an `unqualified-` prefix on
+`source_identity`, and top-level coverage is `"unknown"`. A successful group
+with an explicit skip has execution status `"passed"` and coverage `"partial"`.
+Ordinary failures still emit the summary while preserving non-zero exit
+semantics. Development verification commands stream stdout and stderr live;
+stderr records exact program, arguments, working directory, exit outcome, and
+elapsed time, without logging environment values. Preserve the raw command log,
+exit code, and source identity separately. This summary is not merge
+authorization.
 
 ## Local command roots
 
-- At the repository root, run `node scripts/toolchain-pin.mjs exec -- cargo xtask check all`
-  for the canonical final static, Rust, and desktop gate. Prefix other root Cargo commands
-  below with the same resolver (see [Rust toolchain policy](rust-toolchain-policy.md)). `cargo xtask check desktop-native`
+- At the repository root, run `cargo xtask check all`
+  for the canonical final static, Rust, and desktop gate. Rustup selects the pinned
+  compiler from `rust-toolchain.toml` (see [Rust toolchain policy](rust-toolchain-policy.md)). `cargo xtask check desktop-native`
   runs warning-denying native Tauri production lint, all-feature checking,
   and generated binding comparison. `cargo xtask check rust` also lints each
   first-party library separately without test features, in the `dist` profile,
   plus the standalone xtask binary before the all-feature Clippy/test pass.
+- On Windows, synchronous development Cargo checks report root exit separately
+  from owned Job Object cleanup. The root retains its 30-minute watchdog. After
+  root exit, remaining job members receive up to five seconds to exit naturally
+  within the remaining command budget. The runner terminates residual members
+  of that job and requires confirmed zero members and complete pipe draining.
+  Root failure, unconfirmed cleanup and stream errors fail the command. Bun,
+  supply-chain tools, and release, signing and updater process paths keep their
+  existing completion rules.
 - Run desktop Bun commands from `apps/desktop/`. `bun run dev` starts Vite;
   on Windows, `bun run tauri:dev` starts the native shell around Vite.
 - Run website Bun commands from `apps/website/` with its own frozen lockfile.
   `bun run check`, `lint`, `format:check`, `build`, `verify:dist`,
-  `verify:seo`, and `test:functional` are the standalone site gates.
+  `verify:seo`, and `test:e2e` are the standalone site gates.
 - The Tauri packaging hook is configured for the `apps/desktop/` working
   directory and runs `bun run build`. Calibration is no longer a packaged
   executable or package-time build step; native wake diagnostics remain part of
@@ -204,12 +239,12 @@ for representative multi-path and unknown-path inputs.
 Rust owns deterministic CI classification, candidate and bridge schemas,
 artifact inventory and digest checks, PE inspection, and the isolated
 NSIS/updater fixture lifecycle. PowerShell remains for Windows
-tool installation, Authenticode provider/tool invocation, release transaction
-orchestration, Defender evidence capture, and the exact Defender artifact scan.
+tool installation, Authenticode provider/tool invocation, and release transaction
+orchestration.
 
 | Rust owner | Current contract | Active caller or adapter |
 | --- | --- | --- |
-| `rust/xtask/src/ci_classifier.rs` and unit tests | Classifies event base/head SHAs and manual full dispatch; unknown or invalid changes fail closed to full validation. | The `changes` job calls `cargo xtask ci classify`. |
+| `xtask/src/ci_classifier.rs` and unit tests | Classifies event base/head SHAs and manual full dispatch; unknown or invalid changes fail closed to full validation. | The `changes` job calls `cargo xtask ci classify`. |
 | `ci_candidate.rs` and shared `ci_artifacts.rs` | Candidate schema v3 binds only the installer, updater signature, and public key; the exact four-file inventory remains locked. | Candidate producer, packaged CI, and updater fixture call `cargo xtask ci candidate create/validate`. |
 | `ci_bridge.rs` and `ci_artifacts.rs` | Bridge schema v1 preserves its exact two-file inventory and detached source worktree. | `cargo xtask ci bridge build-fixture` builds and validates the bridge; updater consumers call Rust validation. |
 | `startup_calibration.rs` evidence projection | Canonicalizes historical startup wake-calibration evidence bytes and writes the SHA-256 sidecar. Production startup wake calibration has been removed in favor of the fixed `1000 us` spin threshold; this offline projection utility is retained solely for historical evidence reproducibility and its CI self-test. | Historical evidence export scripts and CI self-test call `cargo xtask startup-calibration project-evidence`. |
@@ -251,7 +286,7 @@ The documented GitHub Actions job default is described in the
 
 ## Deterministic evidence tools
 
-`rust/xtask/src/assembly_audit.rs` owns deterministic checks for the live
+`xtask/src/assembly_audit.rs` owns deterministic checks for the live
 `sky_player::engine::worker::dispatch_loop::dispatch_candidate`,
 `sky_player::engine::worker::admission::verify_final_packet_admission`, and the
 Win32 deferred sender. Both `dispatch_candidate` and

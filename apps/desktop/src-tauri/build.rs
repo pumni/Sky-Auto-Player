@@ -1,4 +1,4 @@
-#[path = "../../../rust/build_support/git_metadata.rs"]
+#[path = "../../../build_support/git_metadata.rs"]
 mod git_metadata;
 
 #[allow(dead_code)]
@@ -19,7 +19,7 @@ fn dirty_worktree() -> bool {
 fn main() {
     println!("cargo:rerun-if-changed=src/ipc_contract.rs");
     println!("cargo:rerun-if-changed=windows-app.manifest");
-    git_metadata::emit_git_metadata_rerun_if_changed("../../../rust/build_support/git_metadata.rs");
+    git_metadata::emit_git_metadata_rerun_if_changed("../../../build_support/git_metadata.rs");
     println!("cargo:rerun-if-env-changed=SKY_CI_SOURCE_SHA");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rerun-if-env-changed=SKY_NATIVE_BUILD_COMMIT");
@@ -37,8 +37,21 @@ fn main() {
     } else {
         head
     };
-    let rustc_version = git_metadata::command_output("rustc", &["--version"])
-        .unwrap_or_else(|| "unknown".to_string());
+    // Record the compiler Cargo actually invoked. Cargo exports `RUSTC` for the
+    // selected toolchain, so reading it keeps embedded provenance bound to the
+    // build rather than to whatever `rustc` resolves to on `PATH`. Required
+    // artifact provenance must fail closed: if Cargo did not supply `RUSTC`, do
+    // not fall back to a guessed `PATH` compiler and call it authentic.
+    let rustc_version = std::env::var("RUSTC")
+        .map_err(|_| "Cargo did not supply RUSTC for the selected toolchain".to_string())
+        .and_then(|rustc_program| {
+            git_metadata::command_output(&rustc_program, &["--version"])
+                .ok_or_else(|| format!("failed to read --version from RUSTC={rustc_program}"))
+        })
+        .unwrap_or_else(|error| {
+            println!("cargo:warning=compiler provenance unavailable: {error}");
+            "unknown".to_string()
+        });
     let source_fingerprint =
         std::env::var("SKY_NATIVE_SOURCE_FINGERPRINT").unwrap_or_else(|_| "unknown".to_string());
     println!("cargo:rustc-env=SKY_NATIVE_BUILD_COMMIT={build_commit}");

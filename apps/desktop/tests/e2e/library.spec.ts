@@ -1,5 +1,10 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
+  installControlledMockSearch,
+  resolveControlledMockSearch,
+  waitForControlledMockSearch,
+} from './controlledMockSearch';
+import {
   beginFocusTraversalTrace,
   expectAddSongsMenuAccessibility,
   expectNoSeriousAccessibilityViolations,
@@ -1589,21 +1594,40 @@ test('Built-in playback crosses page boundaries without replacing selection', as
 });
 
 test('rapid A-B-A search keeps the newest query results visible', async ({ page }) => {
-  await page.goto('/?mockSearchDelayMs=1000');
+  await installControlledMockSearch(page);
+  await page.goto('/?mockSearchControlled=1');
   await expect(page.getByRole('row', { name: /Aurora Landing/ })).toBeVisible();
   const search = page.getByLabel('Search Built-in Songs');
 
   await search.fill('Aurora');
-  await expect(page.locator('[data-slot="library-empty-state"][aria-busy="true"]')).toBeVisible();
+  const firstAuroraRequest = await waitForControlledMockSearch(page, 'started', 'Aurora');
   await search.fill('Moonlit');
-  await page.waitForTimeout(150);
+  const moonlitRequest = await waitForControlledMockSearch(page, 'started', 'Moonlit');
+
+  // Finish the first A after B has started, then issue a second independent A
+  // after a catalog generation change while B remains pending. The generation
+  // change invalidates the cached A page and proves three distinct requests.
+  await resolveControlledMockSearch(page, firstAuroraRequest);
+  await waitForControlledMockSearch(page, 'resolved', 'Aurora');
   await search.fill('Aurora');
+  await expect(search).toBeFocused();
+  await expect(page.getByRole('row', { name: /Aurora Landing/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Reload library' }).click();
+  const secondAuroraRequest = await waitForControlledMockSearch(page, 'started', 'Aurora', 2);
+  expect(secondAuroraRequest).not.toBe(firstAuroraRequest);
 
   const auroraRow = page.getByRole('row', { name: /Aurora Landing/ });
+  await resolveControlledMockSearch(page, secondAuroraRequest);
+  await waitForControlledMockSearch(page, 'resolved', 'Aurora', 2);
   await expect(auroraRow).toBeVisible({ timeout: 5_000 });
   await expect(page.getByRole('row', { name: /Moonlit Village/ })).toHaveCount(0);
   await expect(search).toHaveValue('Aurora');
-  await expect(search).toBeFocused();
+
+  await resolveControlledMockSearch(page, moonlitRequest);
+  await waitForControlledMockSearch(page, 'resolved', 'Moonlit');
+  await expect(page.getByRole('row', { name: /Moonlit Village/ })).toHaveCount(0);
+  await expect(auroraRow).toBeVisible();
+  await expect(search).toHaveValue('Aurora');
 });
 
 test('search clears browser selection while Now Playing remains on the active song', async ({

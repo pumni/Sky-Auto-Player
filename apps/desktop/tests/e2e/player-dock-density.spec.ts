@@ -114,28 +114,48 @@ for (const viewport of [
     await advancedTiming.click();
     await expect(profile.getByLabel('FPS')).toBeVisible();
     await expect(profile.getByText('Effective target hold')).toBeVisible();
-    const fpsBounds = await profile.getByLabel('FPS').boundingBox();
-    const timingMarginControlBounds = await profile
-      .locator('[data-slot="timing-margin-control"] > div:nth-child(2)')
-      .boundingBox();
-    expect(fpsBounds).not.toBeNull();
-    expect(timingMarginControlBounds).not.toBeNull();
-    if (fpsBounds && timingMarginControlBounds) {
-      expect(Math.abs(fpsBounds.y - timingMarginControlBounds.y)).toBeLessThanOrEqual(1);
-      expect(Math.abs(fpsBounds.height - timingMarginControlBounds.height)).toBeLessThanOrEqual(1);
+    const timingGeometry = await profile.evaluate((root) => {
+      const fps = root.querySelector<HTMLElement>('[aria-label="FPS"]');
+      const timingGroup = root.querySelector<HTMLElement>(
+        '[role="group"][aria-label="Timing margin"]',
+      );
+      const decrease = timingGroup?.querySelector<HTMLElement>(
+        'button[aria-label="Decrease timing margin"]',
+      );
+      const timingControl = decrease?.parentElement;
+      const advanced = root.querySelector<HTMLElement>('details[open]');
+      if (!fps || !timingGroup || !timingControl || !advanced) return null;
+      const rect = (element: Element) => {
+        const bounds = element.getBoundingClientRect();
+        return {
+          x: bounds.x,
+          y: bounds.y,
+          right: bounds.right,
+          bottom: bounds.bottom,
+          width: bounds.width,
+          height: bounds.height,
+        };
+      };
+      return {
+        fps: rect(fps),
+        timingControl: rect(timingControl),
+        timingGroup: rect(timingGroup),
+        advanced: rect(advanced),
+      };
+    });
+    expect(timingGeometry).not.toBeNull();
+    if (timingGeometry) {
+      expect(Math.abs(timingGeometry.fps.y - timingGeometry.timingControl.y)).toBeLessThanOrEqual(
+        1,
+      );
+      expect(
+        Math.abs(timingGeometry.fps.height - timingGeometry.timingControl.height),
+      ).toBeLessThanOrEqual(1);
+      expect(timingGeometry.timingGroup.x).toBeGreaterThanOrEqual(timingGeometry.advanced.x);
+      expect(timingGeometry.timingGroup.right).toBeLessThanOrEqual(timingGeometry.advanced.right);
+      expect(timingGeometry.timingGroup.y).toBeGreaterThanOrEqual(timingGeometry.advanced.y);
+      expect(timingGeometry.timingGroup.bottom).toBeLessThanOrEqual(timingGeometry.advanced.bottom);
     }
-    const marginBounds = await profile.locator('[data-slot="timing-margin-control"]').boundingBox();
-    expect(marginBounds).not.toBeNull();
-    const advancedBounds = await profile.locator('details[open]').boundingBox();
-    expect(advancedBounds).not.toBeNull();
-    expect(marginBounds!.x).toBeGreaterThanOrEqual(advancedBounds!.x);
-    expect(marginBounds!.x + marginBounds!.width).toBeLessThanOrEqual(
-      advancedBounds!.x + advancedBounds!.width,
-    );
-    expect(marginBounds!.y).toBeGreaterThanOrEqual(advancedBounds!.y);
-    expect(marginBounds!.y + marginBounds!.height).toBeLessThanOrEqual(
-      advancedBounds!.y + advancedBounds!.height,
-    );
     if (viewport.width <= 640) {
       const profileViewport = profile.locator('[data-slot="scroll-area-viewport"]');
       await profileViewport.evaluate((element) => {

@@ -49,25 +49,25 @@ bun run verify:dist
 bun run verify:seo
 # Install the pinned Playwright browser once, then run functional browser tests
 bunx playwright install chromium
-bun run test:functional
+bun run test:e2e
 ```
 
 ## Isolated desktop and website browser checks
 
 `bun run test:e2e` and `bun run test:e2e:bundle` in `apps/desktop/` start their own loopback Vite
 server and pass its actual bound URL to Playwright.
-Similarly, `bun run test:functional` / `test:e2e` in `apps/website/` starts an owned Astro preview
+Similarly, `bun run test:e2e` in `apps/website/` starts an owned Astro preview
 server on an OS-allocated IPv4 loopback port (`127.0.0.1:0`).
 Local website test runs rebuild the static distribution fresh by default to prevent silent stale validation; CI and explicit invocations reuse prebuilt distributions via `--reuse-existing-build`.
 Separate worktrees use independent ephemeral ports without polling, attaching to unrelated servers, or using broad process kills.
 
 ### Worktree isolation boundaries and limitations
 - **Ephemeral network listeners:** Test servers bind OS-allocated IPv4 loopback ports (`127.0.0.1:0`), avoiding cross-worktree port collisions.
-- **Concurrent writes:** Concurrent execution within the *same* checkout is unsupported for fixed output paths, including generated IPC bindings (`rust/crates/sky_player/bindings`), staged native resources (`apps/desktop/src-tauri/resources/`), and build distribution outputs.
+- **Concurrent writes:** `cargo xtask bindings check` and canonical check routes use invocation-owned binding export directories under ignored `target/xtask-binding-exports` and remove them on success or failure. `cargo xtask bindings generate` stages output there, then updates only the generated DTO files and `command_names.ts`; the three frontend support files remain outside generator ownership. Checking compares fresh generated paths and normalized bytes with the working tree and requires the full working-tree path set to equal the Git index path set. All three maintained support paths must exist. The check uses their paths for inventory and leaves their contents under frontend ownership. DTO ownership comes from the ts-rs generated header and command metadata has its own generator header. Stage legitimate additions and deletions before running the check. Generation validates staging and destination ownership before writing, then replaces individual files with per-file rollback. A filesystem failure can leave earlier replacements or removals applied. Run generation with one writer per checkout. Direct Cargo tests default to ignored `target/ts-rs-test-exports`, so they do not write into the tracked bridge. Concurrent direct Cargo test invocations in one checkout still share that default export directory and are unsupported; use separate worktrees or run them one at a time. Concurrent execution in one checkout also remains unsupported for fixed native resource and distribution outputs.
 - **Environment inheritance:** Inherited environment variables (such as `CARGO_TARGET_DIR`, `TS_RS_EXPORT_DIR`, or `TAURI_CONFIG`) must remain checkout-relative; global overrides break worktree isolation.
 - **Native OS singletons:** Native Windows user application state (e.g. `%APPDATA%/com.pumni.sky-auto-player`) and physical Win32 input sinks (`SendInput`) are global to the user desktop session and are not worktree-isolated.
-- **Process containment & sandbox disposition:** Host sandbox, credential separation, and process containment are not guaranteed by repository tooling or scripts. Multi-tenant or adversarial isolation requires external platform boundaries (such as OS containers, virtual machines, or dedicated user accounts).
-- **Process lifecycle boundaries:** Supported development runners and test commands are assumed to exit cooperatively on normal exit without leaving detached background daemons. On Windows without external job objects, if a parent process exits uncoordinated before teardown, descendant processes dissociate and cannot be discovered by `taskkill /pid <pid> /T /F`; process tree containment under abnormal parent termination is best-effort.
+- **Process containment:** `cargo xtask check` verification commands use an owned Windows Job Object or Unix process group with a 30-minute per-command timeout. Their stdout and stderr stream live; stderr records program, arguments, working directory, result, and duration without environment values. Other scripts and directly launched tools do not inherit this runner's process ownership.
+- **Process lifecycle boundaries:** The owned verification runner terminates and waits for its process tree/group after timeout or when descendants remain after the root exits. Test commands outside that runner are still expected to exit cooperatively and avoid detached background daemons. Host sandboxing, credential separation, and adversarial multi-tenant isolation require external platform boundaries.
 - **Qualification boundary:** Browser checks qualify web/mock UI integration only; they do not qualify native Windows timing, MMCSS scheduling, or focus tracking.
 
 ## Repository checks
@@ -75,7 +75,7 @@ Separate worktrees use independent ephemeral ports without polling, attaching to
 Run the canonical pre-review gate from the repository root on Windows:
 
 ```powershell
-node scripts/toolchain-pin.mjs exec -- cargo xtask check all
+cargo xtask check all
 ```
 
 It runs Rust static contracts, workspace checks and tests, then the desktop
@@ -83,7 +83,20 @@ frozen install, Vite checks, browser E2E, native feature checks and generated
 TypeScript binding comparison. The website's Astro and Playwright commands
 remain independently runnable from `apps/website/` and are also enforced by
 the site CI lane. `cargo xtask bindings check` checks generated Tauri DTO and
-command-name output from the repository root.
+command-name output from the repository root in all three shell test feature
+configurations. The Rust behavior route excludes only the 89 `ts-rs`
+`export_bindings_` selectors; `bindings check` runs those selectors separately.
+The workspace all-features behavior tests and the default plus no-default
+`tauri-test` shell behavior configurations remain covered, including
+configuration-only selectors. Each behavior harness uses
+`min(available_parallelism, 2)` test workers to keep timing-sensitive suites
+parallel while limiting scheduler contention on native Windows hosts.
+
+`SKY_DESKTOP_SKIP_BROWSER` accepts `"0"` or `"false"` to run browser E2E, and `"1"`
+or `"true"` to explicitly skip it. Values are trimmed and the words are
+case-insensitive; empty or other values fail during preflight before check
+commands run. An explicit skip keeps execution successful while reporting
+partial coverage in the summary.
 
 ## Desktop formatter and lint gates
 

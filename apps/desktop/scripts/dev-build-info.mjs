@@ -6,7 +6,34 @@ import { fileURLToPath } from 'node:url';
 
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(desktopRoot, '../..');
-const defaultExecutable = join(repoRoot, 'rust', 'target', 'debug', 'sky_desktop_shell.exe');
+const fallbackExecutable = join(repoRoot, 'target', 'debug', 'sky_desktop_shell.exe');
+
+// The Cargo workspace lives at the repository root, so the desktop shell lands in
+// the root `target/` directory. Resolve the layout through `cargo metadata` rather
+// than hardcoding a workspace path. A failed probe yields the static fallback and
+// is reported as a fallback, never as a discovered layout.
+function workspaceTargetDirectory() {
+  const metadata = spawnSync(
+    'cargo',
+    [
+      'metadata',
+      '--locked',
+      '--no-deps',
+      '--format-version',
+      '1',
+      '--manifest-path',
+      join(repoRoot, 'Cargo.toml'),
+    ],
+    { cwd: repoRoot, encoding: 'utf8', windowsHide: true, timeout: 60_000 },
+  );
+  if (metadata.error || metadata.status !== 0) return null;
+  try {
+    const targetDirectory = JSON.parse(metadata.stdout).target_directory;
+    return typeof targetDirectory === 'string' && targetDirectory ? targetDirectory : null;
+  } catch {
+    return null;
+  }
+}
 
 function run(program, args, options = {}) {
   const result = spawnSync(program, args, {
@@ -32,15 +59,13 @@ function commandText(program, args, { allowEmpty = false } = {}) {
 }
 
 function parseArgs(argv) {
-  let executable = defaultExecutable;
-  let explicitExecutable = false;
+  let explicitExecutable = null;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--exe') {
       index += 1;
       if (!argv[index]) throw new Error('Missing value for --exe');
-      executable = resolve(desktopRoot, argv[index]);
-      explicitExecutable = true;
+      explicitExecutable = resolve(desktopRoot, argv[index]);
     } else if (arg === '--help') {
       console.log('Usage: bun run dev:build-info [-- --exe <path>]');
       process.exit(0);
@@ -48,24 +73,39 @@ function parseArgs(argv) {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
-  return { executable, explicitExecutable };
+  if (explicitExecutable) {
+    return {
+      executable: explicitExecutable,
+      explicitExecutable: true,
+      expected: 'not-resolved (explicit --exe supplied)',
+    };
+  }
+  const targetDirectory = workspaceTargetDirectory();
+  if (targetDirectory) {
+    const executable = join(targetDirectory, 'debug', 'sky_desktop_shell.exe');
+    return { executable, explicitExecutable: false, expected: `${executable} (discovered)` };
+  }
+  return {
+    executable: fallbackExecutable,
+    explicitExecutable: false,
+    expected: `${fallbackExecutable} (static fallback: cargo metadata unavailable)`,
+  };
 }
 
 function normalizedCommit(value) {
   return value.toLowerCase().replace(/-dirty$/, '');
 }
 
-let executable;
 try {
   const parsedArgs = parseArgs(process.argv.slice(2));
-  executable = parsedArgs.executable;
+  const { executable } = parsedArgs;
   const head = commandText('git', ['rev-parse', '--verify', 'HEAD']).toLowerCase();
   const dirty = commandText('git', ['status', '--porcelain'], { allowEmpty: true }).length > 0;
   const rustc = commandText('rustc', ['--version']);
 
   console.log(`repository_head: ${head}`);
   console.log(`worktree: ${dirty ? 'dirty' : 'clean'}`);
-  console.log(`expected_debug_executable: ${defaultExecutable}`);
+  console.log(`expected_debug_executable: ${parsedArgs.expected}`);
   console.log(`executable_checked: ${executable}`);
   console.log(`rustc: ${rustc}`);
 

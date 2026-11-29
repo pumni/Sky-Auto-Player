@@ -60,12 +60,12 @@ runs:
       working-directory: apps/website
       run: bunx playwright install chromium --with-deps
 
-    - name: Run Functional E2E and accessibility tests
+    - name: Run browser E2E and accessibility tests
       shell: bash
       working-directory: apps/website
       env:
         CI: true
-      run: bun run test:functional
+      run: bun run test:e2e
 
     - name: Upload Playwright failure artifacts
       if: failure()

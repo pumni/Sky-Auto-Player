@@ -1,4 +1,9 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import {
+  installControlledMockSearch,
+  resolveControlledMockSearch,
+  waitForControlledMockSearch,
+} from './controlledMockSearch';
 
 const viewports = [
   { width: 640, height: 448 },
@@ -47,7 +52,8 @@ test('Global Search keeps one clear affordance, focus, and current results throu
   page,
 }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto('/?mockSearchDelayMs=700');
+  await installControlledMockSearch(page);
+  await page.goto('/?mockSearchControlled=1');
   await expect(page.getByRole('row', { name: /Aurora Landing/ })).toBeVisible();
 
   const search = page.getByRole('searchbox', { name: 'Search Built-in Songs' });
@@ -83,8 +89,9 @@ test('Global Search keeps one clear affordance, focus, and current results throu
     display: 'none',
   });
 
-  await search.fill('Blue');
-  await page.waitForTimeout(150);
+  const firstClearQuery = 'Blue';
+  await search.fill(firstClearQuery);
+  const firstBlueRequest = await waitForControlledMockSearch(page, 'started', firstClearQuery);
   await expect(clear).toBeVisible();
   await expect(globalSearch.getByRole('button', { name: 'Clear search' })).toHaveCount(1);
   await expect(search).toBeFocused();
@@ -96,13 +103,19 @@ test('Global Search keeps one clear affordance, focus, and current results throu
   await expect(clear).toHaveCount(0);
   await expect(page.getByRole('row', { name: /Aurora Landing/ })).toBeVisible();
   await expect(page.getByText('500 songs', { exact: true })).toBeVisible();
-  await page.waitForTimeout(600);
+  await resolveControlledMockSearch(page, firstBlueRequest);
+  await waitForControlledMockSearch(page, 'resolved', firstClearQuery);
   await expect(search).toHaveValue('');
   await expect(page.getByRole('row', { name: /Aurora Landing/ })).toBeVisible();
   await expect(page.getByText('500 songs', { exact: true })).toBeVisible();
 
-  await search.fill('Blue');
-  await page.waitForTimeout(150);
+  const keyboardClearQuery = 'Moonlit';
+  await search.fill(keyboardClearQuery);
+  const keyboardClearRequest = await waitForControlledMockSearch(
+    page,
+    'started',
+    keyboardClearQuery,
+  );
   await page.keyboard.press('Tab');
   await expect(clear).toBeFocused();
   await page.keyboard.press('Enter');
@@ -110,13 +123,14 @@ test('Global Search keeps one clear affordance, focus, and current results throu
   await expect(search).toBeFocused();
   await expect(clear).toHaveCount(0);
   await expect(page.getByRole('row', { name: /Aurora Landing/ })).toBeVisible();
-  await page.waitForTimeout(600);
+  await resolveControlledMockSearch(page, keyboardClearRequest);
+  await waitForControlledMockSearch(page, 'resolved', keyboardClearQuery);
   await expect(search).toHaveValue('');
   await expect(page.getByRole('row', { name: /Aurora Landing/ })).toBeVisible();
 
-  for (const viewport of [
-    { width: 1366, height: 768 },
-    { width: 800, height: 560 },
+  for (const { viewport, query } of [
+    { viewport: { width: 1366, height: 768 }, query: 'Aurora' },
+    { viewport: { width: 800, height: 560 }, query: 'Blue Bird' },
   ]) {
     await page.setViewportSize(viewport);
     const geometry = await globalSearch.evaluate((element) => {
@@ -140,8 +154,8 @@ test('Global Search keeps one clear affordance, focus, and current results throu
     expect(geometry.inputWidth).toBeGreaterThan(0);
     expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
 
-    await search.fill('Blue');
-    await page.waitForTimeout(150);
+    await search.fill(query);
+    const viewportSearchRequest = await waitForControlledMockSearch(page, 'started', query);
     await expect(clear).toBeVisible();
     await expect(globalSearch.getByRole('button', { name: 'Clear search' })).toHaveCount(1);
     const clearBounds = await clear.boundingBox();
@@ -157,7 +171,8 @@ test('Global Search keeps one clear affordance, focus, and current results throu
     await page.keyboard.press('Enter');
     await expect(search).toHaveValue('');
     await expect(search).toBeFocused();
-    await page.waitForTimeout(750);
+    await resolveControlledMockSearch(page, viewportSearchRequest);
+    await waitForControlledMockSearch(page, 'resolved', query);
     await expect(search).toHaveValue('');
     await expect(page.getByRole('row', { name: /Aurora Landing/ })).toBeVisible();
   }

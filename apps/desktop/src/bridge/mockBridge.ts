@@ -352,11 +352,21 @@ export interface MockBridgeOptions {
   builtinAvailable?: boolean;
   libraryNavigationFailures?: number;
   searchDelayMs?: number;
+  searchControl?: {
+    started: (requestId: number, request: SearchRequest) => void;
+    waitForResponse: (requestId: number, request: SearchRequest) => Promise<void>;
+    resolved: (requestId: number, request: SearchRequest) => void;
+  };
   diagnosticsBackendStatus?: DiagnosticsBackend;
   readyPlanAdvisoryStatus?: GenerationTimingAdvisoryDto['status'];
   playbackDurationMs?: number;
   startDelayMs?: number;
   startResponseDelayMs?: number;
+  autoPlayHandoffControl?: {
+    waitForPredecessorFinish: () => Promise<void>;
+    predecessorFinished: (session: { sessionId: string; title: string }) => void;
+    waitForSuccessorStart: (session: { sessionId: string; title: string }) => Promise<void>;
+  };
   statusQueryFailures?: number;
   neverCreateSession?: boolean;
   startFailure?: { code: string; message: string };
@@ -416,6 +426,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     ? Math.max(0, Math.min(Math.floor(options.libraryNavigationFailures ?? 0), 3))
     : 0;
   const searchDelayMs = Math.max(0, Math.min(options.searchDelayMs ?? 0, 5_000));
+  let searchRequestSequence = 0;
   const defaultPlaybackDurationMs = Math.max(50, options.playbackDurationMs ?? 15_000);
   const playbackDurationsMs = options.playbackDurationsMs?.map((duration) =>
     Math.max(50, duration),
@@ -737,7 +748,13 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       };
     },
     async searchSongs(request: SearchRequest) {
-      if (searchDelayMs > 0) {
+      const requestId = ++searchRequestSequence;
+      const searchControl = options.searchControl;
+      const controlled = searchControl !== undefined && request.query.trim().length > 0;
+      if (controlled) {
+        searchControl.started(requestId, request);
+        await searchControl.waitForResponse(requestId, request);
+      } else if (searchDelayMs > 0) {
         await new Promise<void>((resolve) => setTimeout(resolve, searchDelayMs));
       }
       if (request.source.kind === 'smart' && request.source.id === 'builtin' && !builtinAvailable) {
@@ -757,7 +774,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       const filtered = query
         ? sourceRows.filter((item) => item.title.toLocaleLowerCase().includes(query))
         : sourceRows;
-      return {
+      const result = {
         items: filtered
           .slice(request.offset, request.offset + request.limit)
           .map((item) => ({ ...item, liked: likedSongIds.has(item.song_id) })),
@@ -767,6 +784,8 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         liked_total: likedSongIds.size,
         generation,
       };
+      if (controlled) searchControl.resolved(requestId, request);
+      return result;
     },
     async getSongDetail(request: DetailRequest) {
       const found = allRows().find((item) => item.song_id === request.songId);
@@ -1431,8 +1450,15 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
           ? (playbackDurationsMs[playbackSessionSequence] ?? defaultPlaybackDurationMs)
           : defaultPlaybackDurationMs;
       playbackSessionSequence += 1;
+      const sessionId = playbackSessionSequence.toString(16).padStart(32, '0');
+      const handoffControl = options.autoPlayHandoffControl;
+      if (handoffControl && playbackSessionSequence === 2) {
+        // Hold both the start response and the playing event. Either can advance
+        // the real frontend's state once the mock admits the successor.
+        await handoffControl.waitForSuccessorStart({ sessionId, title: song.title });
+      }
       const session = {
-        sessionId: playbackSessionSequence.toString(16).padStart(32, '0'),
+        sessionId,
         preparedId: request.preparedId,
         songId,
         title: song.title,
@@ -1444,6 +1470,13 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         pausedTotalMs: 0,
         state: 'starting' as 'starting' | 'playing' | 'paused' | 'stopping',
       };
+      const controlPredecessor = handoffControl !== undefined && playbackSessionSequence === 1;
+      let finishPredecessor = false;
+      if (controlPredecessor) {
+        void handoffControl.waitForPredecessorFinish().then(() => {
+          finishPredecessor = true;
+        });
+      }
       activeSession = session;
       emitPlaybackState(session, 'starting');
       stopPlaybackTimer();
@@ -1461,9 +1494,12 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         }
         if (
           session.state === 'playing' &&
-          playbackElapsedMs(session) >= session.playbackDurationMs
+          (controlPredecessor
+            ? finishPredecessor
+            : playbackElapsedMs(session) >= session.playbackDurationMs)
         ) {
           retirePlaybackSession(session, 'finished', 'Playback finished');
+          if (controlPredecessor) handoffControl.predecessorFinished(session);
         }
       }, 40);
       if (options.startResponseDelayMs && options.startResponseDelayMs > 0) {

@@ -1,0 +1,4 @@
+source_sha	control	repeat_count	exit_code	passed	failed	notes	command	raw_log
+895b81d6c13ea423c17c2157fcbde83a65c4de2b	C3 dock geometry 1649x927	5	0	5	0	serial Playwright repeats	bun run test:e2e -- tests/e2e/player-dock-density.spec.ts --grep "player dock and compact pager fit 1649x927" --repeat-each=5 --workers=1	raw/TR2-positive-C3-geometry-repeat.log
+895b81d6c13ea423c17c2157fcbde83a65c4de2b	C4 library stale A-B-A	5	0	5	0	serial Playwright repeats	bun run test:e2e -- tests/e2e/library.spec.ts --grep "rapid A-B-A search" --repeat-each=5 --workers=1	raw/TR2-positive-C4-library-repeat.log
+895b81d6c13ea423c17c2157fcbde83a65c4de2b	C4 titlebar in-flight clear	5	0	5	0	serial Playwright repeats	bun run test:e2e -- tests/e2e/titlebar.spec.ts --grep "Global Search keeps one clear affordance" --repeat-each=5 --workers=1	raw/TR2-positive-C4-titlebar-repeat.log

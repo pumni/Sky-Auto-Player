@@ -1,0 +1,13 @@
+diff --git a/apps/desktop/src-tauri/src/native_runtime/playback/retirement.rs b/apps/desktop/src-tauri/src/native_runtime/playback/retirement.rs
+index a82bd62e..42dd0cb3 100644
+--- a/apps/desktop/src-tauri/src/native_runtime/playback/retirement.rs
++++ b/apps/desktop/src-tauri/src/native_runtime/playback/retirement.rs
+@@ -337,7 +337,7 @@ fn post_join_recovery_loop(
+             );
+             if !active
+                 .activity
+-                .quarantined_session_is_current(&active.session_id)
++                .quarantined_session_is_current(&active.session_id) || !recovery_attempted
+             {
+                 break;
+             }

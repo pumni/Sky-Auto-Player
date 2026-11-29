@@ -1,0 +1,14 @@
+{
+  "benchmark_candidate_sha": "895b81d6c13ea423c17c2157fcbde83a65c4de2b",
+  "engine_benchmark_source_sha": "9749e45cf33e9a156027e771f31b7dfeee964ef7",
+  "os": "Microsoft Windows 11 Home",
+  "os_build": "26300",
+  "processor": "AMD Ryzen 5 5500U with Radeon Graphics",
+  "cores": 6,
+  "logical_processors": 12,
+  "visible_memory_gib": 15.35,
+  "rust": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "node": "v24.21.0",
+  "bun": "1.4.4",
+  "benchmark_load_policy": "Benchmark processes ran serially; concurrent Cargo test jobs were not started during sample batches. Host background load was not continuously sampled."
+}

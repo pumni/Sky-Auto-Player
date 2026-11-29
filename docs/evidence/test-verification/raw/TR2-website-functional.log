@@ -1,0 +1,15 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+command=bun run test:functional
+exit_code=0
+wall_ms=33679
+
+$ bun scripts/run-e2e.mjs tests/e2e/accessibility.spec.ts tests/e2e/locale-switch-contrast.spec.ts tests/e2e/navigation.spec.ts tests/e2e/site-contracts.spec.ts
+[website e2e] reusing prebuilt static distribution (explicit artifact reuse; not proof of current source)...
+ astro  v7.4.7 ready in 62 ms
+┃ Local    http://127.0.0.1:31231/Sky-Auto-Player/
+[website e2e] owned Astro preview: http://127.0.0.1:31231/Sky-Auto-Player/
+
+Running 115 tests using 6 workers
+················································································
+···································
+  115 passed (30.1s)

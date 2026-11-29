@@ -6,6 +6,7 @@ import { cpus, release, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { readRustPin, verifyInstalledRust } from '../../../scripts/rust-pin.mjs';
 
 /* global window, document, location, HTMLElement, requestAnimationFrame */
 
@@ -13,45 +14,16 @@ import { chromium } from 'playwright';
 // repository shell, writes fixtures only under a new temporary app-data root,
 // invokes catalog commands, and never starts playback or sends input.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const toolchainResolver = resolve(root, 'scripts/toolchain-pin.mjs');
-function readToolchainPin(kind) {
-  const result = spawnSync(process.execPath, [toolchainResolver, 'read', kind], {
-    cwd: root,
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  if (result.status !== 0) {
-    throw new Error(`Cannot read canonical ${kind} toolchain pin: ${result.stderr.trim()}`);
-  }
-  return result.stdout.trim();
-}
-const rustVersion = readToolchainPin('rust');
-const bunVersion = readToolchainPin('bun');
-const rustVerification = spawnSync(process.execPath, [toolchainResolver, 'verify', 'rust'], {
-  cwd: root,
-  encoding: 'utf8',
-  env: { ...process.env, RUSTUP_TOOLCHAIN: rustVersion },
-  windowsHide: true,
-});
-if (rustVerification.status !== 0) {
-  throw new Error(
-    `Canonical Rust toolchain verification failed: ${rustVerification.stderr.trim()}`,
-  );
-}
-const installedBun = spawnSync('bun', ['--version'], {
-  cwd: root,
-  encoding: 'utf8',
-  windowsHide: true,
-});
-if (installedBun.status !== 0 || installedBun.stdout.trim() !== bunVersion) {
-  throw new Error(
-    `Canonical Bun version mismatch: expected ${bunVersion}, found ${installedBun.stdout?.trim() ?? 'unavailable'}`,
-  );
-}
+// Rustup selects the root rust-toolchain.toml natively; verifying the installed
+// compiler here keeps recorded evidence bound to the compiler the source
+// declares instead of whatever `rustc` resolves to on PATH. Bun is not used by
+// this profiler, so its pin stays owned by `bun scripts/verify-bun-pin.mjs`.
+const rustPin = readRustPin(root).channel;
+verifyInstalledRust(rustPin, process.env, root);
 const options = Object.fromEntries(
   process.argv.slice(2).map((arg) => arg.replace(/^--/, '').split('=')),
 );
-const exe = resolve(options.exe ?? join(root, 'rust/target/debug/sky_desktop_shell.exe'));
+const exe = resolve(options.exe ?? join(root, 'target/debug/sky_desktop_shell.exe'));
 const output = resolve(options.output ?? join(tmpdir(), 'sky-builtin-library-profile.json'));
 if (!existsSync(exe)) throw new Error(`Tauri shell is missing: ${exe}`);
 if (existsSync(output)) throw new Error(`Refusing to overwrite existing evidence: ${output}`);
@@ -251,7 +223,7 @@ const report = {
   source_branch: sourceBranch,
   source_worktree_clean: true,
   build_command:
-    'node scripts/toolchain-pin.mjs exec -- cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell',
+    'cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell',
   executable: exe,
   executable_sha256: exeSha256,
   captured_at_utc: new Date().toISOString(),

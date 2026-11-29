@@ -80,8 +80,8 @@ try {
 
     Push-Location $workRepo
     try {
-        $rustcVersion = ((& node scripts/toolchain-pin.mjs exec -- rustc -Vv) -join [Environment]::NewLine).Trim()
-        $cargoVersion = ((& node scripts/toolchain-pin.mjs exec -- cargo --version) -join ' ').Trim()
+        $rustcVersion = ((& rustc -Vv) -join [Environment]::NewLine).Trim()
+        $cargoVersion = ((& cargo --version) -join ' ').Trim()
     } finally {
         Pop-Location
     }
@@ -201,7 +201,7 @@ try {
     $freshManifest = Join-Path $fakeBinDir 'fresh-manifest.json'
     Write-Manifest -Path $freshManifest -Overrides @{
         build_provenance = 'fresh_pinned_dist_build'
-        cargo_build_command = 'node scripts/toolchain-pin.mjs exec -- cargo build --locked --profile dist ...'
+        cargo_build_command = 'cargo build --locked --profile dist ...'
         cargo_build_exit_code = 0
     }
     $freshManifestSha = (Get-FileHash -LiteralPath $freshManifest -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -227,7 +227,7 @@ try {
         native_manifest_status = 'VERIFIED_FRESH_PINNED_BUILD'
         build_provenance = 'fresh_pinned_dist_build'
         binary_provenance_verified_by_fresh_build = $true
-        cargo_build_command = 'node scripts/toolchain-pin.mjs exec -- cargo build --locked --profile dist ...'
+        cargo_build_command = 'cargo build --locked --profile dist ...'
         cargo_build_exit_code = 0
         manifest_sha256 = $freshManifestSha
         binary_sha256 = $fakeBinSha

@@ -685,9 +685,9 @@ mod tests {
         assert!(registration.is_ok());
         drop(registration);
         let (callback, context) = platform.callback_contexts.lock().unwrap()[0];
-        // SAFETY: a successful registration's context is retained until
-        // process exit, including callbacks that were in flight at unregister.
         assert_eq!(
+            // SAFETY: a successful registration's context is retained until
+            // process exit, including callbacks that were in flight at unregister.
             unsafe { callback(context as *const c_void, 0, std::ptr::null()) },
             0
         );
@@ -785,8 +785,6 @@ mod tests {
                 #[cfg(feature = "tauri-test")]
                 startup_ordering_hook: None,
                 #[cfg(feature = "tauri-test")]
-                focus_pause_hook: None,
-                #[cfg(feature = "tauri-test")]
                 timer_lifecycle_context: None,
                 #[cfg(feature = "tauri-test")]
                 prepared_packet_ambiguity_mask: None,
@@ -812,8 +810,8 @@ mod tests {
                 .expect("callback registration");
         let (callback, context) = platform.callback_contexts.lock().unwrap()[0];
 
-        // SAFETY: callback_context is held by its process-lifetime OnceLock.
         assert_eq!(
+            // SAFETY: callback_context is held by its process-lifetime OnceLock.
             unsafe {
                 callback(
                     context as *const c_void,
@@ -851,9 +849,9 @@ mod tests {
             NativeDispatchSession::new_with_power_endpoint(options(), Arc::clone(&endpoint))
                 .expect("next session opens a fresh callback epoch");
 
-        // SAFETY: same stable process-lifetime callback context; this is the
-        // legitimate current-epoch suspend.
         assert_eq!(
+            // SAFETY: same stable process-lifetime callback context; this is the
+            // legitimate current-epoch suspend.
             unsafe {
                 callback(
                     context as *const c_void,
@@ -871,9 +869,9 @@ mod tests {
         assert_eq!(stale_resume.join().expect("stale callback returns"), 0);
         assert_eq!(next_session.system_power_snapshot(), current_suspend);
 
-        // SAFETY: current context, current epoch. Worker completion is
-        // intentionally absent, so Down authority remains blocked here.
         assert_eq!(
+            // SAFETY: the callback still points into the process-lifetime OnceLock.
+            // The null setting pointer is unused for this resume notification.
             unsafe { callback(context as *const c_void, resume_event, std::ptr::null()) },
             0
         );
@@ -888,9 +886,9 @@ mod tests {
         let retired = next_session.system_power_snapshot();
         assert!(!retired.suspended && retired.down_blocked);
         drop(registration);
-        // SAFETY: unregister does not invalidate the retained context. The
-        // retired epoch must ignore callbacks that arrive after rundown.
         assert_eq!(
+            // SAFETY: unregister does not invalidate the retained context. The
+            // retired epoch must ignore callbacks that arrive after rundown.
             unsafe {
                 callback(
                     context as *const c_void,

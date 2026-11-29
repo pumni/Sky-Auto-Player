@@ -1,0 +1,13 @@
+diff --git a/crates/sky_player/src/engine/worker/dispatch_loop.rs b/crates/sky_player/src/engine/worker/dispatch_loop.rs
+index debb1449..07ba3138 100644
+--- a/crates/sky_player/src/engine/worker/dispatch_loop.rs
++++ b/crates/sky_player/src/engine/worker/dispatch_loop.rs
+@@ -1595,7 +1595,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
+             if !focus_ok {
+                 #[cfg(any(test, feature = "test-support"))]
+                 if let Some(hook) = core.runtime.startup_ordering_hook.as_ref() {
+-                    hook.record_focus_gate_rejected(manual_pause);
++                    hook.record_focus_gate_rejected(false);
+                 }
+                 let entered_focus_pause = match enter_focus_pause(
+                     &mut resources.playback,

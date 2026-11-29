@@ -1,5 +1,5 @@
 name: Set up source-pinned Rust toolchain
-description: Install and verify the Rust toolchain declared by rust/rust-toolchain.toml
+description: Install and verify the Rust toolchain declared by rust-toolchain.toml
 inputs:
   targets:
     description: Additional Rust targets required by this job, one per line
@@ -18,7 +18,7 @@ runs:
         RUST_TARGETS: ${{ inputs.targets }}
         RUST_COMPONENTS: ${{ inputs.components }}
       run: |
-        $resolved = & node scripts/toolchain-pin.mjs read rust
+        $resolved = & node scripts/rust-pin.mjs read
         $readExit = $LASTEXITCODE
         if ($readExit -ne 0) { exit $readExit }
         $version = (@($resolved) -join "`n").Trim()
@@ -42,5 +42,5 @@ runs:
     - name: Verify Rustup environment propagation and installed compiler
       shell: pwsh
       run: |
-        & node scripts/toolchain-pin.mjs verify rust
+        & node scripts/rust-pin.mjs verify
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

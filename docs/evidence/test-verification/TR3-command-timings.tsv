@@ -1,0 +1,43 @@
+phase	operation	source_sha	status	duration_ms	coverage	notes
+canonical	final node scripts/toolchain-pin.mjs exec -- cargo xtask check all --json-summary	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	4215061	complete	SKY_DESKTOP_SKIP_BROWSER=0; clean start/end; one final canonical run
+canonical	group-static	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	19322	complete	21 static checks
+canonical	app-boundaries	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	93	complete	-
+canonical	docs-integrity	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	19	complete	-
+canonical	architecture	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	1118	complete	-
+canonical	security	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	7550	complete	-
+canonical	tauri-feature-contract	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	1	complete	-
+canonical	tauri-locked-build-contract	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	4	complete	-
+canonical	supply-chain	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	6553	complete	audit/vet; seven configured allowed advisory warnings
+canonical	branding	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	34	complete	-
+canonical	tauri-config	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	0	complete	-
+canonical	tauri-build-freshness	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	1	complete	-
+canonical	builtin-catalog	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	2139	complete	-
+canonical	trust-material	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	1324	complete	-
+canonical	bun-pin	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	11	complete	-
+canonical	rust-toolchain	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	49	complete	-
+canonical	ci-control-plane	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	12	complete	-
+canonical	release-metadata	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	17	complete	-
+canonical	release-runner	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	11	complete	-
+canonical	hosted-signing	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	3	complete	-
+canonical	release-pipeline	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	39	complete	-
+canonical	packaged-ci	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	5	complete	-
+canonical	legacy-updater-retirement	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	327	complete	-
+canonical	group-rust	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	3810948	complete	includes reused builtin-catalog result
+canonical	builtin-catalog reused prior step	5fe56c2d61989da1f2183f03d5abe89641b016a3	reused		not-applicable	reason=reused-prior-step
+canonical	rust-fmt	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	2352	complete	-
+canonical	rust-clippy	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	5251	complete	all targets/all features; warnings denied
+canonical	workspace-tests	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	1033353	complete	final canonical attempt
+canonical	desktop-no-default-tests	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	1776517	complete	260 passed, 4 ignored
+canonical	desktop-default-tests	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	993474	complete	252 passed, 4 ignored
+canonical	group-desktop	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	384788	complete	-
+canonical	desktop-install	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	246	complete	frozen install
+canonical	desktop-check	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	60567	complete	typecheck, lint, format, tooling tests, Vitest, build
+canonical	desktop-e2e	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	226573	complete	174 passed, one opt-in visual-evidence test skipped
+canonical	desktop-native	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	97399	complete	3 binding export configurations; 89 tests each; all passed
+canonical-native	native runtime cargo clippy	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	17031	complete	-
+canonical-native	packaged-assets cargo clippy	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	11729	complete	-
+canonical-native	all-features cargo check	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	4416	complete	-
+canonical-native	no-default + tauri-test binding export	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	27311	complete	89 passed; binding drift passed; 93-file inventory
+canonical-native	default + tauri-test binding export	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	18707	complete	89 passed; binding drift passed; 93-file inventory
+canonical-native	all-features binding export	5fe56c2d61989da1f2183f03d5abe89641b016a3	passed	18053	complete	89 passed; binding drift passed; 93-file inventory
+diagnosis	first canonical workspace-tests failure	5fe56c2d61989da1f2183f03d5abe89641b016a3	failed	376019	partial	370 passed then quit_concurrent_with_modifier_timeout_honors_quit failed; later focused selector and full sky_player 371/371 passed

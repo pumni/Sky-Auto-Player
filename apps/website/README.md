@@ -19,7 +19,7 @@ Run from this directory:
     bun run build
     bun run verify:dist
     bun run verify:seo
-    bun run test:functional
+    bun run test:e2e
 
 The production build is written to `dist/`. Functional tests cover routing, metadata, accessibility, responsive layout, the product view selector, playback behavior, and static fallbacks.
 
