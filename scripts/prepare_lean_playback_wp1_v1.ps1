@@ -9,10 +9,10 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $PSScriptRoot 'lean_playback_wp1.ps1')
 
 $artifact = Get-Wp1External $ArtifactRoot
-$output = Get-Wp1External $OutputRoot
-$relative = [IO.Path]::GetRelativePath($artifact, $output)
-if ($artifact -ieq $output -or (-not [IO.Path]::IsPathRooted($relative) -and -not $relative.StartsWith('..\')) -or
-    (Test-Path -LiteralPath $artifact) -or (Test-Path -LiteralPath $output)) {
+$outputPath = Get-Wp1External $OutputRoot
+$relative = [IO.Path]::GetRelativePath($artifact, $outputPath)
+if ($artifact -ieq $outputPath -or (-not [IO.Path]::IsPathRooted($relative) -and -not $relative.StartsWith('..\')) -or
+    (Test-Path -LiteralPath $artifact) -or (Test-Path -LiteralPath $outputPath)) {
     throw 'WP1 needs fresh separate artifact and evidence roots'
 }
 Push-Location $root
@@ -41,7 +41,7 @@ try {
         schema = 1; profile = $Wp1Profile; source = $source; machine = $machine
         build_provenance = 'fresh_pinned_dist_build'; cargo_profile = 'dist'; target = $Wp1Target
         sender_features = 'real-input-acceptance'; receiver_features = 'test-support'
-        artifact_root = $artifact; output_root = $output; files = $files
+        artifact_root = $artifact; output_root = $outputPath; files = $files
         sender = Get-BuildArtifact (Join-Path $target "$Wp1Target\dist\rt-native-acceptance.exe")
         minimal = Get-BuildArtifact (Join-Path $target "$Wp1Target\dist\examples\lean-receive-only.exe")
         winforms_host = Get-BuildArtifact (Join-Path $PSHOME 'pwsh.exe')
@@ -55,12 +55,12 @@ try {
         # Run the actual case authority in a child shell, then read the sole JSON result.
         $result = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -CommandWithArgs '
             & $args[0] -QualificationProfile LeanNativePlaybackWp1V1 -PreflightOnly -Scenario chord-width-pilot-v1 -Workload chord-width-pilot-v1 -GameFps 60 -PilotChordWidth ([int]$args[1]) -TimingMarginUs 500 -TimingObserverForQualification -SampleSeconds 15 -Wp1Row $args[2] -HarnessManifestPath $args[3] -OutputRoot $args[4] | ConvertTo-Json -Compress
-        ' $case $row.width $row.id $manifestPath $output
+        ' $case $row.width $row.id $manifestPath $outputPath
         if ($LASTEXITCODE -ne 0) { throw "WP1 preflight failed for $($row.id)" }
         $proof = $result | ConvertFrom-Json
         if ($proof.id -cne $row.id -or $proof.status -cne 'CASE_PREFLIGHT_ONLY PASS' -or
             $proof.output_created -ne $false -or $proof.receiver_started -ne $false -or
-            $proof.harness_started -ne $false -or (Test-Path -LiteralPath $output)) {
+            $proof.harness_started -ne $false -or (Test-Path -LiteralPath $outputPath)) {
             throw "WP1 unexpected preflight result for $($row.id)"
         }
         $proof

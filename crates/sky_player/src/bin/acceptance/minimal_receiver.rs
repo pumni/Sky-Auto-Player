@@ -43,6 +43,14 @@ impl MinimalReceiver {
         let authority = retain_window_identity(args.target_hwnd)?;
         let live = authority.identity();
         let expected_image = fs::canonicalize(image).map_err(|e| e.to_string())?;
+        let sender = std::env::current_exe()
+            .and_then(fs::canonicalize)
+            .map_err(|e| e.to_string())?;
+        let built_receiver = sender
+            .parent()
+            .ok_or("sender image has no parent")?
+            .join("examples")
+            .join("lean-receive-only.exe");
         let actual_image =
             fs::canonicalize(authority.process_image_identity()).map_err(|e| e.to_string())?;
         if ready["schema"] != 1
@@ -54,6 +62,7 @@ impl MinimalReceiver {
             || ready["expected_count"]
                 != usize::from(args.pilot_chord_width.unwrap_or_default()) * 300
             || live.title != TITLE
+            || expected_image != built_receiver
             || actual_image != expected_image
             || !receive_only_completion::has_minimal_window_class(args.target_hwnd)
             || decimal(&ready, "qpc_frequency")
