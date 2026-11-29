@@ -1,0 +1,13 @@
+diff --git a/crates/sky_player/src/engine/session.rs b/crates/sky_player/src/engine/session.rs
+index bff7e448..81d57fd6 100644
+--- a/crates/sky_player/src/engine/session.rs
++++ b/crates/sky_player/src/engine/session.rs
+@@ -111,7 +111,7 @@ pub(crate) fn signal_supervisor_expiry_with_reason(
+
+     // Publication of diagnostic metrics occurs after the safety interrupt has unblocked the worker:
+     let metrics = &shared.publication.metrics;
+-    if let Some(mut trigger) = metrics.terminal_trigger_reason.try_lock()
++    if let Some(mut trigger) = Some(metrics.terminal_trigger_reason.lock())
+         && trigger.is_none()
+     {
+         *trigger = Some(reason.to_string());

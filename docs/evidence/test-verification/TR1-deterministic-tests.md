@@ -7,6 +7,7 @@ TR1 implementation and required local verification are complete. This report rec
 - Authorized start: `b8a3affc0d37014d578d435fcd089528cf647b0c` on `refactor/source-architecture`.
 - Clean canonical source tested: `9a5229a20bd6b9f8df272f2d3016cd4e05455486`, tree `b8dc533eadcb53aa780e3dc8e5248de2eef6be81`.
 - The evidence files are added after that canonical run. The issue handoff records their final evidence-only commit, the exact pushed HEAD/tree, and the hosted CI query. No source or lockfile edits followed the canonical run.
+- The Leader's subsequent C1–C5 corrections and authorized F14 website dependency remediation are recorded, with current source-bound controls, in [TR1 correction closure and TR2 report](TR2-report.md). That report supersedes the F14 decision request below and records the corrected C1/C3 oracles; this file remains the evidence for the earlier `9a5229a...` source.
 - TR1 code/dependency commits: `83194505` (Astro/fast-uri lock update), `23a87752` (deterministic test oracles), `075da433` (session-scoped recovery polling), `3e0021d3` (Clippy type alias), `9a5229a2` (stable WASM runtime peer).
 - Machine-readable canonical output: [TR1-canonical-summary.json](TR1-canonical-summary.json). Focused per-sample runtimes and the viewport repeat runs: [TR1-benchmark-samples.tsv](TR1-benchmark-samples.tsv).
 
@@ -101,6 +102,10 @@ Pinned tools: Node `v24.21.0`, Bun `1.4.4`, Rust/rustfmt/Clippy `1.99.1`, cargo-
 The desktop native full matrix regenerated four trailing-space changes in `apps/desktop/src/bridge/generated/BootstrapDto.ts`; they were restored after confirming that file was clean before generation. The later canonical clean run began and ended with clean status. No generated or test-result artifacts remain tracked.
 
 ## F13/F14 supply-chain result and decision request
+
+This section records the preauthorization state at `9a5229a...`. The F14 request
+was resolved by the Leader's Issue #691 dispatch; the completed dependency
+remediation and current advisory review are in [TR2-report.md](TR2-report.md).
 
 F13 now accepts only the two complete trimmed pinned banners observed for cargo-audit 0.22.2: `cargo-audit 0.22.2` and `cargo-audit-audit 0.22.2`. No substring, wildcard, alternate version, extra/multiline output or fallback program is accepted. Existing audit/vet execution and warning semantics remain intact.
 

@@ -1,0 +1,32 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+mutation=break after a non-recovery poll before exact foreground return
+command=node scripts/toolchain-pin.mjs exec -- cargo test -p sky_desktop_shell --lib --no-default-features --features tauri-test --locked post_join_recovery_observes_focus_return_after_terminal_publication_without_winevent -- --nocapture --test-threads=1
+exit_code=101
+
+   Compiling sky_dispatch_win32 v0.1.0 (D:\Dev\Sky-Auto-Player\target\tr2-mutant\crates\sky_dispatch_win32)
+   Compiling sky_dispatch_core v0.1.0 (D:\Dev\Sky-Auto-Player\target\tr2-mutant\crates\sky_dispatch_core)
+   Compiling sky_app_core v0.1.0 (D:\Dev\Sky-Auto-Player\target\tr2-mutant\crates\sky_app_core)
+   Compiling sky_desktop_shell v4.6.0 (D:\Dev\Sky-Auto-Player\target\tr2-mutant\apps\desktop\src-tauri)
+   Compiling sky_player v0.1.0 (D:\Dev\Sky-Auto-Player\target\tr2-mutant\crates\sky_player)
+   Compiling sky_native_adapters v0.1.0 (D:\Dev\Sky-Auto-Player\target\tr2-mutant\crates\sky_native_adapters)
+error[E0600]: cannot apply unary operator `!` to type `std::sync::Arc<native_runtime::playback::NativeActivePlayback>`
+   --> apps\desktop\src-tauri\src\native_runtime\playback\retirement.rs:338:16
+    |
+338 |             if !active || !recovery_attempted
+    |                ^^^^^^^ cannot apply unary operator `!`
+    |
+note: `std::sync::Arc<native_runtime::playback::NativeActivePlayback>` does not implement `Not`
+   --> /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\alloc\src\sync.rs:274:0
+   ::: /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library\alloc\src\sync.rs:277:1
+    |
+    = note: `std::sync::Arc<native_runtime::playback::NativeActivePlayback>` is defined in another crate
+
+error[E0610]: `bool` is a primitive type and therefore doesn't have fields
+   --> apps\desktop\src-tauri\src\native_runtime\playback\retirement.rs:339:18
+    |
+339 |                 .activity
+    |                  ^^^^^^^^
+
+Some errors have detailed explanations: E0600, E0610.
+For more information about an error, try `rustc --explain E0600`.
+error: could not compile `sky_desktop_shell` (lib test) due to 2 previous errors

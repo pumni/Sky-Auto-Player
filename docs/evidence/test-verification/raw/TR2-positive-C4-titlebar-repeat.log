@@ -1,0 +1,27 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+command=bun run test:e2e -- tests/e2e/titlebar.spec.ts --grep Global Search keeps one clear affordance --repeat-each=5 --workers=1
+exit_code=0
+wall_ms=30058
+
+$ node scripts/run-e2e.mjs "tests/e2e/titlebar.spec.ts" --grep "Global Search keeps one clear affordance" "--repeat-each=5" "--workers=1"
+[desktop e2e] owned Vite server: http://127.0.0.1:56300
+
+Running 5 tests using 1 worker
+
+(node:26672) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 tests\e2e\titlebar.spec.ts:51:1 › Global Search keeps one clear affordance, focus, and current results through in-flight clear (10.2s)
+(node:13736) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  2 tests\e2e\titlebar.spec.ts:51:1 › Global Search keeps one clear affordance, focus, and current results through in-flight clear (3.2s)
+(node:14924) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  3 tests\e2e\titlebar.spec.ts:51:1 › Global Search keeps one clear affordance, focus, and current results through in-flight clear (3.4s)
+(node:26848) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  4 tests\e2e\titlebar.spec.ts:51:1 › Global Search keeps one clear affordance, focus, and current results through in-flight clear (3.1s)
+(node:12104) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  5 tests\e2e\titlebar.spec.ts:51:1 › Global Search keeps one clear affordance, focus, and current results through in-flight clear (3.4s)
+
+  5 passed (27.9s)

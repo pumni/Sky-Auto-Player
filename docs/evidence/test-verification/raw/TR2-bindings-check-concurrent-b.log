@@ -1,0 +1,19 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+command=node scripts/toolchain-pin.mjs exec -- cargo xtask bindings check
+exit_code=0
+wall_ms=182186
+
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.81s
+     Running `target\debug\xtask.exe bindings check`
+[xtask] export ts-rs selectors (no-default-features,tauri-test)
+[xtask] cargo test --manifest-path Cargo.toml -p sky_desktop_shell --lib --no-default-features --features tauri-test --locked export_bindings_ -- --test-threads=1
+[xtask] binding drift (no-default-features,tauri-test) PASS; 89 DTO files, command metadata, 93-file inventory
+[xtask] export ts-rs selectors (default-features,tauri-test)
+[xtask] cargo test --manifest-path Cargo.toml -p sky_desktop_shell --lib --features tauri-test --locked export_bindings_ -- --test-threads=1
+[xtask] binding drift (default-features,tauri-test) PASS; 89 DTO files, command metadata, 93-file inventory
+[xtask] export ts-rs selectors (all-features)
+[xtask] cargo test --manifest-path Cargo.toml -p sky_desktop_shell --lib --all-features --locked export_bindings_ -- --test-threads=1
+[xtask] binding drift (all-features) PASS; 89 DTO files, command metadata, 93-file inventory

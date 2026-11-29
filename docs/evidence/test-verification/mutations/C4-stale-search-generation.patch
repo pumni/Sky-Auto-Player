@@ -1,0 +1,13 @@
+diff --git a/apps/desktop/src/state/librarySlice.ts b/apps/desktop/src/state/librarySlice.ts
+index d45a2b24..e2dd1695 100644
+--- a/apps/desktop/src/state/librarySlice.ts
++++ b/apps/desktop/src/state/librarySlice.ts
+@@ -239,7 +239,7 @@ export function createLibrarySlice(context: LibrarySliceContext): LibrarySlice {
+
+   const mergePage = (result: SearchResult, token: number): boolean => {
+     const current = get().library;
+-    if (current.searchRequestGeneration !== token || current.generation !== result.generation) {
++    if (current.generation !== result.generation) {
+       return false;
+     }
+     if (

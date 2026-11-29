@@ -1,0 +1,8 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+command=bun install --frozen-lockfile
+exit_code=0
+wall_ms=562
+
+bun install v1.4.4 (38afee6c8)
+
+Checked 386 installs across 468 packages (no changes) [527.00ms]

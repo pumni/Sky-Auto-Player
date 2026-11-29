@@ -88,7 +88,9 @@ configurations. The Rust behavior route excludes only the 89 `ts-rs`
 `export_bindings_` selectors; `bindings check` runs those selectors separately.
 The workspace all-features behavior tests and the default plus no-default
 `tauri-test` shell behavior configurations remain covered, including
-configuration-only selectors.
+configuration-only selectors. Each behavior harness uses
+`min(available_parallelism, 2)` test workers to keep timing-sensitive suites
+parallel while limiting scheduler contention on native Windows hosts.
 
 ## Desktop formatter and lint gates
 

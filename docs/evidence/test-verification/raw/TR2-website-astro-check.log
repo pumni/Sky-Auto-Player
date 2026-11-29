@@ -1,0 +1,19 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+command=bun run check
+exit_code=0
+wall_ms=18300
+
+$ astro check
+07:16:03 [content] Syncing content
+07:16:03 [content] Synced content
+07:16:03 [types] Generated 1.07s
+07:16:03 [check] Getting diagnostics for Astro files in D:\Dev\Sky-Auto-Player\apps\website...
+[96msrc/content.config.ts[0m:[93m61[0m:[93m27[0m - [93mwarning[0m[90m ts(6385): [0m'(params?: string | { normalize?: boolean | undefined; abort?: boolean | undefined; pattern?: RegExp | undefined; hostname?: RegExp | undefined; protocol?: RegExp | undefined; error?: string | ... 1 more ... | undefined; message?: string | undefined; } | undefined): ZodString' is deprecated.
+
+[7m61[0m           url: z.string().url(),
+[7m  [0m [93m                          ~~~[0m
+
+Result (51 files):
+- 0 errors
+- 0 warnings
+- 1 hint

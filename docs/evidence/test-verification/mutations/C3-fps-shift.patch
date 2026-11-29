@@ -1,0 +1,13 @@
+diff --git a/apps/desktop/src/components/player/PlayerTools.tsx b/apps/desktop/src/components/player/PlayerTools.tsx
+index 76d9d3ab..f0ac10e8 100644
+--- a/apps/desktop/src/components/player/PlayerTools.tsx
++++ b/apps/desktop/src/components/player/PlayerTools.tsx
+@@ -390,7 +390,7 @@ function ProfileFields({
+             >
+               <SelectTrigger
+                 id={fpsId}
+-                className="h-8"
++                className="h-8 mt-2"
+                 aria-label="FPS"
+                 aria-describedby={fpsHintId}
+               >

@@ -1,0 +1,46 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+command=bun run build
+exit_code=0
+wall_ms=6189
+
+$ astro build
+07:16:24 [content] Syncing content
+07:16:24 [content] Synced content
+07:16:24 [types] Generated 1.05s
+07:16:24 [build] output: "static"
+07:16:24 [build] mode: "static"
+07:16:24 [build] directory: D:\Dev\Sky-Auto-Player\apps\website\dist\
+07:16:24 [build] Collecting build info...
+07:16:24 [build] ✓ Completed in 1.10s.
+07:16:24 [build] Building static entrypoints...
+07:16:25 [vite] ✓ built in 818ms
+07:16:25 [vite] ✓ built in 72ms
+07:16:25 [build] Rearranging server assets...
+
+ generating static routes
+07:16:25   ├─ /faq/index.html (+39ms)
+07:16:25   ├─ /guides/how-it-works/index.html (+11ms)
+07:16:25   ├─ /guides/security-boundaries/index.html (+6ms)
+07:16:26   ├─ /guides/sheet-formats/index.html (+6ms)
+07:16:26   ├─ /guides/timing-engine/index.html (+5ms)
+07:16:26   ├─ /guides/troubleshooting/index.html (+5ms)
+07:16:26   ├─ /guides/windows-setup/index.html (+5ms)
+07:16:26   ├─ /guides/index.html (+15ms)
+07:16:26   ├─ /llms.txt (+9ms)
+07:16:26   ├─ /robots.txt (+7ms)
+07:16:26   ├─ /vi/faq/index.html (+10ms)
+07:16:26   ├─ /vi/guides/how-it-works/index.html (+8ms)
+07:16:26   ├─ /vi/guides/security-boundaries/index.html (+5ms)
+07:16:26   ├─ /vi/guides/sheet-formats/index.html (+5ms)
+07:16:26   ├─ /vi/guides/timing-engine/index.html (+4ms)
+07:16:26   ├─ /vi/guides/troubleshooting/index.html (+4ms)
+07:16:26   ├─ /vi/guides/windows-setup/index.html (+4ms)
+07:16:26   ├─ /vi/guides/index.html (+8ms)
+07:16:26   ├─ /vi/index.html (+14ms)
+07:16:26   ├─ /index.html (+8ms)
+07:16:26 ✓ Completed in 275ms.
+
+07:16:26 [build] ✓ Completed in 1.39s.
+07:16:26 [@astrojs/sitemap] `sitemap-index.xml` created at `dist`
+07:16:26 [build] 18 page(s) built in 2.53s
+07:16:26 [build] Complete!

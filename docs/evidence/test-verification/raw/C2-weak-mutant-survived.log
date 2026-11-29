@@ -1,0 +1,14 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+mutation=break after a non-recovery poll before exact foreground return
+command=node scripts/toolchain-pin.mjs exec -- cargo test -p sky_desktop_shell --lib --no-default-features --features tauri-test --locked post_join_recovery_observes_focus_return_after_terminal_publication_without_winevent -- --nocapture --test-threads=1
+exit_code=0
+
+   Compiling sky_desktop_shell v4.6.0 (D:\Dev\Sky-Auto-Player\target\tr2-mutant\apps\desktop\src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 00s
+     Running unittests src\lib.rs (D:\Dev\Sky-Auto-Player\target\debug\deps\sky_desktop_shell_lib-e095986baad6c68f.exe)
+
+running 1 test
+native_event_snapshots coalesced=0 dropped=0
+test native_runtime::tests::playback_integration::terminal_release::post_join_recovery_observes_focus_return_after_terminal_publication_without_winevent ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 352 filtered out; finished in 0.30s

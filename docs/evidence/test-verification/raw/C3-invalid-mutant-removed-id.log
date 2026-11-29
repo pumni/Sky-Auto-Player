@@ -1,0 +1,38 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+mutation=add mt-2 to the FPS SelectTrigger
+command=bun run test:e2e -- tests/e2e/player-dock-density.spec.ts --grep 1649x927
+exit_code=1
+
+$ node scripts/run-e2e.mjs "tests/e2e/player-dock-density.spec.ts" --grep "1649x927"
+6:55:09 AM [vite] (client) Re-optimizing dependencies because vite config has changed
+[desktop e2e] owned Vite server: http://127.0.0.1:58037
+6:55:11 AM [vite] (client) [optimizer] bundling dependencies...
+
+Running 1 test using 1 worker
+
+(node:11112) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  1 tests\e2e\player-dock-density.spec.ts:11:3 › player dock and compact pager fit 1649x927 (8.4s)
+
+
+  1) tests\e2e\player-dock-density.spec.ts:11:3 › player dock and compact pager fit 1649x927 ───────
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 1
+    Received:    6
+
+      146 |     expect(timingGeometry).not.toBeNull();
+      147 |     if (timingGeometry) {
+    > 148 |       expect(Math.abs(timingGeometry.fps.y - timingGeometry.timingControl.y)).toBeLessThanOrEqual(
+          |                                                                               ^
+      149 |         1,
+      150 |       );
+      151 |       expect(
+        at D:\Dev\Sky-Auto-Player\target\tr2-mutant\apps\desktop\tests\e2e\player-dock-density.spec.ts:148:79
+
+    Error Context: test-results\player-dock-density-player-d8c97--compact-pager-fit-1649x927\error-context.md
+
+  1 failed
+    tests\e2e\player-dock-density.spec.ts:11:3 › player dock and compact pager fit 1649x927 ────────
+error: script "test:e2e" exited with code 1

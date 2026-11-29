@@ -1,0 +1,6 @@
+source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
+command=bun run lint
+exit_code=0
+wall_ms=4317
+
+$ eslint .

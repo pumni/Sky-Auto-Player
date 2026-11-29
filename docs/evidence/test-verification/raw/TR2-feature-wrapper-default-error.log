@@ -1,0 +1,14 @@
+node.exe : error: unexpected argument '--test-threads' found
+At D:\Dev\Sky-Auto-Player\target\tr2-bench\bench-feature-suites.ps1:17 char:7
++       & node scripts/toolchain-pin.mjs exec -- cargo @testArgs *> $lo ...
++       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (error: unexpect...-threads' found:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+
+  tip: a similar argument exists: '--test'
+  tip: to pass '--test-threads' as a value, use '-- --test-threads'
+
+Usage: cargo.exe test --package [<SPEC>] --lib --features <FEATURES> --locked --test [<NAME>] [TESTNAME] [-- [ARGS]...]
+
+For more information, try '--help'.

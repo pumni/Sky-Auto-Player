@@ -1,0 +1,10 @@
+change	config	package	target_source	baseline_selector	final_selector	reason
+renamed	workspace-all-features	sky_player	crates/sky_player/src/lib.rs	engine::tests::supervisor_retirement::signal_supervisor_expiry_prompt_without_locks_under_contention	engine::tests::supervisor_retirement::signal_supervisor_expiry_completes_while_terminal_reason_lock_is_held	C1 causal lock-ownership oracle; elapsed <50ms claim removed
+added	workspace-all-features	sky_player	crates/sky_player/src/lib.rs		engine::tests::supervisor_retirement::terminal_reason_lock_blocker_joins_after_timeout_unwind	C1 delayed-acquisition failure cleanup
+added	workspace-all-features	sky_xtask	xtask/src/main.rs		checks::bindings::tests::binding_comparison_rejects_missing_extra_and_stale_files	TR2 export ownership, isolation, inventory, or generation ownership
+added	workspace-all-features	sky_xtask	xtask/src/main.rs		checks::bindings::tests::binding_inventory_rejects_nested_reparse_point_without_following_it	TR2 export ownership, isolation, inventory, or generation ownership
+added	workspace-all-features	sky_xtask	xtask/src/main.rs		checks::bindings::tests::export_directory_is_unique_and_removed_after_operation_failure	TR2 export ownership, isolation, inventory, or generation ownership
+added	workspace-all-features	sky_xtask	xtask/src/main.rs		checks::bindings::tests::export_owner_rejects_reparse_parent_before_writing	TR2 export ownership, isolation, inventory, or generation ownership
+added	workspace-all-features	sky_xtask	xtask/src/main.rs		checks::bindings::tests::generation_replaces_only_owned_outputs_and_preserves_support_files	TR2 export ownership, isolation, inventory, or generation ownership
+added	workspace-all-features	sky_xtask	xtask/src/main.rs		checks::tests::rust_test_worker_count_is_bounded_to_two_and_never_zero	TR2 controlled libtest worker policy
+added	workspace-all-features	sky_xtask	xtask/src/main.rs		supply_chain::tests::cargo_audit_accepts_only_the_two_pinned_complete_banners	C5 derive accepted CLI banners from pinned version
