@@ -307,12 +307,32 @@ fn repeated_pending_controls_and_invalid_transitions_match_command_contract() {
     assert_eq!(repeated.reason.as_deref(), Some("already_pending"));
 
     let service = NativePlaybackService::new(ActivityCoordinator::default());
+    let active = active_for_control(
+        PlaybackSessionState::Paused,
+        Some(PlaybackPendingControl::Resume),
+    );
+    *service.active.lock().expect("active") = Some(active.clone());
+    let cancelled = service
+        .command("playback.pause", active.session_id.clone(), events.clone())
+        .expect("manual Pause cancels a pending Resume");
+    assert_eq!(cancelled.state, PlaybackSessionState::Paused);
+    assert_eq!(cancelled.pending_command, None);
+
+    let service = NativePlaybackService::new(ActivityCoordinator::default());
+    let active = active_for_control(PlaybackSessionState::Paused, None);
+    *service.active.lock().expect("active") = Some(active.clone());
+    let repeated = service
+        .command("playback.pause", active.session_id.clone(), events.clone())
+        .expect("Pause is idempotent in the acknowledged Paused state");
+    assert_eq!(repeated.reason.as_deref(), Some("already_paused"));
+
+    let service = NativePlaybackService::new(ActivityCoordinator::default());
     let active = active_for_control(PlaybackSessionState::Starting, None);
     *service.active.lock().expect("active") = Some(active.clone());
     let pause_error = service
         .command("playback.pause", active.session_id.clone(), events.clone())
         .expect_err("pause before playing");
-    assert!(pause_error.contains("pause requires a playing session"));
+    assert!(pause_error.contains("pause requires a playing or resuming session"));
 
     let service = NativePlaybackService::new(ActivityCoordinator::default());
     let active = active_for_control(PlaybackSessionState::Playing, None);

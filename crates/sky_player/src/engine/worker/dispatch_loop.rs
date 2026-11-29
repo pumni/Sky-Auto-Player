@@ -1,4 +1,6 @@
-use super::super::shared::{SessionTarget, SupervisorLeaseState, SystemPowerState};
+use super::super::shared::{
+    PauseControl, PauseSnapshot, SessionTarget, SupervisorLeaseState, SystemPowerState,
+};
 use super::super::{
     DurationTicks, TimelineTicks, publish_lifecycle_metrics, try_publish_metrics_with_update,
 };
@@ -10,10 +12,10 @@ use super::admission::{
 use super::{
     CommandControl, CommandControlInput, CommandControlRuntime, CommandControlSignals,
     FinalControlSignals, FinalDownAdmissionResult, TargetStamp, WaitBoundary, WaitBoundaryInput,
-    WaitDeadline, WaitMutable, WaitSignals, Worker, ensure_preflight_for_target, enter_focus_pause,
-    focus_matches, focus_matches_hwnd, load_target_stamp, process_command_control,
-    publish_backend_counters, publish_backend_metrics, record_wait_failure,
-    target_stamp_still_current, wait_for_next_boundary,
+    WaitDeadline, WaitMutable, WaitSignals, Worker, ensure_preflight_for_target, focus_matches,
+    focus_matches_hwnd, load_target_stamp, process_command_control, publish_backend_counters,
+    publish_backend_metrics, record_wait_failure, target_stamp_still_current,
+    wait_for_next_boundary,
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::engine::test_support::PacketSenderAttemptEvidence;
@@ -63,29 +65,10 @@ fn account_unobserved_up_slots(
         .saturating_add(count);
 }
 
-fn paused_focus_grace_deadline(
-    focus_pause_active: bool,
-    focus_active: bool,
-    target_available: bool,
-    restored_at: Option<sky_dispatch_win32::clock::QpcTicks>,
-    grace_ticks: DurationTicks,
-) -> Result<Option<sky_dispatch_win32::clock::QpcTicks>, String> {
-    if !focus_pause_active || !focus_active || !target_available {
-        return Ok(None);
-    }
-    restored_at
-        .map(|start| {
-            start
-                .checked_add_duration(grace_ticks)
-                .map_err(|error| format!("focus grace deadline overflow: {error}"))
-        })
-        .transpose()
-}
-
 #[allow(clippy::too_many_arguments)]
 fn paused_wait_state_is_stable(
-    desired_pause: &AtomicBool,
-    expected_desired_pause: bool,
+    pause_control: &PauseControl,
+    expected_pause: PauseSnapshot,
     focus_active: &AtomicBool,
     expected_focus_active: bool,
     require_focus: bool,
@@ -99,7 +82,7 @@ fn paused_wait_state_is_stable(
     interrupt: &sky_dispatch_win32::event::OwnedEvent,
     expected_wake_generation: u64,
 ) -> bool {
-    desired_pause.load(Ordering::Acquire) == expected_desired_pause
+    pause_control.snapshot() == expected_pause
         && focus_matches(require_focus, focus_active) == expected_focus_active
         && !quit_requested.load(Ordering::Acquire)
         && !skip_requested.load(Ordering::Acquire)
@@ -114,7 +97,7 @@ fn paused_wait_state_is_stable(
 fn wait_for_blocked_resume_replan(
     now_qpc: sky_dispatch_win32::clock::QpcTicks,
     control_signals: FinalControlSignals<'_>,
-    expected_desired_pause: bool,
+    expected_pause: PauseSnapshot,
     focus_active: &AtomicBool,
     expected_focus_active: bool,
     require_focus: bool,
@@ -132,8 +115,8 @@ fn wait_for_blocked_resume_replan(
     };
     let wake_generation = interrupt.signal_generation();
     if !paused_wait_state_is_stable(
-        control_signals.desired_pause,
-        expected_desired_pause,
+        control_signals.pause_control,
+        expected_pause,
         focus_active,
         expected_focus_active,
         require_focus,
@@ -150,21 +133,15 @@ fn wait_for_blocked_resume_replan(
         return true;
     }
 
-    match wait_after_unstable_target(
-        now_qpc,
-        now_qpc,
-        qpc_clock,
-        waiter,
-        interrupt,
-        local_metrics,
-        terminal_error,
-    ) {
-        WaitBoundary::Due { .. } => true,
-        WaitBoundary::Interrupted(_, _, _) => {
-            let _ = interrupt.try_take();
-            true
+    let _ = (now_qpc, qpc_clock, waiter, local_metrics);
+    match interrupt.wait_indefinitely() {
+        Ok(()) => true,
+        Err(error) => {
+            *terminal_error = Some(format!(
+                "paused resume replan event wait failed (Win32 error {error})"
+            ));
+            false
         }
-        WaitBoundary::Exit => false,
     }
 }
 
@@ -194,12 +171,11 @@ enum ResumeTargetCheck {
 fn resolve_resume_target_or_wait(
     now_ticks: sky_dispatch_win32::clock::QpcTicks,
     resume_wait_signals: FinalControlSignals<'_>,
-    manual_pause: bool,
+    expected_pause: PauseSnapshot,
     focus_active: &AtomicBool,
     require_focus: bool,
     target: &SessionTarget,
     must_match: Option<TargetStamp>,
-    clear_focus_restore_on_wait: bool,
     qpc_clock: sky_dispatch_win32::clock::QpcClock,
     waiter: &sky_dispatch_win32::wait::HybridWaiter,
     interrupt: &sky_dispatch_win32::event::OwnedEvent,
@@ -208,13 +184,10 @@ fn resolve_resume_target_or_wait(
 ) -> ResumeTargetCheck {
     let Some(stamp) = load_target_stamp(target) else {
         runtime.verified_target = None;
-        if clear_focus_restore_on_wait {
-            runtime.focus_restore_started_ticks = None;
-        }
         return if wait_for_blocked_resume_replan(
             now_ticks,
             resume_wait_signals,
-            manual_pause,
+            expected_pause,
             focus_active,
             focus_matches(require_focus, focus_active),
             require_focus,
@@ -238,13 +211,10 @@ fn resolve_resume_target_or_wait(
         || stale_against_expected
     {
         runtime.verified_target = None;
-        if clear_focus_restore_on_wait {
-            runtime.focus_restore_started_ticks = None;
-        }
         return if wait_for_blocked_resume_replan(
             now_ticks,
             resume_wait_signals,
-            manual_pause,
+            expected_pause,
             focus_active,
             focus_matches(require_focus, focus_active),
             require_focus,
@@ -264,15 +234,67 @@ fn resolve_resume_target_or_wait(
     ResumeTargetCheck::Ready(stamp)
 }
 
-fn complete_pause_exit(
-    reason: PauseReason,
+struct PauseExitContext<'a> {
+    pause_control: &'a PauseControl,
+    expected_pause: PauseSnapshot,
     qpc_clock: sky_dispatch_win32::clock::QpcClock,
-    supervisor_expired: &SupervisorLeaseState,
+    supervisor_expired: &'a SupervisorLeaseState,
     lease_timeout_ticks: DurationTicks,
+    target: &'a SessionTarget,
+    expected_target: TargetStamp,
+    focus_active: &'a AtomicBool,
+    require_focus: bool,
+    backend: &'a sky_dispatch_win32::input::TrackedKeyState,
+}
+
+fn complete_pause_exit(
+    context: PauseExitContext<'_>,
     playback: &mut super::PlaybackClockState,
     runtime: &mut super::WorkerRuntime,
-    clear_focus_restore_on_lease_expiry: bool,
-) -> Result<sky_dispatch_win32::clock::QpcTicks, ()> {
+) -> Result<Option<sky_dispatch_win32::clock::QpcTicks>, ()> {
+    let PauseExitContext {
+        pause_control,
+        expected_pause,
+        qpc_clock,
+        supervisor_expired,
+        lease_timeout_ticks,
+        target,
+        expected_target,
+        focus_active,
+        require_focus,
+        backend,
+    } = context;
+    let validation_ticks = match qpc_clock.now() {
+        Ok(value) => value,
+        Err(error) => {
+            runtime.terminal_error = Some(format!("QPC runtime failure: {error:?}"));
+            return Err(());
+        }
+    };
+    if supervisor_expired.is_expired()
+        || supervisor_expired.check_expired(validation_ticks, lease_timeout_ticks)
+    {
+        runtime.verified_target = None;
+        runtime.terminal_error = Some("supervisor lease expired while paused".to_string());
+        return Err(());
+    }
+    if let Err(error) = validate_resume_prerequisites(
+        validation_ticks,
+        target,
+        expected_target,
+        supervisor_expired,
+        lease_timeout_ticks,
+        require_focus,
+        backend,
+    ) {
+        runtime.verified_target = None;
+        runtime.terminal_error = Some(error);
+        return Err(());
+    }
+    if !focus_matches_hwnd(require_focus, focus_active, expected_target.hwnd) {
+        runtime.verified_target = None;
+        return Ok(None);
+    }
     let resumed_ticks = match qpc_clock.now() {
         Ok(value) => value,
         Err(error) => {
@@ -284,18 +306,39 @@ fn complete_pause_exit(
         || supervisor_expired.check_expired(resumed_ticks, lease_timeout_ticks)
     {
         runtime.verified_target = None;
-        if clear_focus_restore_on_lease_expiry {
-            runtime.focus_restore_started_ticks = None;
-        }
         runtime.terminal_error = Some("supervisor lease expired while paused".to_string());
         return Err(());
     }
-    if let Err(error) = playback.exit_pause(reason, resumed_ticks) {
+    if !target_stamp_still_current(target, expected_target)
+        || !focus_matches(require_focus, focus_active)
+        || !pause_control.resume_intent_matches(expected_pause)
+    {
+        runtime.verified_target = None;
+        return Ok(None);
+    }
+    match pause_control.try_commit_resume(expected_pause) {
+        Ok(true) => {}
+        Ok(false) => return Ok(None),
+        Err(error) => {
+            runtime.terminal_error = Some(error.to_string());
+            return Err(());
+        }
+    }
+    if playback.has_pause_reason(PauseReason::Manual)
+        && let Err(error) = playback.exit_pause(PauseReason::Manual, resumed_ticks)
+    {
         runtime.verified_target = None;
         runtime.terminal_error = Some(format!("playback clock failure: {error}"));
         return Err(());
     }
-    Ok(resumed_ticks)
+    if playback.has_pause_reason(PauseReason::Focus)
+        && let Err(error) = playback.exit_pause(PauseReason::Focus, resumed_ticks)
+    {
+        runtime.verified_target = None;
+        runtime.terminal_error = Some(format!("playback clock failure: {error}"));
+        return Err(());
+    }
+    Ok(Some(resumed_ticks))
 }
 
 pub(crate) fn publish_live_metrics_after_dispatch(
@@ -729,7 +772,7 @@ pub(crate) struct DispatchControlSignals<'a> {
     pub(crate) quit_requested: &'a AtomicBool,
     pub(crate) skip_requested: &'a AtomicBool,
     pub(crate) panic_requested: &'a AtomicBool,
-    pub(crate) desired_pause: &'a AtomicBool,
+    pub(crate) pause_control: &'a PauseControl,
     pub(crate) supervisor_expired: &'a SupervisorLeaseState,
     pub(crate) system_power: &'a SystemPowerState,
 }
@@ -894,7 +937,7 @@ pub(crate) fn dispatch_candidate(
     let quit_requested = ctx.control.quit_requested;
     let skip_requested = ctx.control.skip_requested;
     let panic_requested = ctx.control.panic_requested;
-    let desired_pause = ctx.control.desired_pause;
+    let pause_control = ctx.control.pause_control;
     let supervisor_expired = ctx.control.supervisor_expired;
     let system_power = ctx.control.system_power;
     let timing = ctx.timing;
@@ -941,7 +984,7 @@ pub(crate) fn dispatch_candidate(
         quit_requested,
         skip_requested,
         panic_requested,
-        desired_pause,
+        pause_control,
         supervisor_expired,
         system_power: Some(system_power),
     };
@@ -1462,7 +1505,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
     let core = &mut worker.core;
     let config = &worker.config;
     let interrupt = &shared.commands.interrupt;
-    let desired_pause = &shared.commands.desired_pause;
+    let pause_control = &shared.commands.pause_control;
     let quit_requested = &shared.commands.quit_requested;
     let skip_requested = &shared.commands.skip_requested;
     let panic_requested = &shared.commands.panic_requested;
@@ -1550,12 +1593,19 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
 
             let now_ticks = qpc_ticks_or_terminal!();
             let focus_ok = focus_matches(config.focus.require_focus, focus_active);
-            let manual_pause = desired_pause.load(Ordering::Acquire);
+            let mut pause_snapshot = pause_control.snapshot();
+            if config.focus.require_focus && !focus_ok && !pause_snapshot.focus {
+                if let Err(error) = pause_control.observe_focus_loss() {
+                    core.runtime.terminal_error = Some(error.to_string());
+                    break;
+                }
+                pause_snapshot = pause_control.snapshot();
+            }
             let resume_wait_signals = FinalControlSignals {
                 quit_requested,
                 skip_requested,
                 panic_requested,
-                desired_pause,
+                pause_control,
                 supervisor_expired,
                 system_power: Some(system_power),
             };
@@ -1582,214 +1632,45 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
             if !focus_ok {
                 #[cfg(any(test, feature = "test-support"))]
                 if let Some(hook) = core.runtime.startup_ordering_hook.as_ref() {
-                    hook.record_focus_gate_rejected(manual_pause);
-                }
-                let entered_focus_pause = match enter_focus_pause(
-                    &mut resources.playback,
-                    &mut core.runtime,
-                    now_ticks,
-                    &shared.publication.progress_clock,
-                ) {
-                    Ok(entered) => entered,
-                    Err(error) => {
-                        core.runtime.terminal_error = Some(error);
-                        break;
-                    }
-                };
-                if entered_focus_pause {
-                    shared.publication.worker_progress.store(
-                        crate::engine::WorkerProgressState::Paused as u8,
-                        Ordering::Release,
-                    );
-                    *core.errors.abort_counts.entry("focus_lost").or_insert(0) += 1;
-                    publish_backend_metrics(
-                        &resources.backend,
-                        &mut core.metrics,
-                        metrics,
-                        &mut core.errors.last_published,
-                    );
-                    publish_lifecycle_metrics(&core.metrics, metrics, qpc_ticks_or_terminal!());
-                }
-            } else if resources.playback.has_pause_reason(PauseReason::Focus) {
-                let restored_at = match core.runtime.focus_restore_started_ticks {
-                    Some(restored_at) => restored_at,
-                    None => {
-                        core.runtime.focus_restore_started_ticks = Some(now_ticks);
-                        #[cfg(any(test, feature = "test-support"))]
-                        if let Some(hook) = core.runtime.startup_ordering_hook.as_ref() {
-                            hook.record_focus_restore_observed();
-                        }
-                        now_ticks
-                    }
-                };
-                let focus_grace_elapsed = match now_ticks.checked_duration_since(restored_at) {
-                    Ok(elapsed) => elapsed,
-                    Err(error) => {
-                        core.runtime.terminal_error =
-                            Some(format!("focus grace clock failure: {error}"));
-                        break;
-                    }
-                };
-                if focus_grace_elapsed >= timing.focus_restore_grace_ticks {
-                    let preflight_target = match resolve_resume_target_or_wait(
-                        now_ticks,
-                        resume_wait_signals,
-                        manual_pause,
-                        focus_active,
-                        config.focus.require_focus,
-                        target,
-                        None,
-                        true,
-                        qpc_clock,
-                        &resources.waiter,
-                        interrupt,
-                        &mut core.runtime,
-                        &mut core.metrics,
-                    ) {
-                        ResumeTargetCheck::Ready(stamp) => stamp,
-                        ResumeTargetCheck::Replan => continue,
-                        ResumeTargetCheck::Exit => break,
-                    };
-                    let manual_pause_active =
-                        manual_pause || resources.playback.has_pause_reason(PauseReason::Manual);
-                    core.runtime.verified_target = None;
-                    if !manual_pause_active {
-                        if (core.runtime.musical_physical_attempt_started
-                            || resources.backend.release_obligation_mask() != 0)
-                            && let Err(error) = suspend_live_input_for_dispatch_with_control(
-                                &mut resources.backend,
-                                &mut resources.scheduler,
-                                super::cleanup::CleanupTarget::for_session(
-                                    target,
-                                    Some(preflight_target),
-                                    config.focus.require_focus,
-                                ),
-                                cleanup_terminal_requested,
-                            )
-                        {
-                            core.runtime.verified_target = None;
-                            core.runtime.terminal_error =
-                                Some(format!("focus restoration failed: {error}"));
-                            break;
-                        }
-                        core.runtime.manual_pause_suspension_pending = false;
-                        core.runtime.production_forensics.observe_lifecycle(
-                            super::dispatch::observation::ObserverLifecycle::ResetAll,
-                        );
-                        if let Err(error) = ensure_preflight_for_target(
-                            &resources.backend,
-                            preflight_target,
-                            &mut core.runtime.verified_target,
-                        ) {
-                            core.runtime.verified_target = None;
-                            core.runtime.terminal_error = Some(format!(
-                                "instrument key preflight failed during focus restoration; release the 15 instrument keys before playback: {error}"
-                            ));
-                            break;
-                        }
-                    } else if core.runtime.manual_pause_suspension_pending {
-                        if let Err(error) = suspend_live_input_for_dispatch_with_control(
-                            &mut resources.backend,
-                            &mut resources.scheduler,
-                            super::cleanup::CleanupTarget::for_session(
-                                target,
-                                Some(preflight_target),
-                                config.focus.require_focus,
-                            ),
-                            cleanup_terminal_requested,
-                        ) {
-                            core.runtime.verified_target = None;
-                            core.runtime.terminal_error =
-                                Some(format!("focus restoration failed: {error}"));
-                            break;
-                        }
-                        core.runtime.manual_pause_suspension_pending = false;
-                        core.runtime.production_forensics.observe_lifecycle(
-                            super::dispatch::observation::ObserverLifecycle::ResetAll,
-                        );
-                    }
-                    let post_restore_target = match resolve_resume_target_or_wait(
-                        now_ticks,
-                        resume_wait_signals,
-                        manual_pause,
-                        focus_active,
-                        config.focus.require_focus,
-                        target,
-                        Some(preflight_target),
-                        true,
-                        qpc_clock,
-                        &resources.waiter,
-                        interrupt,
-                        &mut core.runtime,
-                        &mut core.metrics,
-                    ) {
-                        ResumeTargetCheck::Ready(stamp) => stamp,
-                        ResumeTargetCheck::Replan => continue,
-                        ResumeTargetCheck::Exit => break,
-                    };
-                    if let Err(error) = validate_resume_prerequisites(
-                        now_ticks,
-                        target,
-                        post_restore_target,
-                        supervisor_expired,
-                        timing.lease_timeout_ticks,
-                        config.focus.require_focus,
-                        &resources.backend,
-                    ) {
-                        core.runtime.verified_target = None;
-                        core.runtime.focus_restore_started_ticks = None;
-                        core.runtime.terminal_error = Some(error);
-                        break;
-                    }
-                    if resources.backend.release_obligation_mask() != 0
-                        && let Err(error) = suspend_live_input_for_dispatch_with_control(
-                            &mut resources.backend,
-                            &mut resources.scheduler,
-                            super::cleanup::CleanupTarget::for_session(
-                                target,
-                                Some(post_restore_target),
-                                config.focus.require_focus,
-                            ),
-                            cleanup_terminal_requested,
-                        )
-                    {
-                        core.runtime.verified_target = None;
-                        core.runtime.focus_restore_started_ticks = None;
-                        core.runtime.terminal_error =
-                            Some(format!("focus resume journal cleanup failed: {error}"));
-                        break;
-                    }
-                    if complete_pause_exit(
-                        PauseReason::Focus,
-                        qpc_clock,
-                        supervisor_expired,
-                        timing.lease_timeout_ticks,
-                        &mut resources.playback,
-                        &mut core.runtime,
-                        true,
-                    )
-                    .is_err()
-                    {
-                        break;
-                    }
-                    publish_playback_progress_state(shared, &resources.playback);
-                    if desired_pause.load(Ordering::Acquire) {
-                        core.runtime.verified_target = None;
-                    }
-                    core.runtime.focus_restore_started_ticks = None;
-                    publish_backend_metrics(
-                        &resources.backend,
-                        &mut core.metrics,
-                        metrics,
-                        &mut core.errors.last_published,
-                    );
-                    publish_lifecycle_metrics(&core.metrics, metrics, qpc_ticks_or_terminal!());
+                    hook.record_focus_gate_rejected();
                 }
             }
 
-            if manual_pause && !resources.playback.has_pause_reason(PauseReason::Manual) {
-                core.runtime.verified_target = None;
-                if !resources.playback.is_paused() {
+            for (reason, requested) in [
+                (PauseReason::Manual, pause_snapshot.manual),
+                (PauseReason::Focus, pause_snapshot.focus),
+            ] {
+                if requested && !resources.playback.has_pause_reason(reason) {
+                    if let Err(error) = resources.playback.enter_pause(reason, now_ticks) {
+                        core.runtime.terminal_error =
+                            Some(format!("playback clock failure: {error}"));
+                        break;
+                    }
+                    core.runtime.pause_cleanup_pending = true;
+                    core.runtime.verified_target = None;
+                }
+            }
+            if core.runtime.terminal_error.is_some() {
+                break;
+            }
+            let paused = resources.playback.is_paused();
+            metrics.is_paused.store(paused, Ordering::Relaxed);
+            if paused {
+                core.runtime.modifier_hold_started_ticks = None;
+
+                // Retire pending scheduler and tracked-input obligations as
+                // soon as the exact target is foreground again. This is
+                // independent of Resume and uses the same retained cleanup
+                // authority as the existing worker path.
+                if core.runtime.pause_cleanup_pending
+                    && focus_matches(config.focus.require_focus, focus_active)
+                    && let Some(cleanup_target) = load_target_stamp(target)
+                    && focus_matches_hwnd(
+                        config.focus.require_focus,
+                        focus_active,
+                        cleanup_target.hwnd,
+                    )
+                {
                     #[cfg(any(test, feature = "test-support"))]
                     if command_timing.needs_acknowledgment() {
                         command_timing.record_pause_cleanup_obligation_mask(
@@ -1801,20 +1682,26 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         &mut resources.scheduler,
                         super::cleanup::CleanupTarget::for_session(
                             target,
-                            load_target_stamp(target),
+                            Some(cleanup_target),
                             config.focus.require_focus,
                         ),
                         cleanup_terminal_requested,
                     ) {
+                        core.runtime.verified_target = None;
                         core.runtime.terminal_error =
-                            Some(format!("manual pause suspension failed: {error}"));
+                            Some(format!("paused input cleanup failed: {error}"));
                         break;
                     }
-                    core.runtime.manual_pause_suspension_pending = false;
+                    core.runtime.pause_cleanup_pending = false;
                     core.runtime.production_forensics.observe_lifecycle(
                         super::dispatch::observation::ObserverLifecycle::ResetAll,
                     );
-                    *core.errors.abort_counts.entry("manual_pause").or_insert(0) += 1;
+                    if pause_snapshot.manual {
+                        *core.errors.abort_counts.entry("manual_pause").or_insert(0) += 1;
+                    }
+                    if pause_snapshot.focus {
+                        *core.errors.abort_counts.entry("focus_lost").or_insert(0) += 1;
+                    }
                     publish_backend_metrics(
                         &resources.backend,
                         &mut core.metrics,
@@ -1822,48 +1709,44 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         &mut core.errors.last_published,
                     );
                     publish_lifecycle_metrics(&core.metrics, metrics, qpc_ticks_or_terminal!());
-                } else if resources.playback.has_pause_reason(PauseReason::Focus) {
-                    core.runtime.manual_pause_suspension_pending = true;
                 }
-                if let Err(error) = resources
-                    .playback
-                    .enter_pause(PauseReason::Manual, now_ticks)
+
+                // Publish Pause once required foreground cleanup has completed.
+                // If cleanup must wait for focus to return, acknowledge the
+                // latched pause while retaining the cleanup obligation.
+                if resources.playback.is_paused()
+                    && (!core.runtime.pause_cleanup_pending
+                        || !focus_matches(config.focus.require_focus, focus_active))
                 {
-                    core.runtime.terminal_error = Some(format!("playback clock failure: {error}"));
-                    break;
+                    publish_playback_progress_state(shared, &resources.playback);
                 }
-                publish_playback_progress_state(shared, &resources.playback);
-            } else if !manual_pause && resources.playback.has_pause_reason(PauseReason::Manual) {
-                if !resources.playback.has_pause_reason(PauseReason::Focus) {
-                    if core.runtime.manual_pause_suspension_pending {
-                        if let Err(error) = suspend_live_input_for_dispatch_with_control(
-                            &mut resources.backend,
-                            &mut resources.scheduler,
-                            super::cleanup::CleanupTarget::for_session(
-                                target,
-                                load_target_stamp(target),
-                                config.focus.require_focus,
-                            ),
-                            cleanup_terminal_requested,
-                        ) {
+
+                #[cfg(any(test, feature = "test-support"))]
+                if resources.playback.has_pause_reason(PauseReason::Manual)
+                    && command_timing.needs_acknowledgment()
+                {
+                    let acknowledged_ticks = match qpc_clock.now() {
+                        Ok(ticks) => ticks,
+                        Err(error) => {
                             core.runtime.terminal_error =
-                                Some(format!("manual resume deferred suspension failed: {error}"));
+                                Some(format!("QPC pause acknowledgment failed: {error:?}"));
                             break;
                         }
-                        core.runtime.manual_pause_suspension_pending = false;
-                        core.runtime.production_forensics.observe_lifecycle(
-                            super::dispatch::observation::ObserverLifecycle::ResetAll,
-                        );
-                    }
+                    };
+                    command_timing.acknowledge_pause(acknowledged_ticks);
+                }
+
+                if pause_control.resume_intent_matches(pause_snapshot)
+                    && focus_matches(config.focus.require_focus, focus_active)
+                {
                     let preflight_target = match resolve_resume_target_or_wait(
                         now_ticks,
                         resume_wait_signals,
-                        manual_pause,
+                        pause_snapshot,
                         focus_active,
                         config.focus.require_focus,
                         target,
                         None,
-                        false,
                         qpc_clock,
                         &resources.waiter,
                         interrupt,
@@ -1901,7 +1784,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                     {
                         core.runtime.verified_target = None;
                         core.runtime.terminal_error =
-                            Some(format!("manual resume journal cleanup failed: {error}"));
+                            Some(format!("resume journal cleanup failed: {error}"));
                         break;
                     }
                     if let Err(error) = ensure_preflight_for_target(
@@ -1911,77 +1794,54 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                     ) {
                         core.runtime.verified_target = None;
                         core.runtime.terminal_error = Some(format!(
-                            "instrument key preflight failed on manual resume; release the 15 instrument keys before playback: {error}"
+                            "instrument key preflight failed on resume; release the 15 instrument keys before playback: {error}"
                         ));
                         break;
                     }
-                    let Ok(_resumed_ticks) = complete_pause_exit(
-                        PauseReason::Manual,
-                        qpc_clock,
-                        supervisor_expired,
-                        timing.lease_timeout_ticks,
+                    let resumed_ticks = match complete_pause_exit(
+                        PauseExitContext {
+                            pause_control,
+                            expected_pause: pause_snapshot,
+                            qpc_clock,
+                            supervisor_expired,
+                            lease_timeout_ticks: timing.lease_timeout_ticks,
+                            target,
+                            expected_target: preflight_target,
+                            focus_active,
+                            require_focus: config.focus.require_focus,
+                            backend: &resources.backend,
+                        },
                         &mut resources.playback,
                         &mut core.runtime,
-                        false,
-                    ) else {
-                        break;
+                    ) {
+                        Ok(Some(ticks)) => ticks,
+                        Ok(None) => continue,
+                        Err(()) => break,
                     };
                     #[cfg(any(test, feature = "test-support"))]
-                    if !resources.playback.is_paused()
-                        && let Ok(elapsed_ticks) = resources.playback.get_elapsed(_resumed_ticks)
-                    {
+                    if let Ok(elapsed_ticks) = resources.playback.get_elapsed(resumed_ticks) {
                         command_timing
-                            .record_manual_resume_commit(_resumed_ticks, elapsed_ticks.as_u64());
+                            .record_manual_resume_commit(resumed_ticks, elapsed_ticks.as_u64());
                     }
                     publish_playback_progress_state(shared, &resources.playback);
-                } else {
-                    core.runtime.verified_target = None;
-                }
-            }
-
-            #[cfg(any(test, feature = "test-support"))]
-            if resources.playback.has_pause_reason(PauseReason::Manual)
-                && command_timing.needs_acknowledgment()
-            {
-                let acknowledged_ticks = match qpc_clock.now() {
-                    Ok(ticks) => ticks,
-                    Err(error) => {
-                        core.runtime.terminal_error =
-                            Some(format!("QPC pause acknowledgment failed: {error:?}"));
-                        break;
-                    }
-                };
-                if command_timing.needs_acknowledgment() {
-                    command_timing.acknowledge_pause(acknowledged_ticks);
-                }
-            }
-
-            let paused = resources.playback.is_paused();
-            metrics.is_paused.store(paused, Ordering::Relaxed);
-            if paused {
-                core.runtime.modifier_hold_started_ticks = None;
-                let target_snapshot = target.load_stable();
-                let focus_snapshot = focus_matches(config.focus.require_focus, focus_active);
-                let focus_grace_deadline = match paused_focus_grace_deadline(
-                    resources.playback.has_pause_reason(PauseReason::Focus),
-                    focus_snapshot,
-                    target_snapshot.is_some(),
-                    core.runtime.focus_restore_started_ticks,
-                    timing.focus_restore_grace_ticks,
-                ) {
-                    Ok(deadline) => deadline,
-                    Err(error) => {
-                        core.runtime.terminal_error = Some(error);
-                        break;
-                    }
-                };
-                if focus_grace_deadline.is_some_and(|deadline| deadline <= now_ticks) {
+                    publish_backend_metrics(
+                        &resources.backend,
+                        &mut core.metrics,
+                        metrics,
+                        &mut core.errors.last_published,
+                    );
+                    publish_lifecycle_metrics(&core.metrics, metrics, resumed_ticks);
+                    // Re-enter with a fresh QPC and pause snapshot before any
+                    // scheduler action can be admitted.
                     continue;
                 }
+
+                let target_snapshot = target.load_stable();
+                let focus_snapshot = focus_matches(config.focus.require_focus, focus_active);
                 let wake_generation = interrupt.signal_generation();
                 if !paused_wait_state_is_stable(
-                    desired_pause,
-                    manual_pause,
+                    pause_control,
+                    pause_snapshot,
                     focus_active,
                     focus_snapshot,
                     config.focus.require_focus,
@@ -1997,36 +1857,14 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                 ) {
                     continue;
                 }
-                if let Some(deadline_qpc) = focus_grace_deadline {
-                    match wait_for_next_boundary(WaitBoundaryInput {
-                        deadline: WaitDeadline {
-                            physical_target_qpc: Some(deadline_qpc),
-                            spin_threshold_ticks: DurationTicks::ZERO,
-                            qpc_clock,
-                        },
-                        signals: WaitSignals {
-                            waiter: &resources.waiter,
-                            interrupt,
-                        },
-                        mutable: WaitMutable {
-                            local_metrics: &mut core.metrics,
-                            terminal_error: &mut core.runtime.terminal_error,
-                        },
-                    }) {
-                        WaitBoundary::Due { .. } => {}
-                        WaitBoundary::Interrupted(_, _, _) => {
-                            let _ = interrupt.try_take();
-                        }
-                        WaitBoundary::Exit => break,
-                    }
-                } else if let Err(win32_error) = interrupt.wait_indefinitely() {
+                if let Err(win32_error) = interrupt.wait_indefinitely() {
                     core.runtime.terminal_error = Some(format!(
                         "paused worker event wait failed (Win32 error {win32_error})"
                     ));
                     break;
                 }
-                // Return through the state machine after a wake/deadline so
-                // controls, focus, target, power and lease are rechecked.
+                // Control, focus, target, power and lease are rechecked after
+                // every interrupt; a clean paused session has no polling timer.
                 continue;
             }
 
@@ -2070,7 +1908,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         quit_requested,
                         skip_requested,
                         panic_requested,
-                        desired_pause,
+                        pause_control,
                         supervisor_expired,
                         system_power: Some(system_power),
                     };
@@ -2257,7 +2095,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                     quit_requested,
                     skip_requested,
                     panic_requested,
-                    desired_pause,
+                    pause_control,
                     supervisor_expired,
                     system_power,
                 },
@@ -2289,7 +2127,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                             quit_requested,
                             skip_requested,
                             panic_requested,
-                            desired_pause,
+                            pause_control,
                             supervisor_expired,
                             system_power: Some(system_power),
                         },
@@ -2342,7 +2180,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                             quit_requested,
                             skip_requested,
                             panic_requested,
-                            desired_pause,
+                            pause_control,
                             supervisor_expired,
                             system_power: Some(system_power),
                         },

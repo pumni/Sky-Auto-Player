@@ -222,12 +222,12 @@ fn direct_dispatch_pre_wait_admission_rejects_controls_focus_and_invalid_target_
     harness.config.focus.require_focus = false;
 
     // Manual pause -> Replan
-    harness.desired_pause.store(true, Ordering::Release);
+    harness.set_pause_requested_for_test(true);
     assert_eq!(
         harness.pre_wait_admission_for_test(),
         PreWaitAdmission::Replan
     );
-    harness.desired_pause.store(false, Ordering::Release);
+    harness.set_pause_requested_for_test(false);
 
     // Quit, Skip, Panic -> Exit
     for control in ["quit", "skip", "panic"] {
@@ -270,7 +270,7 @@ fn direct_dispatch_pre_wait_admission_rejects_controls_focus_and_invalid_target_
             quit_requested: &inv.quit_requested,
             skip_requested: &inv.skip_requested,
             panic_requested: &inv.panic_requested,
-            desired_pause: &inv.desired_pause,
+            pause_control: &inv.pause_control,
             supervisor_expired: &inv.supervisor_expired,
             system_power: Some(&inv.system_power),
         },

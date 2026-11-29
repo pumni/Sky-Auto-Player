@@ -24,9 +24,6 @@ pub(super) fn convert(
     let strict_up_completion_late_ticks = qpc_clock
         .duration_from_us(config.timing.strict_up_completion_late_us)
         .map_err(|error| format!("strict note-off threshold conversion failed: {error:?}"))?;
-    let focus_restore_grace_ticks = qpc_clock
-        .duration_from_us(config.focus.focus_restore_grace_us)
-        .map_err(|error| format!("focus grace conversion failed: {error:?}"))?;
     let lease_timeout_ticks = qpc_clock
         .duration_from_us(config.wait.supervisor_lease_timeout_us)
         .map_err(|error| format!("lease timeout conversion failed: {error:?}"))?;
@@ -79,7 +76,6 @@ pub(super) fn convert(
             strict_timing: effective_policy.strict_failure_policy,
             strict_down_completion_late_ticks,
             strict_up_completion_late_ticks,
-            focus_restore_grace_ticks,
             modifier_hold_timeout_ticks,
             lease_timeout_ticks,
             effective_spin_threshold_ticks: DurationTicks::ZERO,

@@ -275,6 +275,9 @@ pub(super) struct NativeActivePlayback {
     pub(super) state: Mutex<PlaybackSessionState>,
     pub(super) pending: Mutex<Option<PlaybackPendingControl>>,
     pub(super) player: Option<Arc<NativeDispatchSession>>,
+    /// Per-session event used by the supervisor to combine worker/control
+    /// notifications with its independent bounded maintenance deadlines.
+    pub(super) supervisor_wake: Arc<sky_dispatch_win32::event::OwnedEvent>,
     /// Typed terminal result captured after join. It is retained with this
     /// session until terminal status and any release residual are committed.
     pub(super) terminal_result: Mutex<Option<WorkerTerminalResult>>,

@@ -2,8 +2,8 @@ use super::super::{PlaybackClockState, QpcClock};
 use super::dispatch::DispatchStep;
 use super::{TrackedKeyState, WorkerRuntime, focus_gate_matches};
 use crate::engine::shared::{
-    SessionTarget, SharedProgressClock, SupervisorLeaseAdmission, SupervisorLeaseAgeProof,
-    SupervisorLeaseState,
+    PauseControl, SessionTarget, SharedProgressClock, SupervisorLeaseAdmission,
+    SupervisorLeaseAgeProof, SupervisorLeaseState,
 };
 use crate::engine::target::OwnerIdentityStatus;
 use crate::engine::telemetry::WorkerMetricsLocal;
@@ -199,7 +199,7 @@ pub(crate) struct FinalControlSignals<'a> {
     pub(crate) quit_requested: &'a AtomicBool,
     pub(crate) skip_requested: &'a AtomicBool,
     pub(crate) panic_requested: &'a AtomicBool,
-    pub(crate) desired_pause: &'a AtomicBool,
+    pub(crate) pause_control: &'a PauseControl,
     pub(crate) supervisor_expired: &'a SupervisorLeaseState,
     pub(crate) system_power: Option<&'a super::super::shared::SystemPowerState>,
 }
@@ -242,7 +242,7 @@ pub(crate) fn final_control_precheck(signals: FinalControlSignals<'_>) -> FinalC
     }
     #[cfg(all(test, feature = "qpc-read-counting"))]
     record_final_admission_atomic_reads(1);
-    if signals.desired_pause.load(Ordering::Acquire) {
+    if signals.pause_control.is_paused() {
         return FinalControlAdmission::PauseRequested;
     }
     FinalControlAdmission::Allowed
@@ -449,7 +449,7 @@ pub(crate) fn enter_focus_pause(
     progress_clock: &SharedProgressClock,
 ) -> Result<bool, String> {
     runtime.verified_target = None;
-    runtime.focus_restore_started_ticks = None;
+    runtime.pause_cleanup_pending = true;
     if clock_state.has_pause_reason(PauseReason::Focus) {
         return Ok(false);
     }
@@ -465,10 +465,14 @@ pub(crate) fn enter_focus_pause(
 #[inline(never)]
 pub(crate) fn handle_final_focus_loss(
     qpc_clock: QpcClock,
+    pause_control: &PauseControl,
     clock_state: &mut PlaybackClockState,
     runtime: &mut super::WorkerRuntime,
     progress_clock: &SharedProgressClock,
 ) -> Result<(), DispatchStep> {
+    pause_control
+        .observe_focus_loss()
+        .map_err(|error| DispatchStep::Terminate(error.to_string()))?;
     let focus_ticks = qpc_clock
         .now()
         .map_err(|error| DispatchStep::Terminate(format!("QPC failure: {error:?}")))?;
@@ -693,7 +697,13 @@ pub(crate) fn verify_final_packet_admission(
     if target_hint != FinalDownVerdict::Allowed {
         apply_final_down_rejection(target_hint, runtime, metrics);
         if target_hint == FinalDownVerdict::FocusLost
-            && let Err(step) = handle_final_focus_loss(qpc_clock, playback, runtime, progress_clock)
+            && let Err(step) = handle_final_focus_loss(
+                qpc_clock,
+                control_signals.pause_control,
+                playback,
+                runtime,
+                progress_clock,
+            )
         {
             return match step {
                 DispatchStep::Terminate(err) => FinalDownAdmissionResult::Terminal(err),
@@ -766,7 +776,7 @@ pub(crate) fn verify_final_packet_admission(
             control_signals.quit_requested,
             control_signals.skip_requested,
             control_signals.panic_requested,
-            control_signals.desired_pause,
+            control_signals.pause_control,
             system_power,
         );
     }
@@ -782,8 +792,13 @@ pub(crate) fn verify_final_packet_admission(
         {
             apply_final_down_rejection(verdict, runtime, metrics);
             if verdict == FinalDownVerdict::FocusLost
-                && let Err(step) =
-                    handle_final_focus_loss(qpc_clock, playback, runtime, progress_clock)
+                && let Err(step) = handle_final_focus_loss(
+                    qpc_clock,
+                    control_signals.pause_control,
+                    playback,
+                    runtime,
+                    progress_clock,
+                )
             {
                 return match step {
                     DispatchStep::Terminate(err) => FinalDownAdmissionResult::Terminal(err),
@@ -812,7 +827,7 @@ pub(crate) fn verify_final_packet_admission(
             control_signals.quit_requested,
             control_signals.skip_requested,
             control_signals.panic_requested,
-            control_signals.desired_pause,
+            control_signals.pause_control,
             system_power,
         );
     }
@@ -822,7 +837,13 @@ pub(crate) fn verify_final_packet_admission(
     if final_target_verdict != FinalDownVerdict::Allowed {
         apply_final_down_rejection(final_target_verdict, runtime, metrics);
         if final_target_verdict == FinalDownVerdict::FocusLost
-            && let Err(step) = handle_final_focus_loss(qpc_clock, playback, runtime, progress_clock)
+            && let Err(step) = handle_final_focus_loss(
+                qpc_clock,
+                control_signals.pause_control,
+                playback,
+                runtime,
+                progress_clock,
+            )
         {
             return match step {
                 DispatchStep::Terminate(error) => FinalDownAdmissionResult::Terminal(error),

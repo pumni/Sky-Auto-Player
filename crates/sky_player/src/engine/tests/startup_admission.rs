@@ -1195,7 +1195,7 @@ fn zero_release_obligation_needs_no_owner_or_safety_syscall() {
 }
 
 #[test]
-fn production_worker_focus_restore_resumes_after_grace_with_mock_sender() {
+fn production_worker_focus_return_cleanup_waits_for_explicit_resume_with_mock_sender() {
     struct ForegroundOverrideReset;
 
     impl Drop for ForegroundOverrideReset {
@@ -1220,7 +1220,7 @@ fn production_worker_focus_restore_resumes_after_grace_with_mock_sender() {
         &[0x15, 0x16],
         300_000,
     )
-    .expect("valid focus-restore schedule");
+    .expect("valid focus-return schedule");
     let force_inconclusive_probe = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let send_call_count = Arc::new(AtomicU64::new(0));
     let captures = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1240,7 +1240,6 @@ fn production_worker_focus_restore_resumes_after_grace_with_mock_sender() {
         },
     );
     options.focus.require_focus = true;
-    options.focus.focus_restore_grace_us = 120_000;
     options.startup_ordering_hook = Some(Arc::clone(&startup_hook));
     let _foreground_override_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
     let _foreground_override_reset = ForegroundOverrideReset;
@@ -1309,21 +1308,9 @@ fn production_worker_focus_restore_resumes_after_grace_with_mock_sender() {
     sky_dispatch_win32::focus::set_foreground_window_for_test(Some(123));
     session.set_focus_hint(true);
 
-    let focus_restore_deadline = Instant::now() + Duration::from_secs(2);
-    while startup_hook.focus_restore_observed_count() == 0
-        && Instant::now() < focus_restore_deadline
-    {
-        session
-            .publish_supervisor_progress()
-            .expect("heartbeat while focus restoration is observed");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert_eq!(startup_hook.focus_restore_observed_count(), 1);
-    // The acknowledgement is emitted before the configured 120 ms grace can
-    // expire; policy deadline arithmetic is covered with controlled QPC.
     assert!(
         session.snapshot_lite().is_paused,
-        "focus grace remains active"
+        "focus return does not resume a latched pause"
     );
     assert_eq!(send_call_count.load(Ordering::Acquire), 1);
 
@@ -1334,7 +1321,7 @@ fn production_worker_focus_restore_resumes_after_grace_with_mock_sender() {
     {
         session
             .publish_supervisor_progress()
-            .expect("heartbeat while focus returns through grace");
+            .expect("heartbeat while paused input cleanup is verified");
         std::thread::sleep(Duration::from_millis(1));
         snapshot = session.snapshot_lite();
     }
@@ -2565,7 +2552,6 @@ fn focus_loss_during_post_wait_hook_never_sends_physical_down() {
     );
     options.profile = DispatchProfile::MockTest;
     options.focus.require_focus = true;
-    options.focus.focus_restore_grace_us = 0;
     options.startup_ordering_hook = Some(Arc::clone(&hook));
     let session = Arc::new(NativeDispatchSession::new(options).expect("session created"));
     let session_for_hook = Arc::clone(&session);

@@ -1,7 +1,7 @@
 use super::{
-    SYSTEM_POWER_PENDING_MASK, SYSTEM_POWER_RESUME_PENDING, SYSTEM_POWER_SUSPEND_PENDING,
-    SharedProgressClock, SupervisorLeaseAdmission, SupervisorLeaseState, SystemPowerEndpoint,
-    SystemPowerState,
+    PauseControl, SYSTEM_POWER_PENDING_MASK, SYSTEM_POWER_RESUME_PENDING,
+    SYSTEM_POWER_SUSPEND_PENDING, SharedProgressClock, SupervisorLeaseAdmission,
+    SupervisorLeaseState, SystemPowerEndpoint, SystemPowerState,
 };
 use sky_dispatch_core::clock::{PauseReason, PlaybackClockState};
 use sky_dispatch_core::time::{DurationTicks, QpcTicks};
@@ -13,6 +13,115 @@ use std::sync::{Arc, Barrier};
 
 fn test_qpc_clock() -> QpcClock {
     QpcClock::from_frequency_hz(NonZeroU64::new(1_000_000).unwrap())
+}
+
+#[test]
+fn focus_return_keeps_the_latched_pause_until_explicit_resume() {
+    let pause = PauseControl::default();
+    pause.observe_focus_loss().expect("focus loss generation");
+    let focus_pause = pause.snapshot();
+    assert!(focus_pause.focus);
+    assert!(focus_pause.is_paused());
+    assert!(!pause.resume_intent_matches(focus_pause));
+
+    pause.request_resume().expect("explicit Resume request");
+    assert!(pause.resume_intent_matches(focus_pause));
+    assert!(
+        pause
+            .try_commit_resume(focus_pause)
+            .expect("resume generation")
+    );
+    assert!(!pause.snapshot().is_paused());
+}
+
+#[test]
+fn a_new_focus_edge_fences_an_older_resume_intent() {
+    let pause = PauseControl::default();
+    pause.observe_focus_loss().expect("first focus edge");
+    let old_pause = pause.snapshot();
+    pause.request_resume().expect("explicit Resume request");
+
+    pause.observe_focus_loss().expect("newer focus edge");
+    let current_pause = pause.snapshot();
+    assert!(current_pause.is_paused());
+    assert!(current_pause.generation > old_pause.generation);
+    assert!(!pause.resume_intent_matches(current_pause));
+    assert!(
+        !pause
+            .try_commit_resume(old_pause)
+            .expect("stale commit check")
+    );
+    assert!(pause.snapshot().is_paused());
+}
+
+#[test]
+fn shell_staleness_check_distinguishes_resume_commit_from_a_new_pause() {
+    let pause = PauseControl::default();
+    pause.observe_focus_loss().expect("focus edge");
+    let paused = pause.snapshot();
+    pause.request_resume().expect("explicit Resume request");
+
+    // Model the worker's pause-latch CAS before its immediately following
+    // Resume-intent clear and progress publication.
+    let committed_generation = paused.generation + 1;
+    pause.state.store(
+        PauseControl::encode(committed_generation, 0),
+        Ordering::Release,
+    );
+    assert!(!pause.resume_intent_is_stale());
+
+    pause.state.store(
+        PauseControl::encode(committed_generation + 1, super::PAUSE_FOCUS),
+        Ordering::Release,
+    );
+    assert!(pause.resume_intent_is_stale());
+}
+
+#[test]
+fn manual_pause_revokes_a_pending_resume() {
+    let pause = PauseControl::default();
+    pause.observe_focus_loss().expect("focus edge");
+    let first = pause.snapshot();
+    pause.request_resume().expect("explicit Resume request");
+
+    pause
+        .request_manual_pause()
+        .expect("manual pause generation");
+    let latest = pause.snapshot();
+    assert!(latest.manual && latest.focus);
+    assert!(latest.generation > first.generation);
+    assert!(!pause.resume_intent_matches(latest));
+    assert!(!pause.try_commit_resume(first).expect("stale commit check"));
+}
+
+#[test]
+fn focus_edge_racing_resume_commit_always_leaves_focus_loss_latched() {
+    let pause = Arc::new(PauseControl::default());
+    pause.observe_focus_loss().expect("focus edge");
+    let snapshot = pause.snapshot();
+    pause.request_resume().expect("explicit Resume request");
+    let barrier = Arc::new(Barrier::new(3));
+
+    let resume_pause = Arc::clone(&pause);
+    let resume_barrier = Arc::clone(&barrier);
+    let resume = std::thread::spawn(move || {
+        resume_barrier.wait();
+        resume_pause
+            .try_commit_resume(snapshot)
+            .expect("resume CAS")
+    });
+    let focus_pause = Arc::clone(&pause);
+    let focus_barrier = Arc::clone(&barrier);
+    let focus_loss = std::thread::spawn(move || {
+        focus_barrier.wait();
+        focus_pause.observe_focus_loss().expect("racing focus edge")
+    });
+    barrier.wait();
+
+    let _ = resume.join().expect("resume thread");
+    focus_loss.join().expect("focus thread");
+    assert!(pause.snapshot().focus);
+    assert!(pause.snapshot().is_paused());
 }
 
 #[test]

@@ -350,6 +350,22 @@ fn focus_loss_before_first_down_keeps_onset_unattempted_until_safe_resume() {
     harness.focus_active.store(true, Ordering::Release);
     sky_dispatch_win32::focus::set_foreground_window_for_test(Some(1));
     sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(125)));
+    let pause_snapshot = harness.pause_control.snapshot();
+    assert!(
+        pause_snapshot.focus,
+        "focus loss remains latched after focus returns"
+    );
+    assert!(harness.pause_control.is_paused());
+    harness
+        .pause_control
+        .request_resume()
+        .expect("explicit Resume is accepted for the observed pause generation");
+    assert!(
+        harness
+            .pause_control
+            .try_commit_resume(pause_snapshot)
+            .expect("explicit Resume generation fits")
+    );
     let restored_at = harness.qpc_now_for_test().expect("focus restore QPC");
     harness
         .resources
@@ -376,7 +392,7 @@ fn focus_loss_before_first_down_keeps_onset_unattempted_until_safe_resume() {
 }
 
 #[test]
-fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanup() {
+fn fresh_foreground_rejection_latches_focus_pause_until_explicit_resume() {
     struct ForegroundReset;
     impl Drop for ForegroundReset {
         fn drop(&mut self) {
@@ -403,9 +419,6 @@ fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanu
         .reanchor_playback_clock_for_test(epoch)
         .expect("reanchor playback before B is due");
     harness.configure_focus_owner_for_test(1, 101);
-    harness.timing.focus_restore_grace_ticks = clock
-        .duration_from_us(10_000)
-        .expect("focus restoration grace");
     let packets = harness.configure_mock_packet_sender_for_test(&[0, 0]);
     let cleanup = harness.configure_mock_cleanup_emitter_for_test();
     harness.attach_executor_for_test().expect("attach executor");
@@ -465,7 +478,7 @@ fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanu
             quit_requested: &harness.quit_requested,
             skip_requested: &harness.skip_requested,
             panic_requested: &harness.panic_requested,
-            desired_pause: &harness.desired_pause,
+            pause_control: &harness.pause_control,
             supervisor_expired: &harness.supervisor_expired,
             system_power: Some(&harness.system_power),
         },
@@ -495,7 +508,6 @@ fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanu
             .has_pause_reason(sky_dispatch_core::clock::PauseReason::Focus)
     );
     assert_eq!(harness.runtime.verified_target_for_test(), None);
-    assert_eq!(harness.runtime.focus_restore_started_ticks, None);
     assert_eq!(harness.local_metrics.final_gate_focus_losses, 1);
     assert_eq!(harness.local_metrics.precision_packet_attempts, 1);
     assert_eq!(harness.resources.scheduler.chord_cursor(), 1);
@@ -526,28 +538,9 @@ fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanu
     assert!(paused_progress.paused);
     assert!(paused_progress.pause_started_qpc.is_some());
 
-    // Recovery starts its grace clock only after the foreground has returned.
-    let restored_at = clock.now().expect("focus restoration observation QPC");
-    harness.runtime.focus_restore_started_ticks = Some(restored_at);
-    let grace_deadline = super::super::paused_focus_grace_deadline(
-        true,
-        harness.focus_active.load(Ordering::Acquire),
-        super::super::load_target_stamp(&harness.target).is_some(),
-        harness.runtime.focus_restore_started_ticks,
-        harness.timing.focus_restore_grace_ticks,
-    )
-    .expect("focus grace deadline calculation")
-    .expect("restored focus has a grace deadline");
-    assert_eq!(
-        grace_deadline,
-        restored_at
-            .checked_add_duration(harness.timing.focus_restore_grace_ticks)
-            .expect("focus grace arithmetic")
-    );
+    // Focus restoration permits retained-authority cleanup, while playback
+    // remains paused until the explicit generation-fenced Resume below.
     assert_eq!(cleanup.lock().expect("no early safety cleanup").len(), 0);
-    while clock.now().expect("focus grace QPC") < grace_deadline {
-        std::thread::yield_now();
-    }
 
     let order = Arc::new(Mutex::new(Vec::with_capacity(2)));
     let order_for_cleanup = Arc::clone(&order);
@@ -638,14 +631,24 @@ fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanu
     );
     assert_eq!(harness.runtime.verified_target_for_test(), Some(origin));
 
+    let pause_snapshot = harness.pause_control.snapshot();
+    harness
+        .pause_control
+        .request_resume()
+        .expect("explicit Resume from the observed focus pause");
+    assert!(
+        harness
+            .pause_control
+            .try_commit_resume(pause_snapshot)
+            .expect("resume generation fits")
+    );
     let resumed_at = clock.now().expect("resume clock QPC");
     harness
         .resources
         .playback
         .exit_pause(sky_dispatch_core::clock::PauseReason::Focus, resumed_at)
-        .expect("close Focus pause after grace and cleanup");
+        .expect("close the focus interval after verified cleanup and Resume");
     harness.progress_clock.publish(&harness.resources.playback);
-    harness.runtime.focus_restore_started_ticks = None;
     assert!(!harness.resources.playback.is_paused());
     assert!(
         !harness
@@ -882,7 +885,7 @@ fn fresh_focus_rejection_keeps_qpc_failure_terminal() {
             quit_requested: &harness.quit_requested,
             skip_requested: &harness.skip_requested,
             panic_requested: &harness.panic_requested,
-            desired_pause: &harness.desired_pause,
+            pause_control: &harness.pause_control,
             supervisor_expired: &harness.supervisor_expired,
             system_power: Some(&harness.system_power),
         },

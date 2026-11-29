@@ -156,7 +156,6 @@ fn projection_session_with_down(
                 timing,
                 focus: FocusOptions {
                     require_focus: false,
-                    focus_restore_grace_us: 100_000,
                 },
                 wait: WaitOptions {
                     enable_waitable_timer: true,
@@ -219,6 +218,9 @@ fn terminal_projection_active(player: Arc<NativeDispatchSession>) -> NativeActiv
         state: Mutex::new(PlaybackSessionState::Playing),
         pending: Mutex::new(None),
         player: Some(player),
+        supervisor_wake: Arc::new(
+            sky_dispatch_win32::event::OwnedEvent::new_auto_reset().expect("test supervisor event"),
+        ),
         terminal_result: Mutex::new(None),
         power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
         power_request: Mutex::new(None),
@@ -493,6 +495,9 @@ fn active_for_control_with_physical(
         state: Mutex::new(state),
         pending: Mutex::new(pending),
         player: None,
+        supervisor_wake: Arc::new(
+            sky_dispatch_win32::event::OwnedEvent::new_auto_reset().expect("test supervisor event"),
+        ),
         terminal_result: Mutex::new(None),
         power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
         power_request: Mutex::new(None),
@@ -707,10 +712,7 @@ fn native_handoff_test_player_with_focus(
                 },
                 profile: DispatchProfile::MockTest,
                 timing,
-                focus: FocusOptions {
-                    require_focus,
-                    focus_restore_grace_us: 100_000,
-                },
+                focus: FocusOptions { require_focus },
                 wait: WaitOptions {
                     enable_waitable_timer: true,
                     enable_event_wait: true,

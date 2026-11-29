@@ -392,7 +392,8 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
           event.payload.state,
         ) ||
         (current.transportOperation === 'pausing' && event.payload.state === 'paused') ||
-        (current.transportOperation === 'resuming' && event.payload.state === 'playing');
+        (current.transportOperation === 'resuming' &&
+          (event.payload.state === 'playing' || event.payload.state === 'paused'));
       if (confirmsOperation) clearOperationFromEvent();
       if (pending) sessionLedger.removePendingStart(pending.epoch);
       const startRequestId =
@@ -435,7 +436,8 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
           event.payload.state,
         ) ||
         (current.transportOperation === 'pausing' && event.payload.state === 'paused') ||
-        (current.transportOperation === 'resuming' && event.payload.state === 'playing');
+        (current.transportOperation === 'resuming' &&
+          (event.payload.state === 'playing' || event.payload.state === 'paused'));
       if (confirmsOperation) clearOperationFromEvent();
       if (pending) sessionLedger.removePendingStart(pending.epoch);
       set({

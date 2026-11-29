@@ -1,6 +1,9 @@
 //! Owned auto-reset event used to interrupt the dispatch worker.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+#[cfg(not(windows))]
+use std::time::Instant;
 
 #[cfg(not(windows))]
 use std::sync::atomic::AtomicBool;
@@ -96,6 +99,48 @@ impl OwnedEvent {
         #[cfg(not(windows))]
         {
             self.signalled.swap(false, Ordering::AcqRel)
+        }
+    }
+
+    /// Wait for the auto-reset event with a finite ceiling. Event-driven
+    /// supervisors use this to combine prompt notifications with independent
+    /// maintenance deadlines.
+    pub fn wait_timeout(&self, timeout: Duration) -> Result<bool, u32> {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::{GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT};
+            use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+            let millis = timeout
+                .as_millis()
+                .saturating_add(u128::from(
+                    !timeout.subsec_nanos().is_multiple_of(1_000_000),
+                ))
+                .min(u128::from(u32::MAX)) as u32;
+            // SAFETY: the live auto-reset handle remains owned by self for the
+            // duration of this bounded wait.
+            match unsafe { WaitForSingleObject(self.raw_handle(), millis) } {
+                WAIT_OBJECT_0 => Ok(true),
+                WAIT_TIMEOUT => Ok(false),
+                _ => {
+                    // SAFETY: reads the calling thread's last error without pointer arguments.
+                    Err(unsafe { GetLastError() })
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let started = Instant::now();
+            loop {
+                if self.try_take() {
+                    return Ok(true);
+                }
+                let remaining = timeout.saturating_sub(started.elapsed());
+                if remaining.is_zero() {
+                    return Ok(false);
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(1)));
+            }
         }
     }
 
@@ -275,5 +320,22 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
         signaler.join().expect("signaler thread");
         assert!(!event.try_take());
+    }
+
+    #[test]
+    fn bounded_wait_observes_presignals_during_wait_and_timeout() {
+        let before = OwnedEvent::new_auto_reset().expect("event");
+        assert!(before.signal());
+        assert_eq!(before.wait_timeout(Duration::ZERO), Ok(true));
+        assert_eq!(before.wait_timeout(Duration::from_millis(1)), Ok(false));
+
+        let during = std::sync::Arc::new(OwnedEvent::new_auto_reset().expect("event"));
+        let signaler = std::sync::Arc::clone(&during);
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            assert!(signaler.signal());
+        });
+        assert_eq!(during.wait_timeout(Duration::from_secs(1)), Ok(true));
+        thread.join().expect("event signaler");
     }
 }

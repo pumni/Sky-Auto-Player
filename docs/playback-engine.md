@@ -218,9 +218,37 @@ ownership transfer.
 
 ## Pause, Resume, and Journal
 
+An observed focus-loss edge latches Pause for the active session, even if the
+foreground watcher coalesces A→B→A before its latest HWND is sampled. The
+watcher callback only records the loss and signals the worker; it never grants
+sender authority. Exact foreground HWND/PID, target identity, process
+continuity, lease, modifier, and final control checks remain at their existing
+admission boundaries.
+
+Manual Pause and focus loss use the same pause state and Resume path. Their
+reason bits are attribution only: the playback clock opens one continuous
+pause interval at the first worker-observed reason and closes it once, at a
+generation-fenced Resume commit. Focus returning by itself leaves playback
+paused. While focus is away, an explicit Resume may wait for the exact target;
+a later observed loss after focus returns invalidates that intent. A manual
+Pause also revokes a pending Resume. Neither path steals focus or rewinds the
+current cursor.
+
+Pause cleanup may run after the original target is foreground again without a
+Resume. It uses the retained session authority, verifies journal cleanup and
+preflight, and emits no musical Down. Manual Pause is published as acknowledged
+after required in-focus cleanup completes. When focus is away, Pause is
+acknowledged while the cleanup obligation remains pending; cleanup runs after
+the exact target returns. Resume revalidates the authority prerequisites below
+after cleanup, then shifts the epoch at one checked QPC sample.
+
 When the engine is paused with a clean journal (all obligations reconciled),
-the worker performs zero periodic waitable-timer wakes and sleeps indefinitely
-on the lifecycle interrupt event (`interrupt.wait_indefinitely()`).
+the worker performs zero periodic waitable-timer wakes and waits indefinitely
+on its lifecycle interrupt. The desktop supervisor uses a bounded event-driven
+wait for command, focus, and worker-completion notifications while preserving
+its 20 ms lease heartbeat and 100 ms snapshot, focus, and identity maintenance. A failed watcher
+uses bounded polling; a failed supervisor event takes the existing safe-stop
+path before its polling fallback.
 
 Before resuming dispatch (`exit_pause`), the worker revalidates all authority
 prerequisites via `validate_resume_prerequisites`:

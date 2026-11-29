@@ -60,7 +60,6 @@ fn native_monitor_runtime_stall_expires_lease_and_resumption_cannot_heal_it() {
                 timing,
                 focus: FocusOptions {
                     require_focus: false,
-                    focus_restore_grace_us: 100_000,
                 },
                 wait: WaitOptions {
                     enable_waitable_timer: true,
@@ -116,6 +115,10 @@ fn native_monitor_runtime_stall_expires_lease_and_resumption_cannot_heal_it() {
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
             player: Some(player.clone()),
+            supervisor_wake: Arc::new(
+                sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
+                    .expect("test supervisor event"),
+            ),
             terminal_result: Mutex::new(None),
             power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
             power_request: Mutex::new(None),
@@ -315,7 +318,7 @@ fn blocked_snapshot_projection_past_lease_keeps_supervisor_live() {
     );
     assert!(
         progress_advanced >= 160,
-        "safety supervision kept progressing"
+        "safety supervision published only {progress_advanced} progress ticks"
     );
     assert_ne!(
         player.snapshot().terminal_trigger_reason.as_deref(),
@@ -442,7 +445,10 @@ fn blocked_diagnostics_gate_past_lease_does_not_block_safety_progress() {
             .load(Ordering::Acquire)
             .saturating_sub(progress_at_entry)
             >= 160,
-        "safety supervision must not take the diagnostics gate"
+        "safety supervision published only {} progress ticks while diagnostics were blocked",
+        progress
+            .load(Ordering::Acquire)
+            .saturating_sub(progress_at_entry)
     );
     assert_ne!(
         player.snapshot().terminal_trigger_reason.as_deref(),
@@ -656,7 +662,6 @@ fn native_monitor_real_unwind_drops_guard_and_signals_panic_release_once() {
                 timing,
                 focus: FocusOptions {
                     require_focus: false,
-                    focus_restore_grace_us: 100_000,
                 },
                 wait: WaitOptions {
                     enable_waitable_timer: true,
@@ -712,6 +717,10 @@ fn native_monitor_real_unwind_drops_guard_and_signals_panic_release_once() {
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
             player: Some(player.clone()),
+            supervisor_wake: Arc::new(
+                sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
+                    .expect("test supervisor event"),
+            ),
             terminal_result: Mutex::new(None),
             power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
             power_request: Mutex::new(None),
@@ -834,7 +843,6 @@ fn native_monitor_intentional_stop_disarms_guard_without_unwind_signal() {
                 timing,
                 focus: FocusOptions {
                     require_focus: false,
-                    focus_restore_grace_us: 100_000,
                 },
                 wait: WaitOptions {
                     enable_waitable_timer: true,
@@ -891,6 +899,10 @@ fn native_monitor_intentional_stop_disarms_guard_without_unwind_signal() {
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
             player: Some(player.clone()),
+            supervisor_wake: Arc::new(
+                sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
+                    .expect("test supervisor event"),
+            ),
             terminal_result: Mutex::new(None),
             power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
             power_request: Mutex::new(None),
@@ -978,6 +990,10 @@ fn native_monitor_activation_failure_does_not_arm_guard() {
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
             player: None,
+            supervisor_wake: Arc::new(
+                sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
+                    .expect("test supervisor event"),
+            ),
             terminal_result: Mutex::new(None),
             power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
             power_request: Mutex::new(None),

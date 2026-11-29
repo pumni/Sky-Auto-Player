@@ -242,34 +242,6 @@ fn raw_zero_does_not_create_a_completion_floor_or_send_later_events() {
     assert!(cleanup.lock().expect("cleanup capture").len() <= 1);
 }
 #[test]
-fn h_g_real_waiter_smoke_wakes_on_a_future_boundary() {
-    let chords = [raw_zero_chord(616, 0, &[0x15])];
-    let mut harness = ProductionDispatchTestHarness::create_harness(&chords);
-    let now = harness.qpc_now_for_test().expect("wait smoke QPC");
-    let deadline = now
-        .checked_add_duration(
-            harness
-                .resources
-                .clock
-                .duration_from_us(5_000)
-                .expect("5 ms smoke interval"),
-        )
-        .expect("wait smoke deadline");
-    let result = super::super::wait_after_unstable_target(
-        now,
-        deadline,
-        harness.resources.clock,
-        &harness.resources.waiter,
-        &harness.interrupt,
-        &mut harness.local_metrics,
-        &mut harness.runtime.terminal_error,
-    );
-    assert!(matches!(result, super::super::WaitBoundary::Due { .. }));
-    assert!(harness.qpc_now_for_test().expect("wake QPC") >= deadline);
-    assert!(harness.runtime.terminal_error.is_none());
-}
-
-#[test]
 fn raw_zero_classifier_rejects_short_packet_and_contradictory_qpc() {
     for contradictory_qpc in [false, true] {
         let chords = [

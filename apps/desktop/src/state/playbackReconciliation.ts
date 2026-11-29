@@ -311,8 +311,11 @@ export function createPlaybackReconciliation(
     preemptTransport = false,
   ): number | null => {
     const current = get().playback;
-    if (current.transportOperation !== null && !(preemptTransport && operation === 'stopping'))
-      return null;
+    const canPreempt =
+      preemptTransport &&
+      (operation === 'stopping' ||
+        (operation === 'pausing' && current.transportOperation === 'resuming'));
+    if (current.transportOperation !== null && !canPreempt) return null;
     clearTransportTimer();
     const epoch = ++transportOperationEpoch;
     playbackReconciliationEpoch += 1;

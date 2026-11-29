@@ -126,12 +126,20 @@ export function createPlaybackTransportActions(
     async pausePlayback() {
       const playback = get().playback;
       const sessionId = playback.sessionId;
-      if (!sessionId || playback.state !== 'playing' || playback.transportOperation !== null)
+      const cancelResume =
+        playback.state === 'paused' && playback.transportOperation === 'resuming';
+      if (
+        !sessionId ||
+        !(playback.state === 'playing' || cancelResume) ||
+        (playback.transportOperation !== null && !cancelResume)
+      )
         return;
-      const operationEpoch = beginOperation('pausing');
+      const operationEpoch = beginOperation('pausing', cancelResume);
       if (operationEpoch === null) return;
       try {
-        await bridge.pausePlayback({ sessionId });
+        const acknowledgement = await bridge.pausePlayback({ sessionId });
+        if (acknowledgement.state === 'paused' && acknowledgement.pending_command === null)
+          finishOperation(operationEpoch);
       } catch (error) {
         finishOperation(operationEpoch, error instanceof Error ? error.message : String(error));
       }

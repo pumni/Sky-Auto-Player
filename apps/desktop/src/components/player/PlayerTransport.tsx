@@ -27,6 +27,7 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
       prepared: store.playback.prepared,
       error: store.playback.error,
       statusRetryPending: store.playback.statusRetryPending,
+      snapshot: store.playback.snapshot,
     })),
   );
   const selectedSongId = useStore((store) => store.library.selectedSongId);
@@ -55,14 +56,20 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
     playback.context?.valid && playback.context.generation === libraryGeneration;
   const canNext = contextCurrent && nextPlaybackPosition(playback.context!) !== null;
   const transportOwnsControls = operationPending || confirmationPending || recoveryPending;
+  const currentSnapshot =
+    playback.snapshot?.session_id === playback.sessionId ? playback.snapshot : null;
+  const resumePending = playback.transportOperation === 'resuming';
+  const resumeWaitingForFocus =
+    resumePending && currentSnapshot !== null && currentSnapshot.focus_state !== 'focused';
   const primaryPending =
-    operationPending ||
+    (operationPending && !resumePending) ||
     playback.startRequestId !== null ||
     recoveryPending ||
     (hasSession && ['starting', 'stopping', 'finished', 'failed'].includes(playback.state));
   const primaryCanStartPrepared = playback.prepared?.admission === 'ready';
   const primaryIsPlaying = active && playback.state === 'playing';
   const primaryIsPaused = active && playback.state === 'paused';
+  const primaryActsAsPause = primaryIsPlaying || resumePending;
   const primaryCanPlay = Boolean(selectedSongId || (playback.hasCurrentSong && contextCurrent));
   const stopCanAct =
     hasSession && ['starting', 'playing', 'paused', 'stopping'].includes(playback.state);
@@ -96,7 +103,7 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
       case 'pausing':
         return 'Pausing playback';
       case 'resuming':
-        return 'Resuming playback';
+        return resumeWaitingForFocus ? 'Waiting for Sky' : 'Resuming playback';
       case 'stopping':
         return 'Stopping playback';
       case 'advancing':
@@ -111,7 +118,6 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
           : null;
     }
   })();
-
   const prepareAndMaybeStart = async (dryRun: boolean) => {
     await prepare({ dry_run: dryRun });
     const current = useStore.getState();
@@ -172,7 +178,7 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
               aria-label={
                 primaryPending
                   ? (transportStatus ?? 'Playback transition pending')
-                  : primaryIsPlaying
+                  : primaryActsAsPause
                     ? 'Pause'
                     : primaryIsPaused
                       ? 'Resume'
@@ -184,7 +190,7 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
               title={
                 primaryPending
                   ? (transportStatus ?? 'Playback transition pending')
-                  : primaryIsPlaying
+                  : primaryActsAsPause
                     ? 'Pause'
                     : primaryIsPaused
                       ? 'Resume'
@@ -198,13 +204,14 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
               }
               disabled={
                 primaryPending ||
-                (!(primaryIsPlaying || primaryIsPaused) &&
+                (!(primaryActsAsPause || primaryIsPaused) &&
                   ((!primaryCanStartPrepared &&
                     (confirmationPending || playback.prepared?.admission === 'blocked')) ||
                     (!primaryCanStartPrepared && !primaryCanPlay)))
               }
               onClick={() => {
-                if (primaryIsPlaying) void pause();
+                if (resumePending) void pause();
+                else if (primaryIsPlaying) void pause();
                 else if (primaryIsPaused) void resume();
                 else if (primaryCanStartPrepared) void start();
                 else void prepareAndMaybeStart(false);
@@ -212,13 +219,13 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
             >
               <span className="grid size-[18px] place-items-center" aria-hidden="true">
                 <Play
-                  className={`col-start-1 row-start-1 size-4 transition-opacity duration-transport-icon ease-standard motion-reduce:transition-none ${!primaryPending && !primaryIsPlaying ? 'opacity-100' : 'opacity-0'}`}
+                  className={`col-start-1 row-start-1 size-4 transition-opacity duration-transport-icon ease-standard motion-reduce:transition-none ${!primaryPending && !primaryActsAsPause ? 'opacity-100' : 'opacity-0'}`}
                   size={16}
                   fill="currentColor"
                   strokeWidth={1.5}
                 />
                 <Pause
-                  className={`col-start-1 row-start-1 size-4 transition-opacity duration-transport-icon ease-standard motion-reduce:transition-none ${!primaryPending && primaryIsPlaying ? 'opacity-100' : 'opacity-0'}`}
+                  className={`col-start-1 row-start-1 size-4 transition-opacity duration-transport-icon ease-standard motion-reduce:transition-none ${!primaryPending && primaryActsAsPause ? 'opacity-100' : 'opacity-0'}`}
                   size={16}
                   fill="currentColor"
                   strokeWidth={1.5}

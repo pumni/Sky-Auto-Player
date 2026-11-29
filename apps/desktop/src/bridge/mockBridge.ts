@@ -1566,6 +1566,15 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     async pausePlayback(request) {
       if (activeSession?.sessionId !== request.sessionId) throw new Error('stale session');
       const session = activeSession;
+      if (session.state === 'paused') {
+        return {
+          accepted: true,
+          session_id: request.sessionId,
+          state: 'paused',
+          pending_command: null,
+          reason: 'already_paused',
+        };
+      }
       if (session.state !== 'playing') throw new Error('pause requires a playing session');
       session.state = 'paused';
       session.pausedAt = Date.now();

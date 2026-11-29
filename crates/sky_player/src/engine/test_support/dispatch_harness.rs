@@ -5,7 +5,9 @@
 
 use crate::engine::SystemPowerState;
 use crate::engine::config::WorkerConfig;
-use crate::engine::shared::{SessionTarget, SharedProgressClock, SupervisorLeaseState};
+use crate::engine::shared::{
+    PauseControl, SessionTarget, SharedProgressClock, SupervisorLeaseState,
+};
 use crate::engine::telemetry::{
     SharedMetrics, TelemetryCollector, TelemetryMode, WorkerMetricsLocal,
 };
@@ -86,7 +88,7 @@ pub struct ProductionDispatchTestHarness {
     pub(crate) skip_requested: Arc<AtomicBool>,
     pub(crate) panic_requested: AtomicBool,
     pub(crate) supervisor_expired: Arc<SupervisorLeaseState>,
-    pub(crate) desired_pause: AtomicBool,
+    pub(crate) pause_control: PauseControl,
     pub(crate) system_power: Arc<SystemPowerState>,
     pub(crate) metrics: SharedMetrics,
     pub(crate) progress_clock: SharedProgressClock,
@@ -235,7 +237,7 @@ impl ProductionDispatchTestHarness {
             skip_requested: Arc::new(AtomicBool::new(false)),
             panic_requested: AtomicBool::new(false),
             supervisor_expired: Arc::new(SupervisorLeaseState::new(QpcTicks::from_raw(1))),
-            desired_pause: AtomicBool::new(false),
+            pause_control: PauseControl::default(),
             system_power: Arc::new(SystemPowerState::default()),
             metrics: SharedMetrics::default(),
             progress_clock,
@@ -447,7 +449,7 @@ impl ProductionDispatchTestHarness {
                 quit_requested: &self.quit_requested,
                 skip_requested: &self.skip_requested,
                 panic_requested: &self.panic_requested,
-                desired_pause: &self.desired_pause,
+                pause_control: &self.pause_control,
                 supervisor_expired: &self.supervisor_expired,
                 system_power: &self.system_power,
             },
@@ -476,7 +478,7 @@ impl ProductionDispatchTestHarness {
                 quit_requested: &self.quit_requested,
                 skip_requested: &self.skip_requested,
                 panic_requested: &self.panic_requested,
-                desired_pause: &self.desired_pause,
+                pause_control: &self.pause_control,
                 supervisor_expired: &self.supervisor_expired,
                 system_power: Some(&self.system_power),
             },
@@ -613,7 +615,21 @@ impl ProductionDispatchTestHarness {
     }
 
     pub fn set_pause_requested_for_test(&self, requested: bool) {
-        self.desired_pause.store(requested, Ordering::Release);
+        if requested {
+            self.pause_control
+                .request_manual_pause()
+                .expect("test pause generation fits");
+        } else {
+            let snapshot = self.pause_control.snapshot();
+            if snapshot.is_paused() {
+                self.pause_control
+                    .request_resume()
+                    .expect("test pause is latched");
+                self.pause_control
+                    .try_commit_resume(snapshot)
+                    .expect("test resume generation fits");
+            }
+        }
         self.interrupt.signal();
     }
 
@@ -680,7 +696,8 @@ impl ProductionDispatchTestHarness {
             .set_preflight_physical_mask_probe(probe);
     }
 
-    pub fn set_post_focus_revalidation_race_hook<F>(&mut self, hook: F)
+    #[cfg(test)]
+    pub(crate) fn set_post_focus_revalidation_race_hook<F>(&mut self, hook: F)
     where
         F: Fn(
                 &AtomicBool,
@@ -688,7 +705,7 @@ impl ProductionDispatchTestHarness {
                 &AtomicBool,
                 &AtomicBool,
                 &AtomicBool,
-                &AtomicBool,
+                &PauseControl,
                 &SystemPowerState,
             ) + Send
             + Sync

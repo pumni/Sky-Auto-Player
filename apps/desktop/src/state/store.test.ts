@@ -2382,8 +2382,10 @@ describe('desktop store', () => {
     let releaseResume: (() => void) | undefined;
     let pauseCalls = 0;
     let resumeCalls = 0;
+    let resumeCancelled = false;
     bridge.pausePlayback = async (request) => {
       pauseCalls += 1;
+      if (pauseCalls > 1) resumeCancelled = true;
       await new Promise<void>((resolve) => {
         releasePause = resolve;
       });
@@ -2394,6 +2396,15 @@ describe('desktop store', () => {
       await new Promise<void>((resolve) => {
         releaseResume = resolve;
       });
+      if (resumeCancelled) {
+        return {
+          accepted: true,
+          session_id: request.sessionId,
+          state: 'paused',
+          pending_command: null,
+          reason: null,
+        };
+      }
       return originalResume(request);
     };
     const store = createDesktopStore(bridge);
@@ -2416,11 +2427,15 @@ describe('desktop store', () => {
 
     const resuming = store.getState().resumePlayback();
     expect(store.getState().playback.transportOperation).toBe('resuming');
-    await act(async () => store.getState().pausePlayback());
-    expect(pauseCalls).toBe(1);
+    const pausingResume = store.getState().pausePlayback();
+    expect(store.getState().playback.transportOperation).toBe('pausing');
+    expect(pauseCalls).toBe(2);
+    releasePause?.();
+    await act(async () => pausingResume);
+    expect(store.getState().playback.transportOperation).toBeNull();
     releaseResume?.();
     await act(async () => resuming);
-    expect(store.getState().playback.state).toBe('playing');
+    expect(store.getState().playback.state).toBe('paused');
     expect(store.getState().playback.transportOperation).toBeNull();
   });
 
@@ -2478,6 +2493,48 @@ describe('desktop store', () => {
     expect(store.getState().playback.sessionId).toBeNull();
     expect(store.getState().playback.snapshot).toBeNull();
     expect(store.getState().playback.error).toBeNull();
+  });
+
+  it('clears a pending Resume when the native worker remains Paused', async () => {
+    const store = createDesktopStore(createMockBridge());
+    await act(async () => store.getState().initialize());
+    const song = rowAt(store, 0);
+    if (!song) throw new Error('mock library is empty');
+    const sessionId = 'c'.repeat(32);
+    store.setState({
+      playback: {
+        ...store.getState().playback,
+        sessionId,
+        state: 'paused',
+        currentSong: {
+          songId: song.song_id,
+          title: song.title,
+          liked: song.liked,
+          durationUs: song.duration_us,
+          formatLabel: song.format_label,
+          noteCount: song.note_count,
+          riskLevel: song.risk_level,
+          generation: store.getState().library.generation,
+        },
+        transportOperation: 'resuming',
+      },
+    });
+
+    store.getState().applyEvent({
+      v: 1,
+      name: 'playback.state_changed',
+      payload: {
+        session_id: sessionId,
+        song_id: song.song_id,
+        state: 'paused',
+        physical: false,
+        message: null,
+        outcome: null,
+      },
+    });
+
+    expect(store.getState().playback.state).toBe('paused');
+    expect(store.getState().playback.transportOperation).toBeNull();
   });
 
   it('naturally finishes at the context end into a replayable idle state', async () => {

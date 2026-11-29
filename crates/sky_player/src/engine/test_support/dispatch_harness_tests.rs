@@ -609,8 +609,9 @@ fn production_scheduler_lifecycle_matrix_releases_or_quarantines_accepted_downs(
             }
             "pause" => {
                 harness
-                    .desired_pause
-                    .store(true, std::sync::atomic::Ordering::Release);
+                    .pause_control
+                    .request_manual_pause()
+                    .expect("test pause generation");
                 harness
                     .apply_scheduler_resumable_lifecycle_transition_for_test()
                     .expect("manual pause cleanup through live scheduler");
@@ -1006,7 +1007,7 @@ fn focus_and_pause_fencing_suppresses_pending_down() {
         .expect("stage Down candidate")
         .expect("Down candidate exists");
 
-    harness.desired_pause.store(true, Ordering::Release);
+    harness.set_pause_requested_for_test(true);
     let outcome = harness.dispatch_candidate_for_test(candidate, false);
 
     assert_eq!(outcome, crate::engine::worker::DispatchOutcome::Replan);

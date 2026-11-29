@@ -5,7 +5,8 @@ import { createDesktopStore, selectRowAtIndex, type DesktopStore } from '../../s
 import { PlayerTransport } from './PlayerTransport';
 
 async function setupTransport() {
-  const store = createDesktopStore(createMockBridge());
+  const bridge = createMockBridge();
+  const store = createDesktopStore(bridge);
   await act(async () => store.getState().initialize());
   const row = selectRowAtIndex(store.getState().library, 0);
   if (!row) throw new Error('mock Library is empty');
@@ -37,7 +38,7 @@ async function setupTransport() {
     store.setState({ playback: { ...store.getState().playback, ...patch } });
   };
   const view = render(<PlayerTransport useStore={store} />);
-  return { store, currentSong, context, sessionId, setPlayback, ...view };
+  return { bridge, store, currentSong, context, sessionId, setPlayback, ...view };
 }
 
 function expectFiveTransportButtons(primaryName: string) {
@@ -127,6 +128,99 @@ describe('PlayerTransport', () => {
     expect(screen.getByRole('button', { name: 'Playback transition pending' })).toBeDisabled();
     expectFiveTransportButtons('Playback transition pending');
     expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  });
+
+  it('keeps Pause available while Resume waits for Sky to regain focus', async () => {
+    const { bridge, setPlayback, sessionId, currentSong } = await setupTransport();
+    const pauseRequests: string[] = [];
+    bridge.pausePlayback = async (request) => {
+      pauseRequests.push(request.sessionId);
+      return {
+        accepted: true,
+        session_id: request.sessionId,
+        state: 'paused',
+        pending_command: null,
+        reason: null,
+      };
+    };
+    act(() =>
+      setPlayback({
+        state: 'paused',
+        sessionId,
+        currentSong,
+        transportOperation: 'resuming',
+        snapshot: {
+          session_id: sessionId,
+          seq: 1,
+          state: 'paused',
+          song_id: currentSong.songId,
+          title: currentSong.title,
+          current_us: 1,
+          total_us: 10_000,
+          pre_roll_remaining_us: 0,
+          focus_state: 'unfocused',
+          health: 'healthy',
+          input_path_degraded: false,
+          message: null,
+        },
+      }),
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for Sky');
+    const pauseButton = screen.getByRole('button', { name: 'Pause' });
+    expect(pauseButton).toBeEnabled();
+    expectFiveTransportButtons('Pause');
+
+    await act(async () => pauseButton.click());
+
+    expect(pauseRequests).toEqual([sessionId]);
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
+  });
+
+  it('keeps Pause available until a pending Resume is acknowledged after focus returns', async () => {
+    const { bridge, setPlayback, sessionId, currentSong } = await setupTransport();
+    const pauseRequests: string[] = [];
+    bridge.pausePlayback = async (request) => {
+      pauseRequests.push(request.sessionId);
+      return {
+        accepted: true,
+        session_id: request.sessionId,
+        state: 'paused',
+        pending_command: null,
+        reason: null,
+      };
+    };
+    act(() =>
+      setPlayback({
+        state: 'paused',
+        sessionId,
+        currentSong,
+        transportOperation: 'resuming',
+        snapshot: {
+          session_id: sessionId,
+          seq: 2,
+          state: 'paused',
+          song_id: currentSong.songId,
+          title: currentSong.title,
+          current_us: 1,
+          total_us: 10_000,
+          pre_roll_remaining_us: 0,
+          focus_state: 'focused',
+          health: 'healthy',
+          input_path_degraded: false,
+          message: null,
+        },
+      }),
+    );
+
+    const pauseButton = screen.getByRole('button', { name: 'Pause' });
+    expect(screen.queryByRole('status', { name: 'Waiting for Sky' })).not.toBeInTheDocument();
+    expect(pauseButton).toBeEnabled();
+
+    await act(async () => pauseButton.click());
+
+    expect(pauseRequests).toEqual([sessionId]);
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
   });
 
   it('keeps the five-button layout in idle, failed, and stopping-operation states', async () => {

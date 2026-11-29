@@ -762,7 +762,6 @@ mod tests {
                 timing,
                 focus: FocusOptions {
                     require_focus: false,
-                    focus_restore_grace_us: 100_000,
                 },
                 wait: WaitOptions {
                     enable_waitable_timer: true,

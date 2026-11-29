@@ -146,7 +146,7 @@ impl ProgressClockSnapshot {
 pub(super) struct SessionCommands {
     pub(super) interrupt: Arc<OwnedEvent>,
     pub(super) system_power: Arc<SystemPowerState>,
-    pub(super) desired_pause: AtomicBool,
+    pub(super) pause_control: Arc<PauseControl>,
     pub(super) quit_requested: AtomicBool,
     pub(super) skip_requested: AtomicBool,
     pub(super) panic_requested: AtomicBool,
@@ -156,6 +156,186 @@ pub(super) struct SessionCommands {
     pub(super) focus_active: AtomicBool,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) command_timing: CommandTimingState,
+}
+
+const PAUSE_MANUAL: u64 = 1;
+const PAUSE_FOCUS: u64 = 2;
+const PAUSE_REASONS_MASK: u64 = PAUSE_MANUAL | PAUSE_FOCUS;
+const PAUSE_GENERATION_MAX: u64 = u64::MAX >> 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PauseSnapshot {
+    encoded: u64,
+    pub(crate) generation: u64,
+    pub(crate) manual: bool,
+    pub(crate) focus: bool,
+}
+
+impl PauseSnapshot {
+    pub(crate) fn is_paused(self) -> bool {
+        self.manual || self.focus
+    }
+}
+
+/// Cross-thread pause intent and resume fence. Reason bits and generation
+/// share one atomic word so a focus edge cannot race a Resume commit between
+/// validation and clearing the pause latch.
+pub(crate) struct PauseControl {
+    state: AtomicU64,
+    resume_intent: AtomicU64,
+}
+
+impl Default for PauseControl {
+    fn default() -> Self {
+        Self {
+            state: AtomicU64::new(0),
+            resume_intent: AtomicU64::new(0),
+        }
+    }
+}
+
+impl PauseControl {
+    fn encode(generation: u64, reasons: u64) -> u64 {
+        (generation << 2) | (reasons & PAUSE_REASONS_MASK)
+    }
+
+    fn decode(encoded: u64) -> PauseSnapshot {
+        let reasons = encoded & PAUSE_REASONS_MASK;
+        PauseSnapshot {
+            encoded,
+            generation: encoded >> 2,
+            manual: reasons & PAUSE_MANUAL != 0,
+            focus: reasons & PAUSE_FOCUS != 0,
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> PauseSnapshot {
+        Self::decode(self.state.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        self.state.load(Ordering::Acquire) & PAUSE_REASONS_MASK != 0
+    }
+
+    pub(crate) fn request_manual_pause(&self) -> Result<u64, &'static str> {
+        let mut current = self.state.load(Ordering::Acquire);
+        loop {
+            let snapshot = Self::decode(current);
+            let generation = snapshot
+                .generation
+                .checked_add(1)
+                .filter(|generation| *generation <= PAUSE_GENERATION_MAX)
+                .ok_or("playback pause generation overflow")?;
+            let next = Self::encode(generation, current | PAUSE_MANUAL);
+            match self.state.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    self.resume_intent.store(0, Ordering::Release);
+                    return Ok(generation);
+                }
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    pub(crate) fn observe_focus_loss(&self) -> Result<u64, &'static str> {
+        let mut current = self.state.load(Ordering::Acquire);
+        loop {
+            let snapshot = Self::decode(current);
+            let generation = snapshot
+                .generation
+                .checked_add(1)
+                .filter(|generation| *generation <= PAUSE_GENERATION_MAX)
+                .ok_or("playback pause generation overflow")?;
+            let next = Self::encode(generation, current | PAUSE_FOCUS);
+            match self.state.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(generation),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    pub(crate) fn request_resume(&self) -> Result<u64, &'static str> {
+        let snapshot = self.snapshot();
+        if !snapshot.is_paused() {
+            return Err("resume requires an acknowledged pause");
+        }
+        let request = snapshot
+            .generation
+            .checked_add(1)
+            .ok_or("playback pause generation overflow")?;
+        self.resume_intent.store(request, Ordering::Release);
+        Ok(snapshot.generation)
+    }
+
+    pub(crate) fn resume_intent_matches(&self, snapshot: PauseSnapshot) -> bool {
+        snapshot.is_paused()
+            && self.state.load(Ordering::Acquire) == snapshot.encoded
+            && self.resume_intent.load(Ordering::Acquire) == snapshot.generation + 1
+    }
+
+    pub(crate) fn try_commit_resume(&self, snapshot: PauseSnapshot) -> Result<bool, &'static str> {
+        if !snapshot.is_paused() {
+            return Ok(false);
+        }
+        let next_generation = snapshot
+            .generation
+            .checked_add(1)
+            .filter(|generation| *generation <= PAUSE_GENERATION_MAX)
+            .ok_or("playback pause generation overflow")?;
+        if self.resume_intent.load(Ordering::Acquire) != snapshot.generation + 1 {
+            return Ok(false);
+        }
+        if self
+            .state
+            .compare_exchange(
+                snapshot.encoded,
+                Self::encode(next_generation, 0),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            return Ok(false);
+        }
+        let _ = self.resume_intent.compare_exchange(
+            snapshot.generation + 1,
+            0,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        Ok(true)
+    }
+
+    pub(crate) fn resume_intent_is_stale(&self) -> bool {
+        let request = self.resume_intent.load(Ordering::Acquire);
+        if request == 0 {
+            return false;
+        }
+        let snapshot = self.snapshot();
+        if snapshot.is_paused() {
+            request != snapshot.generation + 1
+        } else {
+            // Resume CAS clears the pause latch before it clears this intent.
+            // Do not tell the shell that the request went stale in that small
+            // committed-but-not-yet-published window.
+            request != snapshot.generation
+        }
+    }
+
+    pub(crate) fn resume_intent_pending(&self) -> bool {
+        let snapshot = self.snapshot();
+        self.resume_intent_matches(snapshot)
+    }
 }
 
 pub(crate) const SUPERVISOR_EXPIRY_REASON_LEASE_EXPIRED: u8 = 1;
@@ -895,6 +1075,7 @@ pub(super) struct SessionPublication {
     pub(super) startup_ready_ticks: AtomicU64,
     pub(super) startup_latency_us: AtomicU64,
     pub(super) worker_progress: AtomicU8,
+    pub(super) supervisor_wake: Mutex<Option<std::sync::Weak<OwnedEvent>>>,
 }
 
 pub(super) struct SessionShared {
