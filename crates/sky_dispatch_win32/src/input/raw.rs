@@ -17,6 +17,8 @@ pub(crate) unsafe fn send_prepared_inputs_once(
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::SendInput;
 
     let requested_count = u32::from(requested);
+    // SAFETY: the caller supplies requested initialized INPUTs live until return.
+    // The byte size is that of the Win32 INPUT type used by this slice.
     let raw_inserted = unsafe {
         SendInput(
             requested_count,
@@ -28,6 +30,7 @@ pub(crate) unsafe fn send_prepared_inputs_once(
     // impossible larger count retains an unmistakable mismatch in evidence.
     let inserted = u8::try_from(raw_inserted).unwrap_or(u8::MAX);
     let win32_error = if raw_inserted < requested_count {
+        // SAFETY: this reads the calling thread's error immediately after SendInput.
         unsafe { windows_sys::Win32::Foundation::GetLastError() }
     } else {
         0

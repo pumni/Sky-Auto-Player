@@ -159,6 +159,7 @@ impl WaitableTimer {
                     counters,
                 });
             }
+            // SAFETY: GetLastError reads the calling thread's error after creation failed.
             Err(unsafe { windows_sys::Win32::Foundation::GetLastError() })
         }
         #[cfg(not(windows))]
@@ -181,6 +182,7 @@ impl WaitableTimer {
             if wait_result == windows_sys::Win32::Foundation::WAIT_OBJECT_0 {
                 Ok(())
             } else {
+                // SAFETY: GetLastError reads the calling thread's error after the wait.
                 Err(unsafe { windows_sys::Win32::Foundation::GetLastError() })
             }
         }
@@ -211,6 +213,7 @@ impl WaitableTimer {
         {
             Ok(())
         } else {
+            // SAFETY: GetLastError reads the calling thread's error after the failed arm.
             Err(unsafe { windows_sys::Win32::Foundation::GetLastError() })
         }
     }

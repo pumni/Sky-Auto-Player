@@ -148,6 +148,7 @@ pub fn is_window_live(hwnd: isize) -> bool {
     {
         use windows_sys::Win32::Foundation::HWND;
         use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
+        // SAFETY: HWND is an opaque value checked by Win32, not a Rust pointer dereference.
         unsafe { IsWindow(hwnd as HWND) != 0 }
     }
     #[cfg(not(windows))]
@@ -438,6 +439,7 @@ pub fn target_integrity_compatibility(hwnd: isize) -> TargetIntegrityCompatibili
     let current_opened =
         unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut current_token) } != 0;
     let target_opened = current_opened
+        // SAFETY: target_process is still open and target_token is a writable out slot.
         && unsafe { OpenProcessToken(target_process, TOKEN_QUERY, &mut target_token) } != 0;
     let result = if target_opened {
         classify_integrity_rids(
@@ -490,20 +492,24 @@ pub fn inspect_window_identity(hwnd: isize) -> Result<WindowIdentity, String> {
         GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
     };
 
+    // SAFETY: IsWindow treats this HWND as an opaque identifier, including stale values.
     if hwnd == 0 || unsafe { IsWindow(hwnd as HWND) } == 0 {
         return Err("window HWND is not live".to_string());
     }
 
     let mut owner_pid = 0u32;
+    // SAFETY: owner_pid is a writable DWORD for the synchronous owner query.
     if unsafe { GetWindowThreadProcessId(hwnd as HWND, &mut owner_pid) } == 0 || owner_pid == 0 {
         return Err("window owner PID could not be resolved".to_string());
     }
 
+    // SAFETY: the title length query treats HWND as an opaque identifier.
     let title_length = unsafe { GetWindowTextLengthW(hwnd as HWND) };
     if title_length <= 0 {
         return Err("window title is empty or unavailable".to_string());
     }
     let mut title = vec![0u16; title_length as usize + 1];
+    // SAFETY: title supplies writable UTF-16 storage with the specified capacity.
     let title_written =
         unsafe { GetWindowTextW(hwnd as HWND, title.as_mut_ptr(), title.len() as i32) };
     if title_written != title_length {
@@ -512,6 +518,7 @@ pub fn inspect_window_identity(hwnd: isize) -> Result<WindowIdentity, String> {
     let title = String::from_utf16(&title[..title_written as usize])
         .map_err(|_| "window title is not valid UTF-16".to_string())?;
 
+    // SAFETY: OpenProcess only takes scalar arguments; a non-null result is owned.
     let process = unsafe {
         OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
@@ -547,6 +554,8 @@ pub fn inspect_window_identity(hwnd: isize) -> Result<WindowIdentity, String> {
             dwLowDateTime: 0,
             dwHighDateTime: 0,
         };
+        // SAFETY: process remains open with query rights and all FILETIME outputs
+        // are distinct writable locals for this synchronous call.
         if unsafe {
             GetProcessTimes(
                 process,
@@ -562,6 +571,8 @@ pub fn inspect_window_identity(hwnd: isize) -> Result<WindowIdentity, String> {
 
         let mut image_path = [0u16; 4096];
         let mut image_length = image_path.len() as u32;
+        // SAFETY: process remains open with query rights; image_length gives the
+        // capacity in UTF-16 units and is a writable in/out parameter.
         if unsafe {
             QueryFullProcessImageNameW(process, 0, image_path.as_mut_ptr(), &mut image_length)
         } == 0
@@ -584,6 +595,7 @@ pub fn inspect_window_identity(hwnd: isize) -> Result<WindowIdentity, String> {
             process_image_basename: image_basename,
         })
     })();
+    // SAFETY: this is the owned OpenProcess handle, closed once after all queries.
     unsafe {
         CloseHandle(process);
     }
@@ -608,6 +620,7 @@ pub fn virtual_key_for_scan_code(hwnd: isize, scan_code: u16) -> Result<i32, Str
     if hwnd == 0 || scan_code == 0 {
         return Err("scan-code mapping requires nonzero HWND and scan code".to_string());
     }
+    // SAFETY: the optional process-ID output is null; the HWND is an opaque identifier.
     let thread_id = unsafe {
         GetWindowThreadProcessId(
             hwnd as windows_sys::Win32::Foundation::HWND,
@@ -617,10 +630,13 @@ pub fn virtual_key_for_scan_code(hwnd: isize, scan_code: u16) -> Result<i32, Str
     if thread_id == 0 {
         return Err("target keyboard thread could not be resolved".to_string());
     }
+    // SAFETY: the layout query takes only the returned Windows thread ID.
     let layout = unsafe { GetKeyboardLayout(thread_id) };
     if layout.is_null() {
         return Err("target keyboard layout could not be resolved".to_string());
     }
+    // SAFETY: layout is a non-null HKL from GetKeyboardLayout; the scan code and
+    // mapping mode are scalar arguments.
     let virtual_key = unsafe { MapVirtualKeyExW(u32::from(scan_code), MAPVK_VSC_TO_VK_EX, layout) };
     if virtual_key == 0 {
         return Err(format!(
@@ -659,15 +675,20 @@ pub fn find_sky_window(process_names: &[String], allow_title_fallback: bool) -> 
     }
 
     unsafe extern "system" fn visit(hwnd: HWND, context: LPARAM) -> i32 {
+        // SAFETY: EnumWindows forwards the unique stack Search pointer synchronously.
+        // No other code accesses that Search during enumeration.
         let search = unsafe { &mut *(context as *mut Search) };
+        // SAFETY: Win32 supplied the HWND as an opaque callback argument.
         if unsafe { IsWindowVisible(hwnd) } == 0 {
             return 1;
         }
+        // SAFETY: the length query takes the opaque HWND provided by EnumWindows.
         let length = unsafe { GetWindowTextLengthW(hwnd) };
         if length <= 0 {
             return 1;
         }
         let mut title = vec![0u16; length as usize + 1];
+        // SAFETY: title is writable for its full UTF-16 capacity during the call.
         let written = unsafe { GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32) };
         if written <= 0 {
             return 1;
@@ -677,14 +698,18 @@ pub fn find_sky_window(process_names: &[String], allow_title_fallback: bool) -> 
             return 1;
         }
         let mut pid = 0u32;
+        // SAFETY: pid is a writable DWORD; the callback HWND is an opaque identifier.
         if unsafe { GetWindowThreadProcessId(hwnd, &mut pid) } == 0 {
             return 1;
         }
         let mut process_name = None;
+        // SAFETY: OpenProcess takes the queried PID and scalar flags only.
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if !handle.is_null() {
             let mut buffer = [0u16; 4096];
             let mut size = buffer.len() as u32;
+            // SAFETY: handle is still open with query rights; size gives buffer capacity
+            // in UTF-16 units and is writable for the returned length.
             if unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size) } != 0
             {
                 process_name = String::from_utf16(&buffer[..size as usize])
@@ -695,6 +720,7 @@ pub fn find_sky_window(process_names: &[String], allow_title_fallback: bool) -> 
                             .map(|name| name.to_string_lossy().into_owned())
                     });
             }
+            // SAFETY: this owned OpenProcess handle is closed once, after its last query.
             unsafe {
                 CloseHandle(handle);
             }
@@ -720,6 +746,8 @@ pub fn find_sky_window(process_names: &[String], allow_title_fallback: bool) -> 
     // search owns its process-name strings, so the callback context has no
     // fabricated reference lifetime.
     let context = &mut search as *mut Search as LPARAM;
+    // SAFETY: search is live and uniquely borrowed until the synchronous enumeration
+    // returns; visit has the required system ABI and does not retain the pointer.
     unsafe {
         EnumWindows(Some(visit), context);
     }
@@ -741,6 +769,7 @@ pub fn focus_window(hwnd: isize) -> bool {
     if hwnd == 0 {
         return false;
     }
+    // SAFETY: both APIs use HWND as an opaque identifier and take no Rust pointers.
     unsafe {
         ShowWindow(hwnd as _, SW_RESTORE);
         SetForegroundWindow(hwnd as _) != 0
@@ -908,12 +937,14 @@ mod tests {
             dwHighDateTime: 0,
         };
         assert_ne!(
+            // SAFETY: process is the live query handle above and each FILETIME is writable.
             unsafe { GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) },
             0
         );
         let mut image = [0u16; 4096];
         let mut image_length = image.len() as u32;
         assert_ne!(
+            // SAFETY: process is still open; image_length gives the writable UTF-16 capacity.
             unsafe {
                 QueryFullProcessImageNameW(process, 0, image.as_mut_ptr(), &mut image_length)
             },

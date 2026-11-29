@@ -312,6 +312,7 @@ pub(crate) fn send_prepared_terminal_up_once(
         terminal_up_send_with(requested, &mut sample_qpc, || {
             // Clear stale thread-local state after the optional start
             // sample and immediately before the authoritative syscall.
+            // SAFETY: SetLastError changes only this thread's error slot and takes no pointers.
             unsafe { SetLastError(0) };
             // SAFETY: PreparedPhysicalPacket initializes exactly this fixed
             // prefix and owns the storage until the one-call sender returns.
@@ -391,6 +392,7 @@ fn send_once_prepared_view(
         let inputs = prepared.inputs.as_ptr();
         // Reset the thread-local error before the final correctness sample so
         // short insertion evidence cannot inherit an unrelated prior error.
+        // SAFETY: SetLastError takes a scalar and writes this thread's error slot only.
         unsafe { SetLastError(0) };
         let started_ticks = match supplied_started_ticks {
             Some(ticks) => ticks,
@@ -993,6 +995,8 @@ mod tests {
 
         let (inputs, len) = build_inputs(PhysicalPacket::new(0b1, 0b10), None);
         assert_eq!(len, 2);
+        // SAFETY: build_inputs initialized the reported two INPUTs. Both events
+        // are keyboard inputs with the ki union member initialized.
         unsafe {
             let first = inputs[0].assume_init_ref();
             let second = inputs[1].assume_init_ref();

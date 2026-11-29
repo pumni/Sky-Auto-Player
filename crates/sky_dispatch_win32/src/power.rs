@@ -325,6 +325,8 @@ impl ProcessPowerThrottlingGuard {
 
             // Query existing state first. If the OS query fails, do not attempt to
             // mutate the process power throttling state, preserving safe restoration.
+            // SAFETY: process is the current-process pseudo-handle, and previous is a
+            // writable structure of the size expected for ProcessPowerThrottling.
             let queried = unsafe {
                 GetProcessInformation(
                     process,
@@ -356,6 +358,8 @@ impl ProcessPowerThrottlingGuard {
                 StateMask: 0,
             };
 
+            // SAFETY: the current-process pseudo-handle and initialized, correctly
+            // sized throttling structure remain valid for this synchronous call.
             let active = unsafe {
                 SetProcessInformation(
                     process,

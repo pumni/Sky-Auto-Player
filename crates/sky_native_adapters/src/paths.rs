@@ -481,6 +481,10 @@ fn resolve_user_music_root(app_data_root: &Path, install_root: &Path) -> Result<
 }
 
 #[cfg(test)]
+#[path = "../tests/support/resolver.rs"]
+mod resolver_fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -636,125 +640,55 @@ mod tests {
         assert!(err.contains("must be an absolute path"), "{err}");
     }
 
-    static RESOLVER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    struct EnvGuard {
-        vars: Vec<(&'static str, Option<std::ffi::OsString>)>,
-    }
-
-    impl EnvGuard {
-        fn set(pairs: &[(&'static str, &std::path::Path)]) -> Self {
-            let mut vars = Vec::new();
-            for (key, val) in pairs {
-                vars.push((*key, std::env::var_os(key)));
-                // SAFETY: every EnvGuard caller holds RESOLVER_TEST_LOCK, so
-                // these test-only process environment changes cannot race
-                // another resolver test in this crate.
-                unsafe {
-                    std::env::set_var(key, val);
-                }
-            }
-            Self { vars }
-        }
-
-        fn set_raw(pairs: &[(&'static str, &str)]) -> Self {
-            let mut vars = Vec::new();
-            for (key, val) in pairs {
-                vars.push((*key, std::env::var_os(key)));
-                // SAFETY: every EnvGuard caller holds RESOLVER_TEST_LOCK, so
-                // these test-only process environment changes cannot race
-                // another resolver test in this crate.
-                unsafe {
-                    std::env::set_var(key, val);
-                }
-            }
-            Self { vars }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            for (key, prev) in &self.vars {
-                match prev {
-                    // SAFETY: EnvGuard retains the resolver test lock for its
-                    // lifetime, serializing restoration with other env tests.
-                    Some(val) => unsafe {
-                        std::env::set_var(key, val);
-                    },
-                    // SAFETY: EnvGuard retains the resolver test lock for its
-                    // lifetime, serializing restoration with other env tests.
-                    None => unsafe {
-                        std::env::remove_var(key);
-                    },
-                }
-            }
-        }
-    }
-
     #[test]
     fn resolve_rejects_relative_app_data_root_override() {
-        let _lock = RESOLVER_TEST_LOCK.lock().unwrap();
-        let _guard = EnvGuard::set_raw(&[("SKY_APP_DATA_ROOT", ".")]);
-        let err = AppPaths::resolve().unwrap_err();
-        assert!(
-            err.contains("relative overrides are not permitted")
-                || err.contains("must be absolute"),
-            "unexpected error: {err}"
+        super::resolver_fixture::run_resolver_cases(
+            concat!(
+                module_path!(),
+                "::resolve_rejects_relative_app_data_root_override"
+            )
+            .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+            .unwrap(),
+            &[super::resolver_fixture::ResolverCase::RelativeAppData],
         );
     }
 
     #[test]
     fn resolve_rejects_relative_songs_dir_override() {
-        let _lock = RESOLVER_TEST_LOCK.lock().unwrap();
-        let _guard = EnvGuard::set_raw(&[("SKY_SONGS_DIR", "songs")]);
-        let err = AppPaths::resolve().unwrap_err();
-        assert!(
-            err.contains("relative overrides are not permitted")
-                || err.contains("must be absolute"),
-            "unexpected error: {err}"
+        super::resolver_fixture::run_resolver_cases(
+            concat!(
+                module_path!(),
+                "::resolve_rejects_relative_songs_dir_override"
+            )
+            .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+            .unwrap(),
+            &[super::resolver_fixture::ResolverCase::RelativeSongs],
         );
     }
 
     #[test]
     fn resolve_rejects_absolute_app_data_root_inside_install_root() {
-        let _lock = RESOLVER_TEST_LOCK.lock().unwrap();
-        let temp = std::env::temp_dir().join(format!("sky-resolver-inside-{}", std::process::id()));
-        let install_root = temp.join("install");
-        let nested_app_data = install_root.join("data");
-        fs::create_dir_all(&install_root).unwrap();
-
-        let _guard = EnvGuard::set(&[
-            ("SKY_INSTALL_ROOT", &install_root),
-            ("SKY_APP_DATA_ROOT", &nested_app_data),
-        ]);
-        let err = AppPaths::resolve().unwrap_err();
-        assert!(
-            err.contains("must not reside inside install root")
-                || err.contains("canonically resolves inside install root"),
-            "unexpected error: {err}"
+        super::resolver_fixture::run_resolver_cases(
+            concat!(
+                module_path!(),
+                "::resolve_rejects_absolute_app_data_root_inside_install_root"
+            )
+            .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+            .unwrap(),
+            &[super::resolver_fixture::ResolverCase::NestedAppData],
         );
-        let _ = fs::remove_dir_all(&temp);
     }
 
     #[test]
     fn resolve_accepts_valid_external_absolute_app_data_override() {
-        let _lock = RESOLVER_TEST_LOCK.lock().unwrap();
-        let temp = std::env::temp_dir().join(format!("sky-resolver-valid-{}", std::process::id()));
-        let install_root = temp.join("install");
-        let external_app_data = temp.join("app_data");
-        fs::create_dir_all(&install_root).unwrap();
-        fs::create_dir_all(&external_app_data).unwrap();
-
-        let _guard = EnvGuard::set(&[
-            ("SKY_INSTALL_ROOT", &install_root),
-            ("SKY_APP_DATA_ROOT", &external_app_data),
-        ]);
-        let paths = AppPaths::resolve().expect("valid external override must succeed");
-        assert_eq!(paths.config_root(), external_app_data.as_path());
-        assert_eq!(paths.data_root(), external_app_data.as_path());
-        assert!(!paths.config_root().starts_with(&install_root));
-        assert!(paths.assert_clean_boundary().is_ok());
-
-        let _ = fs::remove_dir_all(&temp);
+        super::resolver_fixture::run_resolver_cases(
+            concat!(
+                module_path!(),
+                "::resolve_accepts_valid_external_absolute_app_data_override"
+            )
+            .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+            .unwrap(),
+            &[super::resolver_fixture::ResolverCase::ExternalAppData],
+        );
     }
 }

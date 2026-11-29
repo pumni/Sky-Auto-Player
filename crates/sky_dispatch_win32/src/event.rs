@@ -114,6 +114,7 @@ impl OwnedEvent {
             if result == WAIT_OBJECT_0 {
                 Ok(())
             } else {
+                // SAFETY: reads the calling thread's last error without pointer arguments.
                 Err(unsafe { GetLastError() })
             }
         }

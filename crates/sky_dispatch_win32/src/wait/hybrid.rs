@@ -366,6 +366,7 @@ impl HybridWaiter {
                         );
                     }
                     return WaitResult::failed(WaitFailure::MultiWait {
+                        // SAFETY: GetLastError reads this thread's error from the wait result.
                         win32_error: unsafe { windows_sys::Win32::Foundation::GetLastError() },
                     });
                 }

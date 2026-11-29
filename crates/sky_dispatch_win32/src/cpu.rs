@@ -1,3 +1,4 @@
+use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes,
 };
@@ -6,11 +7,13 @@ use windows_sys::Win32::System::Threading::{
 /// Includes both user and kernel time.
 /// Returns 0 if the query fails.
 pub fn current_thread_cpu_time_us() -> u64 {
-    let mut creation_time = unsafe { std::mem::zeroed() };
-    let mut exit_time = unsafe { std::mem::zeroed() };
-    let mut kernel_time = unsafe { std::mem::zeroed() };
-    let mut user_time = unsafe { std::mem::zeroed() };
+    let mut creation_time = FILETIME::default();
+    let mut exit_time = FILETIME::default();
+    let mut kernel_time = FILETIME::default();
+    let mut user_time = FILETIME::default();
 
+    // SAFETY: the current-thread pseudo-handle is valid here. All four
+    // output pointers refer to distinct writable FILETIME locals.
     let success = unsafe {
         GetThreadTimes(
             GetCurrentThread(),
@@ -36,11 +39,13 @@ pub fn current_thread_cpu_time_us() -> u64 {
 /// Includes both user and kernel time across all threads.
 /// Returns 0 if the query fails.
 pub fn current_process_cpu_time_us() -> u64 {
-    let mut creation_time = unsafe { std::mem::zeroed() };
-    let mut exit_time = unsafe { std::mem::zeroed() };
-    let mut kernel_time = unsafe { std::mem::zeroed() };
-    let mut user_time = unsafe { std::mem::zeroed() };
+    let mut creation_time = FILETIME::default();
+    let mut exit_time = FILETIME::default();
+    let mut kernel_time = FILETIME::default();
+    let mut user_time = FILETIME::default();
 
+    // SAFETY: the current-process pseudo-handle is valid here. All four
+    // output pointers refer to distinct writable FILETIME locals.
     let success = unsafe {
         GetProcessTimes(
             GetCurrentProcess(),

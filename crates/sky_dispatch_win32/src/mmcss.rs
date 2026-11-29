@@ -77,6 +77,7 @@ impl MmcssGuard {
                 let thread = unsafe { GetCurrentThread() };
                 // SAFETY: both operations use the valid current-thread handle.
                 let old_priority = unsafe { GetThreadPriority(thread) };
+                // SAFETY: SetThreadPriority borrows the current-thread pseudo-handle above.
                 if old_priority != i32::MAX && unsafe { SetThreadPriority(thread, priority) } != 0 {
                     return Self {
                         mmcss_handle: std::ptr::null_mut(),

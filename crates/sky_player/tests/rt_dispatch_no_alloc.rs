@@ -42,10 +42,12 @@ unsafe impl GlobalAlloc for CountingAllocator {
         if is_counting_active() {
             ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
         }
+        // SAFETY: the caller supplies a valid nonzero GlobalAlloc layout unchanged to System.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: the caller supplies the live System allocation and its matching layout.
         unsafe { System.dealloc(ptr, layout) }
     }
 
@@ -53,6 +55,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
         if is_counting_active() {
             ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
         }
+        // SAFETY: the caller supplies a valid nonzero GlobalAlloc layout unchanged to System.
         unsafe { System.alloc_zeroed(layout) }
     }
 
@@ -60,6 +63,8 @@ unsafe impl GlobalAlloc for CountingAllocator {
         if is_counting_active() {
             ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
         }
+        // SAFETY: the caller supplies a live System allocation, its original layout,
+        // and a new size satisfying the GlobalAlloc realloc contract.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }

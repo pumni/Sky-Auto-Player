@@ -79,14 +79,14 @@ pub enum WindowIdentityContinuity {
     QueryUnavailable,
 }
 
-// A process HANDLE is a kernel object handle that may be used for concurrent
-// read-only queries from the supervisor thread and closed by the owning
-// session thread after that supervisor has joined.
+// SAFETY: this owns an OpenProcess handle, which can be moved between
+// threads and closed on any thread. Moving the authority transfers its sole
+// close obligation; synthetic authorities own no handle.
 unsafe impl Send for WindowIdentityAuthority {}
-// SAFETY: identity strings and the handle value are immutable after
-// construction. Concurrent methods issue read-only queries on the same
-// process handle. Drop requires unique access and runs only after the final
-// Arc held by the session target, worker, or supervisor is released.
+// SAFETY: shared methods read immutable identity data and borrow the same
+// process handle for concurrent kernel queries. Test overrides are atomic.
+// Shared owners keep the authority live; Drop has unique access and closes
+// the handle only after the final owner releases it.
 unsafe impl Sync for WindowIdentityAuthority {}
 
 impl WindowIdentityAuthority {
@@ -243,6 +243,8 @@ impl WindowIdentityAuthority {
                 dwLowDateTime: 0,
                 dwHighDateTime: 0,
             };
+            // SAFETY: self retains the process handle throughout the query, and the
+            // four FILETIME outputs are writable and distinct.
             if unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) }
                 == 0
             {
@@ -253,6 +255,8 @@ impl WindowIdentityAuthority {
             }
             let mut image = [0u16; 4096];
             let mut image_length = image.len() as u32;
+            // SAFETY: self retains a query-capable process handle; image_length gives
+            // the writable UTF-16 buffer capacity and receives the written length.
             if unsafe {
                 QueryFullProcessImageNameW(handle, 0, image.as_mut_ptr(), &mut image_length)
             } == 0
@@ -292,10 +296,12 @@ impl WindowIdentityAuthority {
             use windows_sys::Win32::Foundation::HWND;
             use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
             let hwnd = self.identity.hwnd as HWND;
+            // SAFETY: IsWindow takes the stored HWND as an opaque identifier.
             if unsafe { IsWindow(hwnd) } == 0 {
                 return WindowIdentityContinuity::WindowUnavailable;
             }
             let mut owner_pid = 0u32;
+            // SAFETY: the synchronous owner query writes to the live DWORD owner_pid.
             if unsafe { GetWindowThreadProcessId(hwnd, &mut owner_pid) } == 0 {
                 WindowIdentityContinuity::QueryUnavailable
             } else if owner_pid != self.identity.owner_pid {
@@ -465,10 +471,12 @@ pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, St
         GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
     };
 
+    // SAFETY: IsWindow accepts the opaque HWND as an identifier to check.
     if hwnd == 0 || unsafe { IsWindow(hwnd as HWND) } == 0 {
         return Err("window HWND is not live".to_string());
     }
     let mut owner_pid = 0u32;
+    // SAFETY: owner_pid is a writable DWORD throughout the owner query.
     if unsafe { GetWindowThreadProcessId(hwnd as HWND, &mut owner_pid) } == 0 || owner_pid == 0 {
         return Err("window owner PID could not be resolved".to_string());
     }
@@ -492,11 +500,13 @@ pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, St
             WAIT_OBJECT_0 => return Err("window owner process is not live".to_string()),
             _ => return Err("window owner process liveness could not be queried".to_string()),
         }
+        // SAFETY: the title length query uses HWND purely as an opaque identifier.
         let title_length = unsafe { GetWindowTextLengthW(hwnd as HWND) };
         if title_length <= 0 {
             return Err("window title is empty or unavailable".to_string());
         }
         let mut title = vec![0u16; title_length as usize + 1];
+        // SAFETY: title supplies writable UTF-16 storage with the specified capacity.
         let title_written =
             unsafe { GetWindowTextW(hwnd as HWND, title.as_mut_ptr(), title.len() as i32) };
         if title_written != title_length {
@@ -520,6 +530,8 @@ pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, St
             dwLowDateTime: 0,
             dwHighDateTime: 0,
         };
+        // SAFETY: process remains open with query rights and each initialized
+        // FILETIME is a distinct writable output slot.
         if unsafe {
             GetProcessTimes(
                 process,
@@ -534,6 +546,8 @@ pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, St
         }
         let mut image_path = [0u16; 4096];
         let mut image_length = image_path.len() as u32;
+        // SAFETY: process remains open with query rights; image_length supplies
+        // the writable UTF-16 capacity and receives the written length.
         if unsafe {
             QueryFullProcessImageNameW(process, 0, image_path.as_mut_ptr(), &mut image_length)
         } == 0
@@ -548,7 +562,9 @@ pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, St
             .filter(|name| !name.is_empty())
             .ok_or_else(|| "process image basename is unavailable".to_string())?;
         let mut confirmed_owner_pid = 0u32;
+        // SAFETY: IsWindow uses HWND only as an opaque identifier.
         if unsafe { IsWindow(hwnd as HWND) } == 0
+            // SAFETY: the synchronous owner query may write to confirmed_owner_pid.
             || unsafe { GetWindowThreadProcessId(hwnd as HWND, &mut confirmed_owner_pid) } == 0
             || confirmed_owner_pid != owner_pid
         {
@@ -574,6 +590,8 @@ pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, St
             process_identity_test_override: AtomicU8::new(u8::MAX),
         }),
         Err(error) => {
+            // SAFETY: identity capture failed before transfer; this is the sole owner
+            // of the non-null OpenProcess handle and all queries have returned.
             unsafe { CloseHandle(process) };
             Err(error)
         }

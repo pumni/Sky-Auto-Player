@@ -175,6 +175,7 @@ fn watcher_message_loop(
     let mut message = MSG::default();
     // SAFETY: MSG is initialized and no message is removed by PM_NOREMOVE.
     unsafe { PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_NOREMOVE) };
+    // SAFETY: GetCurrentThreadId takes no arguments and reads the running thread.
     let thread_id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
     state
         .thread_id

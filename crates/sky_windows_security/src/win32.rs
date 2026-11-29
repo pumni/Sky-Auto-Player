@@ -533,6 +533,7 @@ pub(crate) fn credential_is_session_persistent(target: &str) -> Result<bool, Nat
     let mut pointer = null_mut();
     // SAFETY: target_wide is NUL-terminated and pointer is a valid out slot.
     if unsafe { CredReadW(target_wide.as_ptr(), CRED_TYPE_GENERIC, 0, &mut pointer) } == 0 {
+        // SAFETY: GetLastError reads the calling thread's error after CredReadW failed.
         let code = unsafe { GetLastError() };
         if code == ERROR_NOT_FOUND {
             return Err(NativeBoundaryError::new(
@@ -590,6 +591,7 @@ fn read_credential(target: &str) -> Result<Zeroizing<String>, CredentialReadErro
     let mut pointer = null_mut();
     // SAFETY: target_wide is NUL-terminated and pointer is a valid out slot.
     if unsafe { CredReadW(target_wide.as_ptr(), CRED_TYPE_GENERIC, 0, &mut pointer) } == 0 {
+        // SAFETY: GetLastError reads the calling thread's error after CredReadW failed.
         let code = unsafe { GetLastError() };
         if code == ERROR_NOT_FOUND {
             return Err(CredentialReadError::Absent);
@@ -719,6 +721,7 @@ pub(crate) fn credential_delete(target: &str) -> Result<bool, NativeBoundaryErro
     if unsafe { CredDeleteW(target_wide.as_ptr(), CRED_TYPE_GENERIC, 0) } != 0 {
         return Ok(true);
     }
+    // SAFETY: GetLastError reads the calling thread's error after CredDeleteW failed.
     if unsafe { GetLastError() } == ERROR_NOT_FOUND {
         Ok(false)
     } else {

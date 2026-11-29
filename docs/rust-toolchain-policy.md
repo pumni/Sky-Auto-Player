@@ -30,7 +30,9 @@ The root `rustfmt.toml` fixes the 2024 language and style editions, LF
 output, 100 columns, and four-space indentation on the stable pin. All eight
 members inherit the workspace lint policy. Rust denies unsafe operations
 outside explicit blocks in unsafe functions and unused must-use results.
-Clippy denies holding locks across await and shipping `dbg!` calls.
+Clippy denies holding locks across await, shipping `dbg!` calls, and unsafe
+blocks or implementations without a local safety rationale. Record the actual
+preconditions for pointers, handles, callbacks, or shared state at their use.
 Keep existing crate-specific unsafe restrictions and scope any justified lint
 exception to the affected invariant. The workspace uses default Clippy checks
 and the explicit deny policy in `Cargo.toml`.
@@ -57,6 +59,10 @@ or warning-level compiler flags simply to pass a gate. Existing justified
 lint exceptions must be reviewed in context; a green gate is not evidence
 that every suppression is justified. Architecture audit advisories are a
 separate policy and are not compiler warnings.
+
+Resolver tests pass overrides to an exact test subprocess via `Command::env`.
+They do not mutate the test harness environment. Keep child inputs explicit,
+check that the requested case ran, and propagate its failure.
 
 ## Dependency governance
 
