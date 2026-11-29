@@ -502,6 +502,19 @@ and performed, report:
     Native ReceiveOnly: NOT RUN
     Live Sky gameplay: NOT RUN
 
+## Lean Native Playback WP1 measurement preparation
+
+The test-only `lean-receive-only` example captures key messages addressed to
+its own top-level window. The handler samples QPC once per key message and
+stores numeric fields in a preallocated buffer. The receiver exports only
+after a bounded close-and-settle interval. Its readiness record identifies
+the run, process creation time, HWND and QPC frequency. The capture uses a
+separate schema from the WinForms correctness oracle.
+
+The [WP1 evidence and reproduction record](evidence/lean-native-playback/wp1.md)
+describes the nonphysical plan and the remaining execution binding. Native
+execution needs separate owner approval under this runbook.
+
 ## Evidence interpretation
 
 Keep sender timing separate from game sampling. **SendInput** completion does
