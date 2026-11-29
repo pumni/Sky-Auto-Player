@@ -1082,22 +1082,20 @@ fn run_windows(args: RunArgs) -> i32 {
         object.insert("timing_observer_for_qualification".to_string(), json!(args.timing_observer_for_qualification));
         object.insert("qpc_read_count_available".to_string(), json!(qpc_read_count.is_some()));
         object.insert("qpc_read_count".to_string(), json!(qpc_read_count));
-        object.insert("lifecycle_measurement".to_string(), json!({
-            "schema_version": 2,
-            "native_session_identity": { "run_id": args.run_id, "scenario": args.scenario.label() },
+        let mut lifecycle = evidence_report::lifecycle_identity(&args, lifecycle_qpc_frequency_hz,
+            lifecycle_evidence.playback_armed_qpc_ticks, worker_joined_qpc_ticks);
+        lifecycle.extend(json!({
             "qpc_clock_source": "Windows QueryPerformanceCounter",
             "playback_admission_event": "system_power_ready_to_armed_publication",
-            "qpc_frequency_hz": lifecycle_qpc_frequency_hz,
             "acceptance_pre_arm_qpc_ticks_diagnostic": acceptance_pre_arm_qpc_ticks,
-            "playback_armed_qpc_ticks": lifecycle_evidence.playback_armed_qpc_ticks,
             "stop_requested_qpc_ticks": stop_requested_qpc_ticks,
-            "worker_joined_qpc_ticks": worker_joined_qpc_ticks,
             "worker_release_verified_qpc_ticks": lifecycle_evidence.worker_release_verified_qpc_ticks,
             "post_join_report_and_receiveonly_validation_completed_qpc_ticks": post_join_report_and_receiveonly_validation_completed_qpc_ticks,
             "release_sample_gate_proof_complete": release_sample_gate_proof_complete,
             "raw_up_syscall_count": lifecycle_evidence.raw_up_syscall_count,
             "raw_up_syscall_count_source": "sum of worker TerminalSendAttemptEvidence.raw_calls",
-        }));
+        }).as_object().expect("lifecycle diagnostics object").clone());
+        object.insert("lifecycle_measurement".into(), Value::Object(lifecycle));
         object.insert("native_timing_telemetry".to_string(), timing_telemetry);
         object.insert("native_timing_telemetry_available".to_string(), json!(timing_telemetry_available));
         object.insert("native_timing_telemetry_unavailable_reason".to_string(), json!(timing_telemetry_unavailable_reason));
@@ -1135,11 +1133,7 @@ fn run_windows(args: RunArgs) -> i32 {
         object.insert("scenario_hold_us".to_string(), json!(scenario_hold_us));
         object.insert("scenario_uses_isolated_long_hold".to_string(), json!(scenario_uses_isolated_long_hold));
         object.insert("workload_definition_identity".to_string(), json!(workload_definition_identity));
-        if args.scenario == Scenario::ChordWidthPilotV1 {
-            object.insert("pilot_chord_width".to_string(), json!(args.pilot_chord_width));
-            object.insert("pilot_cadence_us".to_string(), json!(self::scenarios::PILOT_CADENCE_US));
-            object.insert("pilot_onset_count".to_string(), json!(self::scenarios::PILOT_CHORD_ONSET_COUNT));
-        }
+        evidence_report::attach_pilot_geometry(object, &args);
         object.insert("observed_telemetry_mixed_packet_count".to_string(), json!(observed_telemetry_mixed_packet_count));
         object.insert("physical_packet_attempt_count".to_string(), json!(snapshot.precision_packet_attempts));
         object.insert("expected_down_key_count".to_string(), json!(sink_expected_down.len())); object.insert("expected_up_key_count".to_string(), json!(sink_expected_up.len())); object.insert("control_actions".to_string(), json!({"first_physical_commit_observed": first_physical_commit_observed, "pause_observed": pause_observed, "pause_cleanup_verified": pause_cleanup_verified, "pause_cleanup_obligation_mask": pause_cleanup_obligation_mask, "pause_requested_qpc_ticks": pause_requested_qpc_ticks, "pause_cleanup_verified_qpc_ticks": pause_cleanup_verified_qpc_ticks, "resume_requested_qpc_ticks": resume_requested_qpc_ticks, "resume_call_completed_qpc_ticks": resume_call_completed_qpc_ticks, "resume_worker_commit_qpc_ticks": resume_worker_commit_qpc_ticks, "resume_worker_commit_elapsed_ticks": resume_worker_commit_elapsed_ticks, "resume_down_sender_pre_call_qpc_ticks": resume_down_sender_pre_call_qpc_ticks, "resume_requested": resume_requested, "system_suspend_terminal_observed": system_suspend_terminal_observed, "owner_process_terminated_at_first_down_checkpoint": owner_process_terminated_at_first_down_checkpoint, "target_changed": target_changed, "stop_requested": stop_requested, "skip_requested": skip_requested}));

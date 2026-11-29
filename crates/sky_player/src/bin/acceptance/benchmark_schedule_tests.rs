@@ -626,7 +626,6 @@ fn chord_width_pilot_v1_real_serializer_to_analyzer_cli_roundtrip() {
     });
     let mut details = super::super::snapshot_report::snapshot_json(&snapshot);
     let obj = details.as_object_mut().expect("details object");
-    obj.insert("calibration_placement".into(), json!("baseline"));
     obj.insert("timing_observer_for_qualification".into(), json!(true));
     obj.insert(
         "workload_definition_identity".into(),
@@ -665,7 +664,7 @@ fn chord_width_pilot_v1_real_serializer_to_analyzer_cli_roundtrip() {
         }),
     );
 
-    let ParsedCommand::Run(run_args) = parse_args(vec![
+    let ParsedCommand::Run(mut run_args) = parse_args(vec![
         "run".into(),
         "--allow-real-input".into(),
         "--run-id".into(),
@@ -695,11 +694,13 @@ fn chord_width_pilot_v1_real_serializer_to_analyzer_cli_roundtrip() {
         panic!("expected RunArgs");
     };
 
+    let mut historical_details = details.clone();
+    historical_details["calibration_placement"] = json!("baseline");
     let report_exit = super::super::evidence_report::write_report(
         &run_args,
         super::super::Verdict::Pass,
         "no-send serializer fixture",
-        details,
+        historical_details,
     );
     assert_eq!(report_exit, 0);
 
@@ -831,6 +832,85 @@ fn chord_width_pilot_v1_real_serializer_to_analyzer_cli_roundtrip() {
         serde_json::from_slice(&bad_ft_out.stdout).expect("valid JSON");
     assert_eq!(bad_ft_parsed["valid"], false);
     assert!(bad_ft_parsed["metrics"].is_null());
+
+    // WP1 consumes the actual worker policy through the real snapshot and report
+    // serializers. Only the 150-onset transport and receiver traces are synthetic.
+    let mock_plan = super::super::scenarios::scenario_plan_for_settings_with_pilot(
+        Scenario::CanonicalSingle,
+        500,
+        60,
+        None,
+        None,
+    )
+    .expect("short mock plan");
+    let (mut options, _, _) = super::super::modifier_guard::native_session_options(
+        mock_plan.schedule,
+        mock_plan.profile,
+        500,
+        Scenario::CanonicalSingle,
+        60,
+    )
+    .expect("mock options");
+    options.backend = sky_player::engine::BackendConfig::Mock {
+        latency_base_us: 0,
+        latency_per_key_us: 0,
+        fault_script: sky_player::engine::FaultInjectionScript::none(),
+    };
+    options.focus.require_focus = false;
+    let mock = NativeDispatchSession::new(options).expect("mock session");
+    mock.arm(0).expect("arm mock session");
+    assert!(
+        mock.join(std::time::Duration::from_secs(5))
+            .expect("joined mock")
+    );
+    let snapshot = mock.snapshot();
+    assert_eq!(snapshot.outcome.as_deref(), Some("finished"));
+    details.as_object_mut().unwrap().extend(
+        super::super::snapshot_report::snapshot_json(&snapshot)
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    let details_object = details.as_object_mut().unwrap();
+    run_args.run_id = "dddddddddddddddddddddddddddddddd".into();
+    run_args.evidence = temp_dir.join("wp1-rust-report.jsonl");
+    super::super::evidence_report::attach_pilot_geometry(details_object, &run_args);
+    let last_completion = details_object["native_timing_telemetry"]["records"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["sendinput_completion_qpc_ticks"]
+        .as_u64()
+        .unwrap();
+    details_object.insert(
+        "lifecycle_measurement".into(),
+        json!(super::super::evidence_report::lifecycle_identity(
+            &run_args,
+            Some(QPC_FREQ),
+            Some(2_000_000),
+            Some(last_completion + 1000)
+        )),
+    );
+    assert_eq!(
+        super::super::evidence_report::write_report(
+            &run_args,
+            super::super::Verdict::Pass,
+            "nonphysical WP1 serialization fixture",
+            details,
+        ),
+        0
+    );
+    let wp1_out = Command::new("node")
+        .arg(repo_root.join("scripts/test_wp1_rust_report.mjs"))
+        .arg(&temp_dir)
+        .output()
+        .expect("invoke WP1 offline reporter regression");
+    assert!(
+        wp1_out.status.success(),
+        "WP1 offline regression: stdout={} stderr={}",
+        String::from_utf8_lossy(&wp1_out.stdout),
+        String::from_utf8_lossy(&wp1_out.stderr)
+    );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

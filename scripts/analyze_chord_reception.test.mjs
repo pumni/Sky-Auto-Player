@@ -653,6 +653,10 @@ function wp1Fixture(width) {
   const { acceptanceReport: report, invocation, sinkReady } = fixture;
   const runId = 'd'.repeat(32);
   const details = report.details;
+  delete details.calibration_placement;
+  delete invocation.calibration_placement;
+  details.effective_spin_threshold_us = 1000;
+  details.spin_threshold_source = 'production_fixed_1000us';
   const freq = sinkReady.observer_qpc_frequency_hz;
   const joined = details.native_timing_telemetry.records.at(-1).sendinput_completion_qpc_ticks + 1000;
   const ready = { kind: 'lean-receive-only-v1', schema: 1, run_id: runId, pid: PID,

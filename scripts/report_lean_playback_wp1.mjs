@@ -112,7 +112,8 @@ export function summarizePairs(perRun, freq) {
 
 function main(argv) {
   const [mode, planFile, planSha, manifestFile, manifestSha, output, rowId] = argv;
-  assert((mode === 'case' && argv.length === 7) || (mode === 'paired' && argv.length === 6), 'invalid reporting command');
+  assert((['case', 'diagnostic'].includes(mode) && argv.length === 7) ||
+    (mode === 'paired' && argv.length === 6), 'invalid reporting command');
   assert(/^[0-9a-f]{64}$/.test(planSha) && /^[0-9a-f]{64}$/.test(manifestSha) &&
     hash(planFile) === planSha && hash(manifestFile) === manifestSha, 'approved plan or manifest hash mismatch');
   const plan = json(planFile);
@@ -122,11 +123,17 @@ function main(argv) {
     JSON.stringify(plan.rows) === JSON.stringify(rows) && manifest.profile === plan.profile &&
     manifest.schema === 1 && manifest.build_provenance === 'fresh_pinned_dist_build' &&
     path.resolve(output) === path.resolve(manifest.output_root), 'invalid approved plan/manifest bindings');
-  if (mode === 'case') {
+  if (mode === 'case' || mode === 'diagnostic') {
     const row = rows.find((candidate) => candidate.id === rowId);
     assert(row, 'unknown approved row');
     const result = readCase(output, row, planSha, manifestSha, manifest);
-    fs.writeFileSync(path.join(output, row.id, 'analysis.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
+    if (mode === 'diagnostic') {
+      // Read-only replay never contributes to campaign aggregation.
+      process.stdout.write(JSON.stringify({ ...result, diagnostic_only: true, accepted_for_aggregation: false,
+        historical_failure_record_present: fs.existsSync(path.join(output, row.id, 'failure.json')) }, null, 2) + '\n');
+    } else {
+      fs.writeFileSync(path.join(output, row.id, 'analysis.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
+    }
     process.exitCode = result.valid ? 0 : 1;
     return;
   }

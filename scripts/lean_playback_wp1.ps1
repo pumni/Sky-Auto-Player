@@ -316,7 +316,7 @@ function Invoke-Wp1Case {
             source_revision = $manifest.source.revision; source_tree_sha = $manifest.source.tree; source_tree_clean = $true
             harness_source_revision = $manifest.source.revision; harness_source_tree_sha = $manifest.source.tree
             harness_source_role = 'Candidate'; harness_binary_sha256 = $manifest.sender.sha256
-            workload = $Scenario; workload_version = $Scenario; scenario = $Scenario; calibration_placement = 'baseline'
+            workload = $Scenario; workload_version = $Scenario; scenario = $Scenario
             cpu_contention = $false; timing_margin_us = 500; sample_seconds = 15; game_fps = 60; configured_H_us = 17167
             owner_approved_receive_only_run = $true; report_window_match = $true; status = 'PASS'; exit_code = 0
             receiveonly_observer_mode = $observerMode; receiveonly_observer_version = $observerVersion

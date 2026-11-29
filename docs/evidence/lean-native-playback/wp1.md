@@ -88,5 +88,52 @@ isolate a Windows call or demonstrate game consumption. Absent handler
 overhead and worker CPU samples are NOT_MEASURABLE. No p99.9 estimates are
 generated.
 
-Native ReceiveOnly and paired measurements remain **NOT RUN** pending
-separate owner approval.
+Every new campaign requires separate owner approval before native
+ReceiveOnly or paired measurements begin.
+
+## Evidence contract correction after the first campaign
+
+The campaign at `007f858b05675bb3de1d0ee9ddf29a5a3ca9686d` is closed
+with one FAIL, 35 NOT RUN and zero valid pairs. The first WinForms run
+reported 300 events and a joined worker. Its report omitted the obsolete
+`calibration_placement` label, so the analyzer rejected the row.
+The recorded verdict and raw artifacts remain part of that revision.
+
+Both WP1 arms now require the raw Rust report to contain the number
+`effective_spin_threshold_us: 1000` and the string
+`spin_threshold_source: "production_fixed_1000us"`. The worker publishes
+both values during timing boot. The test override label remains invalid
+even if the numeric value is 1000. The invocation binds provenance and
+layout. It supplies neither runtime policy field. Historical
+`ChordWidthPilotV1` still requires its original calibration labels.
+The corrected contract keeps the WP1 profile name and binds each campaign
+to its own revision, manifest, plan and analyzer hashes.
+
+The original raw report contains both policy values. The original contract
+rejected it for the calibration label alone. The corrected diagnostic
+replay accepted the raw evidence with no rejection reasons. The replay
+was excluded from aggregation and the original row remains FAIL.
+
+| Evidence | Producer | Consumer contract |
+| --- | --- | --- |
+| Sender envelope and policy | Acceptance `write_report`, `snapshot_json`, worker timing boot | Run ID, scenario, Control A, FPS, margin and sample duration come from `RunArgs`. Numeric hold and spin are microseconds. `spin_threshold_source` identifies production policy. Cleanup masks/counts are integers, terminal errors are null on success, release proof and anomaly fields are booleans. CPU is optional microseconds. |
+| Geometry and join | Acceptance `attach_pilot_geometry`, `lifecycle_identity`, case reconciliation | Width, cadence in microseconds, 150 onsets, observer state and all three exact receiver counts. Lifecycle schema 2 binds the run and scenario, QPC in Hz and integer arm/join ticks in the same domain. Last send completion precedes or equals join. |
+| Packet and Up-slot trace | Worker telemetry and `observer_trace.rs` | Schema 28, complete counters, 300 ordered packets, width-sized scan masks in alternating Down/Up packets, no recovery or transport errors, and exact confirmed Up sidecars for every key. Absolute QPC at pre-call/completion and optional wake/wait boundaries is in ticks. Authored offsets and release floors are recomputed in ticks using checked ceil from the fixed hold and cadence. |
+| Attempt and invocation | `lean_playback_wp1.ps1` | Row, nonce, source revision/tree, manifest/plan and sender/arm hashes, exit and stream verdict, fixed workload, ENG-US HKL and operator non-composition assertion. These are independent of the raw snapshot policy. |
+| WinForms ready, stream and summary | Unchanged `native_acceptance_sink.ps1` and runner live identity check | Compat3 ready and event schema 3, summary schema 1. Exact FILETIME is preserved across source JSON and invocation, with PID/HWND, stream ID, sequence and per-event foreground identity. Final queue counts must reconcile. Handler percentiles are optional microseconds. |
+| Minimal ready, proof and capture | Test-only `lean_receive_only`, retained harness receiver binding and completion event | Schema 1 binds binary hashes, nonce, live PID/HWND/FILETIME, QPC frequency and width-derived count. The receiver validates `joined.proof` before settling. Offline analysis verifies the raw header and captured join/settle ticks against the independently observed live identity and sender lifecycle. Event scan/VK/direction, sequence and QPC are validated. This arm omits per-event foreground identity. |
+| Offline report and pairs | `report_lean_playback_wp1.mjs`, shared analyzer | Plan and manifest bytes bind the canonical schedule and fixture names. The analyzer emits Down-only onset latency and receiver-minus-completion, 300 sender envelopes, 150 each of Down and Up skew/common hold, and per-key hold. The reporter computes differences only for matched populations within a width and excludes a row with `failure.json` from pairing. |
+
+For retrospective diagnosis, the reporter accepts `diagnostic` in place
+of `case`, with the original plan and manifest paths and hashes, original
+evidence root and explicit row ID. Redirect stdout outside that campaign.
+This mode reads the same raw evidence as the live case analyzer and cannot
+write a receipt or contribute to aggregation. Verify the original file
+hashes before and after replay.
+
+The Rust acceptance binary test exercises its actual snapshot and report
+serializers with a mock-session snapshot and explicitly synthetic transport
+and receiver observations. Its Node test exercises the actual `case`,
+`diagnostic` and `paired` commands for both arms. A missing serializer field
+fails the positive cases. Missing, wrong and same-value test-override
+policy evidence fails the negative cases without modifying native artifacts.

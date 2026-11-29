@@ -1,5 +1,5 @@
 use super::RunArgs;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
@@ -30,6 +30,38 @@ impl Verdict {
             Self::Inconclusive => 2,
         }
     }
+}
+
+pub(super) fn attach_pilot_geometry(object: &mut Map<String, Value>, args: &RunArgs) {
+    if args.scenario == super::Scenario::ChordWidthPilotV1 {
+        object.insert("pilot_chord_width".into(), json!(args.pilot_chord_width));
+        object.insert(
+            "pilot_cadence_us".into(),
+            json!(super::scenarios::PILOT_CADENCE_US),
+        );
+        object.insert(
+            "pilot_onset_count".into(),
+            json!(super::scenarios::PILOT_CHORD_ONSET_COUNT),
+        );
+    }
+}
+
+pub(super) fn lifecycle_identity(
+    args: &RunArgs,
+    frequency_hz: Option<u64>,
+    armed_ticks: Option<u64>,
+    joined_ticks: Option<u64>,
+) -> Map<String, Value> {
+    Map::from_iter([
+        ("schema_version".into(), json!(2)),
+        (
+            "native_session_identity".into(),
+            json!({ "run_id": args.run_id, "scenario": args.scenario.label() }),
+        ),
+        ("qpc_frequency_hz".into(), json!(frequency_hz)),
+        ("playback_armed_qpc_ticks".into(), json!(armed_ticks)),
+        ("worker_joined_qpc_ticks".into(), json!(joined_ticks)),
+    ])
 }
 
 pub(super) fn write_report(args: &RunArgs, verdict: Verdict, reason: &str, details: Value) -> i32 {

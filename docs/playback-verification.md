@@ -517,6 +517,11 @@ describes the fresh-build plan, all case preflights, the existing runner's new
 versioned entry and paired reporting. Native execution needs separate owner
 approval under this runbook.
 
+WP1 verifies the actual worker spin policy from the raw Rust sender report.
+Both receiver arms require `effective_spin_threshold_us: 1000` and
+`spin_threshold_source: "production_fixed_1000us"`. The historical
+ChordWidthPilotV1 calibration fields remain specific to that profile.
+
 ## Evidence interpretation
 
 Keep sender timing separate from game sampling. **SendInput** completion does

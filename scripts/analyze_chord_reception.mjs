@@ -272,7 +272,12 @@ export function analyzePilotRun({
         `report top-level pilot settings mismatch: scenario=${acceptanceReport.scenario} variant=${acceptanceReport.admission_variant} margin=${acceptanceReport.timing_margin_us} sample=${acceptanceReport.sample_seconds} fps=${acceptanceReport.game_fps} min_hold=${acceptanceReport.min_hold_us}`,
       );
     }
-    if (details.calibration_placement !== 'baseline' ||
+    if (wp1 && (details.effective_spin_threshold_us !== 1000 ||
+        details.spin_threshold_source !== 'production_fixed_1000us')) {
+      fail('pilot_geometry_mismatch',
+        `WP1 fixed-spin evidence mismatch: threshold=${details.effective_spin_threshold_us} source=${details.spin_threshold_source}`);
+    }
+    if ((!wp1 && details.calibration_placement !== 'baseline') ||
         details.timing_observer_for_qualification !== true ||
         details.workload_definition_identity !== 'chord-width-pilot-v1' ||
         details.pilot_chord_width !== expectedWidth ||
@@ -281,7 +286,7 @@ export function analyzePilotRun({
         details.scenario_hold_us !== PILOT_HOLD_US) {
       fail(
         'pilot_geometry_mismatch',
-        `report details pilot settings mismatch: cal=${details.calibration_placement} obs=${details.timing_observer_for_qualification} workload=${details.workload_definition_identity} width=${details.pilot_chord_width}/${expectedWidth} cadence=${details.pilot_cadence_us} onsets=${details.pilot_onset_count} hold=${details.scenario_hold_us}`,
+        `report details pilot settings mismatch: ${wp1 ? '' : `cal=${details.calibration_placement} `}obs=${details.timing_observer_for_qualification} workload=${details.workload_definition_identity} width=${details.pilot_chord_width}/${expectedWidth} cadence=${details.pilot_cadence_us} onsets=${details.pilot_onset_count} hold=${details.scenario_hold_us}`,
       );
     }
     if (details.native_timing_telemetry_available !== true) {
@@ -327,7 +332,7 @@ export function analyzePilotRun({
         invocation.report_window_match !== true ||
         invocation.source_tree_clean !== true ||
         invocation.owner_approved_receive_only_run !== true ||
-        invocation.calibration_placement !== 'baseline' ||
+        (!wp1 && invocation.calibration_placement !== 'baseline') ||
         invocation.cpu_contention !== false ||
         invocation.timing_margin_us !== PILOT_TIMING_MARGIN_US ||
         invocation.game_fps !== PILOT_GAME_FPS ||
