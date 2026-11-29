@@ -744,10 +744,11 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     },
     async searchSongs(request: SearchRequest) {
       const requestId = ++searchRequestSequence;
-      const controlled = options.searchControl && request.query.trim().length > 0;
+      const searchControl = options.searchControl;
+      const controlled = searchControl !== undefined && request.query.trim().length > 0;
       if (controlled) {
-        options.searchControl.started(requestId, request);
-        await options.searchControl.waitForResponse(requestId, request);
+        searchControl.started(requestId, request);
+        await searchControl.waitForResponse(requestId, request);
       } else if (searchDelayMs > 0) {
         await new Promise<void>((resolve) => setTimeout(resolve, searchDelayMs));
       }
@@ -778,7 +779,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         liked_total: likedSongIds.size,
         generation,
       };
-      if (controlled) options.searchControl.resolved(requestId, request);
+      if (controlled) searchControl.resolved(requestId, request);
       return result;
     },
     async getSongDetail(request: DetailRequest) {
