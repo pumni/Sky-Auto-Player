@@ -680,7 +680,11 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
 #[test]
 fn rust_toolchain_resolver_and_setup_action_select_all_validation_lanes() {
     for path in [
-        "scripts/toolchain-pin.mjs",
+        "scripts/rust-pin.mjs",
+        "scripts/rust-pin.test.mjs",
+        "scripts/bun-pin.mjs",
+        "scripts/bun-pin.test.mjs",
+        "scripts/verify-bun-pin.mjs",
         ".github/actions/setup-rust-pinned/action.yml",
     ] {
         assert_lanes(&classify_paths([path.to_owned()]), &LANES);

@@ -182,9 +182,9 @@ authorization.
 
 ## Local command roots
 
-- At the repository root, run `node scripts/toolchain-pin.mjs exec -- cargo xtask check all`
-  for the canonical final static, Rust, and desktop gate. Prefix other root Cargo commands
-  below with the same resolver (see [Rust toolchain policy](rust-toolchain-policy.md)). `cargo xtask check desktop-native`
+- At the repository root, run `cargo xtask check all`
+  for the canonical final static, Rust, and desktop gate. Rustup selects the pinned
+  compiler from `rust-toolchain.toml` (see [Rust toolchain policy](rust-toolchain-policy.md)). `cargo xtask check desktop-native`
   runs warning-denying native Tauri production lint, all-feature checking,
   and generated binding comparison. `cargo xtask check rust` also lints each
   first-party library separately without test features, in the `dist` profile,
@@ -201,7 +201,7 @@ authorization.
   on Windows, `bun run tauri:dev` starts the native shell around Vite.
 - Run website Bun commands from `apps/website/` with its own frozen lockfile.
   `bun run check`, `lint`, `format:check`, `build`, `verify:dist`,
-  `verify:seo`, and `test:functional` are the standalone site gates.
+  `verify:seo`, and `test:e2e` are the standalone site gates.
 - The Tauri packaging hook is configured for the `apps/desktop/` working
   directory and runs `bun run build`. Calibration is no longer a packaged
   executable or package-time build step; native wake diagnostics remain part of

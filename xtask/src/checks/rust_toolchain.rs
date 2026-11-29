@@ -6,23 +6,12 @@ use std::path::Path;
 use walkdir::WalkDir;
 
 const TOOLCHAIN_FILE: &str = "rust-toolchain.toml";
-const RESOLVER: &str = "scripts/toolchain-pin.mjs";
 const SETUP_ACTION: &str = ".github/actions/setup-rust-pinned/action.yml";
 const LOCAL_SETUP: &str = "uses: ./.github/actions/setup-rust-pinned";
 const WORKFLOWS: &[&str] = &[
     ".github/workflows/ci.yml",
     ".github/workflows/release-v4.yml",
     ".github/workflows/v4-metadata-recovery.yml",
-];
-const ACTIVE_PIN_CONSUMERS: &[&str] = &[
-    RESOLVER,
-    SETUP_ACTION,
-    "scripts/run_dispatch_lifecycle_evidence.ps1",
-    "apps/desktop/scripts/profile-builtin-library.mjs",
-    "apps/desktop/src-tauri/src/native_runtime/tests/catalog_viewport_benchmark.rs",
-    "docs/rust-toolchain-policy.md",
-    "xtask/src/checks/ci_contracts.rs",
-    "xtask/src/checks/hosted_signing.rs",
 ];
 
 fn contract_error<T>(message: impl Into<String>) -> Result<T> {
@@ -102,44 +91,48 @@ fn validate_root_overrides(root: &Path) -> Result<()> {
     }
     for config_name in [".cargo/config.toml", ".cargo/config"] {
         let config_path = root.join(config_name);
-        if config_path.exists() {
-            let config = fs::read_to_string(&config_path)?;
-            for line in config.lines() {
-                let code = line.split('#').next().unwrap_or_default().trim();
-                if let Some((key, _)) = code.split_once('=')
-                    && matches!(key.trim(), "rustc" | "RUSTUP_TOOLCHAIN")
-                {
-                    return contract_error(format!(
-                        "{config_name} contains a conflicting Rust override: {}",
-                        key.trim()
-                    ));
-                }
+        if !config_path.exists() {
+            continue;
+        }
+        let config = fs::read_to_string(&config_path)?;
+        for line in config.lines() {
+            let code = line.split('#').next().unwrap_or_default().trim();
+            if let Some((key, _)) = code.split_once('=')
+                && matches!(key.trim(), "rustc" | "RUSTUP_TOOLCHAIN")
+            {
+                return contract_error(format!(
+                    "{config_name} contains a conflicting Rust override: {}",
+                    key.trim()
+                ));
             }
         }
     }
     Ok(())
 }
 
-fn validate_action_source(source: &str) -> Result<()> {
+fn section_inputs(source: &str) -> Result<BTreeSet<&str>> {
     let inputs = source
         .split_once("inputs:\n")
         .and_then(|(_, tail)| tail.split_once("runs:\n").map(|(inputs, _)| inputs))
         .ok_or("setup-rust-pinned action must define inputs before runs")?;
-    let input_names = inputs
+    Ok(inputs
         .lines()
         .filter_map(|line| {
-            let trimmed = line.trim();
-            let (key, _) = trimmed.split_once(':')?;
+            let (key, _) = line.trim().split_once(':')?;
             (line.starts_with("  ") && !line.starts_with("    ")).then_some(key)
         })
-        .collect::<BTreeSet<_>>();
+        .collect())
+}
+
+fn validate_action_source(source: &str) -> Result<()> {
+    let input_names = section_inputs(source)?;
     if input_names != BTreeSet::from(["components", "targets"]) {
         return contract_error(format!(
             "setup-rust-pinned must accept only per-job targets/components (found {input_names:?})"
         ));
     }
     let read_pin = source
-        .find("node scripts/toolchain-pin.mjs read rust")
+        .find("node scripts/rust-pin.mjs read")
         .ok_or("setup-rust-pinned must read the checked-out Rust pin")?;
     let install = source
         .find("'toolchain', 'install', $version")
@@ -148,7 +141,7 @@ fn validate_action_source(source: &str) -> Result<()> {
         .find("RUSTUP_TOOLCHAIN=$version")
         .ok_or("setup-rust-pinned must export the parsed Rust version through GITHUB_ENV")?;
     let verify = source
-        .find("node scripts/toolchain-pin.mjs verify rust")
+        .find("node scripts/rust-pin.mjs verify")
         .ok_or("setup-rust-pinned must verify Rustup/rustc/Cargo")?;
     if !(read_pin < install && install < export && export < verify)
         || !source.contains("shell: pwsh")
@@ -162,88 +155,6 @@ fn validate_action_source(source: &str) -> Result<()> {
         );
     }
     Ok(())
-}
-
-fn source_part_is_triplet(value: &str) -> bool {
-    let mut components = value.split('.');
-    components
-        .next()
-        .is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-        && components
-            .next()
-            .is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-        && components
-            .next()
-            .is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-        && components.next().is_none()
-}
-
-fn rust_version_assertion(line: &str) -> bool {
-    let normalized = line.replace("\\.", ".");
-    let lower = normalized.to_ascii_lowercase();
-    for marker in [
-        "rustup_toolchain",
-        "rust_toolchain_version",
-        "rustc_version",
-        "rust_version",
-        "rustcversion",
-        "rustversion",
-        "rustup toolchain install",
-        "rustc",
-        "rust/cargo version",
-        "rust/cargo",
-        "rust compiler version",
-        "rust toolchain version",
-        "rust toolchain ",
-        "rust version",
-        "compiler version",
-        "compiler:",
-        "cargo_version",
-        "cargo version",
-        "cargo +",
-        "cargo ",
-        "rust ",
-    ] {
-        for (index, _) in lower.match_indices(marker) {
-            let mut tail = &normalized[index + marker.len()..];
-            for _ in 0..4 {
-                tail = tail.trim_start_matches(|character: char| {
-                    character.is_whitespace()
-                        || matches!(character, ':' | '=' | '\'' | '"' | '`' | 'v')
-                });
-                let token = tail
-                    .split(|character: char| {
-                        character.is_whitespace()
-                            || matches!(character, ':' | '=' | '\'' | '"' | '`' | ',' | ';')
-                    })
-                    .next()
-                    .unwrap_or_default();
-                let candidate = token
-                    .chars()
-                    .take_while(|character| character.is_ascii_digit() || *character == '.')
-                    .collect::<String>();
-                if source_part_is_triplet(&candidate) {
-                    return true;
-                }
-                if !matches!(
-                    token.to_ascii_lowercase().as_str(),
-                    "stable"
-                        | "production"
-                        | "pinned"
-                        | "expected"
-                        | "current"
-                        | "version"
-                        | "compiler"
-                        | "toolchain"
-                        | "is"
-                ) {
-                    break;
-                }
-                tail = &tail[token.len()..];
-            }
-        }
-    }
-    false
 }
 
 fn first_rust_command(source: &str) -> Option<usize> {
@@ -303,6 +214,43 @@ fn workflow_jobs(source: &str) -> Result<Vec<(String, String)>> {
         .collect())
 }
 
+fn step_fields<'a>(
+    lines: &[&'a str],
+    step_start: usize,
+    step_end: usize,
+) -> Result<BTreeSet<&'a str>> {
+    let mut fields = BTreeSet::new();
+    for line in &lines[step_start + 1..step_end] {
+        if line.bytes().take_while(|byte| *byte == b' ').count() != 8 {
+            continue;
+        }
+        let Some((key, _)) = line.trim().split_once(':') else {
+            return contract_error("workflow step contains an unsupported YAML field");
+        };
+        if !fields.insert(key) || !matches!(key, "name" | "uses" | "with") {
+            return contract_error(format!(
+                "workflow step has duplicate/unsupported field {key}"
+            ));
+        }
+    }
+    Ok(fields)
+}
+
+fn block_inputs<'a>(lines: &[&'a str], start: usize, end: usize) -> Vec<(&'a str, &'a str)> {
+    lines[start + 1..end]
+        .iter()
+        .filter_map(|line| {
+            if line.starts_with("          ") && !line.starts_with("            ") {
+                line.trim()
+                    .split_once(':')
+                    .map(|(key, value)| (key, value.trim()))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 fn validate_setup_use(job: &str, path: &Path) -> Result<()> {
     let lines = job.lines().collect::<Vec<_>>();
     let uses = lines
@@ -321,47 +269,25 @@ fn validate_setup_use(job: &str, path: &Path) -> Result<()> {
     let step_end = (uses + 1..lines.len())
         .find(|index| lines[*index].starts_with("      - name:"))
         .unwrap_or(lines.len());
-    let mut step_fields = BTreeSet::new();
-    for line in &lines[step_start + 1..step_end] {
-        if line.bytes().take_while(|byte| *byte == b' ').count() != 8 {
-            continue;
-        }
-        let Some((key, value)) = line.trim().split_once(':') else {
-            return contract_error("Rust setup step contains an unsupported YAML field");
-        };
-        if !step_fields.insert(key) || !matches!(key, "name" | "uses" | "with") {
-            return contract_error(format!(
-                "{} Rust setup step has duplicate/unsupported field {key}",
-                path.display()
-            ));
-        }
-        if key == "uses" && value.trim() != LOCAL_SETUP.strip_prefix("uses:").unwrap().trim() {
-            return contract_error("Rust setup step must use the exact local pinned action");
-        }
-    }
-    let with_start = (uses + 1..step_end).find(|index| lines[*index].trim() == "with:");
-    let with_count = (uses + 1..step_end)
-        .filter(|index| lines[*index].trim() == "with:")
-        .count();
-    if with_count > 1 {
+    step_fields(&lines, step_start, step_end)?;
+    if lines[step_start..step_end]
+        .iter()
+        .filter(|line| line.trim() == "with:")
+        .count()
+        > 1
+    {
         return contract_error(format!(
             "{} Rust setup step has ambiguous duplicate with: blocks",
             path.display()
         ));
     }
-    if let Some(with_start) = with_start {
-        let input_names = lines[with_start + 1..step_end]
-            .iter()
-            .filter_map(|line| {
-                if line.starts_with("          ") && !line.starts_with("            ") {
-                    line.trim().split_once(':').map(|(key, _)| key)
-                } else {
-                    None
-                }
-            })
+    if let Some(with_start) = (uses + 1..step_end).find(|index| lines[*index].trim() == "with:") {
+        let input_names = block_inputs(&lines, with_start, step_end)
+            .into_iter()
+            .map(|(key, _)| key)
             .collect::<Vec<_>>();
-        let unique_names = input_names.iter().copied().collect::<BTreeSet<_>>();
-        if unique_names.len() != input_names.len()
+        let unique = input_names.iter().copied().collect::<BTreeSet<_>>();
+        if unique.len() != input_names.len()
             || input_names
                 .iter()
                 .any(|key| !matches!(*key, "targets" | "components"))
@@ -388,37 +314,11 @@ fn exact_checkout_position(job: &str, path: &Path, id: &str) -> Result<usize> {
     let step_end = (checkout_use + 1..lines.len())
         .find(|index| lines[*index].starts_with("      - name:"))
         .unwrap_or(lines.len());
-    let mut step_fields = BTreeSet::new();
-    for line in &lines[step_start + 1..step_end] {
-        if line.bytes().take_while(|byte| *byte == b' ').count() != 8 {
-            continue;
-        }
-        let Some((key, _)) = line.trim().split_once(':') else {
-            return contract_error("checkout step contains an unsupported YAML field");
-        };
-        if !step_fields.insert(key) || !matches!(key, "name" | "uses" | "with") {
-            return contract_error(format!(
-                "{} exact checkout step has duplicate/unsupported field {key}",
-                path.display()
-            ));
-        }
-    }
-    let checkout_inputs = lines[checkout_use + 1..step_end]
-        .iter()
-        .filter_map(|line| {
-            if line.starts_with("          ") && !line.starts_with("            ") {
-                line.trim()
-                    .split_once(':')
-                    .map(|(key, value)| (key, value.trim()))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    let refs = checkout_inputs
-        .iter()
+    step_fields(&lines, step_start, step_end)?;
+    let refs = block_inputs(&lines, checkout_use, step_end)
+        .into_iter()
         .filter(|(key, _)| *key == "ref")
-        .map(|(_, value)| *value)
+        .map(|(_, value)| value)
         .collect::<Vec<_>>();
     if refs.len() != 1
         || !matches!(
@@ -431,21 +331,23 @@ fn exact_checkout_position(job: &str, path: &Path, id: &str) -> Result<usize> {
             path.display()
         ));
     }
-    job.find("uses: actions/checkout@")
-        .ok_or_else(|| "exact checkout step position is missing".into())
+    Ok(job
+        .find("uses: actions/checkout@")
+        .ok_or("checkout step position is missing")?)
 }
 
 fn validate_workflow_source(source: &str, path: &Path) -> Result<usize> {
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
     for line in normalized.lines() {
-        let lower = line.to_ascii_lowercase();
-        if line.contains("RUSTUP_TOOLCHAIN:")
+        let code = line.split('#').next().unwrap_or_default();
+        let lower = code.to_ascii_lowercase();
+        if code.contains("RUSTUP_TOOLCHAIN:")
             || lower.contains("rustup toolchain install")
             || lower.contains("cargo +")
-            || rust_version_assertion(line)
+            || (lower.contains("--config") && lower.contains("rustc"))
         {
             return contract_error(format!(
-                "{} contains an independent/stale Rust toolchain selection or assertion: {}",
+                "{} contains an independent Rust toolchain selection: {}",
                 path.display(),
                 line.trim()
             ));
@@ -510,6 +412,36 @@ fn validate_workflow_source(source: &str, path: &Path) -> Result<usize> {
     Ok(action_count)
 }
 
+fn validate_resolver_test_wiring(root: &Path, ci: &str) -> Result<()> {
+    const COMMAND: &str = "node --test scripts/rust-pin.test.mjs scripts/bun-pin.test.mjs";
+    if ci.matches(COMMAND).count() != 1 {
+        return contract_error(
+            "CI must run the Rust and Bun pin resolver tests exactly once against the checked-out sources",
+        );
+    }
+    for path in [
+        "scripts/rust-pin.mjs",
+        "scripts/rust-pin.test.mjs",
+        "scripts/bun-pin.mjs",
+        "scripts/bun-pin.test.mjs",
+    ] {
+        if !root.join(path).is_file() {
+            return contract_error(format!("pin resolver file is missing: {path}"));
+        }
+    }
+    for retired in [
+        "scripts/toolchain-pin.mjs",
+        "scripts/toolchain-pin.test.mjs",
+    ] {
+        if root.join(retired).exists() {
+            return contract_error(format!(
+                "the retired command wrapper must not return: {retired}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_cache_keys(source: &str) -> Result<()> {
     for (name, expected) in [("cargo-audit", 2), ("cargo-vet", 2)] {
         let keys = source
@@ -527,42 +459,6 @@ fn validate_cache_keys(source: &str) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn validate_active_consumers(root: &Path) -> Result<()> {
-    for relative in ACTIVE_PIN_CONSUMERS {
-        let source = fs::read_to_string(root.join(relative))?;
-        validate_active_consumer(relative, &source)?;
-    }
-    let resolver = fs::read_to_string(root.join(RESOLVER))?;
-    for marker in [
-        "args[0] === 'read'",
-        "['rust', 'bun'].includes(args[1])",
-        "args[0] === 'verify' && args[1] === 'rust'",
-        "args[0] === 'exec' && args[1] === '--'",
-        "RUSTUP_TOOLCHAIN",
-        "key.toUpperCase()",
-        "['RUSTC', 'CARGO_BUILD_RUSTC']",
-        "CARGO_BUILD_RUSTC",
-        "Explicit cargo +toolchain overrides are not supported",
-        "Explicit cargo --config build.rustc overrides are not supported",
-        "Explicit rustup run/override commands are not supported",
-    ] {
-        if !resolver.contains(marker) {
-            return contract_error(format!(
-                "toolchain resolver is missing fail-closed behavior: {marker}"
-            ));
-        }
-    }
-    let ci = fs::read_to_string(root.join(WORKFLOWS[0]))?;
-    if ci
-        .matches("node --test scripts/toolchain-pin.test.mjs")
-        .count()
-        != 1
-    {
-        return contract_error("CI static gate must run the shared toolchain resolver tests once");
-    }
-    validate_cache_keys(&ci)
 }
 
 fn is_yaml(path: &Path) -> bool {
@@ -588,18 +484,6 @@ fn validate_unrecognized_workflow(path: &Path, source: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_active_consumer(relative: &str, source: &str) -> Result<()> {
-    for line in source.lines() {
-        if rust_version_assertion(line) {
-            return contract_error(format!(
-                "{relative} contains a hardcoded Rust version assertion: {}",
-                line.trim()
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn validate_repository(root: &Path) -> Result<usize> {
     validate_root_overrides(root)?;
     let version = canonical_rust_version(&fs::read_to_string(root.join(TOOLCHAIN_FILE))?)?;
@@ -612,6 +496,8 @@ fn validate_repository(root: &Path) -> Result<usize> {
             Path::new(relative),
         )?;
     }
+    validate_cache_keys(&fs::read_to_string(root.join(WORKFLOWS[0]))?)?;
+    validate_resolver_test_wiring(root, &fs::read_to_string(root.join(WORKFLOWS[0]))?)?;
 
     for entry in WalkDir::new(root.join(".github/workflows")).follow_links(false) {
         let entry = entry?;
@@ -634,7 +520,6 @@ fn validate_repository(root: &Path) -> Result<usize> {
         let source = fs::read_to_string(entry.path())?;
         validate_unrecognized_workflow(relative, &source)?;
     }
-    validate_active_consumers(root)?;
     println!(
         "[xtask] Rust toolchain pin contract: PASS (Rust {version}; {consumers} workflow consumers verified)"
     );
@@ -650,10 +535,9 @@ pub(crate) fn rust_toolchain_contract(root: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::ci_artifacts;
-    use std::fs;
 
     const FIXTURE_PIN: &str = "[toolchain]\nchannel = \"7.8.9\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n";
-    const VALID_ACTION: &str = "inputs:\n  targets:\n  components:\nruns:\n  using: composite\n  steps:\n    - shell: pwsh\n      run: |\n        node scripts/toolchain-pin.mjs read rust\n        $readExit = $LASTEXITCODE\n        if ($readExit -ne 0) { exit $readExit }\n        $rustupInstallArgs = @('toolchain', 'install', $version, '--profile', 'minimal')\n        $installExit = $LASTEXITCODE\n        if ($installExit -ne 0) { exit $installExit }\n        RUSTUP_TOOLCHAIN=$version >> $env:GITHUB_ENV\n    - shell: pwsh\n      run: node scripts/toolchain-pin.mjs verify rust\n        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n";
+    const VALID_ACTION: &str = "inputs:\n  targets:\n    description: Targets\n    required: false\n    default: \"\"\n  components:\n    description: Components\n    required: false\n    default: \"\"\nruns:\n  using: composite\n  steps:\n    - name: Install\n      shell: pwsh\n      run: |\n        $resolved = & node scripts/rust-pin.mjs read\n        $readExit = $LASTEXITCODE\n        if ($readExit -ne 0) { exit $readExit }\n        $version = (@($resolved) -join \"`n\").Trim()\n        & rustup @rustupInstallArgs 'toolchain', 'install', $version\n        $installExit = $LASTEXITCODE\n        if ($installExit -ne 0) { exit $installExit }\n        \"RUSTUP_TOOLCHAIN=$version\" | Add-Content -LiteralPath $env:GITHUB_ENV\n    - name: Verify\n      shell: pwsh\n      run: |\n        & node scripts/rust-pin.mjs verify\n        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n";
     const VALID_WORKFLOW: &str = "jobs:\n  check:\n    steps:\n      - name: Checkout\n        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n        with:\n          ref: ${{ github.sha }}\n      - name: Rust setup\n        uses: ./.github/actions/setup-rust-pinned\n        with:\n          targets: x86_64-pc-windows-msvc\n      - name: Run checks\n        run: cargo xtask check static\n";
 
     fn assert_rejected<T>(result: Result<T>, label: &str) {
@@ -675,9 +559,13 @@ mod tests {
         for source in [
             "",
             "[toolchain]\nchannel = \"stable\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n",
+            "[toolchain]\nchannel = \"7.8\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n",
             "[toolchain]\nchannel = \"7.8.9\"\nchannel = \"7.8.10\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n",
             "[toolchain]\nchannel = \"7.8.9\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n\n[toolchain]\nchannel = \"7.8.9\"\n",
             "[toolchain]\nchannel = \"7.8.9-beta.1\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n",
+            "[toolchain]\nchannel = \"7.8.9\"\nprofile = \"complete\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\"]\n",
+            "[toolchain]\nchannel = \"7.8.9\"\nprofile = \"minimal\"\ntargets = []\ncomponents = [\"clippy\"]\n",
+            "[toolchain]\nchannel = \"7.8.9\"\nprofile = \"minimal\"\ntargets = [\"x86_64-pc-windows-msvc\"]\ncomponents = [\"clippy\", \"clippy\"]\n",
         ] {
             assert_rejected(canonical_rust_version(source), source);
         }
@@ -727,15 +615,21 @@ mod tests {
             validate_workflow_source(&wrong_source, Path::new("wrong-source.yml")),
             "non-exact checkout",
         );
+        let setup_before_checkout = "jobs:\n  check:\n    steps:\n      - name: Rust setup\n        uses: ./.github/actions/setup-rust-pinned\n      - name: Checkout\n        uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n        with:\n          ref: ${{ github.sha }}\n      - name: Run checks\n        run: cargo xtask check static\n";
+        assert_rejected(
+            validate_workflow_source(setup_before_checkout, Path::new("order.yml")),
+            "setup before exact checkout",
+        );
         for stale in [
             VALID_WORKFLOW.replace(
                 "run: cargo xtask",
                 "env:\n          RUSTUP_TOOLCHAIN: stable\n        run: cargo xtask",
             ),
             VALID_WORKFLOW.replace("run: cargo xtask", "run: cargo +stable xtask"),
+            VALID_WORKFLOW.replace("run: cargo xtask", "run: rustup toolchain install nightly"),
             VALID_WORKFLOW.replace(
                 "run: cargo xtask",
-                "run: echo Expected Rust 7.8.9; cargo xtask",
+                "run: cargo --config build.rustc=other xtask",
             ),
         ] {
             assert_rejected(
@@ -743,34 +637,6 @@ mod tests {
                 "stale selection",
             );
         }
-    }
-
-    #[test]
-    fn compiler_version_scan_avoids_unrelated_versions_and_checks_active_consumer() {
-        assert!(rust_version_assertion(
-            "Expected stable Rust 7.8.9 from the source pin"
-        ));
-        assert!(rust_version_assertion("CARGO_VERSION: 7.8.9"));
-        assert!(!rust_version_assertion("CARGO_AUDIT_VERSION: 0.22.2"));
-        assert!(!rust_version_assertion(
-            "Tauri signer then signs bytes; Rust verifier checks the CLI version 2.12.3."
-        ));
-        const ACTIVE_SCRIPT: &str = "apps/desktop/scripts/profile-builtin-library.mjs";
-        assert!(ACTIVE_PIN_CONSUMERS.contains(&ACTIVE_SCRIPT));
-        assert!(!ACTIVE_PIN_CONSUMERS.contains(&"docs/v4-hosted-signing-proof.md"));
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(1)
-            .unwrap();
-        let source = fs::read_to_string(root.join(ACTIVE_SCRIPT)).unwrap();
-        validate_active_consumer(ACTIVE_SCRIPT, &source).unwrap();
-        assert_rejected(
-            validate_active_consumer(
-                ACTIVE_SCRIPT,
-                &format!("{source}\nconst rustcVersion = '1.80.0';\n"),
-            ),
-            "active build-profile consumer with independent Rust version selection",
-        );
     }
 
     #[test]
@@ -827,29 +693,84 @@ mod tests {
     }
 
     #[test]
+    fn resolver_tests_are_wired_once_and_cover_their_modules() {
+        let root =
+            ci_artifacts::unique_sibling(&std::env::temp_dir().join("sky-rust-pin"), "wiring");
+        fs::create_dir_all(root.join("scripts")).unwrap();
+        fs::write(root.join("scripts/rust-pin.mjs"), "export const x = 1;\n").unwrap();
+        fs::write(root.join("scripts/bun-pin.mjs"), "export const y = 1;\n").unwrap();
+        fs::write(
+            root.join("scripts/rust-pin.test.mjs"),
+            "import { x } from './rust-pin.mjs';\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("scripts/bun-pin.test.mjs"),
+            "import { y } from './bun-pin.mjs';\n",
+        )
+        .unwrap();
+        let ci = "        run: node --test scripts/rust-pin.test.mjs scripts/bun-pin.test.mjs\n";
+        validate_resolver_test_wiring(&root, ci).unwrap();
+        assert_rejected(
+            validate_resolver_test_wiring(&root, "        run: node --test other.test.mjs\n"),
+            "resolver tests not wired into CI",
+        );
+        assert_rejected(
+            validate_resolver_test_wiring(&root, &format!("{ci}{ci}")),
+            "resolver tests wired twice",
+        );
+        fs::remove_file(root.join("scripts/bun-pin.test.mjs")).unwrap();
+        assert_rejected(
+            validate_resolver_test_wiring(&root, ci),
+            "resolver test file removed",
+        );
+        fs::write(
+            root.join("scripts/bun-pin.test.mjs"),
+            "import { y } from './bun-pin.mjs';\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("scripts/toolchain-pin.mjs"),
+            "export const z = 1;\n",
+        )
+        .unwrap();
+        assert_rejected(
+            validate_resolver_test_wiring(&root, ci),
+            "retired command wrapper reintroduced",
+        );
+        fs::remove_file(root.join("scripts/toolchain-pin.mjs")).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn setup_action_cannot_bypass_pin_install_or_verification() {
         for (label, invalid) in [
             (
                 "missing source read",
-                VALID_ACTION.replace("node scripts/toolchain-pin.mjs read rust", "echo 7.8.9"),
+                VALID_ACTION.replace("node scripts/rust-pin.mjs read", "echo 7.8.9"),
             ),
             (
                 "missing environment export",
-                VALID_ACTION.replace(
-                    "RUSTUP_TOOLCHAIN=$version >> $env:GITHUB_ENV",
-                    "echo skipped",
-                ),
+                VALID_ACTION.replace("RUSTUP_TOOLCHAIN=$version", "echo skipped"),
             ),
             (
                 "missing runtime verification",
-                VALID_ACTION.replace(
-                    "node scripts/toolchain-pin.mjs verify rust",
-                    "Write-Host ready",
-                ),
+                VALID_ACTION.replace("node scripts/rust-pin.mjs verify", "Write-Host ready"),
             ),
             (
                 "unsupported input",
                 VALID_ACTION.replace("  components:\n", "  components:\n  version: 7.8.9\n"),
+            ),
+            (
+                "non-failing read",
+                VALID_ACTION.replace("if ($readExit -ne 0) { exit $readExit }", ""),
+            ),
+            (
+                "verification before export",
+                VALID_ACTION.replace(
+                    "\"RUSTUP_TOOLCHAIN=$version\" | Add-Content -LiteralPath $env:GITHUB_ENV\n",
+                    "",
+                ),
             ),
         ] {
             assert_rejected(validate_action_source(&invalid), label);

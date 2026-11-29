@@ -1,6 +1,7 @@
 # Xtask Verification Guidance
 
-- Run xtask with the pinned Rust wrapper. Preserve exact child executable,
+- Run xtask with the pinned Rust toolchain that Rustup selects from the
+  repository's `rust-toolchain.toml`. Preserve exact child executable,
   argv, working directory, exit status, timeout, and output semantics.
 - Prefer behavioral guards with independent positive and negative fixtures;
   accept only complete, explicitly supported tool banners and versions.

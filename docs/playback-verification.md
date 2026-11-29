@@ -42,18 +42,18 @@ the separate qualification below.
 Run from the repository root. Record the exact command, exit code, test count,
 ignored or skipped tests, and any environmental limitation.
 
-    node scripts/toolchain-pin.mjs exec -- cargo xtask check rust
-    node scripts/toolchain-pin.mjs exec -- cargo test --locked --manifest-path Cargo.toml -p sky_player --features test-support --test rt_dispatch_no_alloc -- --test-threads=1
-    node scripts/toolchain-pin.mjs exec -- cargo test --locked --manifest-path xtask/Cargo.toml audits::security::tests -- --test-threads=1
-    node scripts/toolchain-pin.mjs exec -- cargo check --locked --manifest-path Cargo.toml -p sky_player -p sky_dispatch_win32 --all-targets --features sky_player/real-input-acceptance
+    cargo xtask check rust
+    cargo test --locked --manifest-path Cargo.toml -p sky_player --features test-support --test rt_dispatch_no_alloc -- --test-threads=1
+    cargo test --locked --manifest-path xtask/Cargo.toml audits::security::tests -- --test-threads=1
+    cargo check --locked --manifest-path Cargo.toml -p sky_player -p sky_dispatch_win32 --all-targets --features sky_player/real-input-acceptance
     cargo check --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -p sky_desktop_shell --lib
-    node scripts/toolchain-pin.mjs exec -- cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -p sky_desktop_shell --lib --all-features -- --test-threads=1
-    node scripts/toolchain-pin.mjs exec -- cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -p sky_desktop_shell --lib --all-features -- -D warnings
-    node scripts/toolchain-pin.mjs exec -- cargo xtask check static --skip-supply-chain
+    cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -p sky_desktop_shell --lib --all-features -- --test-threads=1
+    cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -p sky_desktop_shell --lib --all-features -- -D warnings
+    cargo xtask check static --skip-supply-chain
     pwsh -NoProfile -File scripts/test_qualify_dispatch_core_contracts.ps1
     git diff --check
 
-For final merge readiness, run **node scripts/toolchain-pin.mjs exec -- cargo xtask check all**
+For final merge readiness, run **cargo xtask check all**
 on final relevant source. If pinned supply-chain tooling is unavailable, report the blocker
 rather than qualifying a partial check. **check static --skip-supply-chain**
 does not satisfy or waive the supply-chain gate.
@@ -487,7 +487,7 @@ Generate the evidence by running the existing no-send test in a clean checkout o
 For a current root-workspace candidate, use its root manifest:
 
     $workspaceManifest = 'Cargo.toml'
-    node scripts/toolchain-pin.mjs exec -- cargo test --locked --manifest-path $workspaceManifest -p sky_player --features real-input-acceptance --bin rt-native-acceptance paired_workloads_match_the_immutable_pr_base_authored_streams
+    cargo test --locked --manifest-path $workspaceManifest -p sky_player --features real-input-acceptance --bin rt-native-acceptance paired_workloads_match_the_immutable_pr_base_authored_streams
 
 An immutable pre-root-workspace baseline uses `rust/Cargo.toml` only in that
 revision's own checkout. Keep that historical path explicit and bind its use

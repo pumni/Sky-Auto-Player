@@ -1,7 +1,8 @@
 # Playback Engine Test Guidance
 
-- Run Rust commands through `node scripts/toolchain-pin.mjs exec --` from the
-  repository root.
+- Run Rust commands from the repository root. Rustup reads
+  `rust-toolchain.toml` from the current directory upward and selects the
+  pinned compiler automatically.
 - Synchronize worker tests with an explicit checkpoint or acknowledgement.
   Use bounded deadlines as watchdogs, not as evidence that a decision ran.
 - For negative assertions, acknowledge the processed decision/cycle before

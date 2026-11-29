@@ -150,7 +150,7 @@ jobs:
         id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "rust -> target"
+          workspaces: ". -> target"
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.event_name != 'pull_request' }}
@@ -303,8 +303,8 @@ jobs:
       - name: Run startup calibration export hash self-test
         run: pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/test_startup_calibration_evidence_export.ps1
 
-      - name: Test canonical toolchain pin resolver
-        run: node --test scripts/toolchain-pin.test.mjs
+      - name: Test canonical toolchain pin resolvers
+        run: node --test scripts/rust-pin.test.mjs scripts/bun-pin.test.mjs
 
       - name: Test read-only CI metrics and offline fixtures
         run: node --test scripts/ci_metrics.test.mjs
@@ -497,7 +497,7 @@ jobs:
       - name: Rust cache for Linux production binary
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "rust -> target"
+          workspaces: ". -> target"
           cache-targets: true
           cache-on-failure: true
           save-if: ${{ github.event_name != 'pull_request' }}
@@ -646,7 +646,7 @@ jobs:
             rustfmt
             clippy
       - name: Rust — verify pinned stable toolchain
-        run: node scripts/toolchain-pin.mjs verify rust
+        run: node scripts/rust-pin.mjs verify
 
       - name: Test process session lifecycle (Windows)
         run: node --test scripts/process-session.test.mjs
@@ -660,7 +660,7 @@ jobs:
         id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "rust -> target"
+          workspaces: ". -> target"
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.event_name != 'pull_request' }}
@@ -978,7 +978,7 @@ jobs:
             rustfmt
             clippy
       - name: Rust — verify current-candidate compiler
-        run: node scripts/toolchain-pin.mjs verify rust
+        run: node scripts/rust-pin.mjs verify
 
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -989,7 +989,7 @@ jobs:
         id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "rust -> target"
+          workspaces: ". -> target"
           cache-targets: false
           cache-on-failure: true
           save-if: ${{ github.event_name != 'pull_request' }}
@@ -1114,7 +1114,7 @@ jobs:
           targets: |
             x86_64-pc-windows-msvc
       - name: Rust — verify updater-fixture compiler
-        run: node scripts/toolchain-pin.mjs verify rust
+        run: node scripts/rust-pin.mjs verify
 
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -1136,7 +1136,7 @@ jobs:
         id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "rust -> target"
+          workspaces: ". -> target"
           cache-targets: false
           save-if: ${{ github.event_name != 'pull_request' }}
 
@@ -1259,7 +1259,7 @@ jobs:
             rustfmt
             clippy
       - name: Rust — verify packaged-build compiler
-        run: node scripts/toolchain-pin.mjs verify rust
+        run: node scripts/rust-pin.mjs verify
 
       - name: Download current candidate from this workflow run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1297,7 +1297,7 @@ jobs:
         id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "rust -> target"
+          workspaces: ". -> target"
           cache-targets: false
           cache-on-failure: true
           # Pull-request package jobs restore the shared cache but do not spend

@@ -170,7 +170,11 @@ fn classify_path(
     }
 
     if [
-        "scripts/toolchain-pin.mjs",
+        "scripts/rust-pin.mjs",
+        "scripts/rust-pin.test.mjs",
+        "scripts/bun-pin.mjs",
+        "scripts/bun-pin.test.mjs",
+        "scripts/verify-bun-pin.mjs",
         ".github/actions/setup-rust-pinned/action.yml",
     ]
     .contains(&path)

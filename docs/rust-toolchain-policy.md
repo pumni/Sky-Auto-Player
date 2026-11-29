@@ -12,17 +12,21 @@ not define the current build contract.
 - Target: `x86_64-pc-windows-msvc`.
 - Dependency resolution: `Cargo.lock` is committed and native product builds use
   Cargo's locked mode.
-- Root-level Cargo commands use
-  `node scripts/toolchain-pin.mjs exec -- cargo ...`; `read rust` prints the canonical
-  compiler pin and `verify rust` checks the active Rustup, rustc, and Cargo versions.
+- Root-level Cargo commands run directly, for example `cargo xtask check all`.
+  Rustup resolves the compiler from `rust-toolchain.toml`; there is no wrapper
+  process. `node scripts/rust-pin.mjs read` prints the canonical compiler pin
+  and `node scripts/rust-pin.mjs verify` fails closed unless the active Rustup
+  toolchain, `rustc`, and Cargo all report that exact version and no inherited
+  `RUSTUP_TOOLCHAIN`, `RUSTC`, or `CARGO_BUILD_RUSTC` selection conflicts.
 - Native packaged-app provenance checks continue to compare embedded compiler metadata
-  with the actual compiler used by the source-bound build.
+  with the actual compiler used by the source-bound build; `build.rs` reads the
+  compiler Cargo supplied through `RUSTC`.
 
 Rustup searches for a toolchain file from the process's current directory upward through
 its parents. The root pin therefore applies to commands started at the repository root,
-`apps/desktop/`, and `apps/website/`. The repository resolver reads the same pin and supplies
-the corresponding `RUSTUP_TOOLCHAIN` for Cargo commands. The `setup-rust-pinned` composite
-action uses this source for CI installation and exports that value to later steps.
+`apps/desktop/`, and `apps/website/`. The `setup-rust-pinned` composite action installs
+exactly the version read by `scripts/rust-pin.mjs` and exports that value to later steps so
+jobs that run from nested directories keep the same compiler.
 
 ## Rust lint policy
 
@@ -60,9 +64,9 @@ lint exceptions must be reviewed in context; a green gate is not evidence
 that every suppression is justified. Architecture audit advisories are a
 separate policy and are not compiler warnings.
 
-Resolver tests pass overrides to an exact test subprocess via `Command::env`.
-They do not mutate the test harness environment. Keep child inputs explicit,
-check that the requested case ran, and propagate its failure.
+The resolver tests read pins from temporary fixture checkouts and pass explicit
+environments when checking conflict rejection. They do not mutate the test
+harness environment or forward commands.
 
 ## Dependency governance
 

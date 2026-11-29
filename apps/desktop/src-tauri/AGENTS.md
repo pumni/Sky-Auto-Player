@@ -1,7 +1,8 @@
 # Native Desktop Test Guidance
 
-- Use the pinned Rust wrapper from the repository root and retain the existing
-  feature configurations for native desktop tests.
+- Use the pinned Rust toolchain that Rustup selects from `rust-toolchain.toml`
+  at the repository root and retain the existing feature configurations for
+  native desktop tests.
 - A status snapshot is not acknowledgement of event publication. Assert
   per-session event order and status recovery while allowing successor
   admission to race terminal UI publication.

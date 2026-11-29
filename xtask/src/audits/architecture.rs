@@ -45,7 +45,7 @@ const XTASK_MODULE_ADVISORY_THRESHOLDS: &[(&str, usize)] = &[
     ("xtask/src/checks/recovery_auth.rs", 350),
     ("xtask/src/checks/release_pipeline.rs", 1_200),
     ("xtask/src/checks/release_runner.rs", 1_900),
-    ("xtask/src/checks/rust_toolchain.rs", 860),
+    ("xtask/src/checks/rust_toolchain.rs", 820),
     ("xtask/src/checks/tauri_metadata.rs", 1_300),
     ("xtask/src/checks/trust.rs", 1_050),
     ("xtask/src/checks/workflow.rs", 850),
