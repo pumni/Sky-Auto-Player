@@ -191,16 +191,30 @@ public static class NativeAcceptanceForegroundPermission {
     [DllImport("user32.dll")]
     private static extern IntPtr GetKeyboardLayout(uint thread);
 
-    public static string GetWp1Layout(IntPtr hwnd, uint expectedPid, bool minimal) {
+    public sealed class Wp1WindowObservation {
+        public long ForegroundHwnd { get; set; }
+        public uint OwnerPid { get; set; }
+        public uint ThreadId { get; set; }
+        public string WindowClass { get; set; }
+        public string Layout { get; set; }
+    }
+
+    public static Wp1WindowObservation ObserveWp1Window(IntPtr hwnd, uint expectedPid) {
         uint pid;
         uint thread = GetWindowThreadProcessId(hwnd, out pid);
-        if (thread == 0 || pid != expectedPid) return "";
-        if (minimal) {
-            var name = new StringBuilder(128);
-            if (GetClassName(hwnd, name, name.Capacity) == 0 ||
-                name.ToString() != "Sky Auto Player Minimal ReceiveOnly V1") return "";
+        var observation = new Wp1WindowObservation {
+            OwnerPid = pid, ThreadId = thread, WindowClass = "", Layout = ""
+        };
+        if (thread != 0 && pid == expectedPid) {
+            var name = new StringBuilder(256);
+            if (GetClassName(hwnd, name, name.Capacity) != 0)
+                observation.WindowClass = name.ToString();
+            var layout = GetKeyboardLayout(thread);
+            if (layout != IntPtr.Zero)
+                observation.Layout = unchecked((uint)layout.ToInt64()).ToString("x8");
         }
-        return unchecked((uint)GetKeyboardLayout(thread).ToInt64()).ToString("x8");
+        observation.ForegroundHwnd = GetForegroundWindow().ToInt64();
+        return observation;
     }
 }
 "@

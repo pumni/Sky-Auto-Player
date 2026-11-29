@@ -156,6 +156,35 @@ function Assert-Wp1Inputs {
     }
 }
 
+# Pure classification shared by the live gate and nonphysical tests.
+function Get-Wp1ReceiverGateFailures($Observation, [long]$ExpectedHwnd, [uint32]$ExpectedPid, [bool]$Minimal, [bool]$Exited) {
+    if ($Exited) { 'receiver_exited' }
+    if ($ExpectedHwnd -le 0 -or $ExpectedPid -eq 0 -or $Observation.ThreadId -eq 0 -or $Observation.OwnerPid -ne $ExpectedPid) {
+        'receiver_window_owner_mismatch'
+    }
+    if ($Minimal -and $Observation.WindowClass -cne 'Sky Auto Player Minimal ReceiveOnly V1') {
+        'receiver_window_class_mismatch'
+    }
+    if ($Observation.ForegroundHwnd -ne $ExpectedHwnd -or $Observation.ForegroundHwnd -eq 0) {
+        'receiver_not_foreground'
+    }
+    if ($Observation.Layout -cne '04090409') { 'receiver_hkl_not_eng_us' }
+}
+
+function Get-Wp1ReceiverAdmission($Process, [long]$Hwnd, [bool]$Minimal, [string]$Phase) {
+    $Process.Refresh()
+    $exited = $Process.HasExited
+    $observation = [NativeAcceptanceForegroundPermission]::ObserveWp1Window([IntPtr]$Hwnd, [uint32]$Process.Id)
+    $failures = @(Get-Wp1ReceiverGateFailures $observation $Hwnd ([uint32]$Process.Id) $Minimal $exited)
+    [ordered]@{
+        phase = $Phase; expected_hwnd = $Hwnd; expected_pid = $Process.Id
+        foreground_hwnd = $observation.ForegroundHwnd; owner_pid = $observation.OwnerPid
+        thread_id = $observation.ThreadId; window_class = $observation.WindowClass
+        hkl = $observation.Layout; expected_hkl = '04090409'
+        process_exited = $exited; failures = $failures
+    }
+}
+
 function Start-Wp1Receiver([string]$Image, [string[]]$ArgumentList) {
     $info = [Diagnostics.ProcessStartInfo]::new($Image)
     $info.UseShellExecute = $false
@@ -281,25 +310,52 @@ function Invoke-Wp1Case {
             Assert-SinkIdentity $ready $manifest.machine.session $observerVersion
         }
 
-        Write-Host "Focus the project-owned $($row.receiver) ReceiveOnly receiver and leave it focused."
-        $until = (Get-Date).AddSeconds(12)
-        while ([NativeAcceptanceForegroundPermission]::GetForegroundWindow() -ne [IntPtr]$hwnd -and (Get-Date) -lt $until -and -not $process.HasExited) {
+        Write-Host "Focus the project-owned $($row.receiver) ReceiveOnly receiver with ENG US (US keyboard), non-composition. Leave it focused; do not type into it."
+        $admissionPath = Join-Path $runDir 'receiver-admission.json'
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        $lastFailures = $null
+        do {
+            $admission = Get-Wp1ReceiverAdmission $process $hwnd $minimalArm 'operator_wait'
+            $failureText = $admission.failures -join ', '
+            if ($failureText -and $failureText -cne $lastFailures) {
+                Write-Host "WP1 waiting: $failureText (HKL=$($admission.hkl); foreground=$($admission.foreground_hwnd); target=$hwnd)"
+            }
+            $lastFailures = $failureText
+            if (-not $admission.failures.Count -or
+                @($admission.failures | Where-Object { $_ -in @('receiver_exited', 'receiver_window_owner_mismatch', 'receiver_window_class_mismatch') }).Count -or
+                $wait.ElapsedMilliseconds -ge 12000) { break }
             Start-Sleep -Milliseconds 100
+        } while ($true)
+        $admission | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $admissionPath -Encoding utf8
+        if ($admission.failures.Count) {
+            throw "WP1 receiver admission failed: $($admission.failures -join ', ') (see receiver-admission.json)"
         }
-        $layout = [NativeAcceptanceForegroundPermission]::GetWp1Layout([IntPtr]$hwnd, [uint32]$process.Id, $minimalArm)
-        if ($layout -cne '04090409' -or [NativeAcceptanceForegroundPermission]::GetForegroundWindow() -ne [IntPtr]$hwnd) {
-            throw 'WP1 expected exact foreground, owned receiver class and ENG US target-thread HKL'
-        }
+
         Assert-Wp1Inputs
-        if ((Get-Wp1Hash $planPath) -cne $approval.plan -or [NativeAcceptanceForegroundPermission]::GetForegroundWindow() -ne [IntPtr]$hwnd) {
-            throw 'WP1 plan or foreground changed before sender launch'
+        if ((Get-Wp1Hash $planPath) -cne $approval.plan) {
+            throw 'WP1 plan changed before sender launch'
         }
+        # Re-sample all predicates after potentially slow machine/hash queries.
+        $finalAdmission = Get-Wp1ReceiverAdmission $process $hwnd $minimalArm 'before_sender_launch'
+        [ordered]@{ operator_wait = $admission; before_sender_launch = $finalAdmission } |
+            ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $admissionPath -Encoding utf8
+        if ($finalAdmission.failures.Count) {
+            throw "WP1 final receiver admission failed: $($finalAdmission.failures -join ', ') (see receiver-admission.json)"
+        }
+        $layout = $finalAdmission.hkl
         $reportPath = Join-Path $runDir 'rt-native-acceptance.jsonl'
         $senderArgs = @('run', '--allow-real-input', '--run-id', $runId, '--sink-ready', $readyPath,
             '--sink-events', $eventsPath, '--target-hwnd', [string]$hwnd, '--scenario', 'chord-width-pilot-v1',
             '--pilot-chord-width', [string]$row.width, '--timing-observer-for-qualification',
             '--timing-margin-us', '500', '--game-fps', '60', '--sample-seconds', '15', '--evidence', $reportPath)
         if ($minimalArm) { $senderArgs += @('--minimal-receiver-image', $manifest.minimal.path) }
+        # Preserve the last foreground check adjacent to actual launch.
+        $launchForeground = [NativeAcceptanceForegroundPermission]::GetForegroundWindow().ToInt64()
+        if ($launchForeground -ne $hwnd) {
+            [ordered]@{ operator_wait = $admission; before_sender_launch = $finalAdmission; launch_foreground_hwnd = $launchForeground } |
+                ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $admissionPath -Encoding utf8
+            throw 'WP1 receiver_not_foreground immediately before sender launch'
+        }
         & $manifest.sender.path @senderArgs *> (Join-Path $runDir 'harness-output.log')
         $exit = $LASTEXITCODE
         if ($exit -ne 0) { throw "WP1 harness failed with exit $exit" }

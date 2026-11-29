@@ -54,4 +54,32 @@ if ($ArtifactRoot) {
     # Complete approved inputs for a later row still cannot spawn anything before row 1.
     Assert-Rejected ($fixed + @('-Wp1Row', 'w1-p1-Minimal') + $approved) 'prior row missing'
 }
-Write-Output 'LeanNativePlaybackWp1V1 negative case gates PASS'
+# Test the same classification used by both live admission samples.
+. (Join-Path $PSScriptRoot 'lean_playback_wp1.ps1')
+function Assert-ReceiverFailures([hashtable]$Observation, [bool]$Minimal, [bool]$Exited, [string[]]$Expected) {
+    $actual = @(Get-Wp1ReceiverGateFailures $Observation 123 456 $Minimal $Exited)
+    if (($actual -join ',') -cne ($Expected -join ',')) {
+        throw "WP1 receiver gate expected [$($Expected -join ',')] but got [$($actual -join ',')]"
+    }
+}
+$good = @{ ForegroundHwnd = 123; OwnerPid = 456; ThreadId = 789; WindowClass = 'WindowsForms10.Window'; Layout = '04090409' }
+Assert-ReceiverFailures $good $false $false @()
+$sample = $good.Clone(); $sample.ForegroundHwnd = 0
+Assert-ReceiverFailures $sample $false $false @('receiver_not_foreground')
+$sample = $good.Clone(); $sample.Layout = '042a042a'
+Assert-ReceiverFailures $sample $false $false @('receiver_hkl_not_eng_us')
+$sample = $good.Clone(); $sample.Layout = '00000409'
+Assert-ReceiverFailures $sample $false $false @('receiver_hkl_not_eng_us')
+$sample = $good.Clone(); $sample.Layout = ''
+Assert-ReceiverFailures $sample $false $false @('receiver_hkl_not_eng_us')
+$sample = $good.Clone(); $sample.OwnerPid = 999
+Assert-ReceiverFailures $sample $false $false @('receiver_window_owner_mismatch')
+$sample = $good.Clone(); $sample.ThreadId = 0; $sample.Layout = ''; $sample.ForegroundHwnd = 999
+Assert-ReceiverFailures $sample $false $false @('receiver_window_owner_mismatch', 'receiver_not_foreground', 'receiver_hkl_not_eng_us')
+Assert-ReceiverFailures $good $false $true @('receiver_exited')
+Assert-ReceiverFailures $good $true $false @('receiver_window_class_mismatch')
+$minimal = $good.Clone(); $minimal.WindowClass = 'Sky Auto Player Minimal ReceiveOnly V1'
+Assert-ReceiverFailures $minimal $true $false @()
+$minimal.Layout = '0409040c'
+Assert-ReceiverFailures $minimal $true $false @('receiver_hkl_not_eng_us')
+Write-Output 'LeanNativePlaybackWp1V1 negative case gates and receiver admission PASS'

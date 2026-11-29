@@ -55,6 +55,21 @@ fresh dist sender, 60 FPS, 500 µs timing margin, 17,167 µs hold, 100 ms cadenc
 and 150 onsets per session. Keep quiet load and the same AC state throughout.
 An operator must focus the named project-owned receiver, confirm non-composition
 separately from the recorded ENG US target-thread HKL, and remain at the machine.
+Select English (United States), US keyboard before starting the campaign; avoid
+typing or keyboard shortcuts into the observing window. Windows may remember an
+input layout per application. The runner allows a bounded 12-second operator
+wait for both exact foreground and target-thread HKL `04090409`, but fails
+immediately on receiver exit or ownership/class mismatch. It does not change
+the layout or force focus. After revalidating source and artifacts it samples
+all admission predicates again before sender launch. The per-row
+`receiver-admission.json` records observed HWND, owner PID, thread ID, class,
+HKL and failure codes; an admission failure remains a failed row even if no
+sender was launched.
+
+Use the same exact checkout for preparation, preflight, execution and reporting.
+Git clean status and tree identity do not guarantee byte-identical working
+files (for example LF versus CRLF); the manifest binds raw file bytes. A
+different checkout representation is rejected, not silently normalized.
 
 Provide the approved source and tree, manifest and plan hashes, sender and
 minimal executable hashes, WinForms script hash, and the actual PowerShell
