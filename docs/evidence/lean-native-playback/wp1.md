@@ -32,56 +32,61 @@ worker owns the authoritative playback clock. The shell consumes published
 progress and terminal snapshots and owns retirement. WP1 replaces no
 production mechanism or consumer.
 
-## Nonphysical reproduction
+## Build and preflight
 
-Use a clean checkout of the shared branch. Keep the evidence directory outside
-the repository. The PlanOnly generator emits an inventory of the provided
-artifact hashes. It does not attest to their build origin or grant permission
-to execute them.
+Use the clean, pushed WP1 branch and fresh external artifact and evidence
+roots. The preparation command builds both dist executables with locked
+Rust 1.99.1, hashes the executable artifacts and controlling scripts, binds
+the plan to the machine, boot, Windows session and QPC frequency, and runs
+all 36 case preflights. The evidence root must remain absent. PlanOnly cannot
+execute a sample and its manifest does not establish consent.
 
 ```powershell
-cargo build --locked --profile dist -p sky_player --features real-input-acceptance --bin rt-native-acceptance
-cargo build --locked --profile dist -p sky_dispatch_win32 --features test-support --example lean-receive-only
-node scripts/prepare_lean_playback_wp1_v1.mjs PlanOnly target/dist/rt-native-acceptance.exe target/dist/examples/lean-receive-only.exe
+pwsh -NoProfile -File scripts/prepare_lean_playback_wp1_v1.ps1 -Mode PlanOnly -ArtifactRoot <fresh-artifact-dir> -OutputRoot <fresh-evidence-dir>
+pwsh -NoProfile -File scripts/test_lean_playback_wp1_contracts.ps1 -ArtifactRoot <artifact-dir>
 ```
 
-PlanOnly schedules six balanced pairs each at widths 1, 5 and 15. Each width
-alternates WinForms-first and minimal-first. Both arms use the same sender
-dist binary, 60 FPS, 500 µs margin, 17,167 µs hold, 100 ms cadence and 150
-onsets. Capture on a single machine and boot with matched quiet load and
-AC state. Record the pre-send target-thread HKL (ENG US) and independently
-record actual non-composition state. Keep the same QPC domain throughout.
-Record source, tree, lock, plan, binaries and raw evidence hashes. Preserve
-failed and incomplete sessions with their original pair IDs.
+## Owner authorization and execution
 
-Per run, report nearest-rank p50/p95/p99 and max for sender envelope,
-authored-to-send and authored-to-receive timings, receive skew and common
-and per-key hold. Compare corresponding per-run statistics within each
-pair and report their distributions separately by width. Include counts,
-handler overhead and worker CPU where available. Collect receiver overhead
-as a separate study. Treat absent observations as unavailable and exclude
-invalid pairs from paired timing aggregation while reporting their failure
-counts. The comparison does not support p99.9 claims.
+Request explicit approval for this plan on the exact Windows host and boot
+identified in the manifest. The scope is 36 sessions, six balanced WinForms
+and minimal ReceiveOnly pairs at each width of 1, 5 and 15. Use the same
+fresh dist sender, 60 FPS, 500 µs timing margin, 17,167 µs hold, 100 ms cadence,
+and 150 onsets per session. Keep quiet load and the same AC state throughout.
+An operator must focus the named project-owned receiver, confirm non-composition
+separately from the recorded ENG US target-thread HKL, and remain at the machine.
 
-## Execution status
+Provide the approved source and tree, manifest and plan hashes, sender and
+minimal executable hashes, WinForms script hash, and the actual PowerShell
+host path and executable hash through the approval record. Use independently
+supplied approved values in the execution command. Do not derive the expected
+values from the plan and manifest files at launch.
 
-Native ReceiveOnly and paired measurements are **NOT RUN**. No owner approval
-of the specific machine, receivers and scope was supplied. Integration is
-also blocked on the Leader's decision on the versioned execution profile and
-the post-join capture handshake. The historical WinForms profile still checks
-its original hashes, sink identity and frozen branch. The offline minimal
-capture analyzer expects validated sender boundaries from the future
-adapter and does not independently establish artifact provenance.
+```powershell
+pwsh -NoProfile -File scripts/run_native_acceptance_case.ps1 -QualificationProfile LeanNativePlaybackWp1V1 -Scenario chord-width-pilot-v1 -Workload chord-width-pilot-v1 -PilotChordWidth <width> -GameFps 60 -TimingMarginUs 500 -SampleSeconds 15 -TimingObserverForQualification -Wp1Row <row-id> -OutputRoot <approved-evidence-dir> -HarnessManifestPath <approved-manifest-path> -ApprovedPreflightPlanPath <approved-plan-path> -ExpectedApprovedSourceRevision <approved-source> -ExpectedApprovedSourceTree <approved-tree> -ExpectedApprovedManifestSha256 <approved-manifest-hash> -ExpectedApprovedPreflightPlanSha256 <approved-plan-hash> -ExpectedApprovedBinarySha256 <approved-sender-hash> -ExpectedApprovedMinimalReceiverSha256 <approved-minimal-hash> -ExpectedApprovedWinFormsScriptSha256 <approved-winforms-script-hash> -ExpectedApprovedWinFormsHostSha256 <approved-host-hash> -OwnerApprovedReceiveOnlyRun -ConfirmedImeState non-composition
+```
 
-The nonphysical checks ran on Windows build 26300 with an AMD Ryzen 5 5500U
-and a host QPC frequency of 10 MHz. The boot timestamp was
-`2026-11-17T03:09:16.9028040Z`. No keyboard layout or IME state was sampled
-for a native run.
+Run rows in the approved order. The case runner stops on an invalid attempt
+and refuses a second attempt at an owned row. Preserve every attempt and the
+original raw artifacts. The minimal receiver aborts on window close. Success
+requires a run-bound signal after clean sender join, a full 250 ms settle and
+an atomically published capture followed by receiver exit. The receiver records
+only messages delivered to its own window. Its handler does not translate key
+messages or sample per-event foreground or owner identity.
 
-The historical Rust acceptance tests, WinForms observer self-test and
-historical analyzer tests passed. The larger PowerShell qualification
-contract failed after its Rust observer test passed. Line 2907 of
-`scripts/test_qualify_dispatch_core_contracts.ps1` expects the removed
-`rust/crates/...` workspace prefix. The qualification script and fixture
-locations match the production baseline. A separate Leader decision is
-needed before migrating those frozen-profile paths.
+```powershell
+node scripts/report_lean_playback_wp1.mjs paired <approved-plan-path> <approved-plan-hash> <approved-manifest-path> <approved-manifest-hash> <approved-evidence-dir>
+```
+
+The report lists every run and all 18 pairs. It compares per-run nearest-rank
+p50/p95/p99 and max in each width without mixing arms or widths and retains
+signed receiver-minus-completion deltas. Each arm uses the same raw sender
+packet and Up-slot checks. The minimal arm records handler-entry messages;
+the WinForms arm includes the processing and observations of its existing
+observer. This is end-to-end receiver-path characterization. It cannot
+isolate a Windows call or demonstrate game consumption. Absent handler
+overhead and worker CPU samples are NOT_MEASURABLE. No p99.9 estimates are
+generated.
+
+Native ReceiveOnly and paired measurements remain **NOT RUN** pending
+separate owner approval.

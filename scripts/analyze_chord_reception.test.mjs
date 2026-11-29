@@ -647,3 +647,84 @@ test('separate receiver protocol check: native_acceptance_sink.ps1 -SelfTest emi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+function wp1Fixture(width) {
+  const fixture = buildValidPilotFixture(width);
+  const { acceptanceReport: report, invocation, sinkReady } = fixture;
+  const runId = 'd'.repeat(32);
+  const details = report.details;
+  const freq = sinkReady.observer_qpc_frequency_hz;
+  const joined = details.native_timing_telemetry.records.at(-1).sendinput_completion_qpc_ticks + 1000;
+  const ready = { kind: 'lean-receive-only-v1', schema: 1, run_id: runId, pid: PID,
+    hwnd: String(HWND), process_start_filetime: START_FILETIME_STR,
+    sender_sha256: BINARY_SHA, receiver_sha256: '3'.repeat(64),
+    expected_count: width * 300,
+    ready_ticks: '1000000', qpc_frequency: String(freq) };
+  const vk = [0x59, 0x55, 0x49, 0x4f, 0x50, 0x48, 0x4a, 0x4b, 0x4c, 0xba, 0x4e, 0x4d, 0xbc, 0xbe, 0xbf];
+  const events = fixture.receiverJsonlLines.slice(1).map((line, sequence) => {
+    const ev = JSON.parse(line);
+    const up = ev.kind === 'key_release';
+    return { sequence, up, scan: ev.scan_code, extended: false, ticks: String(ev.observed_qpc_ticks),
+      message: up ? 0x101 : 0x100, vk: vk[CANONICAL_SCAN_CODES.indexOf(ev.scan_code)],
+      flags: (up ? 0xc000_0000 : 0) + (ev.scan_code << 16) + 1 };
+  });
+  const capture = { ...ready, events, count: events.length, capacity: 8192, dropped: 0, invalid: 0,
+    joined_ticks: String(joined), completion_ticks: String(joined + 1),
+    end_ticks: String(joined + 1 + Math.ceil(freq / 4)), complete: true, settled: true, reason: 'settled' };
+  report.run_id = runId;
+  details.minimal_receiver_ready = { ...ready };
+  details.lifecycle_measurement = { schema_version: 2, native_session_identity: { run_id: runId, scenario: 'chord-width-pilot-v1' },
+    qpc_frequency_hz: freq, worker_joined_qpc_ticks: joined, playback_armed_qpc_ticks: 2_000_000 };
+  const row = { id: 'w' + width + '-p1-Minimal', width, receiver: 'Minimal' };
+  fixture.wp1 = { ready, capture, row, planSha256: '1'.repeat(64), manifestSha256: '2'.repeat(64), receiverSha256: '3'.repeat(64) };
+  fixture.receiverJsonlLines = [];
+  Object.assign(invocation, { run_id: runId, row_id: row.id, receiver: row.receiver,
+    qualification_profile: 'LeanNativePlaybackWp1V1', plan_sha256: fixture.wp1.planSha256,
+    manifest_sha256: fixture.wp1.manifestSha256, receiver_sha256: fixture.wp1.receiverSha256,
+    receiveonly_observer_mode: ready.kind, receiveonly_observer_version: ready.kind,
+    hkl: '04090409', ime_state: 'non-composition',
+    minimal_live: { pid: PID, hwnd: String(HWND), process_start_filetime: START_FILETIME_STR,
+      exit_code: 0, receiver_sha256: fixture.wp1.receiverSha256 } });
+  return fixture;
+}
+
+test('WP1 minimal parses raw sender evidence with comparable timing populations', () => {
+  for (const width of [1, 5, 15]) {
+    const legacy = analyzePilotRun(buildValidPilotFixture(width));
+    const fixture = wp1Fixture(width);
+    const result = analyzePilotRun(fixture);
+    assert.equal(result.valid, true, JSON.stringify(result.invalid_reasons));
+    assert.deepEqual(result.metrics, legacy.metrics);
+    assert.equal(result.metrics.r1_minus_c.n, 150);
+    assert.equal(result.metrics.c_minus_s.n, 300);
+  }
+});
+
+for (const [name, corrupt] of [
+  ['missing join', (f) => { delete f.acceptanceReport.details.lifecycle_measurement.worker_joined_qpc_ticks; }],
+  ['early completion', (f) => { f.wp1.capture.completion_ticks = String(BigInt(f.wp1.capture.joined_ticks) - 2n); }],
+  ['premature close', (f) => { f.wp1.capture.reason = 'window_closed'; }],
+  ['short settle', (f) => { f.wp1.capture.end_ticks = String(BigInt(f.wp1.capture.end_ticks) - 1n); }],
+  ['wrong ready', (f) => { f.wp1.ready.hwnd = '21'; }],
+  ['wrong live process', (f) => { f.invocation.minimal_live.pid++; }],
+  ['wrong capture incarnation', (f) => { f.wp1.capture.process_start_filetime = '133333333333333333'; }],
+  ['wrong row', (f) => { f.invocation.row_id = 'elsewhere'; }],
+  ['wrong arm', (f) => { f.invocation.receiver = 'WinForms'; }],
+  ['wrong sender source', (f) => { f.invocation.harness_source_revision = '0'.repeat(40); }],
+  ['wrong sender artifact', (f) => { f.invocation.harness_binary_sha256 = '0'.repeat(64); }],
+  ['wrong sender mask', (f) => { f.acceptanceReport.details.native_timing_telemetry.records[0].down_mask = 0; }],
+  ['no raw sender trace', (f) => { f.acceptanceReport.details.native_timing_telemetry.records = []; }],
+  ['missing event', (f) => { f.wp1.capture.events.pop(); }],
+  ['extra event', (f) => { f.wp1.capture.events.push(f.wp1.capture.events[0]); }],
+  ['wrong virtual key', (f) => { f.wp1.capture.events[0].vk = 0xe5; }],
+  ['invalid event QPC', (f) => { f.wp1.capture.events[0].ticks = '0'; }],
+  ['wrong QPC domain', (f) => { f.wp1.capture.qpc_frequency = '100'; }],
+]) {
+  test('WP1 rejects ' + name, () => {
+    const fixture = wp1Fixture(5);
+    corrupt(fixture);
+    const result = analyzePilotRun(fixture);
+    assert.equal(result.valid, false);
+    assert.equal(result.metrics, null);
+  });
+}

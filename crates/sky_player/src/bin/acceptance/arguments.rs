@@ -167,6 +167,7 @@ pub(super) struct RunArgs {
     pub(super) run_id: String,
     pub(super) sink_ready: PathBuf,
     pub(super) sink_events: PathBuf,
+    pub(super) minimal_receiver_image: Option<PathBuf>,
     pub(super) target_hwnd: isize,
     pub(super) scenario: Scenario,
     pub(super) pilot_chord_width: Option<u8>,
@@ -263,6 +264,7 @@ where
     let mut target_hwnd = None;
     let mut scenario = None;
     let mut pilot_chord_width = None;
+    let mut minimal_receiver_image = None;
     let mut admission_variant = None;
     let mut timing_observer_for_qualification = false;
     let mut evidence = None;
@@ -329,6 +331,13 @@ where
                 unique!(scenario, "--scenario");
                 scenario = Some(Scenario::parse(&next_value!("--scenario"))?);
             }
+            "--minimal-receiver-image" => {
+                unique!(minimal_receiver_image, "--minimal-receiver-image");
+                minimal_receiver_image = Some(bounded_path(
+                    &next_value!("--minimal-receiver-image"),
+                    "--minimal-receiver-image",
+                )?);
+            }
             "--pilot-chord-width" => {
                 unique!(pilot_chord_width, "--pilot-chord-width");
                 let value = next_value!("--pilot-chord-width");
@@ -356,9 +365,8 @@ where
             }
             "--timing-margin-us" => {
                 unique!(timing_margin_us, "--timing-margin-us");
-                timing_margin_us = Some(parse_timing_margin_us(&next_value!(
-                    "--timing-margin-us"
-                ))?);
+                timing_margin_us =
+                    Some(parse_timing_margin_us(&next_value!("--timing-margin-us"))?);
             }
             "--sample-seconds" => {
                 unique!(sample_seconds, "--sample-seconds");
@@ -368,7 +376,7 @@ where
                 })?;
                 if parsed != 15 {
                     return Err(
-                        "--sample-seconds must be 15 for timed benchmark workloads".to_string(),
+                        "--sample-seconds must be 15 for timed benchmark workloads".to_string()
                     );
                 }
                 sample_seconds = Some(parsed);
@@ -444,6 +452,7 @@ where
         run_id: run_id.ok_or_else(|| "--run-id is required".to_string())?,
         sink_ready: sink_ready.ok_or_else(|| "--sink-ready is required".to_string())?,
         sink_events: sink_events.ok_or_else(|| "--sink-events is required".to_string())?,
+        minimal_receiver_image,
         target_hwnd: target_hwnd.ok_or_else(|| "--target-hwnd is required".to_string())?,
         scenario,
         pilot_chord_width,
@@ -460,6 +469,9 @@ where
         hol_stall_us,
         hol_cycles,
     };
+    if run.minimal_receiver_image.is_some() && run.scenario != Scenario::ChordWidthPilotV1 {
+        return Err("minimal receiver is restricted to chord-width-pilot-v1".into());
+    }
     let probe_count = [
         run.focus_probe_ready.is_some(),
         run.focus_probe_events.is_some(),
@@ -556,7 +568,10 @@ mod tests {
 
     #[test]
     fn frozen_guard_cli_input_remains_accepted_for_harness_compatibility() {
-        assert!(matches!(parse_args(args("frozen")), Ok(ParsedCommand::Run(_))));
+        assert!(matches!(
+            parse_args(args("frozen")),
+            Ok(ParsedCommand::Run(_))
+        ));
     }
 
     #[test]
@@ -623,9 +638,7 @@ mod tests {
             assert!(run.timing_observer_for_qualification);
         }
         for bad_width in ["0", "2", "3", "8", "16"] {
-            assert!(
-                parse_args(pilot_args(bad_width, "60", "500", Some("15"), true)).is_err()
-            );
+            assert!(parse_args(pilot_args(bad_width, "60", "500", Some("15"), true)).is_err());
         }
         assert!(parse_args(pilot_args("5", "120", "500", Some("15"), true)).is_err());
         assert!(parse_args(pilot_args("5", "60", "0", Some("15"), true)).is_err());

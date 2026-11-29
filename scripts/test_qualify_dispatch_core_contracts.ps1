@@ -541,7 +541,7 @@ if (-not $wrongFrameHashRejected) { throw 'FrameSnapshot accepted a baseline sou
 
 $frameBuilderSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build_dispatch_core_harness.ps1') -Raw
 $m3ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3'\)"
-$caseRunnerProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'ChordWidthPilotV1'\)"
+$caseRunnerProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1'\)"
 if ($frameBuilderSource -notmatch $m3ProfileSet -or
     $acceptanceSource -notmatch $caseRunnerProfileSet) {
     throw 'FrameSnapshot profile is missing from an immutable build or case-runner boundary'
@@ -2904,7 +2904,7 @@ $capV1AmbiguousScenario = @($capV1Profile.SafetyScenarios | Where-Object { $_.id
 if ($null -eq $capV1AmbiguousScenario -or -not $capV1AmbiguousScenario.harness_classification.Contains('Inconclusive')) {
     throw 'CompletionAnchoredPulseV1 ambiguous-packet scenario must record Inconclusive fallback classification'
 }
-$capV1RustScenarios = [IO.File]::ReadAllText((Join-Path $playbackCoreRepoRoot 'rust\crates\sky_player\src\bin\acceptance\scenarios.rs'))
+$capV1RustScenarios = [IO.File]::ReadAllText((Join-Path $playbackCoreRepoRoot 'crates\sky_player\src\bin\acceptance\scenarios.rs'))
 $capV1HoldFunction = [regex]::Match($capV1RustScenarios, '(?s)fn isolated_long_hold_us\(.*?\n\}\n').Value
 $capV1RustHolds = @{}
 foreach ($capV1Arm in [regex]::Matches($capV1HoldFunction, '(?s)((?:Scenario::\w+\s*\|?\s*)+)=>\s*\{?\s*Some\(([\d_]+)\)')) {
@@ -2947,7 +2947,7 @@ foreach ($capV1Source in @(
         @('generation_stress.rs', 'SHORT_UP_GAP_STRESS_CYCLES: usize = 513', 'short-up-gap-stress'),
         @('generation_stress.rs', 'SHORT_UP_GAP_STRESS_MIN_HOLD_SAMPLES: u64 = 512', 'short-up-gap-stress'),
         @('modifier_guard.rs', 'physical_modifier_held', 'modifier-held-after-owned'))) {
-    $capV1Text = [IO.File]::ReadAllText((Join-Path $playbackCoreRepoRoot ('rust\crates\sky_player\src\bin\acceptance\' + $capV1Source[0])))
+    $capV1Text = [IO.File]::ReadAllText((Join-Path $playbackCoreRepoRoot ('crates\sky_player\src\bin\acceptance\' + $capV1Source[0])))
     $capV1RowText = ($capV1ByIdHold[$capV1Source[2]] | ConvertTo-Json -Depth 3)
     $capV1Needle = ($capV1Source[1] -replace ' usize = ', ' ' -replace ' u64 = ', ' ')
     $capV1Token = if ($capV1Source[1] -match '=\s*(\d+)$') { $Matches[1] } else { $capV1Source[1] }
@@ -2988,7 +2988,9 @@ try { [void](New-CompletionAnchoredPulseV1NonphysicalPlan -RepositoryRoot $playb
 }
 if (-not $capV1NoPlanRejected) { throw 'CompletionAnchoredPulseV1 allowed execution without -PlanOnly' }
 
-$capV1CandidateTree = (& git -C $playbackCoreRepoRoot rev-parse 'HEAD^{tree}').Trim()
+# This isolated fixture exercises the historical runner and its historical rust/Cargo.lock.
+$capV1Head = 'ffaec3266d9f11d82db8ed86bfe2a8d6fda429bd'
+$capV1CandidateTree = (& git -C $playbackCoreRepoRoot rev-parse "${capV1Head}^{tree}").Trim()
 $capV1ParityEvidence = @(foreach ($capV1Name in $capV1Profile.PairedPerformanceWorkloads) {
     $capV1Expected = $capV1Profile.ExpectedAuthoredStreams[$capV1Name]
     $capV1Row = [ordered]@{ workload = $capV1Name; evidence_origin = 'caller-supplied-test-output'; game_fps = 60; timing_margin_us = 500; configured_H_us = 17167; sample_seconds = 15 }

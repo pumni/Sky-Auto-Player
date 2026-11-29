@@ -156,6 +156,77 @@ impl Drop for OwnedEvent {
     }
 }
 
+/// Separate rendezvous for the test-only minimal receiver and acceptance harness.
+#[cfg(all(feature = "test-support", windows))]
+pub mod receive_only_completion {
+    use std::io;
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use std::ptr::null;
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, EVENT_MODIFY_STATE, OpenEventW, SetEvent,
+    };
+
+    fn name(run_id: &str) -> io::Result<Vec<u16>> {
+        if run_id.len() != 32 || !run_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid receiver run nonce",
+            ));
+        }
+        Ok(format!("Local\\SkyAutoPlayer.LeanReceiveOnlyV1.{run_id}")
+            .encode_utf16()
+            .chain([0])
+            .collect())
+    }
+
+    pub fn create(run_id: &str) -> io::Result<OwnedHandle> {
+        let name = name(run_id)?;
+        // SAFETY: the name is terminated, and null selects the process default security descriptor.
+        let handle = unsafe { CreateEventW(null(), 0, 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the preceding API reports name collisions via this thread's last error.
+        let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        // SAFETY: CreateEventW transferred ownership of a non-null handle.
+        let owned = unsafe { OwnedHandle::from_raw_handle(handle) };
+        if exists {
+            return Err(io::Error::from_raw_os_error(ERROR_ALREADY_EXISTS as i32));
+        }
+        Ok(owned)
+    }
+
+    pub fn signal(run_id: &str) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        let name = name(run_id)?;
+        // SAFETY: the name is terminated, and the handle requests only signal access.
+        let handle = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: OpenEventW transferred ownership of a non-null handle.
+        let owned = unsafe { OwnedHandle::from_raw_handle(handle) };
+        // SAFETY: owned retains a live signal-capable handle until this call returns.
+        if unsafe { SetEvent(owned.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub fn has_minimal_window_class(hwnd: isize) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
+        let mut buffer = [0; 128];
+        // SAFETY: GetClassNameW only reads the borrowed HWND and writes into buffer.
+        let count = unsafe { GetClassNameW(hwnd as _, buffer.as_mut_ptr(), buffer.len() as i32) };
+        count > 0
+            && buffer[..count as usize]
+                .iter()
+                .copied()
+                .eq("Sky Auto Player Minimal ReceiveOnly V1".encode_utf16())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::OwnedEvent;

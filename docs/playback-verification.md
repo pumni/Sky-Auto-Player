@@ -506,14 +506,16 @@ and performed, report:
 
 The test-only `lean-receive-only` example captures key messages addressed to
 its own top-level window. The handler samples QPC once per key message and
-stores numeric fields in a preallocated buffer. The receiver exports only
-after a bounded close-and-settle interval. Its readiness record identifies
-the run, process creation time, HWND and QPC frequency. The capture uses a
-separate schema from the WinForms correctness oracle.
+stores numeric fields in a preallocated buffer. Its readiness record binds
+the run, process creation time, HWND, QPC frequency and artifact hashes.
+The receiver exports a successful capture after a dedicated worker-join
+signal and bounded settle. Closing the window aborts capture. The capture
+uses a separate schema from the WinForms correctness oracle.
 
 The [WP1 evidence and reproduction record](evidence/lean-native-playback/wp1.md)
-describes the nonphysical plan and the remaining execution binding. Native
-execution needs separate owner approval under this runbook.
+describes the fresh-build plan, all case preflights, the existing runner's new
+versioned entry and paired reporting. Native execution needs separate owner
+approval under this runbook.
 
 ## Evidence interpretation
 

@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateWp1Minimal } from './lean_receive_only_v1.mjs';
 
 export const CANONICAL_SCAN_CODES = Object.freeze([
   0x15, 0x16, 0x17, 0x18, 0x19, // Y U I O P (slots 0..4)
@@ -184,6 +185,7 @@ export function analyzePilotRun({
   sinkReadyStartFiletimeExact = null,
   invocationStartFiletimeExact = null,
   physicalProfile = null,
+  wp1 = null,
 }) {
   const profile =
     physicalProfile ?? CANONICAL_SCAN_CODES.map((scan_code) => ({ scan_code, extended: false }));
@@ -316,7 +318,7 @@ export function analyzePilotRun({
     fail('invocation_invalid', 'missing mandatory case invocation.json');
   } else {
     if (invocation.run_id !== runId ||
-        invocation.qualification_profile !== 'ChordWidthPilotV1' ||
+        invocation.qualification_profile !== (wp1 ? 'LeanNativePlaybackWp1V1' : 'ChordWidthPilotV1') ||
         invocation.workload !== 'chord-width-pilot-v1' ||
         invocation.workload_version !== 'chord-width-pilot-v1' ||
         invocation.scenario !== 'chord-width-pilot-v1' ||
@@ -331,8 +333,8 @@ export function analyzePilotRun({
         invocation.game_fps !== PILOT_GAME_FPS ||
         invocation.sample_seconds !== PILOT_SAMPLE_SECONDS ||
         invocation.configured_H_us !== PILOT_HOLD_US ||
-        invocation.receiveonly_observer_mode !== EXPECTED_RECEIVER_OBSERVER_MODE ||
-        invocation.receiveonly_observer_version !== EXPECTED_RECEIVER_OBSERVER_VERSION) {
+        invocation.receiveonly_observer_mode !== (wp1?.row?.receiver === 'Minimal' ? 'lean-receive-only-v1' : EXPECTED_RECEIVER_OBSERVER_MODE) ||
+        invocation.receiveonly_observer_version !== (wp1?.row?.receiver === 'Minimal' ? 'lean-receive-only-v1' : EXPECTED_RECEIVER_OBSERVER_VERSION)) {
       fail(
         'invocation_invalid',
         `invocation.json contract mismatch: profile=${invocation.qualification_profile} status=${invocation.status} exit=${invocation.exit_code} win=${invocation.report_window_match} clean=${invocation.source_tree_clean} owner=${invocation.owner_approved_receive_only_run}`,
@@ -352,6 +354,24 @@ export function analyzePilotRun({
   }
 
   // 3. Validate sink ready record & exact lossless FILETIME / target identity across sinkReady + invocation + report
+  const wp1Minimal = wp1?.row?.receiver === 'Minimal';
+  let minimalEvents = [];
+  const senderFreq = telemetry?.qpc_frequency_hz;
+  if (wp1) {
+    if (invocation?.row_id !== wp1.row?.id || invocation?.receiver !== wp1.row?.receiver ||
+        expectedWidth !== wp1.row?.width || invocation?.plan_sha256 !== wp1.planSha256 ||
+        invocation?.manifest_sha256 !== wp1.manifestSha256 ||
+        invocation?.receiver_sha256 !== wp1.receiverSha256) {
+      fail('identity_mismatch', 'WP1 row or artifact provenance mismatch');
+    }
+  }
+  if (wp1Minimal) {
+    try {
+      minimalEvents = validateWp1Minimal(wp1, invocation, details, runId, senderFreq, expectedReceiverEvents);
+    } catch (error) {
+      fail('observer_health_invalid', error.message);
+    }
+  } else {
   if (!sinkReady || typeof sinkReady !== 'object') {
     fail('identity_mismatch', 'missing sinkReady record');
   } else {
@@ -401,7 +421,6 @@ export function analyzePilotRun({
   }
 
   // 4. Validate finalized observer summary & clock frequency domain
-  const senderFreq = telemetry?.qpc_frequency_hz;
   const readyFreq = sinkReady?.observer_qpc_frequency_hz;
   const summaryFreq = observerSummary?.qpc_frequency_hz;
 
@@ -445,6 +464,7 @@ export function analyzePilotRun({
       );
     }
   }
+  }
 
   // 5. Validate sender telemetry schema, completeness, and counts
   if (!telemetry || typeof telemetry !== 'object') {
@@ -476,8 +496,8 @@ export function analyzePilotRun({
   const nonEmptyLines = Array.isArray(receiverJsonlLines)
     ? receiverJsonlLines.filter((l) => typeof l === 'string' && l.trim() !== '')
     : [];
-  const receiverEvents = [];
-  let headerCount = 0;
+  const receiverEvents = minimalEvents;
+  let headerCount = wp1Minimal ? 1 : 0;
   let expectedSeq = 1;
   let lastRxQpc = null;
 
@@ -938,8 +958,8 @@ export function analyzePilotRun({
 
   return {
     schema_version: 3,
-    pilot_identity: 'ChordWidthPilotV1',
-    protocol: EXPECTED_RECEIVER_OBSERVER_MODE,
+    pilot_identity: wp1 ? 'LeanNativePlaybackWp1V1' : 'ChordWidthPilotV1',
+    protocol: wp1Minimal ? 'lean-receive-only-v1' : EXPECTED_RECEIVER_OBSERVER_MODE,
     run_id: runId ?? null,
     expected_width: expectedWidth,
     expected_hold_ticks: expectedHoldTicks.toString(),

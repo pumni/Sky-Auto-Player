@@ -17,6 +17,8 @@ mod acceptance {
 #[path = "lifecycle_wait.rs"] mod lifecycle_wait;
 #[cfg(windows)]
 #[path = "preterminal.rs"] mod preterminal;
+#[cfg(windows)]
+#[path = "minimal_receiver.rs"] mod minimal_receiver;
 #[path = "evidence_report.rs"] mod evidence_report;
 #[cfg(windows)]
 use lifecycle_wait::{
@@ -539,13 +541,22 @@ fn run_windows(args: RunArgs) -> i32 {
     if let Some(reason) = modifier_guard::unsupported_query_seam_reason(args.scenario) {
         inconclusive!(reason, json!({ "modifier_query_seam_enabled": false }));
     }
-    let targets = match authorize(&args) {
-        Ok(targets) => targets,
-        Err(error) => inconclusive!(&error, json!({})),
+    let (targets, minimal) = if let Some(image) = &args.minimal_receiver_image {
+        match minimal_receiver::MinimalReceiver::bind(&args, image) {
+            Ok(receiver) => (None, Some(receiver)),
+            Err(error) => inconclusive!(&error, json!({})),
+        }
+    } else {
+        match authorize(&args) {
+            Ok(targets) => (Some(targets), None),
+            Err(error) => inconclusive!(&error, json!({})),
+        }
     };
-    let sink_hwnd = targets.sink.hwnd as isize;
-    if let Err(error) = validate_log_binding(&args.sink_events, &targets.sink, RECEIVE_ONLY_ROLE) { inconclusive!(&error, json!({})); }
-    let probe_cursor = match targets.probe.as_ref() {
+    let sink_hwnd = args.target_hwnd;
+    let original_sink = targets.as_ref().map(|targets| &targets.sink);
+    let original_probe = targets.as_ref().and_then(|targets| targets.probe.as_ref());
+    if let Some(sink) = original_sink && let Err(error) = validate_log_binding(&args.sink_events, sink, RECEIVE_ONLY_ROLE) { inconclusive!(&error, json!({})); }
+    let probe_cursor = match original_probe {
         Some(probe) => match read_log_cursor(args.focus_probe_events.as_deref().expect("focus probe event path"), probe, PROBE_ROLE) {
             Ok(cursor) => Some(cursor),
             Err(error) => inconclusive!(&error, json!({})),
@@ -557,7 +568,7 @@ fn run_windows(args: RunArgs) -> i32 {
     // successful SetForegroundWindow call; this harness pre-check is only a
     // setup convenience for an already-satisfied target state.
     if !foreground_window_matches(sink_hwnd)
-        && !focus_window_and_verify(sink_hwnd, Duration::from_millis(250))
+        && (minimal.is_some() || !focus_window_and_verify(sink_hwnd, Duration::from_millis(250)))
     {
         inconclusive!("receive-only sink could not be made the exact foreground HWND", json!({}));
     }
@@ -613,8 +624,8 @@ fn run_windows(args: RunArgs) -> i32 {
     }
     options.startup_ordering_hook = acceptance_hook.clone();
     let _hook_cleanup = lifecycle_lease_qualification::AcceptanceHookCleanup::new(acceptance_hook.clone());
-    let sink_verified_receive_only = targets.sink.target_class == TARGET_CLASS_RECEIVE_ONLY
-        && !targets.sink.game_target;
+    let sink_verified_receive_only = minimal.is_some() || original_sink.is_some_and(|sink|
+        sink.target_class == TARGET_CLASS_RECEIVE_ONLY && !sink.game_target);
     let (session, mut owner_binding) = match owner_identity::create_session(
         options,
         sink_hwnd,
@@ -627,14 +638,20 @@ fn run_windows(args: RunArgs) -> i32 {
     };
     let session = Arc::new(session);
     session.set_focus_hint(true);
-    let fresh_sink = match validate_target_ready(&args.sink_ready, &args.run_id, sink_hwnd, RECEIVE_ONLY_ROLE) {
-        Ok(record) => record,
-        Err(error) => inconclusive!(&error, json!({})),
-    };
-    if fresh_sink.event_log_id != targets.sink.event_log_id { inconclusive!("sink ready identity changed before arm", json!({})); }
-    let sink_cursor = match read_log_cursor(&args.sink_events, &fresh_sink, RECEIVE_ONLY_ROLE) {
-        Ok(cursor) => cursor,
-        Err(error) => inconclusive!(&error, json!({})),
+    let legacy_window = if let Some(receiver) = &minimal {
+        if let Err(error) = receiver.recheck() { inconclusive!(&error, json!({})); }
+        if !foreground_window_matches(sink_hwnd) { inconclusive!("minimal receiver lost foreground before Arm", json!({})); }
+        None
+    } else {
+        let fresh_sink = match validate_target_ready(&args.sink_ready, &args.run_id, sink_hwnd, RECEIVE_ONLY_ROLE) {
+            Ok(record) => record,
+            Err(error) => inconclusive!(&error, json!({})),
+        };
+        if original_sink.is_none_or(|sink| fresh_sink.event_log_id != sink.event_log_id) { inconclusive!("sink ready identity changed before arm", json!({})); }
+        match read_log_cursor(&args.sink_events, &fresh_sink, RECEIVE_ONLY_ROLE) {
+            Ok(cursor) => Some((cursor, fresh_sink)),
+            Err(error) => inconclusive!(&error, json!({})),
+        }
     };
     let lifecycle_qpc_frequency_hz =
         sky_dispatch_win32::clock::qpc_frequency_checked().ok();
@@ -653,7 +670,8 @@ fn run_windows(args: RunArgs) -> i32 {
     {
         inconclusive!(&error, json!({}));
     }
-    let mut final_probe = targets.probe.clone();
+    let historical_sink = || legacy_window.as_ref().expect("historical scenario receiver");
+    let mut final_probe = original_probe.cloned();
     let mut independent_helper_probe: Option<generation_stress::IndependentHelperLivenessProbe> = None;
     let mut watchdog_was_held = false;
     let mut owner_process_terminated_at_first_down_checkpoint = false;
@@ -686,8 +704,8 @@ fn run_windows(args: RunArgs) -> i32 {
             inconclusive!("production session did not reach Armed publication before focus challenge", json!({}));
         }
         let first_pair = expected_physical_keys(plan.profile.as_ref(), &[0]);
-        if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, sink_cursor, &fresh_sink, &first_pair, &first_pair)) { return code; }
-        let probe_hwnd = targets.probe.as_ref().expect("focus scenario probe").hwnd as isize;
+        if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, historical_sink().0, &historical_sink().1, &first_pair, &first_pair)) { return code; }
+        let probe_hwnd = original_probe.expect("focus scenario probe").hwnd as isize;
         if !focus_window_and_verify(probe_hwnd, Duration::from_millis(250)) {
             let _ = session.quit();
             let _ = session.join(Duration::from_secs(5));
@@ -698,7 +716,7 @@ fn run_windows(args: RunArgs) -> i32 {
             let _ = session.join(Duration::from_secs(5));
             inconclusive!("focus probe transition did not produce a foreground loss for the target HWND", snapshot_json(&session.snapshot()));
         }
-        let probe = targets.probe.as_ref().expect("focus scenario probe");
+        let probe = original_probe.expect("focus scenario probe");
         let fresh_probe = match validate_target_ready(args.focus_probe_ready.as_deref().expect("focus probe ready path"), &args.run_id, probe_hwnd, PROBE_ROLE) {
             Ok(record) => record,
             Err(error) => { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!(&error, json!({})); }
@@ -735,13 +753,13 @@ fn run_windows(args: RunArgs) -> i32 {
         observed
     } else if args.scenario == Scenario::CleanupFullRelease {
         if !wait_for_startup_armed(&session) { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!("production session did not reach Armed publication before cleanup proof", json!({})); }
-        if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, sink_cursor, &fresh_sink, &expected_down, &[])) { return code; }
+        if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, historical_sink().0, &historical_sink().1, &expected_down, &[])) { return code; }
         let _ = session.quit();
         false
     } else if args.scenario == Scenario::SuspendResume {
         if !wait_for_startup_armed(&session) { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!("production session did not reach Armed publication before suspend/resume proof", json!({})); }
         let first_down = expected_physical_keys(plan.profile.as_ref(), &[0]);
-        if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, sink_cursor, &fresh_sink, &first_down, &[])) { return code; }
+        if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, historical_sink().0, &historical_sink().1, &first_down, &[])) { return code; }
         first_physical_commit_observed = true;
         if !session.notify_system_power(true) { inconclusive!("system suspend transition was not accepted", snapshot_json(&session.snapshot())); }
         system_suspend_terminal_observed = wait_for_terminal_outcome(
@@ -766,8 +784,8 @@ fn run_windows(args: RunArgs) -> i32 {
             &args,
             &session,
             hook,
-            sink_cursor,
-            &fresh_sink,
+            historical_sink().0,
+            &historical_sink().1,
             expected_down[0],
             &modifier_held_latch,
             &modifier_query_count,
@@ -777,7 +795,7 @@ fn run_windows(args: RunArgs) -> i32 {
         first_physical_commit_observed = true;
         false
     } else if args.scenario == Scenario::PauseResume {
-        if !wait_for_startup_armed(&session) { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!("production session did not reach Armed publication before pause/resume proof", json!({})); }; let first_pair = expected_physical_keys(plan.profile.as_ref(), &[0]); if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, sink_cursor, &fresh_sink, &first_pair, &first_pair)) { return code; } first_physical_commit_observed = true; if let Err(error) = session.pause() { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!(&error, json!({})); }; pause_observed = wait_for_focus_pause(&session); if !pause_observed { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!("pause request did not commit after the first physical note pair", json!({})); }; thread::sleep(Duration::from_millis(50)); if let Err(error) = session.resume() { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!(&error, json!({})); }; resume_requested = true; false
+        if !wait_for_startup_armed(&session) { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!("production session did not reach Armed publication before pause/resume proof", json!({})); }; let first_pair = expected_physical_keys(plan.profile.as_ref(), &[0]); if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, historical_sink().0, &historical_sink().1, &first_pair, &first_pair)) { return code; } first_physical_commit_observed = true; if let Err(error) = session.pause() { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!(&error, json!({})); }; pause_observed = wait_for_focus_pause(&session); if !pause_observed { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!("pause request did not commit after the first physical note pair", json!({})); }; thread::sleep(Duration::from_millis(50)); if let Err(error) = session.resume() { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!(&error, json!({})); }; resume_requested = true; false
     } else if args.scenario == Scenario::PauseResumeActiveCleanup {
         if !wait_for_startup_armed(&session) {
             let _ = session.quit();
@@ -788,7 +806,7 @@ fn run_windows(args: RunArgs) -> i32 {
         if let Some(code) = finish_preterminal(
             &args,
             &session,
-            wait_for_sink_events(&args.sink_events, sink_cursor, &fresh_sink, &first_down, &[]),
+            wait_for_sink_events(&args.sink_events, historical_sink().0, &historical_sink().1, &first_down, &[]),
         ) {
             return code;
         }
@@ -918,9 +936,9 @@ fn run_windows(args: RunArgs) -> i32 {
         }
         false
     } else if args.scenario == Scenario::StopCleanup {
-        if !wait_for_startup_armed(&session) { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!("production session did not reach Armed publication before stop proof", json!({})); }; let first_down = expected_physical_keys(plan.profile.as_ref(), &[0]); if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, sink_cursor, &fresh_sink, &first_down, &[])) { return code; } first_physical_commit_observed = true; stop_requested_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked().ok().map(|ticks| ticks.as_u64()); if let Err(error) = session.quit() { inconclusive!(&error, json!({})); }; stop_requested = true; false
+        if !wait_for_startup_armed(&session) { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!("production session did not reach Armed publication before stop proof", json!({})); }; let first_down = expected_physical_keys(plan.profile.as_ref(), &[0]); if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, historical_sink().0, &historical_sink().1, &first_down, &[])) { return code; } first_physical_commit_observed = true; stop_requested_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked().ok().map(|ticks| ticks.as_u64()); if let Err(error) = session.quit() { inconclusive!(&error, json!({})); }; stop_requested = true; false
     } else if args.scenario == Scenario::SkipCleanup {
-        if !wait_for_startup_armed(&session) { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!("production session did not reach Armed publication before skip proof", json!({})); }; let first_down = expected_physical_keys(plan.profile.as_ref(), &[0]); if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, sink_cursor, &fresh_sink, &first_down, &[])) { return code; } first_physical_commit_observed = true; if let Err(error) = session.skip() { inconclusive!(&error, json!({})); }; skip_requested = true; false
+        if !wait_for_startup_armed(&session) { let _ = session.quit(); let _ = session.join(Duration::from_secs(5)); inconclusive!("production session did not reach Armed publication before skip proof", json!({})); }; let first_down = expected_physical_keys(plan.profile.as_ref(), &[0]); if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, historical_sink().0, &historical_sink().1, &first_down, &[])) { return code; } first_physical_commit_observed = true; if let Err(error) = session.skip() { inconclusive!(&error, json!({})); }; skip_requested = true; false
     } else {
         false
     };
@@ -951,7 +969,13 @@ fn run_windows(args: RunArgs) -> i32 {
         .unwrap_or(0);
     owner_identity::clear_test_override(args.scenario);
     let snapshot = session.snapshot();
-    if !joined { inconclusive!("production session did not join within the bounded timeout", snapshot_json(&snapshot)); }
+    if !joined {
+        if minimal.is_some() {
+            let _ = session.quit();
+            let _ = session.join(Duration::from_secs(5));
+        }
+        inconclusive!("production session did not join within the bounded timeout", snapshot_json(&session.snapshot()));
+    }
     let (timing_telemetry, timing_telemetry_available, timing_telemetry_unavailable_reason) = match session
         .take_telemetry_json()
         .and_then(|output| serde_json::from_str(&output).map_err(|error| error.to_string()))
@@ -971,10 +995,24 @@ fn run_windows(args: RunArgs) -> i32 {
         Err(error) => inconclusive!(&format!("native timing telemetry unavailable: {error}"), snapshot_json(&snapshot)),
     };
     let sink_drain_mode = DrainMode::ExpectedEvents { allow_unpaired_cleanup_ups: plan.allow_unpaired_cleanup_ups };
-    let (sink_events, sink_drain_failure) = match drain_event_window(
+    let (sink_events, sink_drain_failure) = if let Some(receiver) = &minimal {
+        let Some(joined_at) = worker_joined_qpc_ticks else { inconclusive!("missing worker join QPC", snapshot_json(&snapshot)); };
+        if snapshot.outcome.as_deref() != Some("finished") || snapshot.final_release_obligation_mask != 0
+            || snapshot.terminal_error.is_some() || snapshot.failed_release_count != 0
+            || snapshot.active_count != 0 || snapshot.possibly_active_count != 0
+            || snapshot.sendinput_partial_events != 0 || snapshot.sendinput_zero_progress_failures != 0
+            || snapshot.release_outcome.as_ref().is_none_or(|release| !release.released_successfully
+                || release.stuck_mask != 0 || release.verification_inconclusive || release.transport_anomaly) {
+            inconclusive!("minimal receiver requires clean natural worker completion before signaling", snapshot_json(&snapshot));
+        }
+        match receiver.finish(joined_at, sink_expected_down.len() + sink_expected_up.len()) {
+            Ok(events) => (events, None),
+            Err(error) => inconclusive!(&error, snapshot_json(&snapshot)),
+        }
+    } else { match drain_event_window(
         &args.sink_events,
-        sink_cursor,
-        &fresh_sink,
+        historical_sink().0,
+        &historical_sink().1,
         RECEIVE_ONLY_ROLE,
         sink_drain_mode,
         &sink_expected_down,
@@ -983,7 +1021,7 @@ fn run_windows(args: RunArgs) -> i32 {
         DrainResult::Pass(events) => (events, None),
         DrainResult::Fail(reason, events) => (events, Some(reason)),
         DrainResult::Inconclusive(error) => inconclusive!(&error, snapshot_json(&snapshot)),
-    };
+    }};
     let (probe_events, probe_drain_failure) = match (probe_cursor, args.focus_probe_events.as_deref(), final_probe.as_ref()) {
         (Some(cursor), Some(path), Some(probe)) => match drain_event_window(
             path,
@@ -1031,7 +1069,15 @@ fn run_windows(args: RunArgs) -> i32 {
             )
         });
     let observed_telemetry_mixed_packet_count = count_telemetry_mixed_packets(&timing_telemetry);
-    let mut details = snapshot_json(&snapshot); attach_sink_window_provenance(&mut details, &fresh_sink, sink_cursor, &sink_events, sink_expected_down.len() + sink_expected_up.len(), args.scenario);
+    let mut details = snapshot_json(&snapshot);
+    if let Some((cursor, sink)) = &legacy_window {
+        attach_sink_window_provenance(&mut details, sink, *cursor, &sink_events, sink_expected_down.len() + sink_expected_up.len(), args.scenario);
+    } else if let Some(receiver) = &minimal {
+        details["minimal_receiver_ready"] = receiver.ready.clone();
+        details["sink_event_count"] = json!(sink_events.len());
+        details["expected_sink_event_count"] = json!(sink_expected_down.len() + sink_expected_up.len());
+        details["observed_sink_event_count"] = json!(sink_events.len());
+    }
     if let Value::Object(object) = &mut details {
         object.insert("timing_observer_for_qualification".to_string(), json!(args.timing_observer_for_qualification));
         object.insert("qpc_read_count_available".to_string(), json!(qpc_read_count.is_some()));

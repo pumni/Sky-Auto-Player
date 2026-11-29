@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'ChordWidthPilotV1')]
+    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1')]
     [string]$QualificationProfile = 'DispatchCore',
     [Parameter(Mandatory)]
 [ValidateSet('canonical-single', 'canonical-chord', 'canonical-max-chord', 'hold', 'long-single-sequence', 'dense-alternating', 'chord-sweep', 'near-minimum-retrigger', 'rapid-retrigger', 'short-up-gap-stress', 'mixed-up-down', 'ambiguous-packet', 'preflight-user-held', 'modifier-held-final-boundary', 'modifier-held-after-owned', 'cleanup-full-release', 'focus-loss', 'target-hwnd-change', 'owner-mismatch', 'owner-query-failure', 'owner-process-termination', 'pause-resume', 'pause-resume-active-cleanup', 'suspend-resume', 'stop-cleanup', 'skip-cleanup', 'supervisor-lease-expiry', 'lease-age-watchdog-delayed', 'noncanonical-profile', 'timing-margin-sweep', 'long-idle', 'hol-interleaved', 'chord-width-pilot-v1')]
@@ -33,7 +33,12 @@ param(
     [string]$ExpectedApprovedSourceTree,
     [string]$ExpectedApprovedManifestSha256,
     [string]$ExpectedApprovedBinarySha256,
-    [string]$ExpectedApprovedPreflightPlanSha256
+    [string]$ExpectedApprovedPreflightPlanSha256,
+    [string]$Wp1Row,
+    [string]$ExpectedApprovedMinimalReceiverSha256,
+    [string]$ExpectedApprovedWinFormsScriptSha256,
+    [string]$ExpectedApprovedWinFormsHostSha256,
+    [string]$ConfirmedImeState
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,13 +54,18 @@ $isDispatchCleanupM3 = $QualificationProfile -eq 'DispatchCleanupM3'
 $isSessionRedesignProfile = $QualificationProfile -eq 'DispatchSessionRedesignM3'
 $isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')
 $isChordWidthPilotV1 = $QualificationProfile -eq 'ChordWidthPilotV1'
-if ($PreflightOnly -and -not ($isPlaybackCoreLifecycle -or $isChordWidthPilotV1)) {
+$isLeanWp1 = $QualificationProfile -eq 'LeanNativePlaybackWp1V1'
+if (-not $isLeanWp1 -and ($Wp1Row -or $ExpectedApprovedMinimalReceiverSha256 -or
+    $ExpectedApprovedWinFormsScriptSha256 -or $ExpectedApprovedWinFormsHostSha256 -or $ConfirmedImeState)) {
+    throw 'WP1-only parameters require LeanNativePlaybackWp1V1'
+}
+if ($PreflightOnly -and -not ($isPlaybackCoreLifecycle -or $isChordWidthPilotV1 -or $isLeanWp1)) {
     throw '-PreflightOnly is restricted to PlaybackCoreLifecycle and ChordWidthPilotV1 profiles'
 }
 if ($PreflightOnly -and $OwnerApprovedReceiveOnlyRun) {
     throw '-PreflightOnly cannot be combined with -OwnerApprovedReceiveOnlyRun'
 }
-if ($isChordWidthPilotV1) {
+if ($isChordWidthPilotV1 -or $isLeanWp1) {
     if ($Scenario -ne 'chord-width-pilot-v1' -or $Workload -ne 'chord-width-pilot-v1' -or
         $PilotChordWidth -notin @(1, 5, 15) -or $GameFps -ne 60 -or $TimingMarginUs -ne 500 -or
         $SampleSeconds -ne 15 -or
@@ -163,6 +173,7 @@ $profileBranch = if ($isDispatchCleanupM3) { $dispatchCleanupM3.CandidateLineage
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class NativeAcceptanceForegroundPermission {
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -170,6 +181,27 @@ public static class NativeAcceptanceForegroundPermission {
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int length);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetKeyboardLayout(uint thread);
+
+    public static string GetWp1Layout(IntPtr hwnd, uint expectedPid, bool minimal) {
+        uint pid;
+        uint thread = GetWindowThreadProcessId(hwnd, out pid);
+        if (thread == 0 || pid != expectedPid) return "";
+        if (minimal) {
+            var name = new StringBuilder(128);
+            if (GetClassName(hwnd, name, name.Capacity) == 0 ||
+                name.ToString() != "Sky Auto Player Minimal ReceiveOnly V1") return "";
+        }
+        return unchecked((uint)GetKeyboardLayout(thread).ToInt64()).ToString("x8");
+    }
 }
 "@
 
@@ -547,6 +579,12 @@ function Assert-ChordWidthPilotV1ExecutionEntryGate {
         }
     }
     $actualPlanSha
+}
+
+if ($isLeanWp1) {
+    . (Join-Path $PSScriptRoot 'lean_playback_wp1.ps1')
+    Invoke-Wp1Case
+    exit 0
 }
 
 try {
