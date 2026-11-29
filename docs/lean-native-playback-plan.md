@@ -1,6 +1,6 @@
 # Lean Native Playback Core — implementation and review plan
 
-Status: WP1 ASSIGNED; WP2–WP4 NOT AUTHORIZED YET.
+Status (2026-11-29): WP1 ACCEPTED WITH LIMITATIONS (campaign INCOMPLETE, closed); WP2 ASSIGNED; WP3–WP4 NOT AUTHORIZED YET.
 Baseline: `0efe856d28e624853a96b83b4f0fb2b9bbc60027`.
 Branch: `refactor/lean-native-playback-core` (one shared branch for all work).
 Normative behavior: [design specification](lean-native-playback-spec.md).
@@ -57,7 +57,13 @@ Goal: establish a low-observer-overhead receiver and reproducible baseline witho
 - Proof old acceptance path still works (nonphysical checks required, native status explicit). No historical evidence modifications, no hidden legacy replacement path.
 - Leader decides measurement validity and authorizes WP2; a blocked native run can be resolved independently by owner, not silently skipped.
 
-## 2. WP2 — Unified focus lifecycle, clock and event-driven supervisor (planned)
+### WP1 disposition — closed, no more native rows
+
+Leader accepts partial characterization at source `b3e8d32856c37e7b1cb75252c966646559c87aba`. [Final handoff](https://github.com/pumni/Sky-Auto-Player/pull/700#issuecomment-7257889501): 32 ordinary case PASS, one RECOVERED_FINALIZATION (w15-p5-WinForms), one pre-launch rejection without measurement, two untouched NOT RUN. 33/36 valid measurements, 16/18 complete pairs (6/6, 6/6, 4/6 for widths 1/5/15). Campaign remains INCOMPLETE; no reruns or remaining rows authorized. Preserve all old raw artifacts, reports and recovery receipt; the unmatched recovered row is descriptive only, not paired evidence. Archive durable summary and hash inventory references in the existing WP1 evidence doc, no large raw artifacts in Git. Native qualification is not full and no gameplay success claim is made.
+
+The measurements are adequate to proceed with lifecycle refactoring. No hold, batch, spin, MMCSS or QoS changes authorized. The published deltas are medians of differences in per-run quantiles, not event-paired quantiles. Width 5 shows a receiver-path tail difference, not proof of causation by chord width; width 15 is incomplete. Do not infer all pairs improved from aggregate median. Worker CPU is too variable to establish a winner.
+
+## 2. WP2 — Unified focus lifecycle, clock and event-driven supervisor (ASSIGNED)
 
 Goal: one coherent user-facing behavior migration from automatic focus resume to explicit Resume, spanning native worker, shell, watcher, clock, config, UI status, tests and contracts.
 
@@ -68,6 +74,16 @@ Goal: one coherent user-facing behavior migration from automatic focus resume to
 - Delete auto-resume branches, focus restore grace deadline/config/state, clear_focus_restore_on_wait, redundant manual suspension state when journal replaces it, duplicate resume transitions and every obsolete caller/test/config reference. Preserve historical fixtures and live public compatibility with explicit rationale; no runtime legacy path.
 - Tests: A→B→A coalescing; no Resume after return; Resume while background; later loss revokes; duplicate/stale session command; manual Pause cancels pending; Pause during pre-roll/active chord; cleanup failure/withheld/return; stop/skip/panic/suspend/lease during pause/resume; watcher fail and lost wake; correct progress and cursor; clean pause zero periodic timer wakes. Update owning contract and security hint wording if needed, not security boundary.
 - Exit: full migration, focused checks and reviewable behavior evidence; compare uninterrupted stream parity, test changed focus behavior separately. Native runs require separate owner scope. No other performance changes.
+
+### WP2 additional decision — bounded qualification infrastructure repair (small separate commit in the same package)
+
+Do not reopen WP1 or launch new benchmark campaigns. The current case runner calls Assert-Wp1Inputs at four sites (entry, immediately before receiver launch, before sender launch, after receiver exit); each can invoke live ls-remote. This is redundant remote coupling, not a physical admission improvement. For a future qualification execution contract, separate exact LOCAL source/artifact/machine validation from bounded LIVE remote proof. Keep one live upstream-tip check per admitted case, before any receiver launch, and one campaign-close upstream proof; all other pre/post checks remain local and exact, including approved plan and manifest bytes, original identity and foreground checks. If remote unavailable or mismatched at entry, fail closed before launch; if unavailable at campaign close, retain measured rows but report campaign provenance incomplete, never falsely claim full qualification. Record expected/observed tip and timestamps. Use a bounded 30s ceiling for Git subprocess remote query (no interactive credential prompt; drain stdout/stderr without deadlock; kill only that Git subprocess on timeout; explicit timeout/error), no unbounded retry or cached remote substitution. No network query while physical sender is active. Keep historical campaign at pinned b3e8d328, do not reinterpret or rewrite its manifest/profile/evidence. Future execution schema/contract changes must be explicitly version-bound; reuse existing runner and reporter rather than build a second framework. If this requires a material compatibility decision, report before implementing it; no parallel obsolete live architecture.
+
+Distinguish sender exit, persisted analysis, and independently observed outer case-process exit. Future paired reporter must reject unfinalized rows by default (missing analysis, missing/invalid completion receipt, nonzero case exit, failure receipt or raw evidence/hash mismatch). Completion receipt produced by the observing test-only orchestration after process termination, bound to run/row/plan/manifest, analysis and original raw hashes; never have case process assert its own final exit. Preserve separate wrapper timeout and actual exit. Explicit recovery of existing historical row 33 is already adjudicated externally; do not implement a generic recovery engine or retrospectively promote old data. Cover missing/mismatched receipts, killed after invocation/before analysis, nonzero exit, valid case, network error/timeout, local source drift and no-launch rejection. Test-only, nonphysical tests only in WP2; no new native campaign, new production dependency, or source rebuild solely to close WP1.
+
+### WP2 review emphasis
+
+Implement full lifecycle + supervisor + consumer migration as one cohesive package. No WP3 admission restructuring, raw transport rewrite, runtime tuning or new production framework. Keep exact external target/lease/modifier and cleanup semantics. Focus notification is only a hint/invalidation; never authorize input. Verify generation-fenced intent against the current session and pause episode at commit, including loss during cleanup, stale UI commands and focus-return-then-loss coalescing; no auto musical resume. Manual pause while pending cancels intent. UI must not claim playing until worker acknowledgment. Explicit pending Resume can be represented via compatible existing status; escalate only if wire changes needed. Clean paused state waits interruptibly, no periodic timers solely for auto-resume; retain independent lease, suspend, stop and identity maintenance. Report deletion ledger for all obsolete auto-resume state and configuration, including tests, scripts, DTOs, UI/translation and docs. Historical fixtures and intentionally retained live wire compatibility are exceptions only with rationale. Run full check-all, focused race/clock/cleanup tests, static/audit and format/lint; push and request review without waiting for CI. Native WP2 qualification will be scoped separately by leader and owner after source review. WP3 remains unauthorized.
 
 ## 3. WP3 — Lean dispatch, immutable authority, control and telemetry (planned)
 
