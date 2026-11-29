@@ -26,12 +26,16 @@ not define the current build contract.
   selection fails the invocation with `rust_toolchain: failed` and
   `reason: rust-toolchain-verification-failed` in the JSON summary, and every
   requested group is reported `not-run`. `cargo xtask check static` is a
-  source-only contract and does not run the compiler probe, so it stays usable
-  without a Rust toolchain. The preflight needs Node; direct `cargo fmt`,
-  `cargo test`, and `cargo build` invocations do not.
+  source-only contract and skips the compiler probe: an already-built `xtask`
+  binary can run that group without a compiler. The `cargo xtask` alias itself
+  still builds with the pinned toolchain. The preflight needs Node; direct
+  `cargo fmt`, `cargo test`, and `cargo build` invocations do not.
 - Root override detection parses `.cargo/config.toml` or `.cargo/config` as TOML
   rather than scanning lines, so quoted keys, inline tables, and dotted keys
-  cannot hide a `build.rustc` or `env.RUSTUP_TOOLCHAIN` selection. The scope is
+  cannot hide a `build.rustc` or an `env` key such as `RUSTUP_TOOLCHAIN`,
+  `RUSTC`, or `CARGO_BUILD_RUSTC`. Groups that compile Rust run this same guard
+  at their runtime entry, before the Node resolver, so the root config cannot
+  select another compiler while the PATH version probes succeed. The scope is
   the trusted local checkout only: Cargo also merges user-level configuration,
   parent-directory configuration, and `--config` command-line overrides, which
   this guard neither inspects nor proves absent. The runtime preflight above is

@@ -92,12 +92,17 @@ fn cargo_config_selects_compiler(source: &str) -> Result<bool> {
     {
         return Ok(true);
     }
+    // Same explicit policy as the inherited environment at runtime: naming any
+    // of these compiler-selection keys in the trusted root config is a conflict.
+    const COMPILER_ENV_KEYS: [&str; 3] = ["RUSTUP_TOOLCHAIN", "RUSTC", "CARGO_BUILD_RUSTC"];
     Ok(document
         .get("env")
         .and_then(toml::Value::as_table)
         .is_some_and(|env| {
             env.keys().any(|key| {
-                key.eq_ignore_ascii_case("RUSTUP_TOOLCHAIN") || key.eq_ignore_ascii_case("RUSTC")
+                COMPILER_ENV_KEYS
+                    .iter()
+                    .any(|candidate| key.eq_ignore_ascii_case(candidate))
             })
         }))
 }
@@ -554,13 +559,20 @@ pub(crate) fn rust_toolchain_contract(root: &Path) -> Result<()> {
 /// Rust leaves actually selected the pinned compiler. Rustup resolves the
 /// version from `rust-toolchain.toml`; reading `rustup show active-toolchain`
 /// and the tool versions reports the compiler in use rather than the contents
-/// of the pin file. The same resolver script backs the hosted bootstrap so
-/// there is one definition of "pinned" in both places. This requires Node,
-/// but only for `check` groups that compile Rust; direct `cargo fmt`, `cargo
-/// test`, and `cargo build` invocations stay Node-free.
+/// of the pin file. The root configuration guard runs first, so a config that
+/// selects another compiler fails closed before any version probe. The same
+/// resolver script backs the hosted bootstrap so there is one definition of
+/// "pinned" in both places. This requires Node, but only for `check` groups that
+/// compile Rust; direct `cargo fmt`, `cargo test`, and `cargo build` invocations
+/// stay Node-free.
 const RUST_PIN_VERIFIER: &str = "scripts/rust-pin.mjs";
 
 pub(crate) fn verify_runtime_toolchain(root: &Path) -> Result<()> {
+    // Reuse the static guard here, before the Node probe, so groups that compile
+    // Rust reject a root configuration that selects another compiler even when
+    // the resolver's version probes of the PATH tools would succeed. This is the
+    // same TOML-level check, not a second parser or a wider config scan.
+    validate_root_overrides(root)?;
     let script = root.join(RUST_PIN_VERIFIER);
     if !script.is_file() {
         return contract_error(format!(

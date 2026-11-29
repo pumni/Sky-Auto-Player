@@ -174,9 +174,10 @@ that the compiler this process will use is the pinned one, recording
 `rust_toolchain: "failed"` and `reason: "rust-toolchain-verification-failed"`;
 every requested group and leaf is reported `not-run` and the exit status is
 nonzero. `static` is a source-only contract, so it records
-`rust_toolchain: "source-only"` and stays runnable without a Rust toolchain. The
-preflight requires Node; direct `cargo fmt`, `cargo test`, and `cargo build`
-invocations do not.
+`rust_toolchain: "source-only"` and skips the compiler probe; an already-built
+`xtask` binary can run that group without a compiler, while the `cargo xtask`
+alias itself still builds with the pinned toolchain. The preflight requires Node;
+direct `cargo fmt`, `cargo test`, and `cargo build` invocations do not.
 
 The summary reports start and finish source observations (`head`, `tree`, and
 `status`), along with `overall_status` (`"clean"`, `"dirty"`,

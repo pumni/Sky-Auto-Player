@@ -152,6 +152,10 @@ fn canonical_root_toolchain_is_accepted_and_legacy_or_compiler_overrides_are_rej
         ("quoted dotted key", "\"build\".\"rustc\" = \"rustc.exe\""),
         ("inline table", "build = { rustc = \"rustc.exe\" }"),
         ("lowercase env key", "[env]\nrustup_toolchain = \"stable\""),
+        (
+            "cargo build rustc env",
+            "[env]\nCARGO_BUILD_RUSTC = \"other-rustc\"",
+        ),
     ] {
         fs::write(root.join(".cargo/config.toml"), source).unwrap();
         assert_rejected(validate_root_overrides(&root), label);
@@ -166,6 +170,42 @@ fn canonical_root_toolchain_is_accepted_and_legacy_or_compiler_overrides_are_rej
     fs::remove_file(root.join(".cargo/config.toml")).unwrap();
     fs::write(root.join(".cargo/config"), "[build]\nrustc=\"rustc.exe\"").unwrap();
     assert!(validate_root_overrides(&root).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// The runtime preflight runs groups that compile Rust, and it must reject a
+/// root configuration that selects another compiler *before* trusting version
+/// probes of the PATH tools. This uses the same guard, so the assertion is that
+/// the override is reported rather than a toolchain/probe failure.
+#[test]
+fn runtime_toolchain_entry_rejects_alternate_toml_compiler_override_first() {
+    let root = ci_artifacts::unique_sibling(&std::env::temp_dir().join("sky-rust-pin"), "runtime");
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    fs::write(root.join("rust-toolchain.toml"), FIXTURE_PIN).unwrap();
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "build = { rustc = \"other-rustc\" }",
+    )
+    .unwrap();
+    let error = verify_runtime_toolchain(&root)
+        .expect_err("an alternate TOML compiler override must be rejected");
+    assert!(
+        error
+            .to_string()
+            .contains("conflicting Rust compiler override"),
+        "unexpected rejection reason: {error}"
+    );
+    fs::remove_file(root.join(".cargo/config.toml")).unwrap();
+    // Without the override the guard passes, so the assertion above is not a
+    // permanently failing path.
+    let missing =
+        verify_runtime_toolchain(&root).expect_err("the fixture has no resolver script to run");
+    assert!(
+        missing
+            .to_string()
+            .contains("canonical Rust toolchain verifier"),
+        "unexpected second-stage failure: {missing}"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

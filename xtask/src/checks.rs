@@ -577,8 +577,8 @@ fn build_preflight_result(
 
 /// Groups whose leaves compile Rust. The runtime compiler check runs once here,
 /// before any leaf, so a conflicting selection fails the whole invocation instead
-/// of surfacing midway. `static` is a source-only contract and stays
-/// source-only, which keeps that group usable without a Rust toolchain.
+/// of surfacing midway. `static` is a source-only contract and skips the
+/// compiler probe, so an already-built `xtask` can run it without a compiler.
 fn group_compiles_rust(group: &str) -> bool {
     matches!(group, "all" | "rust" | "desktop" | "desktop-native")
 }
