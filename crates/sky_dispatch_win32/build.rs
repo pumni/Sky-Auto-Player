@@ -32,7 +32,8 @@ fn main() {
     } else {
         head
     };
-    let rustc_version = git_metadata::command_output("rustc", &["--version"])
+    let rustc_program = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let rustc_version = git_metadata::command_output(&rustc_program, &["--version"])
         .unwrap_or_else(|| "unknown".to_string());
     let source_fingerprint =
         std::env::var("SKY_NATIVE_SOURCE_FINGERPRINT").unwrap_or_else(|_| "unknown".to_string());

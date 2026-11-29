@@ -6,7 +6,30 @@ import { fileURLToPath } from 'node:url';
 
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(desktopRoot, '../..');
-const defaultExecutable = join(repoRoot, 'rust', 'target', 'debug', 'sky_desktop_shell.exe');
+
+// The Cargo workspace lives at the repository root, so the desktop shell lands in
+// the root `target/` directory. Resolve the layout through `cargo metadata` rather
+// than hardcoding a workspace path, and keep a static fallback for missing Cargo.
+function defaultExecutablePath() {
+  const metadata = spawnSync(
+    'cargo',
+    ['metadata', '--no-deps', '--format-version', '1', '--manifest-path', join(repoRoot, 'Cargo.toml')],
+    { cwd: repoRoot, encoding: 'utf8', windowsHide: true, timeout: 60_000 },
+  );
+  if (!metadata.error && metadata.status === 0) {
+    try {
+      const targetDirectory = JSON.parse(metadata.stdout).target_directory;
+      if (typeof targetDirectory === 'string' && targetDirectory) {
+        return join(targetDirectory, 'debug', 'sky_desktop_shell.exe');
+      }
+    } catch {
+      // Fall through to the workspace-relative layout below.
+    }
+  }
+  return join(repoRoot, 'target', 'debug', 'sky_desktop_shell.exe');
+}
+
+const defaultExecutable = defaultExecutablePath();
 
 function run(program, args, options = {}) {
   const result = spawnSync(program, args, {

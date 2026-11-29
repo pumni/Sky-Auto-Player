@@ -190,9 +190,9 @@ if ($lockSha256 -ne $frozenCargoLockSha256) {
 
 Push-Location $repoFull
 try {
-    $rustcVvLines = & node scripts/toolchain-pin.mjs exec -- rustc -Vv 2>&1
+    $rustcVvLines = & rustc -Vv 2>&1
     if ($LASTEXITCODE -ne 0) { throw 'Fail-closed: pinned rustc -Vv failed.' }
-    $cargoVerLines = & node scripts/toolchain-pin.mjs exec -- cargo --version 2>&1
+    $cargoVerLines = & cargo --version 2>&1
     if ($LASTEXITCODE -ne 0) { throw 'Fail-closed: pinned cargo --version failed.' }
 } finally {
     Pop-Location
@@ -243,10 +243,10 @@ if ($BuildHarness) {
         throw "Fail-closed: -BuildHarness requires a fresh nonexistent external target directory ($targetDir already exists)."
     }
     New-Item -ItemType Directory -Force -Path $outFull | Out-Null
-    $cargoBuildCommand = "node scripts/toolchain-pin.mjs exec -- cargo build --locked --profile dist --target $expectedTarget --target-dir $targetDir --manifest-path rust/Cargo.toml -p sky_player --features real-input-acceptance --bin rt-native-acceptance"
+    $cargoBuildCommand = "cargo build --locked --profile dist --target $expectedTarget --target-dir $targetDir --manifest-path rust/Cargo.toml -p sky_player --features real-input-acceptance --bin rt-native-acceptance"
     Push-Location $repoFull
     try {
-        & node scripts/toolchain-pin.mjs exec -- cargo build --locked --profile dist --target $expectedTarget --target-dir $targetDir --manifest-path rust/Cargo.toml -p sky_player --features real-input-acceptance --bin rt-native-acceptance
+        & cargo build --locked --profile dist --target $expectedTarget --target-dir $targetDir --manifest-path rust/Cargo.toml -p sky_player --features real-input-acceptance --bin rt-native-acceptance
         $cargoBuildExitCode = $LASTEXITCODE
         if ($cargoBuildExitCode -ne 0) {
             throw "Fail-closed: pinned dist harness build failed with exit code $cargoBuildExitCode."
