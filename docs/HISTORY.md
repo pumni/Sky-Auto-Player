@@ -1,5 +1,18 @@
 # Historical source snapshots
 
+## Test reliability and verification records
+
+The temporary [SPEC](https://github.com/pumni/Sky-Auto-Player/blob/e48a224b2a40af0395faef23a4a2052db2515e28/docs/test-verification-spec.md)
+and [implementation plan](https://github.com/pumni/Sky-Auto-Player/blob/46c2d0ddca299dc0f5f972bc0b721eee7af78c94/docs/test-verification-implementation-plan.md)
+are archived with the [issue #691 work orders](https://github.com/pumni/Sky-Auto-Player/issues/691)
+and the [final TR5 dispatch](https://github.com/pumni/Sky-Auto-Player/issues/691#issuecomment-7250955831).
+The [TR5 verification report](evidence/test-verification/TR5-final-acceptance.md)
+records qualification scope, dispositions, and remaining risks. Current rules
+live in [CI validation topology](ci-validation-topology.md),
+[desktop tooling](desktop-tooling.md), and the scoped agent guides. The archive
+records the implementation handoff. Final acceptance remains with the Leader
+and the owner.
+
 ## Source architecture consolidation records
 
 The leader-led source architecture program's temporary SPEC, implementation
