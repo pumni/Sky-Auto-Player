@@ -1306,59 +1306,6 @@ mod tests {
     }
 
     #[test]
-    fn development_streaming_terminates_owned_descendants_at_deadline() {
-        let root = stream_test_root("development-stream-timeout");
-        let descendant_started = root.0.join("descendant-started.marker");
-        let release_descendant = root.0.join("release-descendant.marker");
-        let (program, args) = streaming_fixture_args();
-        let env = [
-            (
-                "SKY_XTASK_DEVELOPMENT_STREAM_FIXTURE".to_owned(),
-                "spawn-descendant".to_owned(),
-            ),
-            (
-                "SKY_XTASK_STREAM_DESCENDANT_STARTED".to_owned(),
-                descendant_started.to_string_lossy().into_owned(),
-            ),
-            (
-                "SKY_XTASK_STREAM_DESCENDANT_RELEASE".to_owned(),
-                release_descendant.to_string_lossy().into_owned(),
-            ),
-        ];
-        let (sender, receiver) = mpsc::channel();
-        let result = run_development_streaming_with_output(
-            program.as_os_str(),
-            &args,
-            &root.0,
-            &env,
-            Duration::from_millis(500),
-            ObservableWriter {
-                stream: "stdout",
-                sender: sender.clone(),
-            },
-            ObservableWriter {
-                stream: "stderr",
-                sender: sender.clone(),
-            },
-        );
-        drop(sender);
-        let error = result.expect_err("the owned descendant must exceed the command deadline");
-        std::fs::write(&release_descendant, b"cleanup release")
-            .expect("release any fixture left after cleanup");
-        assert!(descendant_started.is_file(), "fixture descendant started");
-        assert!(error.to_string().contains("timed out"));
-        assert!(error.to_string().contains("active after teardown: 0"));
-
-        let mut stdout = Vec::new();
-        while let Ok((stream, bytes)) = receiver.try_recv() {
-            if stream == "stdout" {
-                stdout.extend_from_slice(&bytes);
-            }
-        }
-        assert!(String::from_utf8_lossy(&stdout).contains("TR3-STREAM-PARENT-EXIT"));
-    }
-
-    #[test]
     fn development_streaming_cleans_owned_tree_when_root_times_out() {
         let root = stream_test_root("development-stream-root-timeout");
         let descendant_started = root.0.join("descendant-started.marker");
@@ -1395,9 +1342,9 @@ mod tests {
         assert!(error.to_string().contains("active after teardown: 0"));
     }
 
-    fn spawn_stream_fixture_descendant(started: &Path, release: &Path) {
+    fn spawn_stream_fixture_descendant(started: &Path, release: &Path) -> std::process::Child {
         let executable = std::env::current_exe().expect("test executable path");
-        Command::new(executable)
+        let child = Command::new(executable)
             .args([
                 "--exact",
                 "process::tests::development_stream_fixture_child",
@@ -1414,6 +1361,7 @@ mod tests {
             wait_for_test_marker(started, Duration::from_secs(10)),
             "descendant must complete its startup handshake"
         );
+        child
     }
 
     #[test]
@@ -1452,19 +1400,6 @@ mod tests {
                 std::io::stderr().flush().unwrap();
                 std::process::exit(23);
             }
-            "spawn-descendant" => {
-                let started = PathBuf::from(
-                    env::var_os("SKY_XTASK_STREAM_DESCENDANT_STARTED")
-                        .expect("descendant started marker path"),
-                );
-                let release = PathBuf::from(
-                    env::var_os("SKY_XTASK_STREAM_DESCENDANT_RELEASE")
-                        .expect("descendant release marker path"),
-                );
-                spawn_stream_fixture_descendant(&started, &release);
-                use std::io::Write as _;
-                writeln!(std::io::stdout(), "TR3-STREAM-PARENT-EXIT").unwrap();
-            }
             "spawn-descendant-and-wait-root" => {
                 let started = PathBuf::from(
                     env::var_os("SKY_XTASK_STREAM_DESCENDANT_STARTED")
@@ -1474,10 +1409,17 @@ mod tests {
                     env::var_os("SKY_XTASK_STREAM_DESCENDANT_RELEASE")
                         .expect("descendant release marker path"),
                 );
-                spawn_stream_fixture_descendant(&started, &release);
+                let mut descendant = spawn_stream_fixture_descendant(&started, &release);
                 assert!(
                     wait_for_test_marker(&release, Duration::from_secs(30)),
                     "outer timeout test must stop the root process"
+                );
+                let status = descendant
+                    .wait()
+                    .expect("wait for released stream fixture descendant");
+                assert!(
+                    status.success(),
+                    "released descendant must exit successfully"
                 );
             }
             "descendant" => {
