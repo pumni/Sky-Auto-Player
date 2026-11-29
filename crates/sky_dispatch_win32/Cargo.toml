@@ -16,7 +16,7 @@ smallvec = { workspace = true, features = ["union"] }
 serde = { workspace = true, features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Graphics_Gdi",

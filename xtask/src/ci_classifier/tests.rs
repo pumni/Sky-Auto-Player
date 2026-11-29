@@ -1509,7 +1509,8 @@ fn rust_configuration_and_dependency_policies_select_required_lanes() {
             ],
         );
     }
-    for path in ["rustfmt.toml", "clippy.toml", "deny.toml"] {
+    // The active formatter config and unknown future root lint configs fail closed.
+    for path in ["rustfmt.toml", "future-rust-lints.toml"] {
         assert_lanes(&classify_paths([path.to_owned()]), &LANES);
     }
     assert_lanes(

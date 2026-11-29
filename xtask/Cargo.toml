@@ -22,7 +22,7 @@ sha2.workspace = true
 sky_app_core.workspace = true
 sky_windows_security.workspace = true
 toml = "1.1.8"
-url = "2.5.8"
+url.workspace = true
 walkdir = "2.5"
 zeroize.workspace = true
 

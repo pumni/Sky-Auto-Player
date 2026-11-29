@@ -26,12 +26,14 @@ action uses this source for CI installation and exports that value to later step
 
 ## Rust lint policy
 
-The root `rustfmt.toml` fixes the 2024 language/style editions and LF output
-on the stable pin. The root `clippy.toml` records test assertion allowances
-for future restriction lint adoption; it does not enable unwrap/expect lints.
-All eight workspace members inherit the root workspace lint policy. Do not
-add blanket lint suppressions or unstable formatter options to normalize code.
-
+The root `rustfmt.toml` fixes the 2024 language and style editions, LF
+output, 100 columns, and four-space indentation on the stable pin. All eight
+members inherit the workspace lint policy. Rust denies unsafe operations
+outside explicit blocks in unsafe functions and unused must-use results.
+Clippy denies holding locks across await and shipping `dbg!` calls.
+Keep existing crate-specific unsafe restrictions and scope any justified lint
+exception to the affected invariant. The workspace uses default Clippy checks
+and the explicit deny policy in `Cargo.toml`.
 
 The required Rust validation has two complementary lanes. The existing
 workspace Clippy pass uses all targets and all features with `-D warnings`.
@@ -64,10 +66,6 @@ separate policy and are not compiler warnings.
 - Install the pinned Cargo Audit 0.22.2 and Cargo Vet 0.10.2 with locked installs
   for local `cargo xtask check all`; local Rust dependency validation runs both.
   Hosted CI uses the same Rust tools and also scans both Bun lockfiles with OSV.
-- The root `deny.toml` is a feasibility configuration for source and bans checks,
-  not an active required gate. Evaluate `cargo deny --locked check sources bans`
-  using a reviewed tool pin; do not treat this as license clearance or a second
-  RustSec authority. License and target/feature coverage require separate review.
 - Retain Cargo Vet and existing exemptions until a replacement policy and its
   evidence are reviewed. Do not add exemptions merely to make CI green.
 - Review advisory reachability for Windows product and Linux tooling separately.
