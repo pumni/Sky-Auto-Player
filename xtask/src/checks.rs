@@ -683,7 +683,13 @@ pub fn run(group: &str, skip_supply_chain: bool, json_summary: bool) -> Result<(
         eprintln!("[xtask-preflight] failed: {error}");
         Err(error.into())
     } else {
-        run_with_session(group, skip_supply_chain, skip_browser, &mut session)
+        dispatch_checks(
+            group,
+            skip_supply_chain,
+            skip_browser,
+            &mut session,
+            &CHECK_OPERATIONS,
+        )
     };
 
     let elapsed_ms = start_instant.elapsed().as_millis() as u64;
@@ -743,21 +749,46 @@ fn record_skipped_leaf(session: &mut CheckSession, name: &str, reason: &'static 
     eprintln!("[xtask-leaf] SKIP name={name} reason={reason}");
 }
 
-fn run_with_session(
+type DesktopCommand<'a> = dyn Fn(&str, &[&str], &Path, &[(&str, &str)]) -> Result<()> + 'a;
+
+struct CheckOperations<'a> {
+    static_group: fn(bool, &mut CheckSession) -> Result<()>,
+    rust_group: fn(&mut CheckSession) -> Result<()>,
+    desktop_command: &'a DesktopCommand<'a>,
+    desktop_native: &'a dyn Fn(&Path) -> Result<()>,
+}
+
+const CHECK_OPERATIONS: CheckOperations<'static> = CheckOperations {
+    static_group: run_static_group,
+    rust_group: run_rust_group,
+    desktop_command: &process::run_development_streaming,
+    desktop_native: &check_desktop_native,
+};
+
+fn dispatch_checks(
     group: &str,
     skip_supply_chain: bool,
     skip_browser: bool,
     session: &mut CheckSession,
+    operations: &CheckOperations<'_>,
 ) -> Result<()> {
     match group {
         "static" => {
             session.start_group("group-static", STATIC_LEAF_CHECKS);
-            let res = run_static_group(skip_supply_chain, session);
+            let res = (operations.static_group)(skip_supply_chain, session);
             session.finish_group(res)
         }
         "rust" => {
             session.start_group("group-rust", RUST_LEAF_CHECKS);
-            let res = run_rust_group(session);
+            let res = (operations.rust_group)(session);
+            session.finish_group(res)
+        }
+        "desktop-native" => {
+            session.start_group("group-desktop-native", DESKTOP_NATIVE_LEAF_CHECKS);
+            let root = repo::root();
+            let res = record_step(session, "desktop-native", || {
+                (operations.desktop_native)(&root)
+            });
             session.finish_group(res)
         }
         "desktop" => {
@@ -765,7 +796,7 @@ fn run_with_session(
             let res = (|| -> Result<()> {
                 let root = repo::root();
                 record_step(session, "desktop-install", || {
-                    process::run_development_streaming(
+                    (operations.desktop_command)(
                         "bun",
                         &["install", "--frozen-lockfile"],
                         &root.join("apps/desktop"),
@@ -773,7 +804,7 @@ fn run_with_session(
                     )
                 })?;
                 record_step(session, "desktop-check", || {
-                    process::run_development_streaming(
+                    (operations.desktop_command)(
                         "bun",
                         &["run", "check"],
                         &root.join("apps/desktop"),
@@ -782,7 +813,7 @@ fn run_with_session(
                 })?;
                 if !skip_browser {
                     record_step(session, "desktop-e2e", || {
-                        process::run_development_streaming(
+                        (operations.desktop_command)(
                             "bun",
                             &["run", "test:e2e"],
                             &root.join("apps/desktop"),
@@ -793,20 +824,16 @@ fn run_with_session(
                     record_skipped_leaf(session, "desktop-e2e", "explicit-desktop-browser-skip");
                     println!("[xtask] desktop browser E2E: SKIP (explicitly requested)");
                 }
-                record_step(session, "desktop-native", || check_desktop_native(&root))?;
+                record_step(session, "desktop-native", || {
+                    (operations.desktop_native)(&root)
+                })?;
                 Ok(())
             })();
             session.finish_group(res)
         }
-        "desktop-native" => {
-            session.start_group("group-desktop-native", DESKTOP_NATIVE_LEAF_CHECKS);
-            let root = repo::root();
-            let res = record_step(session, "desktop-native", || check_desktop_native(&root));
-            session.finish_group(res)
-        }
         "all" => {
             session.start_group("group-static", STATIC_LEAF_CHECKS);
-            let static_res = run_static_group(skip_supply_chain, session);
+            let static_res = (operations.static_group)(skip_supply_chain, session);
             let static_res = session.finish_group(static_res);
             if let Err(e) = static_res {
                 session.add_not_run_group("group-rust", RUST_LEAF_CHECKS);
@@ -815,14 +842,20 @@ fn run_with_session(
             }
 
             session.start_group("group-rust", RUST_LEAF_CHECKS);
-            let rust_res = run_rust_group(session);
+            let rust_res = (operations.rust_group)(session);
             let rust_res = session.finish_group(rust_res);
             if let Err(e) = rust_res {
                 session.add_not_run_group("group-desktop", DESKTOP_LEAF_CHECKS);
                 return Err(e);
             }
 
-            run_with_session("desktop", skip_supply_chain, skip_browser, session)
+            dispatch_checks(
+                "desktop",
+                skip_supply_chain,
+                skip_browser,
+                session,
+                operations,
+            )
         }
         other => Err(format!("unknown check group: {other}").into()),
     }
@@ -1014,6 +1047,136 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_dispatch_owns_commands_and_reports_coverage() {
+        use std::cell::RefCell;
+
+        let calls = RefCell::new(Vec::new());
+        let root = repo::root();
+        let install: &[&str] = &["bun", "install", "--frozen-lockfile"];
+        let check: &[&str] = &["bun", "run", "check"];
+        let e2e: &[&str] = &["bun", "run", "test:e2e"];
+        let native: &[&str] = &["desktop-native"];
+        for (group, skip, fail, expected_calls, expected_groups, expected_leaves) in [
+            (
+                "desktop-native",
+                false,
+                false,
+                vec![native],
+                vec!["group-desktop-native"],
+                vec![("desktop-native", "passed")],
+            ),
+            (
+                "desktop",
+                false,
+                false,
+                vec![install, check, e2e, native],
+                vec!["group-desktop"],
+                vec![
+                    ("desktop-install", "passed"),
+                    ("desktop-check", "passed"),
+                    ("desktop-e2e", "passed"),
+                    ("desktop-native", "passed"),
+                ],
+            ),
+            (
+                "all",
+                true,
+                false,
+                vec![install, check, native],
+                vec!["group-static", "group-rust", "group-desktop"],
+                vec![
+                    ("desktop-install", "passed"),
+                    ("desktop-check", "passed"),
+                    ("desktop-e2e", "skipped"),
+                    ("desktop-native", "passed"),
+                ],
+            ),
+            (
+                "desktop",
+                false,
+                true,
+                vec![install, check],
+                vec!["group-desktop"],
+                vec![
+                    ("desktop-install", "passed"),
+                    ("desktop-check", "failed"),
+                    ("desktop-e2e", "not-run"),
+                    ("desktop-native", "not-run"),
+                ],
+            ),
+        ] {
+            let operations = CheckOperations {
+                static_group: |skip, session| {
+                    assert!(!skip);
+                    for name in STATIC_LEAF_CHECKS {
+                        session.record_leaf(name, "passed", None);
+                    }
+                    Ok(())
+                },
+                rust_group: |session| {
+                    for name in RUST_LEAF_CHECKS {
+                        session.record_leaf(name, "passed", None);
+                    }
+                    Ok(())
+                },
+                desktop_command: &|program, args, cwd, env| {
+                    assert_eq!(cwd, root.join("apps/desktop"));
+                    assert!(env.is_empty());
+                    let argv = std::iter::once(program).chain(args.iter().copied());
+                    let failed = fail && argv.clone().eq(check.iter().copied());
+                    calls
+                        .borrow_mut()
+                        .push(argv.map(str::to_owned).collect::<Vec<_>>());
+                    if failed {
+                        Err("injected desktop check failure".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+                desktop_native: &|cwd| {
+                    assert_eq!(cwd, root);
+                    calls.borrow_mut().push(vec!["desktop-native".to_owned()]);
+                    Ok(())
+                },
+            };
+            let mut session = CheckSession::default();
+            assert_eq!(
+                dispatch_checks(group, false, skip, &mut session, &operations).is_err(),
+                fail
+            );
+            let calls = calls.take();
+            let calls = calls
+                .iter()
+                .map(|argv| argv.iter().map(String::as_str).collect::<Vec<_>>())
+                .collect::<Vec<_>>();
+            assert_eq!(calls, expected_calls);
+            assert_eq!(
+                session
+                    .groups
+                    .iter()
+                    .map(|group| group.name.as_str())
+                    .collect::<Vec<_>>(),
+                expected_groups
+            );
+            let desktop = session.groups.last().unwrap();
+            assert_eq!(
+                desktop
+                    .checks
+                    .iter()
+                    .map(|leaf| (leaf.name.as_str(), leaf.status.as_str()))
+                    .collect::<Vec<_>>(),
+                expected_leaves
+            );
+            if skip {
+                assert_eq!(
+                    desktop.checks[2].reason.as_deref(),
+                    Some("explicit-desktop-browser-skip")
+                );
+            }
+        }
+    }
 
     #[test]
     fn rust_test_worker_count_is_bounded_to_two_and_never_zero() {

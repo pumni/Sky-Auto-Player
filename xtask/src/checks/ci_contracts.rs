@@ -886,43 +886,6 @@ fn validate_active_github_hosted_ubuntu_labels(_relative: &str, source: &str) ->
     Ok(())
 }
 
-fn desktop_check_ownership_contract(xtask_checks: &str) -> Result<()> {
-    let runner_start = xtask_checks
-        .find("fn run_with_session(")
-        .ok_or("xtask is missing its check runner")?;
-    let static_group_start = xtask_checks[runner_start..]
-        .find("\nfn run_static_group(")
-        .map(|offset| runner_start + offset)
-        .ok_or("xtask check runner has no static-group boundary")?;
-    let runner = &xtask_checks[runner_start..static_group_start];
-    let desktop_branch_start = runner
-        .find("        \"desktop\" => {")
-        .ok_or("xtask is missing the full desktop check branch")?;
-    let native_branch_start = runner
-        .find("        \"desktop-native\" => {")
-        .ok_or("xtask is missing the desktop-native check branch")?;
-    let all_branch_start = runner
-        .find("        \"all\" => {")
-        .ok_or("xtask is missing the all check branch")?;
-    let desktop_branch = runner
-        .get(desktop_branch_start..native_branch_start)
-        .ok_or("xtask desktop check branches are out of order")?;
-    let native_branch = runner
-        .get(native_branch_start..all_branch_start)
-        .ok_or("xtask desktop-native check branches are out of order")?;
-    if !desktop_branch.contains("bun")
-        || !desktop_branch.contains("test:e2e")
-        || !native_branch.contains("check_desktop_native")
-        || native_branch.contains("bun")
-        || native_branch.contains("test:e2e")
-    {
-        return Err(
-            "xtask apps/desktop/full and desktop-native check ownership is not locked".into(),
-        );
-    }
-    Ok(())
-}
-
 pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
     let workflows_root = root.join(".github/workflows");
     let mut observed = BTreeSet::new();
@@ -1416,9 +1379,6 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             .into());
         }
     }
-    let xtask_checks = fs::read_to_string(root.join("xtask/src/checks.rs"))?;
-    desktop_check_ownership_contract(&xtask_checks)?;
-
     let pages = fs::read_to_string(root.join(".github/workflows/pages.yml"))?;
     website_recovery_workflow_contract(&pages)?;
     if !workflow_declares_only_dispatch(&pages) {
@@ -1655,38 +1615,6 @@ fn ci_classifier_source_contract(classifier: &str, tests: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn desktop_check_ownership_contract_scopes_branches_to_the_runner() {
-        let source = r#"
-fn add_not_run_group_for_request() {
-    match group {
-        "desktop-native" => {}
-    }
-}
-fn run_with_session() {
-    match group {
-        "desktop" => {
-            bun test:e2e
-        }
-        "desktop-native" => {
-            check_desktop_native();
-        }
-        "all" => {}
-    }
-}
-fn run_static_group() {}
-"#;
-        desktop_check_ownership_contract(source)
-            .expect("the runner's desktop and native branches have separate owners");
-
-        let invalid = source.replace("check_desktop_native();", "bun test:e2e;");
-        assert_ne!(invalid, source);
-        assert!(
-            desktop_check_ownership_contract(&invalid).is_err(),
-            "native-only check ownership must reject browser work"
-        );
-    }
 
     #[test]
     fn updater_bridge_source_contract_reads_implementation_and_test_owners_separately() {
