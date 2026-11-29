@@ -314,8 +314,7 @@ const PRODUCTION_LIBRARY_PACKAGES: &[&str] = &[
 
 fn check_production_rust(root: &Path) -> Result<()> {
     for package in PRODUCTION_LIBRARY_PACKAGES {
-        process::run_development_streaming(
-            "cargo",
+        process::run_development_cargo(
             &[
                 "clippy",
                 "--manifest-path",
@@ -335,8 +334,7 @@ fn check_production_rust(root: &Path) -> Result<()> {
             &[],
         )?;
     }
-    process::run_development_streaming(
-        "cargo",
+    process::run_development_cargo(
         &[
             "clippy",
             "--manifest-path",
@@ -361,8 +359,7 @@ fn check_desktop_native(root: &Path) -> Result<()> {
     let native_env = [("TAURI_CONFIG", NATIVE_TAURI_CONFIG)];
     // Check both development-runtime and packaged production configurations
     // without tauri-test, test-support, or dev targets.
-    process::run_development_streaming(
-        "cargo",
+    process::run_development_cargo(
         &[
             "clippy",
             "--manifest-path",
@@ -383,8 +380,7 @@ fn check_desktop_native(root: &Path) -> Result<()> {
         root,
         &native_env,
     )?;
-    process::run_development_streaming(
-        "cargo",
+    process::run_development_cargo(
         &[
             "clippy",
             "--manifest-path",
@@ -407,8 +403,7 @@ fn check_desktop_native(root: &Path) -> Result<()> {
         root,
         &native_env,
     )?;
-    process::run_development_streaming(
-        "cargo",
+    process::run_development_cargo(
         &[
             "check",
             "--manifest-path",
@@ -938,8 +933,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
     let test_env = [("CARGO_TARGET_DIR", "target/check-all-rust-tests")];
 
     record_step(session, "rust-fmt", || {
-        process::run_development_streaming(
-            "cargo",
+        process::run_development_cargo(
             &[
                 "fmt",
                 "--manifest-path",
@@ -955,8 +949,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
 
     record_step(session, "rust-clippy", || {
         check_production_rust(&root)?;
-        process::run_development_streaming(
-            "cargo",
+        process::run_development_cargo(
             &[
                 "clippy",
                 "--manifest-path",
@@ -975,8 +968,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
     })?;
 
     record_step(session, "workspace-tests", || {
-        process::run_development_streaming(
-            "cargo",
+        process::run_development_cargo(
             &[
                 "test",
                 "--manifest-path",
@@ -995,8 +987,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
     })?;
 
     record_step(session, "desktop-no-default-tests", || {
-        process::run_development_streaming(
-            "cargo",
+        process::run_development_cargo(
             &[
                 "test",
                 "--manifest-path",
@@ -1019,8 +1010,7 @@ fn run_rust_group(session: &mut CheckSession) -> Result<()> {
     })?;
 
     record_step(session, "desktop-default-tests", || {
-        process::run_development_streaming(
-            "cargo",
+        process::run_development_cargo(
             &[
                 "test",
                 "--manifest-path",

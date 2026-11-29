@@ -116,18 +116,56 @@ pub fn capture_text(
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
+#[derive(Clone, Copy)]
+enum DevelopmentCompletion {
+    Strict,
+    SynchronousCargo,
+}
+
+#[cfg(any(windows, unix))]
+struct StreamingLimits {
+    timeout: Duration,
+    completion: DevelopmentCompletion,
+}
+
+pub fn run_development_cargo(args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Result<()> {
+    run_development(
+        "cargo",
+        args,
+        cwd,
+        env,
+        DevelopmentCompletion::SynchronousCargo,
+    )
+}
+
 pub fn run_development_streaming(
     program: &str,
     args: &[&str],
     cwd: &Path,
     env: &[(&str, &str)],
 ) -> Result<()> {
+    run_development(program, args, cwd, env, DevelopmentCompletion::Strict)
+}
+
+fn run_development(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &[(&str, &str)],
+    completion: DevelopmentCompletion,
+) -> Result<()> {
     let owned_args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
     let owned_env = env
         .iter()
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect::<Vec<_>>();
-    run_development_streaming_owned(OsStr::new(program), &owned_args, cwd, &owned_env)
+    run_development_owned(
+        OsStr::new(program),
+        &owned_args,
+        cwd,
+        &owned_env,
+        completion,
+    )
 }
 
 pub fn run_development_streaming_owned(
@@ -136,6 +174,16 @@ pub fn run_development_streaming_owned(
     cwd: &Path,
     env: &[(String, String)],
 ) -> Result<()> {
+    run_development_owned(program, args, cwd, env, DevelopmentCompletion::Strict)
+}
+
+fn run_development_owned(
+    program: &OsStr,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+    completion: DevelopmentCompletion,
+) -> Result<()> {
     #[cfg(any(windows, unix))]
     {
         run_development_streaming_with_output(
@@ -143,14 +191,17 @@ pub fn run_development_streaming_owned(
             args,
             cwd,
             env,
-            DEVELOPMENT_COMMAND_TIMEOUT,
+            StreamingLimits {
+                timeout: DEVELOPMENT_COMMAND_TIMEOUT,
+                completion,
+            },
             std::io::stdout(),
             std::io::stderr(),
         )
     }
     #[cfg(not(any(windows, unix)))]
     {
-        let _ = (program, args, cwd, env);
+        let _ = (program, args, cwd, env, completion);
         Err("owned streaming development commands are unavailable on this platform".into())
     }
 }
@@ -161,7 +212,7 @@ fn run_development_streaming_with_output<WOut, WErr>(
     args: &[String],
     cwd: &Path,
     env: &[(String, String)],
-    timeout: Duration,
+    limits: StreamingLimits,
     stdout: WOut,
     stderr: WErr,
 ) -> Result<()>
@@ -174,7 +225,7 @@ where
         "[xtask-command] START program={program:?} argv={args:?} cwd={:?}",
         cwd
     );
-    let result = run_streaming_owned_timeout(program, args, cwd, env, timeout, stdout, stderr);
+    let result = run_streaming_owned_timeout(program, args, cwd, env, limits, stdout, stderr);
     let duration_ms = started.elapsed().as_millis();
     match result {
         Ok(status) if status.success() => {
@@ -211,7 +262,7 @@ fn run_streaming_owned_timeout<WOut, WErr>(
     args: &[String],
     cwd: &Path,
     env: &[(String, String)],
-    timeout: Duration,
+    limits: StreamingLimits,
     stdout: WOut,
     stderr: WErr,
 ) -> Result<std::process::ExitStatus>
@@ -221,10 +272,14 @@ where
 {
     #[cfg(windows)]
     {
-        run_streaming_windows(program, args, cwd, env, timeout, stdout, stderr)
+        run_streaming_windows(program, args, cwd, env, limits, stdout, stderr)
     }
     #[cfg(unix)]
     {
+        let StreamingLimits {
+            timeout,
+            completion: _completion,
+        } = limits;
         unix::run_streaming(program, args, cwd, env, timeout, stdout, stderr)
     }
 }
@@ -553,7 +608,7 @@ fn run_streaming_windows<WOut, WErr>(
     args: &[String],
     cwd: &Path,
     env: &[(String, String)],
-    timeout: Duration,
+    limits: StreamingLimits,
     stdout: WOut,
     stderr: WErr,
 ) -> Result<std::process::ExitStatus>
@@ -584,11 +639,27 @@ where
     let mut stdout_reader = Some(spawn_streaming_reader(stdout_pipe, stdout));
     let mut stderr_reader = Some(spawn_streaming_reader(stderr_pipe, stderr));
 
+    let StreamingLimits {
+        timeout,
+        completion,
+    } = limits;
     let started = Instant::now();
     let wait_result = loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let remaining = timeout.saturating_sub(started.elapsed());
+                let root_duration = started.elapsed();
+                let remaining = timeout.saturating_sub(root_duration);
+                if matches!(completion, DevelopmentCompletion::SynchronousCargo) {
+                    complete_windows_cargo(
+                        &mut child,
+                        status,
+                        root_duration,
+                        remaining,
+                        &mut stdout_reader,
+                        &mut stderr_reader,
+                    )?;
+                    return Ok(status);
+                }
                 break child.wait_tree_timeout(remaining).map(|()| status);
             }
             Ok(None) if started.elapsed() < timeout => {
@@ -630,6 +701,72 @@ where
                 }
             }
         }
+    }
+}
+
+#[cfg(windows)]
+fn complete_windows_cargo(
+    child: &mut OwnedChild,
+    status: std::process::ExitStatus,
+    root_duration: Duration,
+    remaining: Duration,
+    stdout: &mut Option<StreamingReader>,
+    stderr: &mut Option<StreamingReader>,
+) -> Result<()> {
+    let started = Instant::now();
+    let pid = child.child.id();
+    let cleanup = (|| -> Result<()> {
+        let active = child.active_processes()?;
+        eprintln!(
+            "[xtask-command] CARGO-ROOT pid={pid} exit_code={:?} duration_ms={} active_job_members={active}",
+            status.code(),
+            root_duration.as_millis()
+        );
+        if active > 0 && !wait_for_empty_windows_job(child, Duration::from_secs(5).min(remaining))?
+        {
+            eprintln!(
+                "[xtask-command] CARGO-CLEANUP pid={pid} terminating residual owned descendants"
+            );
+            child.terminate()?;
+            if !wait_for_empty_windows_job(child, PROCESS_TEARDOWN_TIMEOUT)? {
+                return Err(format!("owned Cargo job for process {pid} retained {} active process(es) after termination", child.active_processes()?).into());
+            }
+        }
+        Ok(())
+    })();
+    // Readers drain concurrently during natural exit and teardown. Once cleanup
+    // has run, finish the pipes without requesting another job termination.
+    let output = finish_streaming_pipes(stdout, stderr, || Ok(()));
+    eprintln!(
+        "[xtask-command] CARGO-CLEANUP pid={pid} duration_ms={} active_after={:?} output_complete={}",
+        started.elapsed().as_millis(),
+        child.active_processes().ok(),
+        output.is_ok()
+    );
+    match (cleanup, output) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => {
+            Err(format!("Cargo root {status}; {error}").into())
+        }
+        (Err(cleanup), Err(output)) => Err(format!(
+            "Cargo root {status}; cleanup failed: {cleanup}; output failed: {output}"
+        )
+        .into()),
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_empty_windows_job(child: &OwnedChild, timeout: Duration) -> Result<bool> {
+    let started = Instant::now();
+    loop {
+        if child.active_processes()? == 0 {
+            return Ok(true);
+        }
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Ok(false);
+        }
+        thread::sleep(POLL_INTERVAL.min(remaining));
     }
 }
 
@@ -1207,7 +1344,10 @@ mod tests {
                 &args,
                 &root.0,
                 &env,
-                Duration::from_secs(10),
+                StreamingLimits {
+                    timeout: Duration::from_secs(10),
+                    completion: DevelopmentCompletion::Strict,
+                },
                 stdout,
                 stderr,
             )
@@ -1261,7 +1401,10 @@ mod tests {
             &[],
             Path::new("."),
             &[],
-            Duration::from_secs(1),
+            StreamingLimits {
+                timeout: Duration::from_secs(1),
+                completion: DevelopmentCompletion::Strict,
+            },
             std::io::sink(),
             std::io::sink(),
         )
@@ -1279,7 +1422,10 @@ mod tests {
             &args,
             Path::new("."),
             &env,
-            Duration::from_secs(10),
+            StreamingLimits {
+                timeout: Duration::from_secs(10),
+                completion: DevelopmentCompletion::Strict,
+            },
             ObservableWriter {
                 stream: "stdout",
                 sender: sender.clone(),
@@ -1330,7 +1476,10 @@ mod tests {
             &args,
             &root.0,
             &env,
-            Duration::from_millis(500),
+            StreamingLimits {
+                timeout: Duration::from_millis(500),
+                completion: DevelopmentCompletion::Strict,
+            },
             std::io::sink(),
             std::io::sink(),
         );
@@ -1342,7 +1491,140 @@ mod tests {
         assert!(error.to_string().contains("active after teardown: 0"));
     }
 
-    fn spawn_stream_fixture_descendant(started: &Path, release: &Path) -> std::process::Child {
+    #[cfg(windows)]
+    fn root_exit_fixture_env(root: &Path, mode: &str) -> [(String, String); 3] {
+        [
+            (
+                "SKY_XTASK_DEVELOPMENT_STREAM_FIXTURE".to_owned(),
+                mode.to_owned(),
+            ),
+            (
+                "SKY_XTASK_STREAM_DESCENDANT_STARTED".to_owned(),
+                root.join("started").to_string_lossy().into_owned(),
+            ),
+            (
+                "SKY_XTASK_STREAM_DESCENDANT_RELEASE".to_owned(),
+                root.join("release").to_string_lossy().into_owned(),
+            ),
+        ]
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn synchronous_cargo_confirms_owned_descendant_cleanup_after_root_exit() {
+        let (program, args) = streaming_fixture_args();
+        for release_naturally in [false, true] {
+            let root = stream_test_root("cargo-root-exit");
+            let env = root_exit_fixture_env(&root.0, "spawn-descendant-and-exit-root");
+            let mut child = spawn_owned(
+                program.as_os_str(),
+                &args,
+                &root.0,
+                ChildEnvironment {
+                    values: &env,
+                    remove: &[],
+                    clear_inherited: false,
+                },
+                Stdio::piped(),
+                Stdio::piped(),
+            )
+            .expect("start owned root fixture");
+            let (sender, receiver) = mpsc::channel();
+            let mut stdout = Some(spawn_streaming_reader(
+                child.child.stdout.take().unwrap(),
+                ObservableWriter {
+                    stream: "stdout",
+                    sender,
+                },
+            ));
+            let mut stderr = Some(spawn_streaming_reader(
+                child.child.stderr.take().unwrap(),
+                std::io::sink(),
+            ));
+            let started = Instant::now();
+            let status = child
+                .wait_timeout(Duration::from_secs(10))
+                .expect("root exit");
+            assert!(status.success());
+            assert!(root.0.join("started").is_file());
+            assert_eq!(child.active_processes().unwrap(), 1);
+            if release_naturally {
+                std::fs::write(root.0.join("release"), b"release after root exit").unwrap();
+            }
+            let grace = if release_naturally {
+                Duration::from_secs(5)
+            } else {
+                Duration::ZERO
+            };
+            complete_windows_cargo(
+                &mut child,
+                status,
+                started.elapsed(),
+                grace,
+                &mut stdout,
+                &mut stderr,
+            )
+            .expect("confirm owned cleanup and complete output");
+            assert_eq!(child.active_processes().unwrap(), 0);
+            let bytes: Vec<u8> = receiver.try_iter().flat_map(|(_, bytes)| bytes).collect();
+            let output = String::from_utf8_lossy(&bytes);
+            assert!(output.contains("TR5-ROOT-OUTPUT"));
+            assert_eq!(
+                output.contains("TR5-LATE-DESCENDANT-OUTPUT"),
+                release_naturally
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn synchronous_cargo_and_strict_development_keep_distinct_failure_semantics() {
+        let (program, args) = streaming_fixture_args();
+        for (mode, timeout, completion, expected) in [
+            (
+                "spawn-descendant-and-fail-root",
+                Duration::from_secs(2),
+                DevelopmentCompletion::SynchronousCargo,
+                "exit code: Some(23)",
+            ),
+            (
+                "spawn-descendant-and-wait-root",
+                Duration::from_secs(2),
+                DevelopmentCompletion::SynchronousCargo,
+                "active after teardown: 0",
+            ),
+            (
+                "spawn-descendant-and-exit-root",
+                Duration::from_secs(2),
+                DevelopmentCompletion::Strict,
+                "root exit: exit code: 0",
+            ),
+        ] {
+            let root = stream_test_root("cargo-completion-failure");
+            let env = root_exit_fixture_env(&root.0, mode);
+            let error = run_development_streaming_with_output(
+                program.as_os_str(),
+                &args,
+                &root.0,
+                &env,
+                StreamingLimits {
+                    timeout,
+                    completion,
+                },
+                std::io::sink(),
+                std::io::sink(),
+            )
+            .expect_err("owned fixture must fail");
+            assert!(root.0.join("started").is_file());
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    fn spawn_stream_fixture_descendant(
+        started: &Path,
+        release: &Path,
+        stdout: Stdio,
+    ) -> std::process::Child {
         let executable = std::env::current_exe().expect("test executable path");
         let child = Command::new(executable)
             .args([
@@ -1353,7 +1635,7 @@ mod tests {
             .env("SKY_XTASK_DEVELOPMENT_STREAM_FIXTURE", "descendant")
             .env("SKY_XTASK_STREAM_DESCENDANT_STARTED", started)
             .env("SKY_XTASK_STREAM_DESCENDANT_RELEASE", release)
-            .stdout(Stdio::null())
+            .stdout(stdout)
             .stderr(Stdio::null())
             .spawn()
             .expect("spawn owned stream descendant");
@@ -1409,7 +1691,8 @@ mod tests {
                     env::var_os("SKY_XTASK_STREAM_DESCENDANT_RELEASE")
                         .expect("descendant release marker path"),
                 );
-                let mut descendant = spawn_stream_fixture_descendant(&started, &release);
+                let mut descendant =
+                    spawn_stream_fixture_descendant(&started, &release, Stdio::null());
                 assert!(
                     wait_for_test_marker(&release, Duration::from_secs(30)),
                     "outer timeout test must stop the root process"
@@ -1421,6 +1704,21 @@ mod tests {
                     status.success(),
                     "released descendant must exit successfully"
                 );
+            }
+            "spawn-descendant-and-exit-root" | "spawn-descendant-and-fail-root" => {
+                let started =
+                    PathBuf::from(env::var_os("SKY_XTASK_STREAM_DESCENDANT_STARTED").unwrap());
+                let release =
+                    PathBuf::from(env::var_os("SKY_XTASK_STREAM_DESCENDANT_RELEASE").unwrap());
+                let _descendant =
+                    spawn_stream_fixture_descendant(&started, &release, Stdio::inherit());
+                println!("TR5-ROOT-OUTPUT");
+                std::io::stdout().flush().unwrap();
+                std::process::exit(if mode == "spawn-descendant-and-fail-root" {
+                    23
+                } else {
+                    0
+                });
             }
             "descendant" => {
                 let started = PathBuf::from(
@@ -1436,6 +1734,7 @@ mod tests {
                     wait_for_test_marker(&release, Duration::from_secs(30)),
                     "outer test cleanup must release surviving descendant"
                 );
+                println!("TR5-LATE-DESCENDANT-OUTPUT");
             }
             other => panic!("unknown streaming fixture mode {other}"),
         }

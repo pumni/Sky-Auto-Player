@@ -189,6 +189,14 @@ authorization.
   and generated binding comparison. `cargo xtask check rust` also lints each
   first-party library separately without test features, in the `dist` profile,
   plus the standalone xtask binary before the all-feature Clippy/test pass.
+- On Windows, synchronous development Cargo checks report root exit separately
+  from owned Job Object cleanup. The root retains its 30-minute watchdog. After
+  root exit, remaining job members receive up to five seconds to exit naturally
+  within the remaining command budget. The runner terminates residual members
+  of that job and requires confirmed zero members and complete pipe draining.
+  Root failure, unconfirmed cleanup and stream errors fail the command. Bun,
+  supply-chain tools, and release, signing and updater process paths keep their
+  existing completion rules.
 - Run desktop Bun commands from `apps/desktop/`. `bun run dev` starts Vite;
   on Windows, `bun run tauri:dev` starts the native shell around Vite.
 - Run website Bun commands from `apps/website/` with its own frozen lockfile.

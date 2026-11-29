@@ -341,7 +341,7 @@ fn generate_bindings_with_env(
     }
     args.extend(["--locked", EXPORT_SELECTOR, "--", "--test-threads=1"]);
     println!("[xtask] export ts-rs selectors ({})", features.label());
-    process::run_development_streaming("cargo", &args, root, &export_env)?;
+    process::run_development_cargo(&args, root, &export_env)?;
     validate_dto_files(&collect_binding_files(export_path)?)?;
     normalize_generated_type_script_whitespace(export_path)?;
     Ok(())
