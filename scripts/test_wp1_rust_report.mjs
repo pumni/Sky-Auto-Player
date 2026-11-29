@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CANONICAL_SCAN_CODES, extractExactIntegerField } from './analyze_chord_reception.mjs';
 import { pairedSessionOrder } from './lean_receive_only_v1.mjs';
+import { buildPairedReport } from './report_lean_playback_wp1.mjs';
 
 const root = process.argv[2];
 const reporter = fileURLToPath(new URL('./report_lean_playback_wp1.mjs', import.meta.url));
@@ -44,12 +45,54 @@ write(planPath, { schema: 1, profile, manifest_sha256: manifestSha, rows });
 const planSha = sha(planPath);
 
 function run(mode, rowId) {
+  if (mode === 'paired') {
+    return buildPairedReport(evidence, planSha, manifestSha, JSON.parse(read('wp1-fixture-manifest.json')), {
+      campaignCloseProof: {
+        contract: 'wp1-campaign-close-proof-v1', status: 'VERIFIED',
+        expected_tip: invocation.source_revision, observed_tip: invocation.source_revision,
+        started_utc: '2026-11-29T00:00:00.000Z', completed_utc: '2026-11-29T00:00:01.000Z',
+      },
+    });
+  }
   const command = [reporter, mode, planPath, planSha, manifestPath, manifestSha, evidence];
   if (rowId) command.push(rowId);
   const result = spawnSync(process.execPath, command, { encoding: 'utf8' });
   assert.equal(result.error, undefined);
-  assert.equal(result.stderr, '');
+  if (mode === 'case' && result.status === 0) assert.equal(result.stderr, '');
   return result;
+}
+
+function rawHashes(directory) {
+  const hashes = {};
+  const visit = (current, relative = '') => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const childRelative = relative ? `${relative}/${entry.name}` : entry.name;
+      const child = path.join(current, entry.name);
+      if (entry.isDirectory()) visit(child, childRelative);
+      else if (entry.isFile() && !['analysis.json', 'completion-receipt.json'].includes(childRelative)) {
+        hashes[childRelative] = sha(child);
+      }
+    }
+  };
+  visit(directory);
+  return hashes;
+}
+
+function writeCompletionReceipt(directory, row, exitCode = 0, wrapperTimeout = false, wrapperTimeoutMs = 900000) {
+  const attempt = JSON.parse(fs.readFileSync(path.join(directory, 'attempt.json'), 'utf8'));
+  const analysisPath = path.join(directory, 'analysis.json');
+  write(path.join(directory, 'completion-receipt.json'), {
+    schema: 1, contract: 'wp1-observed-outer-case-exit-v1', row_id: row.id,
+    run_id: attempt.run_id, plan_sha256: planSha, manifest_sha256: manifestSha,
+    case_process_id: attempt.case_process_id,
+    case_process_start_filetime: attempt.case_process_start_filetime,
+    observer_started_utc: '2026-11-29T00:00:00.000Z',
+    observed_exit_utc: '2026-11-29T00:00:01.000Z',
+    wrapper_timeout: wrapperTimeout, wrapper_timeout_ms: wrapperTimeoutMs,
+    case_exit_code: exitCode,
+    analysis_sha256: fs.existsSync(analysisPath) ? sha(analysisPath) : null,
+    raw_sha256: rawHashes(directory),
+  });
 }
 
 const vk = [0x59, 0x55, 0x49, 0x4f, 0x50, 0x48, 0x4a, 0x4b, 0x4c, 0xba, 0x4e, 0x4d, 0xbc, 0xbe, 0xbf];
@@ -95,7 +138,16 @@ for (const row of selected) {
     fs.writeFileSync(path.join(dir, 'sink-events.jsonl'),
       oldEvents.map((ev) => JSON.stringify({ ...ev, run_id: raw.run_id })).join('\n') + '\n');
   }
-  write(path.join(dir, 'attempt.json'), { id: row.id, plan_sha256: planSha, run_id: raw.run_id });
+  write(path.join(dir, 'attempt.json'), {
+    id: row.id, plan_sha256: planSha, manifest_sha256: manifestSha, run_id: raw.run_id,
+    case_process_id: 12345, case_process_start_filetime: '133777777777777777',
+    remote_proof: {
+      contract: 'wp1-upstream-tip-proof-v1', status: 'VERIFIED',
+      expected_tip: invocation.source_revision, observed_tip: invocation.source_revision,
+      started_utc: '2026-11-29T00:00:00.000Z', completed_utc: '2026-11-29T00:00:01.000Z',
+      timeout_ms: 30000,
+    },
+  });
   write(path.join(dir, 'invocation.json'), inv);
   const senderPath = path.join(dir, 'rt-native-acceptance.jsonl');
   write(senderPath, report);
@@ -107,6 +159,7 @@ for (const row of selected) {
   assert.equal(receipt.valid, true);
   assert.equal(receipt.metrics.c_minus_s.n, 300);
   assert.equal(receipt.metrics.common_chord_hold.n, 150);
+  writeCompletionReceipt(dir, row);
   for (const [field, value] of [
     ['effective_spin_threshold_us', undefined], ['effective_spin_threshold_us', 500],
     ['spin_threshold_source', undefined], ['spin_threshold_source', 'unknown'],
@@ -132,14 +185,64 @@ for (const row of selected) {
   assert.equal(JSON.parse(diagnostic.stdout).historical_failure_record_present, true);
   assert.equal(sha(path.join(dir, 'analysis.json')), before);
   const failedCampaign = run('paired');
-  assert.equal(JSON.parse(failedCampaign.stdout).per_run.find((entry) => entry.row_id === row.id).status, 'FAIL');
+  assert.equal(failedCampaign.per_run.find((entry) => entry.row_id === row.id).status, 'FAIL');
   fs.unlinkSync(failure);
 }
+const firstRow = selected[0];
+const firstDirectory = path.join(evidence, firstRow.id);
+const firstReceiptPath = path.join(firstDirectory, 'completion-receipt.json');
+const originalReceipt = fs.readFileSync(firstReceiptPath, 'utf8');
+const firstAttemptPath = path.join(firstDirectory, 'attempt.json');
+const originalAttempt = fs.readFileSync(firstAttemptPath, 'utf8');
+const badAdmission = JSON.parse(originalAttempt);
+badAdmission.remote_proof.observed_tip = '0'.repeat(40);
+write(firstAttemptPath, badAdmission);
+const badProof = run('diagnostic', firstRow.id);
+assert.equal(badProof.status, 1);
+assert.match(badProof.stderr, /pre-launch upstream proof/);
+fs.writeFileSync(firstAttemptPath, originalAttempt);
+
+fs.unlinkSync(firstReceiptPath);
+assert.equal(run('paired').per_run.find((entry) => entry.row_id === firstRow.id).status, 'INCOMPLETE');
+writeCompletionReceipt(firstDirectory, firstRow, 1);
+assert.equal(run('paired').per_run.find((entry) => entry.row_id === firstRow.id).status, 'FAIL');
+writeCompletionReceipt(firstDirectory, firstRow);
+writeCompletionReceipt(firstDirectory, firstRow, 0, true);
+assert.equal(run('paired').per_run.find((entry) => entry.row_id === firstRow.id).status, 'INCOMPLETE');
+writeCompletionReceipt(firstDirectory, firstRow);
+
+const firstAnalysisPath = path.join(firstDirectory, 'analysis.json');
+const originalAnalysis = fs.readFileSync(firstAnalysisPath, 'utf8');
+fs.unlinkSync(firstAnalysisPath);
+writeCompletionReceipt(firstDirectory, firstRow, 137);
+assert.equal(run('paired').per_run.find((entry) => entry.row_id === firstRow.id).status, 'INCOMPLETE');
+fs.writeFileSync(firstAnalysisPath, originalAnalysis);
+writeCompletionReceipt(firstDirectory, firstRow);
+
+const tamperedReceipt = JSON.parse(originalReceipt);
+tamperedReceipt.raw_sha256['attempt.json'] = '0'.repeat(64);
+write(firstReceiptPath, tamperedReceipt);
+const mismatched = run('paired');
+assert.equal(mismatched.per_run.find((entry) => entry.row_id === firstRow.id).status, 'INCOMPLETE');
+fs.writeFileSync(firstReceiptPath, originalReceipt);
+
 const campaign = run('paired');
-assert.equal(campaign.status, 1); // The remaining 34 rows were never run.
-const aggregate = JSON.parse(campaign.stdout);
-assert.equal(aggregate.per_run.filter((row) => row.status === 'PASS').length, 2);
-assert.equal(aggregate.per_run.filter((row) => row.status === 'NOT RUN').length, 34);
-assert.equal(aggregate.pairs.length, 18);
-assert.equal(aggregate.pairs.filter((pair) => pair.valid).length, 1);
-assert.equal(aggregate.by_width[width].metrics.common_chord_hold.p99.n, 1);
+assert.equal(campaign.campaign_complete, false); // The remaining 34 rows were never run.
+assert.equal(campaign.per_run.filter((row) => row.status === 'PASS').length, 2);
+assert.equal(campaign.per_run.filter((row) => row.status === 'NOT RUN').length, 34);
+assert.equal(campaign.pairs.length, 18);
+assert.equal(campaign.pairs.filter((pair) => pair.valid).length, 1);
+assert.equal(campaign.by_width[width].metrics.common_chord_hold.p99.n, 1);
+const closeFailure = buildPairedReport(evidence, planSha, manifestSha,
+  JSON.parse(read('wp1-fixture-manifest.json')), {
+    campaignCloseProof: {
+      contract: 'wp1-campaign-close-proof-v1', status: 'INCOMPLETE',
+      expected_tip: invocation.source_revision, observed_tip: null,
+      started_utc: '2026-11-29T00:00:00.000Z', completed_utc: '2026-11-29T00:00:30.000Z',
+      failure: 'git_timeout',
+    },
+  });
+assert.equal(closeFailure.per_run.filter((row) => row.status === 'PASS').length, 2);
+assert.equal(closeFailure.pairs.filter((pair) => pair.valid).length, 1);
+assert.equal(closeFailure.campaign_status, 'INCOMPLETE');
+assert.equal(closeFailure.campaign_close_proof.failure, 'git_timeout');

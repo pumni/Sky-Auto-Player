@@ -240,7 +240,7 @@ struct AuthorizedTargets {
     probe: Option<ReadyRecord>,
 }
 fn usage() -> &'static str {
-    "Usage: rt-native-acceptance run --allow-real-input --run-id <id> --sink-ready <path> --sink-events <path> --target-hwnd <decimal|0xhex> --scenario <name> --evidence <path> [--admission-variant <control-a|candidate-b-up-diagnostic>] [--timing-observer-for-qualification] [--timing-margin-us <0..3000, step 100>] [--sample-seconds 15] [--game-fps <60|120>] [--focus-probe-ready <path> --focus-probe-events <path> --focus-probe-hwnd <decimal|0xhex> --focus-restore-request <path>]"
+    "Usage: rt-native-acceptance run --allow-real-input --run-id <id> --sink-ready <path> --sink-events <path> --target-hwnd <decimal|0xhex> --scenario <name> --evidence <path> [--admission-variant <control-a|candidate-b-up-diagnostic>] [--timing-observer-for-qualification] [--timing-margin-us <0..3000, step 100>] [--sample-seconds 15] [--game-fps <60|120>] [--focus-probe-ready <path> --focus-probe-events <path> --focus-probe-hwnd <decimal|0xhex> --focus-activation-request <path>]"
 }
 fn protocol_expectation(role: &str) -> Result<(&'static str, &'static str, &'static str, &'static str), String> {
     match role {
@@ -730,10 +730,10 @@ fn run_windows(args: RunArgs) -> i32 {
             let _ = session.join(Duration::from_secs(5));
             inconclusive!("focus loss did not commit before the bounded proof deadline", snapshot_json(&session.snapshot()));
         }
-        if let Err(error) = fs::write(args.focus_restore_request.as_deref().expect("focus restore request path"), b"restore") {
+        if let Err(error) = fs::write(args.focus_activation_request.as_deref().expect("focus activation request path"), b"activate") {
             let _ = session.quit();
             let _ = session.join(Duration::from_secs(5));
-            inconclusive!(&format!("failed to request sink focus restoration: {error}"), snapshot_json(&session.snapshot()));
+            inconclusive!(&format!("failed to record the sink focus-activation request: {error}"), snapshot_json(&session.snapshot()));
         }
         if !focus_window_and_verify(sink_hwnd, Duration::from_millis(250)) {
             let _ = session.quit();
@@ -745,10 +745,36 @@ fn run_windows(args: RunArgs) -> i32 {
             let _ = session.join(Duration::from_secs(5));
             inconclusive!("foreground restoration did not publish a focused target hint", snapshot_json(&session.snapshot()));
         }
+        resume_requested_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
+            .ok()
+            .map(|ticks| ticks.as_u64());
+        if let Err(error) = session.resume() {
+            let _ = session.quit();
+            let _ = session.join(Duration::from_secs(5));
+            inconclusive!(&format!("explicit Resume after focus return was rejected: {error}"), snapshot_json(&session.snapshot()));
+        }
+        resume_call_completed_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
+            .ok()
+            .map(|ticks| ticks.as_u64());
+        resume_requested = true;
+        let resume_commit_deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some((commit_qpc, commit_elapsed)) = session.manual_resume_commit_for_test() {
+                resume_worker_commit_qpc_ticks = Some(commit_qpc);
+                resume_worker_commit_elapsed_ticks = Some(commit_elapsed);
+                break;
+            }
+            if Instant::now() >= resume_commit_deadline {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("worker did not publish its committed focus-loss Resume QPC", snapshot_json(&session.snapshot()));
+            }
+            thread::yield_now();
+        }
         if !wait_for_resume(&session) {
             let _ = session.quit();
             let _ = session.join(Duration::from_secs(5));
-            inconclusive!("focus restoration did not resume before the bounded proof deadline", snapshot_json(&session.snapshot()));
+            inconclusive!("explicit Resume did not commit before the bounded proof deadline", snapshot_json(&session.snapshot()));
         }
         observed
     } else if args.scenario == Scenario::CleanupFullRelease {

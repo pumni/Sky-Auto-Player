@@ -1,16 +1,177 @@
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { analyzePilotRun, extractExactIntegerField, summarizeTicks } from './analyze_chord_reception.mjs';
 import { pairedSessionOrder } from './lean_receive_only_v1.mjs';
 
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
 const json = (file) => JSON.parse(read(file));
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const wp1Branch = 'refactor/lean-native-playback-core';
+const wp1OriginPattern = /^(https:\/\/github\.com\/|git@github\.com:)pumni\/Sky-Auto-Player(?:\.git)?$/;
 
 function assert(condition, reason) {
   if (!condition) throw new Error(reason);
+}
+
+export function runBoundedGit(args, { executable = 'git', timeoutMs = 30_000 } = {}) {
+  assert(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 30_000, 'invalid bounded Git timeout');
+  const env = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'Never',
+    SSH_ASKPASS_REQUIRE: 'never',
+    GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
+  };
+  delete env.GIT_ASKPASS;
+  delete env.SSH_ASKPASS;
+  const result = spawnSync(executable, args, {
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
+    maxBuffer: 1024 * 1024,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env,
+  });
+  if (result.error) {
+    return {
+      ok: false,
+      failure: result.error.code === 'ETIMEDOUT' ? 'git_timeout' : 'git_spawn_or_io_error',
+      stdout: result.stdout ?? '',
+      stderr: result.stderr ?? '',
+      exitCode: null,
+    };
+  }
+  return {
+    ok: result.status === 0,
+    failure: result.status === 0 ? null : 'git_exit_nonzero',
+    stdout: result.stdout ?? '',
+    stderr: result.stderr ?? '',
+    exitCode: result.status,
+  };
+}
+
+export function getWp1CampaignCloseProof(manifest, { runGit = runBoundedGit, now = () => new Date() } = {}) {
+  const expectedTip = manifest.source?.revision;
+  const proof = {
+    contract: 'wp1-campaign-close-proof-v1',
+    expected_tip: expectedTip ?? null,
+    observed_tip: null,
+    started_utc: now().toISOString(),
+    completed_utc: null,
+    status: 'INCOMPLETE',
+    failure: null,
+  };
+  if (typeof expectedTip !== 'string' || !/^[0-9a-f]{40,64}$/.test(expectedTip)) {
+    proof.failure = 'manifest_source_revision_invalid';
+    proof.completed_utc = now().toISOString();
+    return proof;
+  }
+  const localCommands = [
+    ['rev-parse', 'HEAD'],
+    ['rev-parse', 'HEAD^{tree}'],
+    ['branch', '--show-current'],
+    ['remote', 'get-url', 'origin'],
+    ['status', '--porcelain', '--untracked-files=all'],
+  ];
+  const local = localCommands.map((args) => runGit(['-C', repoRoot, ...args], { timeoutMs: 5_000 }));
+  if (local.some((result) => !result.ok)) {
+    proof.failure = 'local_identity_query_failed';
+    proof.completed_utc = now().toISOString();
+    return proof;
+  }
+  const [revision, tree, branch, origin, status] = local.map((result) => result.stdout.trim());
+  proof.local_revision = revision;
+  proof.local_tree = tree;
+  const localSourceMismatch = revision !== expectedTip || tree !== manifest.source.tree || branch !== wp1Branch || status !== '';
+  if (!wp1OriginPattern.test(origin)) {
+    proof.failure = 'local_origin_identity_mismatch';
+    proof.completed_utc = now().toISOString();
+    return proof;
+  }
+  proof.local_source_valid = !localSourceMismatch;
+
+  proof.remote_query_started_utc = now().toISOString();
+  const remote = runGit(['-C', repoRoot, '-c', 'core.askpass=', '-c', 'credential.helper=',
+    '-c', 'credential.interactive=never', '-c', 'core.sshCommand=ssh -o BatchMode=yes',
+    'ls-remote', '--exit-code', 'origin', `refs/heads/${wp1Branch}`], {
+    timeoutMs: 30_000,
+  });
+  proof.remote_query_completed_utc = now().toISOString();
+  const rows = remote.stdout.trim().split(/\r?\n/).filter(Boolean);
+  const parsed = rows.length === 1 ? /^([0-9a-f]{40,64})\s+refs\/heads\/refactor\/lean-native-playback-core$/.exec(rows[0]) : null;
+  proof.observed_tip = parsed?.[1] ?? null;
+  if (!remote.ok) proof.failure = remote.failure;
+  else if (!parsed) proof.failure = 'git_response_invalid';
+  else if (proof.observed_tip !== expectedTip) proof.failure = 'remote_tip_mismatch';
+  else if (localSourceMismatch) proof.failure = 'local_source_identity_or_cleanliness_mismatch';
+  else proof.status = 'VERIFIED';
+  proof.completed_utc = now().toISOString();
+  return proof;
+}
+
+function caseRawHashes(directory) {
+  const hashes = {};
+  const visit = (current, relative = '') => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const childRelative = relative ? `${relative}/${entry.name}` : entry.name;
+      const child = path.join(current, entry.name);
+      if (entry.isSymbolicLink()) throw new Error(`symbolic link in case evidence: ${childRelative}`);
+      if (entry.isDirectory()) visit(child, childRelative);
+      else if (entry.isFile() && !['analysis.json', 'completion-receipt.json'].includes(childRelative)) {
+        hashes[childRelative] = hash(child);
+      } else if (!entry.isFile()) {
+        throw new Error(`unsupported case evidence entry: ${childRelative}`);
+      }
+    }
+  };
+  visit(directory);
+  return hashes;
+}
+
+function sameHashMap(left, right) {
+  if (!left || typeof left !== 'object' || Array.isArray(left)) return false;
+  const leftKeys = Object.keys(left).sort();
+  const rightKeys = Object.keys(right).sort();
+  return leftKeys.length === rightKeys.length && leftKeys.every((key, index) =>
+    key === rightKeys[index] && left[key] === right[key]);
+}
+
+function validateCompletionReceipt(outputRoot, row, planSha256, manifestSha256, result) {
+  const directory = path.join(outputRoot, row.id);
+  const receiptPath = path.join(directory, 'completion-receipt.json');
+  const analysisPath = path.join(directory, 'analysis.json');
+  assert(fs.existsSync(receiptPath), 'missing observed case completion receipt');
+  assert(fs.existsSync(analysisPath), 'missing persisted analysis');
+  const receipt = json(receiptPath);
+  const attempt = json(path.join(directory, 'attempt.json'));
+  const persistedAnalysis = json(analysisPath);
+  assert(receipt.schema === 1 && receipt.contract === 'wp1-observed-outer-case-exit-v1',
+    'unsupported completion receipt contract');
+  assert(receipt.row_id === row.id && receipt.run_id === attempt.run_id && receipt.run_id === result.run_id &&
+    receipt.plan_sha256 === planSha256 && receipt.manifest_sha256 === manifestSha256 &&
+    attempt.id === row.id && attempt.plan_sha256 === planSha256 && attempt.manifest_sha256 === manifestSha256,
+  'completion receipt identity mismatch');
+  assert(Number.isInteger(receipt.case_process_id) && receipt.case_process_id > 0 &&
+    String(receipt.case_process_start_filetime) === String(attempt.case_process_start_filetime) &&
+    receipt.case_process_id === attempt.case_process_id,
+  'completion receipt process identity mismatch');
+  assert(typeof receipt.wrapper_timeout === 'boolean' && receipt.wrapper_timeout_ms === 900_000 &&
+    Number.isInteger(receipt.case_exit_code), 'completion receipt lacks distinct wrapper and process outcomes');
+  assert(Number.isFinite(Date.parse(receipt.observer_started_utc)) &&
+    Number.isFinite(Date.parse(receipt.observed_exit_utc)) &&
+    Date.parse(receipt.observer_started_utc) <= Date.parse(receipt.observed_exit_utc),
+  'completion receipt timestamps are invalid');
+  assert(receipt.analysis_sha256 === hash(analysisPath), 'completion receipt analysis hash mismatch');
+  assert(JSON.stringify(persistedAnalysis) === JSON.stringify(result), 'persisted analysis differs from raw evidence');
+  const actualRawHashes = caseRawHashes(directory);
+  assert(sameHashMap(receipt.raw_sha256, actualRawHashes),
+    'completion receipt raw evidence hashes mismatch');
+  return { ...receipt, raw_file_count: Object.keys(actualRawHashes).length };
 }
 
 function readCase(outputRoot, row, planSha256, manifestSha256, manifest) {
@@ -30,8 +191,16 @@ function readCase(outputRoot, row, planSha256, manifestSha256, manifest) {
   const attempt = json(attemptFile);
   const lifecycle = report.details?.lifecycle_measurement;
   const records = report.details?.native_timing_telemetry?.records;
+  const remoteProof = attempt.remote_proof;
   assert(attempt.id === row.id && attempt.plan_sha256 === planSha256 && attempt.run_id === report.run_id,
     'attempt record is not bound to approved row and report');
+  assert(attempt.manifest_sha256 === manifestSha256 &&
+    remoteProof?.contract === 'wp1-upstream-tip-proof-v1' && remoteProof.status === 'VERIFIED' &&
+    remoteProof.expected_tip === manifest.source.revision && remoteProof.observed_tip === manifest.source.revision &&
+    remoteProof.timeout_ms === 30000 && Number.isFinite(Date.parse(remoteProof.started_utc)) &&
+    Number.isFinite(Date.parse(remoteProof.completed_utc)) &&
+    Date.parse(remoteProof.started_utc) <= Date.parse(remoteProof.completed_utc),
+  'missing or inconsistent pre-launch upstream proof');
   assert(lifecycle?.schema_version === 2 && lifecycle.native_session_identity?.run_id === report.run_id &&
     lifecycle.native_session_identity?.scenario === 'chord-width-pilot-v1' &&
     lifecycle.qpc_frequency_hz === manifest.machine.qpc && Number.isSafeInteger(lifecycle.worker_joined_qpc_ticks) &&
@@ -110,6 +279,64 @@ export function summarizePairs(perRun, freq) {
   return { pairs, by_width: byWidth };
 }
 
+export function buildPairedReport(output, planSha, manifestSha, manifest, { campaignCloseProof = null } = {}) {
+  const rows = pairedSessionOrder();
+  const perRun = rows.map((row) => {
+    let status = 'NOT RUN';
+    try {
+      const directory = path.join(output, row.id);
+      if (!fs.existsSync(directory)) return { row_id: row.id, status, valid: false };
+      status = 'INCOMPLETE';
+      const failurePath = path.join(directory, 'failure.json');
+      if (fs.existsSync(failurePath)) return {
+        row_id: row.id, status: 'FAIL', valid: false, failure: json(failurePath),
+      };
+      const result = readCase(output, row, planSha, manifestSha, manifest);
+      const completion = validateCompletionReceipt(output, row, planSha, manifestSha, result);
+      if (completion.wrapper_timeout) {
+        return {
+          ...result, status: 'INCOMPLETE', valid: false,
+          reason: `outer wrapper wait exceeded ${completion.wrapper_timeout_ms} ms`,
+          completion: { wrapper_timeout: true, case_exit_code: completion.case_exit_code },
+        };
+      }
+      if (completion.case_exit_code !== 0) {
+        return {
+          ...result, status: 'FAIL', valid: false,
+          reason: `observed outer case exit was ${completion.case_exit_code}`,
+          completion: { wrapper_timeout: false, case_exit_code: completion.case_exit_code, raw_file_count: completion.raw_file_count },
+        };
+      }
+      return {
+        ...result, status: result.valid ? 'PASS' : 'FAIL',
+        completion: {
+          wrapper_timeout: false,
+          case_exit_code: completion.case_exit_code,
+          observed_exit_utc: completion.observed_exit_utc,
+          raw_file_count: completion.raw_file_count,
+          receipt_sha256: hash(path.join(directory, 'completion-receipt.json')),
+        },
+      };
+    } catch (error) {
+      return { row_id: row.id, status, valid: false, reason: error.message };
+    }
+  });
+  const closeProof = campaignCloseProof ?? getWp1CampaignCloseProof(manifest);
+  const report = {
+    schema: 2,
+    finalization_contract: 'wp1-observed-outer-case-exit-v1',
+    plan_sha256: planSha,
+    manifest_sha256: manifestSha,
+    per_run: perRun,
+    ...summarizePairs(perRun, manifest.machine.qpc),
+    campaign_close_proof: closeProof,
+  };
+  report.campaign_complete = perRun.length === 36 && perRun.every((run) => run.valid) &&
+    report.pairs.length === 18 && report.pairs.every((pair) => pair.valid) && closeProof.status === 'VERIFIED';
+  report.campaign_status = report.campaign_complete ? 'PASS' : 'INCOMPLETE';
+  return report;
+}
+
 function main(argv) {
   const [mode, planFile, planSha, manifestFile, manifestSha, output, rowId] = argv;
   assert((['case', 'diagnostic'].includes(mode) && argv.length === 7) ||
@@ -137,24 +364,9 @@ function main(argv) {
     process.exitCode = result.valid ? 0 : 1;
     return;
   }
-  const perRun = rows.map((row) => {
-    let status = 'NOT RUN';
-    try {
-      const directory = path.join(output, row.id);
-      if (!fs.existsSync(directory)) return { row_id: row.id, status, valid: false };
-      status = 'INCOMPLETE';
-      if (fs.existsSync(path.join(directory, 'failure.json'))) return {
-        row_id: row.id, status: 'FAIL', valid: false, failure: json(path.join(directory, 'failure.json')),
-      };
-      const result = readCase(output, row, planSha, manifestSha, manifest);
-      return { ...result, status: result.valid ? 'PASS' : 'FAIL' };
-    } catch (error) {
-      return { row_id: row.id, status, valid: false, reason: error.message };
-    }
-  });
-  process.stdout.write(JSON.stringify({ schema: 1, plan_sha256: planSha, manifest_sha256: manifestSha,
-    per_run: perRun, ...summarizePairs(perRun, manifest.machine.qpc) }, null, 2) + '\n');
-  process.exitCode = perRun.every((run) => run.valid) ? 0 : 1;
+  const report = buildPairedReport(output, planSha, manifestSha, manifest);
+  process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+  process.exitCode = report.campaign_complete ? 0 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -840,8 +840,8 @@ fn authorization_and_timing_contracts_remain_bounded() {
             "e",
             "--focus-probe-hwnd",
             "0x43",
-            "--focus-restore-request",
-            "restore.request",
+            "--focus-activation-request",
+            "focus-activation.request",
         ]
         .into_iter()
         .map(str::to_owned),
@@ -850,6 +850,10 @@ fn authorization_and_timing_contracts_remain_bounded() {
         panic!("expected run command")
     };
     assert_eq!(args.timing_margin_us, ACCEPTANCE_TIMING_MARGIN_US);
+    assert_eq!(
+        args.focus_activation_request.as_deref(),
+        Some(std::path::Path::new("focus-activation.request"))
+    );
     assert_eq!(acceptance_min_hold_us(800), 17_467);
     assert_eq!(acceptance_min_hold_us(0), 16_667);
     assert!(focus_evidence_clean(true, 1, 0, true, true));

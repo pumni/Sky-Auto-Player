@@ -1,5 +1,5 @@
 use super::{
-    ACCEPTANCE_FOCUS_RESTORE_GRACE_US, ACCEPTANCE_HOLD_FRAMES,
+    ACCEPTANCE_HOLD_FRAMES,
     ACCEPTANCE_INPUT_PATH_WARN_US, PhysicalExpectation, Scenario, ScenarioPlan,
     generation_stress_scenario_plan,
 };
@@ -599,7 +599,6 @@ pub(super) fn production_options_for_fps(
         timing,
         focus: FocusOptions {
             require_focus: true,
-            focus_restore_grace_us: ACCEPTANCE_FOCUS_RESTORE_GRACE_US,
         },
         wait: WaitOptions {
             enable_waitable_timer: true,

@@ -142,7 +142,7 @@ $invocationPath = Join-Path $runDir 'invocation.json'
 $windowPath = Join-Path $runDir 'sink-event-window.json'
 $probeReadyPath = Join-Path $runDir 'focus-probe-ready.json'
 $probeEventsPath = Join-Path $runDir 'focus-probe-events.jsonl'
-$focusRestoreRequestPath = Join-Path $runDir 'focus-restore.request'
+$focusActivationRequestPath = Join-Path $runDir 'focus-activation.request'
 $harness = if ($HarnessPath) {
     [System.IO.Path]::GetFullPath($HarnessPath)
 } else {
@@ -912,7 +912,7 @@ try {
     }
     New-Item -ItemType Directory -Force -Path $runDir | Out-Null
     $sessionId = (Get-Process -Id $PID).SessionId
-    $sinkArgv = @('-NoProfile', '-File', $sinkScript, '-Mode', 'ReceiveOnly', '-RunId', $runId, '-ReadyFile', $readyPath, '-EventLog', $eventsPath, '-ActivateRequestFile', $focusRestoreRequestPath)
+    $sinkArgv = @('-NoProfile', '-File', $sinkScript, '-Mode', 'ReceiveOnly', '-RunId', $runId, '-ReadyFile', $readyPath, '-EventLog', $eventsPath, '-ActivateRequestFile', $focusActivationRequestPath)
     if ($receiveOnlyObserverVersion) {
         $sinkArgv += @('-ObserverMode', 'SchedulerQueuedV3Compat3', '-ObserverSummaryFile', $sinkObserverSummaryPath)
     }
@@ -1060,7 +1060,7 @@ try {
         $harnessArgs += @('--admission-variant', $AdmissionVariant)
     }
     if ($Scenario -eq 'focus-loss') {
-        $harnessArgs += @('--focus-probe-ready', $probeReadyPath, '--focus-probe-events', $probeEventsPath, '--focus-probe-hwnd', ([long]$probe.hwnd).ToString([System.Globalization.CultureInfo]::InvariantCulture), '--focus-restore-request', $focusRestoreRequestPath)
+        $harnessArgs += @('--focus-probe-ready', $probeReadyPath, '--focus-probe-events', $probeEventsPath, '--focus-probe-hwnd', ([long]$probe.hwnd).ToString([System.Globalization.CultureInfo]::InvariantCulture), '--focus-activation-request', $focusActivationRequestPath)
     }
     if ($harnessManifest -and (Get-Sha256 $HarnessManifestPath) -ne $harnessManifestHash) {
         throw 'immutable harness manifest changed after identity validation'
@@ -1081,9 +1081,9 @@ try {
         }
     }
 
-    # Signal the sink process to bring itself to the foreground via the existing ActivateRequestFile mechanism
-    if ($focusRestoreRequestPath) {
-        New-Item -ItemType File -Path $focusRestoreRequestPath -Force | Out-Null
+    # Ask the sink to activate through the existing bounded foreground handshake.
+    if ($focusActivationRequestPath) {
+        New-Item -ItemType File -Path $focusActivationRequestPath -Force | Out-Null
     }
 
     # Bounded foreground handshake: ensure the exact ReceiveOnly sink window is in the foreground.

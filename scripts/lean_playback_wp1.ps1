@@ -24,9 +24,8 @@ function Get-Wp1Source {
     $tree = Get-Wp1Git rev-parse 'HEAD^{tree}'
     if ((Get-Wp1Git branch --show-current) -cne $Wp1Branch -or
         (Get-Wp1Git remote get-url origin) -cnotmatch '^(https://github\.com/|git@github\.com:)pumni/Sky-Auto-Player(?:\.git)?$' -or
-        (Get-Wp1Git status --porcelain --untracked-files=all) -or
-        (Get-Wp1Git ls-remote --exit-code origin "refs/heads/$Wp1Branch") -cne "$revision`trefs/heads/$Wp1Branch") {
-        throw 'WP1 requires the clean, exact pushed branch tip'
+        (Get-Wp1Git status --porcelain --untracked-files=all)) {
+        throw 'WP1 requires the clean local branch identity'
     }
     [void](Get-Wp1Git merge-base --is-ancestor $Wp1Baseline $revision)
     $cargo = (& cargo --version)
@@ -40,6 +39,207 @@ function Get-Wp1Source {
         throw 'WP1 requires the pinned Rust compiler with no environment build overrides'
     }
     [ordered]@{ revision = $revision; tree = $tree; cargo = $cargo; rustc = $rustc; lock = $Wp1Lock }
+}
+
+function Get-Wp1RemoteTipProof {
+    param(
+        [Parameter(Mandatory)][string]$ExpectedRevision,
+        [string]$GitExecutable = (Get-Command git -CommandType Application).Source,
+        [string[]]$GitPrefixArguments = @(),
+        [ValidateRange(1, 30000)][int]$TimeoutMilliseconds = 30000
+    )
+
+    $startedUtc = [DateTimeOffset]::UtcNow.ToString('o')
+    $process = $null
+    $stdoutTask = $null
+    $stderrTask = $null
+    $observedRevision = $null
+    $failure = $null
+    try {
+        $info = [Diagnostics.ProcessStartInfo]::new($GitExecutable)
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $info.Environment['GIT_TERMINAL_PROMPT'] = '0'
+        $info.Environment['GCM_INTERACTIVE'] = 'Never'
+        $info.Environment['SSH_ASKPASS_REQUIRE'] = 'never'
+        $info.Environment['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
+        $info.Environment.Remove('GIT_ASKPASS')
+        $info.Environment.Remove('SSH_ASKPASS')
+        foreach ($argument in $GitPrefixArguments) { $info.ArgumentList.Add($argument) }
+        foreach ($argument in @('-C', $root, '-c', 'core.askpass=', '-c', 'credential.helper=',
+            '-c', 'credential.interactive=never', '-c', 'core.sshCommand=ssh -o BatchMode=yes',
+            'ls-remote', '--exit-code', 'origin', "refs/heads/$Wp1Branch")) {
+            $info.ArgumentList.Add($argument)
+        }
+        $process = [Diagnostics.Process]::new()
+        $process.StartInfo = $info
+        if (-not $process.Start()) { throw 'git_start_failed' }
+        # Drain both pipes asynchronously while the bounded wait is in progress.
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($TimeoutMilliseconds)) {
+            $failure = 'git_timeout'
+            try { $process.Kill() } catch { $failure = 'git_kill_failed' }
+            if (-not $process.WaitForExit(5000)) { $failure = 'git_termination_failed' }
+            $process.StandardOutput.Close()
+            $process.StandardError.Close()
+        } else {
+            $process.WaitForExit()
+            $stdout = $stdoutTask.GetAwaiter().GetResult()
+            $stderr = $stderrTask.GetAwaiter().GetResult()
+            if ($process.ExitCode -ne 0) {
+                $failure = 'git_exit_nonzero'
+            } else {
+                $lines = @($stdout -split "`r?`n" | Where-Object { $_.Length -gt 0 })
+                if ($lines.Count -ne 1 -or $lines[0] -notmatch '^([0-9a-f]{40,64})\s+refs/heads/refactor/lean-native-playback-core$') {
+                    $failure = 'git_response_invalid'
+                } else {
+                    $observedRevision = $Matches[1]
+                    if ($observedRevision -cne $ExpectedRevision) { $failure = 'remote_tip_mismatch' }
+                }
+            }
+            [void]$stderr # Read deliberately, but never persist credential/helper diagnostics.
+        }
+    } catch {
+        if (-not $failure) { $failure = 'git_start_or_read_failed' }
+    } finally {
+        if ($process) { $process.Dispose() }
+    }
+
+    [ordered]@{
+        contract = 'wp1-upstream-tip-proof-v1'
+        expected_tip = $ExpectedRevision
+        observed_tip = $observedRevision
+        started_utc = $startedUtc
+        completed_utc = [DateTimeOffset]::UtcNow.ToString('o')
+        timeout_ms = $TimeoutMilliseconds
+        status = if ($failure) { 'INCOMPLETE' } else { 'VERIFIED' }
+        failure = $failure
+    }
+}
+
+function Assert-Wp1RemoteTipProof {
+    param(
+        [Parameter(Mandatory)]$Proof,
+        [Parameter(Mandatory)][string]$ExpectedRevision
+    )
+
+    if ($Proof.status -cne 'VERIFIED' -or $Proof.contract -cne 'wp1-upstream-tip-proof-v1' -or
+        $Proof.expected_tip -cne $ExpectedRevision -or $Proof.observed_tip -cne $ExpectedRevision -or
+        $Proof.timeout_ms -ne 30000 -or -not $Proof.started_utc -or -not $Proof.completed_utc) {
+        throw ('WP1 upstream admission proof failed: ' + ($Proof | ConvertTo-Json -Compress))
+    }
+}
+
+function Invoke-Wp1ObservedProcess {
+    param(
+        [Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$StartInfo,
+        [Parameter(Mandatory)][string]$RunDirectory,
+        [Parameter(Mandatory)][string]$RowId,
+        [ValidateRange(1, 900000)][int]$WrapperTimeoutMilliseconds = 900000
+    )
+
+    $observerStarted = [DateTimeOffset]::UtcNow.ToString('o')
+    $process = [Diagnostics.Process]::Start($StartInfo)
+    if (-not $process) { throw 'WP1 case process could not be started' }
+    $processStartFiletime = $process.StartTime.ToUniversalTime().ToFileTimeUtc()
+    $wrapperTimeout = -not $process.WaitForExit($WrapperTimeoutMilliseconds)
+    if ($wrapperTimeout) {
+        # Preserve the cleanup path. Record the wrapper ceiling separately and
+        # keep observing until the case process actually terminates.
+        Write-Warning 'WP1 wrapper wait ceiling elapsed; awaiting case exit without terminating its cleanup path.'
+        $process.WaitForExit()
+    } else {
+        $process.WaitForExit()
+    }
+    $exitCode = $process.ExitCode
+    $observedExitUtc = [DateTimeOffset]::UtcNow.ToString('o')
+    $receiptPath = Join-Path $RunDirectory 'completion-receipt.json'
+    $attemptPath = Join-Path $RunDirectory 'attempt.json'
+    if (Test-Path -LiteralPath $attemptPath -PathType Leaf) {
+        $attempt = Get-Content -Raw -LiteralPath $attemptPath | ConvertFrom-Json
+        if ($attempt.id -cne $RowId -or [int]$attempt.case_process_id -ne $process.Id -or
+            [string]$attempt.case_process_start_filetime -cne [string]$processStartFiletime -or
+            $attempt.run_id -notmatch '^[a-f0-9]{32}$' -or $attempt.plan_sha256 -notmatch '^[a-f0-9]{64}$' -or
+            $attempt.manifest_sha256 -notmatch '^[a-f0-9]{64}$') {
+            throw ("WP1 observed process identity does not match the case attempt (row={0}/{1}, pid={2}/{3}, start={4}/{5}, run_id_valid={6}, plan_valid={7}, manifest_valid={8})" -f `
+                $attempt.id, $RowId, $attempt.case_process_id, $process.Id,
+                $attempt.case_process_start_filetime, $processStartFiletime,
+                ($attempt.run_id -match '^[a-f0-9]{32}$'), ($attempt.plan_sha256 -match '^[a-f0-9]{64}$'),
+                ($attempt.manifest_sha256 -match '^[a-f0-9]{64}$'))
+        }
+        $analysisPath = Join-Path $RunDirectory 'analysis.json'
+        $rawHashes = [ordered]@{}
+        foreach ($file in Get-ChildItem -LiteralPath $RunDirectory -File -Recurse | Sort-Object FullName) {
+            $relative = [IO.Path]::GetRelativePath($RunDirectory, $file.FullName).Replace('\', '/')
+            if ($relative -in @('analysis.json', 'completion-receipt.json')) { continue }
+            $rawHashes[$relative] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        $analysisHash = if (Test-Path -LiteralPath $analysisPath -PathType Leaf) {
+            (Get-FileHash -LiteralPath $analysisPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        } else { $null }
+        $receipt = [ordered]@{
+            schema = 1
+            contract = 'wp1-observed-outer-case-exit-v1'
+            row_id = $RowId
+            run_id = $attempt.run_id
+            plan_sha256 = $attempt.plan_sha256
+            manifest_sha256 = $attempt.manifest_sha256
+            case_process_id = $process.Id
+            case_process_start_filetime = [string]$processStartFiletime
+            observer_started_utc = $observerStarted
+            observed_exit_utc = $observedExitUtc
+            wrapper_timeout = [bool]$wrapperTimeout
+            wrapper_timeout_ms = $WrapperTimeoutMilliseconds
+            case_exit_code = [int]$exitCode
+            analysis_sha256 = $analysisHash
+            raw_sha256 = $rawHashes
+        }
+        $temporary = $receiptPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+        [IO.File]::WriteAllText($temporary, ($receipt | ConvertTo-Json -Depth 8) + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+        [IO.File]::Move($temporary, $receiptPath)
+    }
+    $process.Dispose()
+    [pscustomobject]@{ exit_code = $exitCode; wrapper_timeout = $wrapperTimeout; receipt_path = $receiptPath }
+}
+
+function Invoke-Wp1ObservedCase($Manifest) {
+    $rows = @(Get-Wp1Rows)
+    $row = @($rows | Where-Object id -CEQ $Wp1Row)
+    if ($row.Count -ne 1 -or $row[0].width -ne $PilotChordWidth) { throw 'WP1 unknown row or mismatched width' }
+    $manifestPath = Get-Wp1External $HarnessManifestPath
+    $outputPath = Get-Wp1External $OutputRoot
+    $runDirectory = Get-Wp1External (Join-Path $outputPath $row[0].id)
+    $info = [Diagnostics.ProcessStartInfo]::new($Manifest.winforms_host.path)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $false
+    $info.Environment['SKY_WP1_OBSERVED_INNER'] = '1'
+    $arguments = @(
+        '-NoProfile', '-File', (Join-Path $PSScriptRoot 'run_native_acceptance_case.ps1'),
+        '-QualificationProfile', 'LeanNativePlaybackWp1V1',
+        '-Scenario', $Scenario, '-Workload', $Workload, '-GameFps', [string]$GameFps,
+        '-PilotChordWidth', [string]$PilotChordWidth, '-TimingMarginUs', [string]$TimingMarginUs,
+        '-TimingObserverForQualification', '-SampleSeconds', [string]$SampleSeconds,
+        '-AdmissionVariant', $AdmissionVariant, '-OwnerApprovedReceiveOnlyRun',
+        '-Wp1Row', $row[0].id, '-HarnessManifestPath', $manifestPath, '-OutputRoot', $outputPath,
+        '-ApprovedPreflightPlanPath', $ApprovedPreflightPlanPath,
+        '-ExpectedApprovedSourceRevision', $ExpectedApprovedSourceRevision,
+        '-ExpectedApprovedSourceTree', $ExpectedApprovedSourceTree,
+        '-ExpectedApprovedManifestSha256', $ExpectedApprovedManifestSha256,
+        '-ExpectedApprovedBinarySha256', $ExpectedApprovedBinarySha256,
+        '-ExpectedApprovedMinimalReceiverSha256', $ExpectedApprovedMinimalReceiverSha256,
+        '-ExpectedApprovedWinFormsScriptSha256', $ExpectedApprovedWinFormsScriptSha256,
+        '-ExpectedApprovedWinFormsHostSha256', $ExpectedApprovedWinFormsHostSha256,
+        '-ExpectedApprovedPreflightPlanSha256', $ExpectedApprovedPreflightPlanSha256,
+        '-ConfirmedImeState', $ConfirmedImeState
+    )
+    foreach ($argument in $arguments) { $info.ArgumentList.Add([string]$argument) }
+    $observed = Invoke-Wp1ObservedProcess -StartInfo $info -RunDirectory $runDirectory -RowId $row[0].id
+    if ($observed.exit_code -ne 0 -or $observed.wrapper_timeout) {
+        throw "WP1 observed case failed (exit=$($observed.exit_code), wrapper_timeout=$($observed.wrapper_timeout)); see $($observed.receipt_path)"
+    }
 }
 
 function Get-Wp1Hash([string]$Path) {
@@ -261,9 +461,12 @@ function Invoke-Wp1Case {
     }
     Assert-Wp1Inputs
     if ((Get-Wp1Hash $planPath) -cne $approval.plan) { throw 'WP1 plan changed before receiver launch' }
-
-    # The sequential sender call returns only after the existing harness lifecycle.
-    # Cleanup below owns only the receiver process created for this case.
+    if ($env:SKY_WP1_OBSERVED_INNER -cne '1') {
+        Invoke-Wp1ObservedCase $manifest
+        return
+    }
+    # Persist an attempted row before the one live proof so an admission failure
+    # retains its expected/observed tip and timestamps without launching input.
     $runId = [guid]::NewGuid().ToString('N')
     [void][IO.Directory]::CreateDirectory($outputPath)
     [void](New-Item -ItemType Directory -Path $runDir -ErrorAction Stop)
@@ -277,8 +480,19 @@ function Invoke-Wp1Case {
     $observerMode = 'SchedulerQueuedV3Compat3'
     $observerVersion = 'scheduler-receiveonly-queue-v3-compat3'
     $receiverHash = $expected.winforms_script
+    $caseProcess = [Diagnostics.Process]::GetCurrentProcess()
+    $caseProcessStartFiletime = $caseProcess.StartTime.ToUniversalTime().ToFileTimeUtc()
+    $remoteProof = $null
     try {
-        [IO.File]::WriteAllText((Join-Path $runDir 'attempt.json'), (@{ id = $row.id; run_id = $runId; plan_sha256 = $approval.plan } | ConvertTo-Json))
+        # This bounded live check precedes every receiver and sender process.
+        # All subsequent source/artifact checks are local and exact.
+        $remoteProof = Get-Wp1RemoteTipProof -ExpectedRevision $manifest.source.revision
+        [IO.File]::WriteAllText((Join-Path $runDir 'attempt.json'), ([ordered]@{
+            id = $row.id; run_id = $runId; plan_sha256 = $approval.plan
+            manifest_sha256 = $manifestHash; remote_proof = $remoteProof
+            case_process_id = $caseProcess.Id; case_process_start_filetime = [string]$caseProcessStartFiletime
+        } | ConvertTo-Json -Depth 6))
+        Assert-Wp1RemoteTipProof -Proof $remoteProof -ExpectedRevision $manifest.source.revision
         if ($minimalArm) {
             $receiverHash = $expected.minimal
             $observerMode = 'lean-receive-only-v1'
@@ -388,7 +602,7 @@ function Invoke-Wp1Case {
         & node (Join-Path $root 'scripts/report_lean_playback_wp1.mjs') case $planPath $approval.plan $manifestPath $manifestHash $outputPath $row.id
         if ($LASTEXITCODE -ne 0) { throw 'WP1 offline analyzer rejected case' }
     } catch {
-        @{ status = 'FAIL'; reason = $_.Exception.Message; row_id = $row.id; plan_sha256 = $approval.plan } |
+        @{ status = 'FAIL'; reason = $_.Exception.Message; row_id = $row.id; plan_sha256 = $approval.plan; remote_proof = $remoteProof } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runDir 'failure.json') -Encoding utf8
         throw
     } finally {
@@ -397,5 +611,6 @@ function Invoke-Wp1Case {
             if (-not $process.WaitForExit(3000)) { $process.Kill(); [void]$process.WaitForExit(3000) }
         }
         if ($process) { $process.Dispose() }
+        $caseProcess.Dispose()
     }
 }

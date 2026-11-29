@@ -180,7 +180,7 @@ pub(super) struct RunArgs {
     pub(super) focus_probe_ready: Option<PathBuf>,
     pub(super) focus_probe_events: Option<PathBuf>,
     pub(super) focus_probe_hwnd: Option<isize>,
-    pub(super) focus_restore_request: Option<PathBuf>,
+    pub(super) focus_activation_request: Option<PathBuf>,
     pub(super) hol_stall_us: u64,
     pub(super) hol_cycles: Option<u32>,
 }
@@ -274,7 +274,7 @@ where
     let mut focus_probe_ready = None;
     let mut focus_probe_events = None;
     let mut focus_probe_hwnd = None;
-    let mut focus_restore_request = None;
+    let mut focus_activation_request = None;
     let mut hol_stall_us = 0u64;
     let mut hol_cycles = None;
     let mut guard_mode = None;
@@ -406,10 +406,10 @@ where
                 unique!(focus_probe_hwnd, "--focus-probe-hwnd");
                 focus_probe_hwnd = Some(parse_hwnd(&next_value!("--focus-probe-hwnd"))?);
             }
-            "--focus-restore-request" => {
-                unique!(focus_restore_request, "--focus-restore-request");
-                let value = next_value!("--focus-restore-request");
-                focus_restore_request = Some(bounded_path(&value, "--focus-restore-request")?);
+            "--focus-activation-request" => {
+                unique!(focus_activation_request, "--focus-activation-request");
+                let value = next_value!("--focus-activation-request");
+                focus_activation_request = Some(bounded_path(&value, "--focus-activation-request")?);
             }
             "--hol-stall-us" => {
                 let value = next_value!("--hol-stall-us");
@@ -465,7 +465,7 @@ where
         focus_probe_ready,
         focus_probe_events,
         focus_probe_hwnd,
-        focus_restore_request,
+        focus_activation_request,
         hol_stall_us,
         hol_cycles,
     };
@@ -486,9 +486,9 @@ where
                 .to_string(),
         );
     }
-    if run.scenario.needs_focus_probe() != run.focus_restore_request.is_some() {
+    if run.scenario.needs_focus_probe() != run.focus_activation_request.is_some() {
         return Err(
-            "focus-loss requires --focus-restore-request and other scenarios may not use it"
+            "focus-loss requires --focus-activation-request and other scenarios may not use it"
                 .to_string(),
         );
     }

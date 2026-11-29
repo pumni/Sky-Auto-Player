@@ -634,11 +634,11 @@ function Get-CompletionAnchoredPulseV1Profile {
         }
         SafetyScenarios = @(
             (New-CompletionAnchoredPulseV1SafetyRow -Id 'focus-loss' -EffectiveHoldUs 17167 -HoldSource 'acceptance-floor' -EvidenceClass 'planned native' `
-                -Trigger 'After the first Down/Up pair is observed, a project-owned probe window takes foreground and a foreground hint reports target focus loss; the sink is then restored and a focused hint is published' `
+                -Trigger 'After the first Down/Up pair is observed, a project-owned probe window takes foreground and a foreground hint reports target focus loss; the sink is restored and an explicit Resume is issued only after the exact foreground check' `
                 -ObligationAtTrigger 'zero: first note pair already released; the session is idle until the 3 s second onset' `
                 -Mask 'zero_at_trigger_idle_between_notes' `
-                -Verdict 'Pass when focus_evidence_clean holds (gate observed, focus-loss and target-change counters, probe and sink windows clean) and the common cleanup checks are clean; Inconclusive when a focus transition cannot be established or does not resume within the bounded proof deadline; Fail otherwise' `
-                -Proof 'Session pauses on focus loss, resumes after restoration, no probe-window key events, no residue' `
+                -Verdict 'Pass when focus_evidence_clean holds (gate observed, focus-loss and target-change counters, probe and sink windows clean) and the common cleanup checks are clean; Inconclusive when a focus transition or explicit Resume cannot be established within the bounded proof deadline; Fail otherwise' `
+                -Proof 'Session stays paused after focus return until explicit Resume; no probe-window key events or residue' `
                 -RustRef 'scenarios.rs FocusLoss; rt_native_acceptance.rs needs_focus_probe branch and focus_evidence_clean'),
             (New-CompletionAnchoredPulseV1SafetyRow -Id 'owner-mismatch' -EffectiveHoldUs 17167 -HoldSource 'acceptance-floor-unused-no-down' -EvidenceClass 'controlled mock' -PreDownFailClosed `
                 -Trigger 'Test-only owner identity override makes the prepared Down fail window-owner verification before the sender' `

@@ -1,4 +1,47 @@
-# WP1 measurement preparation
+# WP1 measurement preparation and final campaign record
+
+## Final adjudication — INCOMPLETE, permanently closed
+
+Leader accepted the partial characterization with limitations and authorized
+no further WP1 physical runs or retries. The campaign is permanently closed
+INCOMPLETE: 33 of 36 rows have valid measurements and 16 of 18 pairs are
+complete (widths 1/5/15: 6/6, 6/6, 4/6). The accounting is 32 ordinary case
+PASS, one recovered measurement (`w15-p5-WinForms`), one pre-launch rejection
+(`w15-p5-Minimal`), and two untouched `NOT RUN` rows (`w15-p6-Minimal` and
+`w15-p6-WinForms`). The recovered row has no established ordinary case exit
+and is unpaired; it is descriptive only. Do not promote it to a case PASS or
+the campaign to PASS. Do not run or retry any remaining row.
+
+The final handoff and decision are [PR #700 comment 7257889501](https://github.com/pumni/Sky-Auto-Player/pull/700#issuecomment-7257889501)
+and [Leader decision 7257960812](https://github.com/pumni/Sky-Auto-Player/pull/700#issuecomment-7257960812).
+The campaign source is pinned to `b3e8d32856c37e7b1cb75252c966646559c87aba`
+(tree `098e919c1f606097f3b60c8c8e8ddc0a61f41919`). Historical raw artifacts,
+reports, and the recovered-finalization provenance remain outside Git and
+unchanged.
+
+The external evidence root is `sky-wp1-admission-feff23bf99\evidence`: 33 row
+directories, 297 files, 101,639,985 bytes, and listing SHA-256
+`87c10e0d7e0b1cd7db804d0a24bed5a05739e169a2f589a91b4d9a6afd32e513`.
+Its `evidence-inventory.json` has SHA-256
+`d44ae68cc39ede68fdbe42f121465720b2215b0c61d959a54bdd7e2399931c0e`.
+The external recovery receipt has SHA-256
+`0e1b38c97c3a96dd16b0e23bed0595382c355f4363cdc81ffe7259e309216301`; the
+preserved paired reporter output has SHA-256
+`1806d1158b745db7fa2841b966c81f9e923c97943b2cd18b5a39e1c85ffa7cc3` and
+correctly exits nonzero for the incomplete campaign. It reports 33 valid rows,
+including the recovered measurement, so its `PASS` field is not the ordinary
+case-pass count. The row-34 stop receipt is preserved with SHA-256
+`8bf0cbe86d4513f3b55de1be5273a67b7e47cccc7a2978880562d9deddb4a8f7`.
+
+Leader's accepted descriptive medians of paired per-run quantile differences
+for sender onset p50 are +0.3/+1.3/−0.8 µs and last receive p50 are
+−32.4/−153.6/−393.1 µs at widths 1/5/15. These are medians of differences of
+per-run quantiles, not event-level paired quantiles. Width 15 has only four
+pairs; the evidence establishes no tuning winner, p99 inference, or gameplay
+success. WP1 is partial receiver-path characterization only.
+
+This implementation work performed no native physical execution and did not
+change, rebuild, or reanalyze WP1 campaign artifacts.
 
 Implementation started at `047c9b71478a385f777d213aea633eb93b3636f9`.
 Production baseline `0efe856d28e624853a96b83b4f0fb2b9bbc60027` has tree

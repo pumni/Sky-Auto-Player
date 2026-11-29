@@ -178,7 +178,6 @@ mod tests {
             frame_base_hold_us: u64::MAX,
             timing_margin_us: 0,
             min_hold_us: u64::MAX,
-            focus_restore_grace_us: 0,
         };
         let at_zero = Song {
             name: "Maximum hold".into(),
@@ -265,7 +264,6 @@ mod tests {
             frame_base_hold_us: 2_000_000,
             timing_margin_us: 0,
             min_hold_us: 2_000_000,
-            focus_restore_grace_us: 0,
         };
         let schedule = build_schedule_from_scaled_onsets(
             vec![(0, SKY_SCAN_CODES[0], 0), (1_000_000, SKY_SCAN_CODES[0], 1)],
