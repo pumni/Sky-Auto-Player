@@ -337,6 +337,136 @@ function New-Wp4bReceiverAdmissionReceipt {
     }
 }
 
+function Get-Wp4bReceiverAdmissionClassification {
+    param(
+        [Parameter(Mandatory)] [object]$ProcessObservation,
+        [Parameter(Mandatory)] [object]$WindowObservation,
+        [Parameter(Mandatory)] [object]$Ready,
+        [Parameter(Mandatory)] [ValidateSet('WinForms', 'Minimal')] [string]$Receiver,
+        [Parameter(Mandatory)] [string]$Phase,
+        [Parameter(Mandatory)] [string]$ExpectedImagePath,
+        [Parameter(Mandatory)] [string]$ExpectedProcessStartFiletime,
+        [Parameter(Mandatory)] [int]$ExpectedSessionId,
+        [Parameter(Mandatory)] [string]$ExpectedReceiverSha256,
+        [Parameter(Mandatory)] [string]$ImeState
+    )
+    $readyStartField = if ($Receiver -eq 'Minimal') { 'process_start_filetime' } else { 'process_start_time_filetime' }
+    $otherReadyStartField = if ($Receiver -eq 'Minimal') { 'process_start_time_filetime' } else { 'process_start_filetime' }
+    $readyStartPresent = $false
+    $otherReadyStartPresent = $false
+    $readyStartValue = $null
+    if ($Ready -is [System.Collections.IDictionary]) {
+        foreach ($key in $Ready.Keys) {
+            if ([string]$key -ceq $readyStartField) { $readyStartPresent = $true; $readyStartValue = $Ready[$key] }
+            if ([string]$key -ceq $otherReadyStartField) { $otherReadyStartPresent = $true }
+        }
+    } else {
+        $readyStartProperty = @($Ready.PSObject.Properties | Where-Object { [string]$_.Name -ceq $readyStartField })
+        $otherReadyStartProperty = @($Ready.PSObject.Properties | Where-Object { [string]$_.Name -ceq $otherReadyStartField })
+        if ($readyStartProperty.Count -eq 1) { $readyStartPresent = $true; $readyStartValue = $readyStartProperty[0].Value }
+        $otherReadyStartPresent = $otherReadyStartProperty.Count -gt 0
+    }
+    $readyStartText = if ($readyStartPresent -and $null -ne $readyStartValue) {
+        [Convert]::ToString($readyStartValue, [Globalization.CultureInfo]::InvariantCulture)
+    } else { '' }
+    $readyStartDecimal = $readyStartText -cmatch '^[0-9]+$'
+    $failures = [System.Collections.Generic.List[string]]::new()
+    if ($ImeState -cne 'non-composition') { $failures.Add('operator_ime_state_not_non_composition') }
+    if ([bool]$ProcessObservation.process_exited -or [int]$ProcessObservation.session_id -ne $ExpectedSessionId) {
+        $failures.Add('receiver_exited_or_session_mismatch')
+    }
+    $hwnd = [long]$Ready.hwnd
+    if ($hwnd -le 0 -or [int]$WindowObservation.thread_id -eq 0 -or
+        [int]$WindowObservation.owner_pid -ne [int]$ProcessObservation.pid -or
+        [int]$Ready.pid -ne [int]$ProcessObservation.pid) {
+        $failures.Add('receiver_window_owner_mismatch')
+    }
+    $actualStartFiletime = [string]$ProcessObservation.process_start_filetime
+    $actualImagePath = [string]$ProcessObservation.process_image_path
+    $imageMatches = $false
+    if ($actualImagePath) {
+        try { $imageMatches = [IO.Path]::GetFullPath($actualImagePath) -ieq [IO.Path]::GetFullPath($ExpectedImagePath) }
+        catch { $imageMatches = $false }
+    }
+    if ([int]$ProcessObservation.pid -ne [int]$Ready.pid -or
+        $actualStartFiletime -cne $ExpectedProcessStartFiletime -or -not $imageMatches) {
+        $failures.Add('receiver_process_incarnation_or_image_mismatch')
+    }
+    if (-not $readyStartPresent -or -not $readyStartDecimal) {
+        $failures.Add('receiver_ready_process_start_field_missing_or_invalid')
+    } elseif ($readyStartText -cne $ExpectedProcessStartFiletime) {
+        $failures.Add('receiver_ready_process_start_filetime_mismatch')
+    }
+    if ($otherReadyStartPresent) { $failures.Add('receiver_ready_process_start_alias_field_present') }
+
+    $expectedClass = if ($Receiver -eq 'Minimal') { 'Sky Auto Player Minimal ReceiveOnly V1' } else { $null }
+    if ($Receiver -eq 'Minimal') {
+        if ($Ready.kind -cne 'lean-receive-only-v1' -or $Ready.schema -ne 1 -or
+            $Ready.receiver_sha256 -cne $ExpectedReceiverSha256 -or $WindowObservation.window_class -cne $expectedClass) {
+            $failures.Add('receiver_window_class_or_artifact_mismatch')
+        }
+    } elseif ($Ready.schema_version -ne 3 -or $Ready.event_schema_version -ne 3 -or
+        $Ready.role -cne 'ReceiveOnly' -or $Ready.sink_kind -cne 'SkyAutoPlayer.NativeAcceptanceSink' -or
+        $Ready.target_class -cne 'project-owned-non-game-receive-only' -or [bool]$Ready.game_target -or
+        $Ready.process -cne 'native_acceptance_sink.ps1' -or
+        -not ([string]$WindowObservation.window_class).StartsWith('WindowsForms10.Window.', [StringComparison]::Ordinal)) {
+        $failures.Add('receiver_window_class_or_artifact_mismatch')
+    }
+    if ([long]$WindowObservation.foreground_hwnd -ne $hwnd -or [long]$WindowObservation.foreground_hwnd -eq 0) {
+        $failures.Add('receiver_not_foreground')
+    }
+    if ([string]$WindowObservation.layout -cne '04090409') { $failures.Add('receiver_hkl_not_eng_us') }
+    [ordered]@{
+        phase = $Phase; receiver = $Receiver; run_id = [string]$Ready.run_id
+        expected_hwnd = $hwnd; expected_pid = [int]$ProcessObservation.pid
+        foreground_hwnd = [long]$WindowObservation.foreground_hwnd; owner_pid = [int]$WindowObservation.owner_pid
+        thread_id = [int]$WindowObservation.thread_id; window_class = [string]$WindowObservation.window_class
+        hkl = [string]$WindowObservation.layout; expected_hkl = '04090409'
+        ime_state = $ImeState; process_exited = [bool]$ProcessObservation.process_exited
+        session_id = [int]$ProcessObservation.session_id
+        process_start_filetime = $actualStartFiletime; expected_process_start_filetime = $ExpectedProcessStartFiletime
+        ready_process_start_field = $readyStartField; ready_process_start_field_present = $readyStartPresent
+        ready_process_start_filetime = $readyStartText
+        process_image_path = $actualImagePath
+        receiver_sha256 = $ExpectedReceiverSha256; failures = $failures.ToArray()
+    }
+}
+
+function Write-Wp4bReceiverAdmissionRejectionEvidence {
+    param(
+        [Parameter(Mandatory)] [string]$Path,
+        [Parameter(Mandatory)] [ValidateSet('WinForms', 'Minimal')] [string]$Receiver,
+        [Parameter(Mandatory)] [object]$Ready,
+        [Parameter(Mandatory)] [object]$Sample,
+        [Parameter(Mandatory)] [string]$ExpectedImagePath,
+        [Parameter(Mandatory)] [string]$ExpectedProcessStartFiletime,
+        [Parameter(Mandatory)] [int]$ExpectedSessionId,
+        [Parameter(Mandatory)] [string]$ExpectedReceiverSha256,
+        [Parameter(Mandatory)] [string]$ImeState
+    )
+    if (Test-Path -LiteralPath $Path) { throw 'WP4B receiver admission rejection evidence path already exists' }
+    $evidence = [ordered]@{
+        schema = 1
+        contract = 'wp4b-structured-receiver-admission-v1'
+        receiver = $Receiver
+        run_id = [string]$Ready.run_id
+        ime_state = $ImeState
+        status = 'REJECTED'
+        rejection_phase = 'operator_wait'
+        identity_expectations = [ordered]@{
+            ready_pid = [int]$Ready.pid; ready_hwnd = [string]$Ready.hwnd
+            expected_process_start_filetime = $ExpectedProcessStartFiletime
+            expected_image_path = [IO.Path]::GetFullPath($ExpectedImagePath)
+            expected_session_id = $ExpectedSessionId; expected_receiver_sha256 = $ExpectedReceiverSha256
+        }
+        operator_wait = $Sample
+        before_sender_launch = $null
+    }
+    $json = $evidence | ConvertTo-Json -Depth 20
+    [System.IO.File]::WriteAllText([IO.Path]::GetFullPath($Path), $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+    $evidence
+}
+
 function Get-Wp4bReceiverAdmission {
     param(
         [Parameter(Mandatory)] [Diagnostics.Process]$Process,
@@ -353,44 +483,24 @@ function Get-Wp4bReceiverAdmission {
     $exited = $Process.HasExited
     $hwnd = [long]$Ready.hwnd
     $observation = [NativeAcceptanceForegroundPermission]::ObserveWp1Window([IntPtr]$hwnd, [uint32]$Process.Id)
-    $actualImagePath = if (-not $exited) { [IO.Path]::GetFullPath($Process.Path) } else { '' }
-    $actualStartFiletime = if (-not $exited) { $Process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() } else { '' }
-    $actualSessionId = if (-not $exited) { [int]$Process.SessionId } else { -1 }
-    $expectedClass = if ($Receiver -eq 'Minimal') { 'Sky Auto Player Minimal ReceiveOnly V1' } else { $null }
-    $failures = [System.Collections.Generic.List[string]]::new()
-    if ($ImeState -cne 'non-composition') { $failures.Add('operator_ime_state_not_non_composition') }
-    if ($exited -or $actualSessionId -ne $ExpectedSessionId) { $failures.Add('receiver_exited_or_session_mismatch') }
-    if ($hwnd -le 0 -or $observation.ThreadId -eq 0 -or $observation.OwnerPid -ne $Process.Id -or
-        [int]$Ready.pid -ne $Process.Id) { $failures.Add('receiver_window_owner_mismatch') }
-    if ($Process.Id -ne [int]$Ready.pid -or $actualStartFiletime -cne $ExpectedProcessStartFiletime -or
-        [string]$Ready.process_start_time_filetime -cne $ExpectedProcessStartFiletime -or
-        $actualImagePath -ine [IO.Path]::GetFullPath($ExpectedImagePath)) {
-        $failures.Add('receiver_process_incarnation_or_image_mismatch')
+    $processObservation = [pscustomobject]@{
+        pid = [int]$Process.Id
+        process_exited = [bool]$exited
+        session_id = if (-not $exited) { [int]$Process.SessionId } else { -1 }
+        process_start_filetime = if (-not $exited) { $Process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() } else { '' }
+        process_image_path = if (-not $exited) { [IO.Path]::GetFullPath($Process.Path) } else { '' }
     }
-    if ($Receiver -eq 'Minimal') {
-        if ($Ready.kind -cne 'lean-receive-only-v1' -or $Ready.schema -ne 1 -or
-            $Ready.receiver_sha256 -cne $ExpectedReceiverSha256 -or $observation.WindowClass -cne $expectedClass) {
-            $failures.Add('receiver_window_class_or_artifact_mismatch')
-        }
-    } elseif ($Ready.schema_version -ne 3 -or $Ready.event_schema_version -ne 3 -or
-        $Ready.role -cne 'ReceiveOnly' -or $Ready.sink_kind -cne 'SkyAutoPlayer.NativeAcceptanceSink' -or
-        $Ready.target_class -cne 'project-owned-non-game-receive-only' -or [bool]$Ready.game_target -or
-        $Ready.process -cne 'native_acceptance_sink.ps1' -or
-        -not $observation.WindowClass.StartsWith('WindowsForms10.Window.', [StringComparison]::Ordinal)) {
-        $failures.Add('receiver_window_class_or_artifact_mismatch')
+    $windowObservation = [pscustomobject]@{
+        foreground_hwnd = [long]$observation.ForegroundHwnd
+        owner_pid = [int]$observation.OwnerPid
+        thread_id = [int]$observation.ThreadId
+        window_class = [string]$observation.WindowClass
+        layout = [string]$observation.Layout
     }
-    if ($observation.ForegroundHwnd -ne $hwnd -or $observation.ForegroundHwnd -eq 0) { $failures.Add('receiver_not_foreground') }
-    if ($observation.Layout -cne '04090409') { $failures.Add('receiver_hkl_not_eng_us') }
-    [ordered]@{
-        phase = $Phase; receiver = $Receiver; run_id = [string]$Ready.run_id
-        expected_hwnd = $hwnd; expected_pid = $Process.Id
-        foreground_hwnd = $observation.ForegroundHwnd; owner_pid = $observation.OwnerPid
-        thread_id = $observation.ThreadId; window_class = $observation.WindowClass
-        hkl = $observation.Layout; expected_hkl = '04090409'
-        ime_state = $ImeState; process_exited = $exited; session_id = $actualSessionId
-        process_start_filetime = $actualStartFiletime; process_image_path = $actualImagePath
-        receiver_sha256 = $ExpectedReceiverSha256; failures = $failures.ToArray()
-    }
+    Get-Wp4bReceiverAdmissionClassification -ProcessObservation $processObservation `
+        -WindowObservation $windowObservation -Ready $Ready -Receiver $Receiver -Phase $Phase `
+        -ExpectedImagePath $ExpectedImagePath -ExpectedProcessStartFiletime $ExpectedProcessStartFiletime `
+        -ExpectedSessionId $ExpectedSessionId -ExpectedReceiverSha256 $ExpectedReceiverSha256 -ImeState $ImeState
 }
 
 function Wait-Wp4bReceiverAdmission {
@@ -402,7 +512,8 @@ function Wait-Wp4bReceiverAdmission {
         [Parameter(Mandatory)] [string]$ExpectedProcessStartFiletime,
         [Parameter(Mandatory)] [int]$ExpectedSessionId,
         [Parameter(Mandatory)] [string]$ExpectedReceiverSha256,
-        [Parameter(Mandatory)] [string]$ImeState
+        [Parameter(Mandatory)] [string]$ImeState,
+        [Parameter(Mandatory)] [string]$EvidencePath
     )
     Write-Host ('Focus only this run project-owned ' + $Receiver + ' ReceiveOnly window with ENG-US and independently confirmed non-composition. Leave it focused and do not type.')
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -418,12 +529,21 @@ function Wait-Wp4bReceiverAdmission {
         if (-not $sample.failures.Count -or $sample.failures -contains 'receiver_exited_or_session_mismatch' -or
             $sample.failures -contains 'receiver_window_owner_mismatch' -or $sample.failures -contains 'receiver_window_class_mismatch' -or
             $sample.failures -contains 'receiver_process_incarnation_or_image_mismatch' -or
+            $sample.failures -contains 'receiver_ready_process_start_field_missing_or_invalid' -or
+            $sample.failures -contains 'receiver_ready_process_start_filetime_mismatch' -or
+            $sample.failures -contains 'receiver_ready_process_start_alias_field_present' -or
             $sample.failures -contains 'receiver_window_class_or_artifact_mismatch' -or
             $sample.failures -contains 'operator_ime_state_not_non_composition' -or
             $clock.ElapsedMilliseconds -ge 12000) { break }
         Start-Sleep -Milliseconds 100
     } while ($true)
-    if ($sample.failures.Count) { throw ('WP4B receiver admission failed: ' + ($sample.failures -join ', ')) }
+    if ($sample.failures.Count) {
+        Write-Wp4bReceiverAdmissionRejectionEvidence -Path $EvidencePath -Receiver $Receiver -Ready $Ready `
+            -Sample $sample -ExpectedImagePath $ExpectedImagePath `
+            -ExpectedProcessStartFiletime $ExpectedProcessStartFiletime -ExpectedSessionId $ExpectedSessionId `
+            -ExpectedReceiverSha256 $ExpectedReceiverSha256 -ImeState $ImeState | Out-Null
+        throw ('WP4B receiver admission failed: ' + ($sample.failures -join ', '))
+    }
     $sample
 }
 
@@ -488,7 +608,7 @@ function Invoke-Wp4bMinimalTimingCase {
         $operatorWait = Wait-Wp4bReceiverAdmission -Process $receiver -Ready $ready -Receiver 'Minimal' `
             -ExpectedImagePath $Context.minimal_receiver_path -ExpectedProcessStartFiletime $startFiletime `
             -ExpectedSessionId ([int]$Context.machine_context.session_id) -ExpectedReceiverSha256 $receiverSha `
-            -ImeState $ConfirmedImeState
+            -ImeState $ConfirmedImeState -EvidencePath $admissionPath
 
         $reportPath = Join-Path $runDirectory 'rt-native-acceptance.jsonl'
         $senderArgs = @(

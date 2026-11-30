@@ -166,6 +166,7 @@ $evidenceRoot = if ($OutputRoot) {
 }
 $runDir = if ($Wp4bObservedInner) { Join-Path $evidenceRoot $Wp4bRowId } else { Join-Path $evidenceRoot $runId }
 $readyPath = Join-Path $runDir 'sink-ready.json'
+$wp4bAdmissionPath = Join-Path $runDir 'receiver-admission.json'
 $eventsPath = Join-Path $runDir 'sink-events.jsonl'
 $sinkObserverSummaryPath = Join-Path $runDir 'sink-observer-summary.json'
 $stdoutPath = Join-Path $runDir 'harness-output.log'
@@ -986,7 +987,8 @@ try {
         $wp4bReceiverStartFiletime = [string]$sink.process_start_time_filetime
         $wp4bOperatorWait = Wait-Wp4bReceiverAdmission -Process $sinkProcess -Ready $sink -Receiver 'WinForms' `
             -ExpectedImagePath $pwshExecutablePath -ExpectedProcessStartFiletime $wp4bReceiverStartFiletime `
-            -ExpectedSessionId $sessionId -ExpectedReceiverSha256 $wp4bReceiverSha256 -ImeState $ConfirmedImeState
+            -ExpectedSessionId $sessionId -ExpectedReceiverSha256 $wp4bReceiverSha256 -ImeState $ConfirmedImeState `
+            -EvidencePath $wp4bAdmissionPath
         $wp4bReceiverIdentity = [ordered]@{
             receiver = 'WinForms'; run_id = [string]$sink.run_id; role = [string]$sink.role
             sink_kind = [string]$sink.sink_kind; target_class = [string]$sink.target_class
@@ -1185,7 +1187,7 @@ try {
         $wp4bAdmission = New-Wp4bReceiverAdmissionReceipt -Receiver 'WinForms' -RunId $runId `
             -Identity $wp4bReceiverIdentity -OperatorWait $wp4bOperatorWait -BeforeSenderLaunch $wp4bFinalAdmission `
             -ImeState $ConfirmedImeState
-        $wp4bAdmission | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $runDir 'receiver-admission.json') -Encoding UTF8
+        $wp4bAdmission | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $wp4bAdmissionPath -Encoding UTF8
         if ($wp4bFinalAdmission.failures.Count) {
             throw ('WP4B final WinForms receiver admission failed: ' + ($wp4bFinalAdmission.failures -join ', '))
         }

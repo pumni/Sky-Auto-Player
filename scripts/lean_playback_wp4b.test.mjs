@@ -277,6 +277,9 @@ test('minimal admission binds both live foreground samples, process incarnation,
     foreground_hwnd: Number(ready.hwnd), owner_pid: ready.pid, window_class: 'Sky Auto Player Minimal ReceiveOnly V1',
     thread_id: 101, hkl: '04090409', expected_hkl: '04090409', ime_state: 'non-composition',
     process_exited: false, session_id: 1, process_start_filetime: identity.process_start_filetime,
+    expected_process_start_filetime: identity.process_start_filetime,
+    ready_process_start_field: 'process_start_filetime', ready_process_start_field_present: true,
+    ready_process_start_filetime: ready.process_start_filetime,
     process_image_path: identity.process_image_path, receiver_sha256: identity.receiver_sha256, failures: [] });
   const admission = { schema: 1, contract: 'wp4b-structured-receiver-admission-v1', receiver: 'Minimal',
     run_id: ready.run_id, ime_state: 'non-composition', identity,
@@ -290,6 +293,15 @@ test('minimal admission binds both live foreground samples, process incarnation,
   assert.throws(() => validateMinimalAdmissionEvidence(identity, wrongForeground, ready, invocation, row, plan, manifest), /Minimal admission lacks/);
   const wrongImage = { ...identity, process_image_path: 'C:/evidence/other.exe' };
   assert.throws(() => validateMinimalAdmissionEvidence(wrongImage, admission, ready, invocation, row, plan, manifest), /live identity/);
+  const wrongReadyField = { ...ready, process_start_time_filetime: ready.process_start_filetime };
+  delete wrongReadyField.process_start_filetime;
+  assert.throws(() => validateReceiverAdmission(admission, 'Minimal', ready.run_id, wrongReadyField, identity,
+    manifest.minimal_receiver_path, ready.process_start_filetime, manifest.minimal_receiver_sha256, plan.machine_context.session_id),
+  /receiver-specific process FILETIME field/);
+  const wrongPhaseField = structuredClone(admission);
+  wrongPhaseField.operator_wait.ready_process_start_field = 'process_start_time_filetime';
+  assert.throws(() => validateMinimalAdmissionEvidence(identity, wrongPhaseField, ready, invocation, row, plan, manifest),
+    /admission lacks exact foreground/);
 });
 
 test('invocation and observed completion receipts reject row, artifact, exit, and timeout substitutions', () => {
@@ -491,6 +503,8 @@ test('shared receiver admission rejects HKL, foreground, ownership, activation, 
       (bad) => { bad.before_sender_launch.hkl = '0409040c'; },
       (bad) => { bad.before_sender_launch.foreground_hwnd = Number(producer.hwnd) + 1; },
       (bad) => { bad.before_sender_launch.owner_pid = producer.pid + 1; },
+      (bad) => { bad.before_sender_launch.ready_process_start_field = receiver === 'WinForms' ? 'process_start_filetime' : 'process_start_time_filetime'; },
+      (bad) => { bad.before_sender_launch.ready_process_start_filetime = `${producer.start_filetime}1`; },
       (bad) => { bad.identity.process_image_path = `${imagePath}.other`; },
     ]) {
       const bad = structuredClone(admission);
@@ -498,6 +512,13 @@ test('shared receiver admission rejects HKL, foreground, ownership, activation, 
       assert.throws(() => validateReceiverAdmission(bad, receiver, producer.run_id, ready, bad.identity,
         imagePath, producer.start_filetime, expectedSha, plan.machine_context.session_id), /WP4B/);
     }
+    const expectedStartField = receiver === 'WinForms' ? 'process_start_time_filetime' : 'process_start_filetime';
+    const otherStartField = receiver === 'WinForms' ? 'process_start_filetime' : 'process_start_time_filetime';
+    const wrongReadySchema = { ...ready, [otherStartField]: producer.start_filetime };
+    delete wrongReadySchema[expectedStartField];
+    assert.throws(() => validateReceiverAdmission(admission, receiver, producer.run_id, wrongReadySchema,
+      admission.identity, imagePath, producer.start_filetime, expectedSha, plan.machine_context.session_id),
+    /receiver-specific process FILETIME field/);
     const invocationText = fs.readFileSync(path.join(directory, 'invocation.json'), 'utf8');
     const invocation = JSON.parse(invocationText);
     assert.throws(() => validateInvocationBinding({ ...invocation, operator_foreground_only: false }, row, index,

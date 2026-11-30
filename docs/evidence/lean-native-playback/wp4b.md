@@ -46,6 +46,14 @@ written immediately before the sender starts. Every V4 sender receives
 `--operator-foreground-only`; neither receiver arm is asked to activate a
 window.
 
+The shared classifier reads the receiver's exact ready FILETIME key:
+WinForms uses `process_start_time_filetime`; Minimal uses
+`process_start_filetime`. It requires a decimal value and compares it exactly
+to the independently observed process start and expected incarnation. A
+missing, mismatched, or cross-receiver alias field fails closed. If the
+operator-wait gate rejects admission, `receiver-admission.json` preserves the
+structured failing sample and its identity expectations.
+
 `owner-process-termination` is the deliberate exception to graceful observer
 finalization. Its raw evidence binds the existing Rust termination fixture to
 the observed owner PID/HWND/FILETIME/image and exit code `0x646`, requires the

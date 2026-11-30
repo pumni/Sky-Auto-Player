@@ -81,6 +81,11 @@ export function validateOperatorFocusEvidence(details, report) {
 export function validateReceiverAdmission(admission, receiver, runId, ready, identity, expectedImagePath,
   expectedProcessStartFiletime, expectedReceiverSha256, expectedSessionId) {
   const phases = [admission?.operator_wait, admission?.before_sender_launch];
+  const readyStartField = receiver === 'Minimal' ? 'process_start_filetime' : 'process_start_time_filetime';
+  const otherReadyStartField = receiver === 'Minimal' ? 'process_start_time_filetime' : 'process_start_filetime';
+  assert(Object.hasOwn(ready ?? {}, readyStartField) && !Object.hasOwn(ready ?? {}, otherReadyStartField) &&
+    /^\d+$/.test(String(ready?.[readyStartField])) && String(ready[readyStartField]) === String(expectedProcessStartFiletime),
+  `WP4B ${receiver} ready record lacks its exact receiver-specific process FILETIME field`);
   assert(admission?.schema === 1 && admission.contract === 'wp4b-structured-receiver-admission-v1' &&
     admission.receiver === receiver && admission.run_id === runId && admission.ime_state === 'non-composition',
   `WP4B ${receiver} structured receiver admission header or independent IME confirmation mismatch`);
@@ -111,6 +116,10 @@ export function validateReceiverAdmission(admission, receiver, runId, ready, ide
       phase.expected_hkl === '04090409' && phase.ime_state === 'non-composition' &&
       phase.process_exited === false && phase.session_id === expectedSessionId &&
       String(phase.process_start_filetime) === String(expectedProcessStartFiletime) &&
+      phase.ready_process_start_field === readyStartField && phase.ready_process_start_field_present === true &&
+      /^\d+$/.test(String(phase.ready_process_start_filetime)) &&
+      String(phase.ready_process_start_filetime) === String(expectedProcessStartFiletime) &&
+      String(phase.expected_process_start_filetime) === String(expectedProcessStartFiletime) &&
       path.resolve(phase.process_image_path).toLowerCase() === path.resolve(expectedImagePath).toLowerCase() &&
       phase.receiver_sha256 === expectedReceiverSha256),
   `WP4B ${receiver} admission lacks exact foreground, owner, thread HKL, process or ENG-US evidence`);

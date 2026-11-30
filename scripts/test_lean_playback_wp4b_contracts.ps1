@@ -74,6 +74,123 @@ $syntheticPlanJson = $syntheticPlan | ConvertTo-Json -Depth 40
 $syntheticPlanHash = Get-TestHash $syntheticPlanPath
 [System.IO.File]::WriteAllText($syntheticPlanShaPath, $syntheticPlanHash + '  plan.json' + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
 
+function Copy-AdmissionFixtureObject([object]$Value) {
+    $copy = [ordered]@{}
+    if ($Value -is [System.Collections.IDictionary]) {
+        foreach ($key in $Value.Keys) { $copy[[string]$key] = $Value[$key] }
+    } else {
+        foreach ($property in $Value.PSObject.Properties) { $copy[[string]$property.Name] = $property.Value }
+    }
+    $copy
+}
+
+$schemaFixtureRoot = Join-Path $temporaryRoot 'receiver-admission-schemas'
+[void][System.IO.Directory]::CreateDirectory($schemaFixtureRoot)
+$winformsFixtureRoot = Join-Path $schemaFixtureRoot 'winforms-producer-selftest'
+$winformsSinkPath = Join-Path $root 'scripts\native_acceptance_sink.ps1'
+$testPwsh = (Get-Command pwsh.exe -ErrorAction Stop).Source
+$winformsSerializerOutput = @(& $testPwsh -NoProfile -File $winformsSinkPath -SelfTest -SelfTestFixtureRoot $winformsFixtureRoot 2>&1)
+$winformsSerializerExit = $LASTEXITCODE
+Assert-Test ($winformsSerializerExit -eq 0 -and (Test-Path -LiteralPath (Join-Path $winformsFixtureRoot 'ready.json') -PathType Leaf)) `
+    ('WinForms production serializer self-test did not emit its authentic ready record: ' + ($winformsSerializerOutput -join [Environment]::NewLine))
+$winformsReady = Get-Content -LiteralPath (Join-Path $winformsFixtureRoot 'ready.json') -Raw | ConvertFrom-Json
+
+$minimalSourcePath = Join-Path $root 'crates\sky_dispatch_win32\examples\lean_receive_only.rs'
+$minimalSource = Get-Content -LiteralPath $minimalSourcePath -Raw
+$minimalTemplateMatch = [regex]::Match($minimalSource, 'r#"(?<template>"schema":1,"kind":"lean-receive-only-v1".*?"expected_count":\{expected_count\})"#')
+Assert-Test ($minimalTemplateMatch.Success) 'Minimal ready-record schema no longer matches the production Rust serializer template'
+$minimalTemplate = $minimalTemplateMatch.Groups['template'].Value
+$minimalTemplate = $minimalTemplate.Replace('{run_id}', ('b' * 32))
+$minimalTemplate = $minimalTemplate.Replace('{pid}', '62001')
+$minimalTemplate = $minimalTemplate.Replace('{}', '8429112')
+$minimalTemplate = $minimalTemplate.Replace('{start}', '133900000000000001')
+$minimalTemplate = $minimalTemplate.Replace('{frequency}', [string]$plan.machine_context.qpc_frequency_hz)
+$minimalTemplate = $minimalTemplate.Replace('{ready_ticks}', '900000000')
+$minimalTemplate = $minimalTemplate.Replace('{sender_sha}', [string]$manifest.binary_sha256)
+$minimalTemplate = $minimalTemplate.Replace('{receiver_sha}', [string]$manifest.minimal_receiver_sha256)
+$minimalTemplate = $minimalTemplate.Replace('{expected_count}', '1500')
+$minimalReady = ('{' + $minimalTemplate + '}') | ConvertFrom-Json
+
+foreach ($receiver in @('WinForms', 'Minimal')) {
+    $ready = if ($receiver -eq 'WinForms') { $winformsReady } else { $minimalReady }
+    $startField = if ($receiver -eq 'WinForms') { 'process_start_time_filetime' } else { 'process_start_filetime' }
+    $otherStartField = if ($receiver -eq 'WinForms') { 'process_start_filetime' } else { 'process_start_time_filetime' }
+    $startFiletime = if ($receiver -eq 'WinForms') { [string]$ready.process_start_time_filetime } else { [string]$ready.process_start_filetime }
+    $imagePath = if ($receiver -eq 'WinForms') { [string]$plan.build.artifacts.winforms_host_executable_path } else { [string]$manifest.minimal_receiver_path }
+    $receiverSha = if ($receiver -eq 'WinForms') { [string]$plan.build.artifacts.winforms_sink_script_sha256 } else { [string]$manifest.minimal_receiver_sha256 }
+    $windowClass = if ($receiver -eq 'WinForms') { 'WindowsForms10.Window.8.app.0.18c' } else { 'Sky Auto Player Minimal ReceiveOnly V1' }
+    $readyFields = @($ready.PSObject.Properties | ForEach-Object { [string]$_.Name })
+    Assert-Test ($readyFields -contains $startField -and $readyFields -notcontains $otherStartField) `
+        ($receiver + ' authentic ready schema did not contain only its required FILETIME field')
+    $processObservation = [pscustomobject]@{
+        pid = [int]$ready.pid; process_exited = $false; session_id = [int]$plan.machine_context.session_id
+        process_start_filetime = $startFiletime; process_image_path = $imagePath
+    }
+    $windowObservation = [pscustomobject]@{
+        foreground_hwnd = [long]$ready.hwnd; owner_pid = [int]$ready.pid; thread_id = 710
+        window_class = $windowClass; layout = '04090409'
+    }
+    foreach ($phase in @('operator_wait', 'before_sender_launch')) {
+        $classified = Get-Wp4bReceiverAdmissionClassification -ProcessObservation $processObservation `
+            -WindowObservation $windowObservation -Ready $ready -Receiver $receiver -Phase $phase `
+            -ExpectedImagePath $imagePath -ExpectedProcessStartFiletime $startFiletime `
+            -ExpectedSessionId ([int]$plan.machine_context.session_id) -ExpectedReceiverSha256 $receiverSha `
+            -ImeState 'non-composition'
+        Assert-Test ($classified.failures.Count -eq 0 -and $classified.ready_process_start_field -ceq $startField -and
+            $classified.ready_process_start_field_present -and $classified.ready_process_start_filetime -ceq $startFiletime) `
+            ($receiver + ' authentic ready record failed production admission classification in ' + $phase)
+
+        $wrongSchemaReady = Copy-AdmissionFixtureObject $ready
+        $wrongSchemaReady.Remove($startField)
+        $wrongSchemaReady[$otherStartField] = $startFiletime
+        $wrongSchema = Get-Wp4bReceiverAdmissionClassification -ProcessObservation $processObservation `
+            -WindowObservation $windowObservation -Ready $wrongSchemaReady -Receiver $receiver -Phase $phase `
+            -ExpectedImagePath $imagePath -ExpectedProcessStartFiletime $startFiletime `
+            -ExpectedSessionId ([int]$plan.machine_context.session_id) -ExpectedReceiverSha256 $receiverSha `
+            -ImeState 'non-composition'
+        Assert-Test ($wrongSchema.failures -contains 'receiver_ready_process_start_field_missing_or_invalid' -and
+            $wrongSchema.failures -contains 'receiver_ready_process_start_alias_field_present') `
+            ($receiver + ' admission accepted the other receiver FILETIME key in ' + $phase)
+
+        $wrongStartReady = Copy-AdmissionFixtureObject $ready
+        $wrongStartReady[$startField] = $startFiletime + '1'
+        $wrongStart = Get-Wp4bReceiverAdmissionClassification -ProcessObservation $processObservation `
+            -WindowObservation $windowObservation -Ready $wrongStartReady -Receiver $receiver -Phase $phase `
+            -ExpectedImagePath $imagePath -ExpectedProcessStartFiletime $startFiletime `
+            -ExpectedSessionId ([int]$plan.machine_context.session_id) -ExpectedReceiverSha256 $receiverSha `
+            -ImeState 'non-composition'
+        Assert-Test ($wrongStart.failures -contains 'receiver_ready_process_start_filetime_mismatch') `
+            ($receiver + ' admission accepted a mismatched ready FILETIME in ' + $phase)
+    }
+
+    $wrongOwnerWindow = Copy-AdmissionFixtureObject $windowObservation
+    $wrongOwnerWindow.owner_pid++
+    $ownerFailure = Get-Wp4bReceiverAdmissionClassification -ProcessObservation $processObservation `
+        -WindowObservation ([pscustomobject]$wrongOwnerWindow) -Ready $ready -Receiver $receiver -Phase 'operator_wait' `
+        -ExpectedImagePath $imagePath -ExpectedProcessStartFiletime $startFiletime `
+        -ExpectedSessionId ([int]$plan.machine_context.session_id) -ExpectedReceiverSha256 $receiverSha -ImeState 'non-composition'
+    Assert-Test ($ownerFailure.failures -contains 'receiver_window_owner_mismatch') ($receiver + ' owner mismatch was admitted')
+    $wrongHklWindow = Copy-AdmissionFixtureObject $windowObservation
+    $wrongHklWindow.layout = '0409040c'
+    $hklFailure = Get-Wp4bReceiverAdmissionClassification -ProcessObservation $processObservation `
+        -WindowObservation ([pscustomobject]$wrongHklWindow) -Ready $ready -Receiver $receiver -Phase 'operator_wait' `
+        -ExpectedImagePath $imagePath -ExpectedProcessStartFiletime $startFiletime `
+        -ExpectedSessionId ([int]$plan.machine_context.session_id) -ExpectedReceiverSha256 $receiverSha -ImeState 'non-composition'
+    Assert-Test ($hklFailure.failures -contains 'receiver_hkl_not_eng_us') ($receiver + ' non-ENG-US HKL was admitted')
+
+    $rejectionPath = Join-Path $schemaFixtureRoot ($receiver + '-operator-wait-rejection.json')
+    Write-Wp4bReceiverAdmissionRejectionEvidence -Path $rejectionPath -Receiver $receiver -Ready $ready `
+        -Sample $ownerFailure -ExpectedImagePath $imagePath -ExpectedProcessStartFiletime $startFiletime `
+        -ExpectedSessionId ([int]$plan.machine_context.session_id) -ExpectedReceiverSha256 $receiverSha `
+        -ImeState 'non-composition' | Out-Null
+    $rejection = Get-Content -LiteralPath $rejectionPath -Raw | ConvertFrom-Json
+    Assert-Test ($rejection.status -ceq 'REJECTED' -and $rejection.rejection_phase -ceq 'operator_wait' -and
+        $rejection.operator_wait.phase -ceq 'operator_wait' -and
+        $rejection.operator_wait.failures -contains 'receiver_window_owner_mismatch' -and
+        $rejection.identity_expectations.expected_process_start_filetime -ceq $startFiletime) `
+        ($receiver + ' operator-wait failure evidence did not preserve the structured admission sample')
+}
+
 $producerFixtures = [System.Collections.Generic.List[object]]::new()
 $syntheticBaseStart = [long]133900000000000001
 $syntheticRemoteProof = [ordered]@{
@@ -93,6 +210,7 @@ for ($index = 0; $index -lt 32; $index++) {
     $startFiletime = ($syntheticBaseStart + $index).ToString()
     $isWinForms = [string]$row.receiver -ceq 'WinForms'
     $receiver = if ($isWinForms) { 'WinForms' } else { 'Minimal' }
+    $readyStartField = if ($isWinForms) { 'process_start_time_filetime' } else { 'process_start_filetime' }
     $receiverSha = if ($isWinForms) { [string]$syntheticPlan.build.artifacts.winforms_sink_script_sha256 } else { [string]$syntheticManifest.minimal_receiver_sha256 }
     $imagePath = if ($isWinForms) { [string]$syntheticPlan.build.artifacts.winforms_host_executable_path } else { [string]$syntheticManifest.minimal_receiver_path }
     $windowClass = if ($isWinForms) { 'WindowsForms10.Window.8.app.0.18c' } else { 'Sky Auto Player Minimal ReceiveOnly V1' }
@@ -125,7 +243,9 @@ for ($index = 0; $index -lt 32; $index++) {
             thread_id = 700 + $index; window_class = $windowClass
             hkl = '04090409'; expected_hkl = '04090409'; ime_state = 'non-composition'
             process_exited = $false; session_id = [int]$syntheticPlan.machine_context.session_id
-            process_start_filetime = $startFiletime; process_image_path = $imagePath
+            process_start_filetime = $startFiletime; expected_process_start_filetime = $startFiletime
+            ready_process_start_field = $readyStartField; ready_process_start_field_present = $true
+            ready_process_start_filetime = $startFiletime; process_image_path = $imagePath
             receiver_sha256 = $receiverSha; failures = @()
         }
     }
