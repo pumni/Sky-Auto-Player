@@ -28,6 +28,12 @@ function Get-TestHash([string]$Path) {
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Get-InvalidTestHash([string]$Value) {
+    if ($Value -notmatch '^[0-9a-f]{64}$') { throw 'WP4B negative-test hash input is invalid' }
+    $replacement = if ($Value[0] -ceq '0') { '1' } else { '0' }
+    $replacement + $Value.Substring(1)
+}
+
 if ($plan.execution_contract -cne 'lean-native-playback-wp4b-execution-v1' -or
     $plan.status -cne 'PREPARED_NOT_AUTHORIZED' -or $plan.physical_execution -cne 'NOT_AUTHORIZED' -or
     $plan.preflights.passed_rows -ne 32 -or $plan.preflights.results.Count -ne 32 -or
@@ -139,11 +145,11 @@ try {
         $expectedSenderHash = [string]$manifest.binary_sha256
         $expectedHostHash = $hostHash
         switch ($Mutation) {
-            'plan' { $expectedPlanHash = '0' + $gatePlanHash.Substring(1) }
+            'plan' { $expectedPlanHash = Get-InvalidTestHash $gatePlanHash }
             'row' { $rowId = [string]$gatePlan.approved_row_order[1] }
-            'host' { $expectedHostHash = '0' + $hostHash.Substring(1) }
-            'artifact' { $expectedSenderHash = '0' + ([string]$manifest.binary_sha256).Substring(1) }
-            'preflight' { $gatePlan.preflights.results[0].case_output_log_sha256 = '0' + ([string]$gatePlan.preflights.results[0].case_output_log_sha256).Substring(1) }
+            'host' { $expectedHostHash = Get-InvalidTestHash $hostHash }
+            'artifact' { $expectedSenderHash = Get-InvalidTestHash ([string]$manifest.binary_sha256) }
+            'preflight' { $gatePlan.preflights.results[0].case_output_log_sha256 = Get-InvalidTestHash ([string]$gatePlan.preflights.results[0].case_output_log_sha256) }
         }
         $arguments = [System.Collections.Generic.List[string]]::new()
         foreach ($argument in @('-NoProfile', '-File', $runner,
