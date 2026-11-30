@@ -1917,6 +1917,8 @@ if ($wp4Fixture.schema_version -ne 1 -or
     -not (Test-Path -LiteralPath $wp4PreparePath -PathType Leaf) -or
     -not $pclV4Profile.RunnerProvenancePaths.Contains('scripts/prepare_lean_playback_wp4a_v1.ps1') -or
     -not $pclV4Profile.RunnerProvenancePaths.Contains('scripts/fixtures/lean-native-playback-wp4a-v1.json') -or
+    -not $playbackCoreManifestSource.Contains('$expected[''lean-receive-only.exe'']') -or
+    -not $playbackCoreManifestSource.Contains('$expected[''minimal-receiver-build.log'']') -or
     -not $wp4PrepareText.Contains('build.runner_provenance[].sha256 for every enumerated path')) {
     throw 'PlaybackCoreLifecycleV4 finite fixture, preflight-only boundary or immutable provenance inventory is invalid'
 }

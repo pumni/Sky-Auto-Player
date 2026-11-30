@@ -715,6 +715,19 @@ function Assert-ImmutableHarnessManifestIntegrity {
         'build.log' = Get-FileSha256 (Join-Path $manifestRoot 'build.log')
         'clean.log' = Get-FileSha256 (Join-Path $manifestRoot 'clean.log')
     }
+    if ((Get-ManifestProperty $Manifest 'qualification_profile') -eq 'PlaybackCoreLifecycleV4') {
+        $minimalReceiverPath = Join-Path $manifestRoot 'lean-receive-only.exe'
+        $minimalBuildLogPath = Join-Path $manifestRoot 'minimal-receiver-build.log'
+        $declaredMinimalSha = [string](Get-ManifestProperty $Manifest 'minimal_receiver_sha256')
+        if (-not (Test-Path -LiteralPath $minimalReceiverPath -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $minimalBuildLogPath -PathType Leaf) -or
+            $declaredMinimalSha -notmatch '^[0-9a-f]{64}$' -or
+            (Get-FileSha256 $minimalReceiverPath) -ne $declaredMinimalSha) {
+            throw 'PlaybackCoreLifecycleV4 minimal receiver or build log is missing or differs from its manifest digest'
+        }
+        $expected['lean-receive-only.exe'] = $declaredMinimalSha
+        $expected['minimal-receiver-build.log'] = Get-FileSha256 $minimalBuildLogPath
+    }
     if ((Get-ManifestProperty $Manifest 'qualification_profile') -eq 'DispatchCleanupM3') {
         Assert-DispatchCleanupM3ManifestIdentity -Manifest $Manifest -ExpectedRole ([string](Get-ManifestProperty $Manifest 'source_role')) | Out-Null
         $manifestOutputRoot = [System.IO.Path]::GetFullPath([string](Get-ManifestProperty $Manifest 'output_root'))
