@@ -188,6 +188,7 @@ pub(super) fn initialize(worker: &mut Worker<'_>, wait_fault: bool) -> u8 {
         hwnd: release_hwnd,
         generation: release_generation,
     };
+    let mut armed_target_stamp = release_target_stamp;
     let require_owner_identity = target.owner_process_identity_required();
     let priority_acquired = &shared.publication.priority_acquired;
     let schedule_has_down = schedule.has_down();
@@ -664,6 +665,7 @@ pub(super) fn initialize(worker: &mut Worker<'_>, wait_fault: bool) -> u8 {
                 "target generation changed before Ready-to-Armed publication".to_string(),
             );
         }
+        armed_target_stamp = target_stamp;
     }
     if let Some(trigger) =
         startup_abort_trigger(shared, config.focus.require_focus && schedule_has_down)
@@ -759,6 +761,7 @@ pub(super) fn initialize(worker: &mut Worker<'_>, wait_fault: bool) -> u8 {
     }
 
     core.resources = Some(WorkerResources {
+        target_stamp: armed_target_stamp,
         clock: qpc_clock,
         waiter,
         backend,

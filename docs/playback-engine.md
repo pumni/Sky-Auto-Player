@@ -96,6 +96,15 @@ lease proof to Up-only packets as well as Down-bearing packets. An expired or
 unproven lease is terminal for either packet kind. Up-only packets remain
 independent of modifier state; this lease behavior is retained intentionally.
 
+At the successful `Armed` boundary, worker-owned resources retain the
+immutable HWND/generation binding used by every prepared musical packet.
+`SessionTarget` keeps the independent one-way target and owner invalidation
+latches. Dispatch may reuse the captured binding, but it checks those latches
+before admission and again after external process/foreground verification;
+the raw sender boundary also verifies that the packet binding matches the
+session release proof. The captured binding never replaces a fresh foreground
+query, retained process-liveness proof, lease proof, or final control check.
+
 ### Modifier hold and replan policy
 
 - When a modifier key is detected as `Held`, the worker enters a soft wait

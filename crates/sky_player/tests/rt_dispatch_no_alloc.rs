@@ -421,6 +421,92 @@ fn production_direct_worker_mixed_up_down_packet_no_alloc() {
 }
 
 #[test]
+fn production_direct_worker_mixed_widths_no_alloc() {
+    struct ForegroundOverrideReset;
+
+    impl Drop for ForegroundOverrideReset {
+        fn drop(&mut self) {
+            sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+        }
+    }
+
+    let _lock = TEST_LOCK.lock();
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundOverrideReset;
+    let clock = clock();
+
+    for width in [2_usize, 5, 15] {
+        let up_width = width / 2;
+        let down_width = width - up_width;
+        let first_mask = (1_u16 << up_width) - 1;
+        let down_mask = ((1_u16 << down_width) - 1) << up_width;
+        let chords = [
+            chord(
+                width as u32 * 2,
+                0,
+                &PHYSICAL_INSTRUMENT_SCAN_CODES[..up_width],
+            ),
+            chord(
+                width as u32 * 2 + 1,
+                17_167,
+                &PHYSICAL_INSTRUMENT_SCAN_CODES[up_width..width],
+            ),
+        ];
+        let mut harness = ProductionDispatchTestHarness::create_harness(&chords);
+        harness.configure_focus_owner_for_test(1, 101);
+        let packets = harness.configure_mock_packet_sender_for_test(&[0, 0]);
+        harness
+            .attach_executor_for_test()
+            .expect("executor invariants");
+        let epoch = reanchor_in_the_past(&mut harness, clock);
+
+        let first_now = clock.now().expect("initial Down QPC");
+        let first_chord = harness.current_executor_chord_for_test();
+        assert!(matches!(
+            prepare_and_dispatch(&mut harness, epoch, first_now, 0, first_chord),
+            DispatchOutcome::Dispatched
+        ));
+        let first_completion = packets
+            .lock()
+            .expect("packet capture")
+            .first()
+            .and_then(|(_, evidence)| evidence.completed_ticks)
+            .expect("initial Down completion QPC");
+        let hold_floor = QpcTicks::from_raw(
+            first_completion
+                .as_u64()
+                .checked_add(qpc_duration(clock, 17_167))
+                .expect("Mixed hold floor"),
+        );
+        let authored_target = QpcTicks::from_raw(
+            epoch
+                .as_u64()
+                .checked_add(qpc_duration(clock, 17_167))
+                .expect("Mixed authored target"),
+        );
+        wait_until(hold_floor.max(authored_target));
+
+        let mixed_now = clock.now().expect("Mixed packet QPC");
+        let mixed_chord = harness.current_executor_chord_for_test();
+        enable_counting();
+        let outcome = prepare_and_dispatch(&mut harness, epoch, mixed_now, first_mask, mixed_chord);
+        let allocations = disable_counting();
+
+        assert_eq!(allocations, 0, "{width}-event Mixed packet allocated");
+        assert!(matches!(outcome, DispatchOutcome::Dispatched));
+        let packets = packets.lock().expect("packet capture");
+        assert_eq!(packets.len(), 2);
+        assert_eq!(packets[0].0, PhysicalPacket::new(0, first_mask));
+        assert_eq!(
+            packets[1].0,
+            PhysicalPacket::new(first_mask, down_mask),
+            "{width}-event Mixed packet must preserve Up-prefix and intact Down chord"
+        );
+        assert_eq!(packets[1].1.attempts, 1);
+    }
+}
+
+#[test]
 fn lifecycle_verified_cleanup_resume_dispatches_without_allocating() {
     let _lock = TEST_LOCK.lock();
     use sky_dispatch_core::executor::DispatchDecision;

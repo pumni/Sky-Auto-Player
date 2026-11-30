@@ -531,6 +531,10 @@ impl WorkerHealthState {
 }
 
 pub(crate) struct WorkerResources {
+    /// Immutable target binding captured at the successful Armed boundary.
+    /// Runtime invalidation remains on `SessionTarget`; this stamp does not
+    /// change for the lifetime of these worker-owned resources.
+    pub(super) target_stamp: TargetStamp,
     pub(super) clock: QpcClock,
     pub(super) waiter: HybridWaiter,
     pub(super) backend: TrackedKeyState,

@@ -4,6 +4,8 @@ use crate::engine::worker::DispatchOutcome;
 use sky_dispatch_core::executor::{DispatchDecision, PreparedChord};
 use sky_dispatch_core::model::OnsetChordInput;
 use sky_dispatch_core::time::{QpcTicks, TimelineTicks};
+#[cfg(feature = "qpc-read-counting")]
+use sky_dispatch_win32::input::PHYSICAL_INSTRUMENT_SCAN_CODES;
 use sky_dispatch_win32::input::{
     PacketRetryReason, PhysicalPacket, SendEvidence, SendTransactionOutcome, SendTransactionStatus,
 };
@@ -646,6 +648,10 @@ fn measured_final_admission_operations_for_healthy_packet_shapes() {
             sky_dispatch_win32::input::release_owner_proof_arc_clone_count_for_test();
         let expected_identity_proofs = u64::from(sender_attempts != 0);
         assert_eq!(
+            generation_checks, 0,
+            "runtime admission reuses the immutable Armed target stamp"
+        );
+        assert_eq!(
             sky_dispatch_win32::focus::foreground_query_count(),
             expected_identity_proofs,
             "a healthy focus-required packet performs one fresh foreground query"
@@ -666,7 +672,7 @@ fn measured_final_admission_operations_for_healthy_packet_shapes() {
             "a healthy focus-required packet proves process liveness once"
         );
         println!(
-            "proof-count label={label} scheduler_evaluations={} qpc_reads={} foreground_queries={} real_GetForegroundWindow={} owner_pid_checks={} process_identity_checks={} process_liveness_proofs={} GetProcessTimes={} admission_atomic_reads={admission_atomic_reads} target_atomic_reads={target_atomic_reads} release_identity_arc_clones={release_identity_arc_clones} generation_revalidations={generation_checks} session_owner_bound={} sender_attempts={sender_attempts} allocations=0",
+            "proof-count label={label} scheduler_evaluations={} qpc_reads={} foreground_queries={} real_GetForegroundWindow={} owner_pid_checks={} process_identity_checks={} process_liveness_proofs={} GetProcessTimes={} admission_atomic_reads={admission_atomic_reads} target_atomic_reads={target_atomic_reads} release_identity_arc_clones={release_identity_arc_clones} generation_revalidations={generation_checks} session_owner_bound={} sender_attempts={sender_attempts}",
             sky_dispatch_core::executor::scheduler_evaluation_count_for_test(),
             sky_dispatch_win32::clock::qpc_read_count(),
             sky_dispatch_win32::focus::foreground_query_count(),
@@ -689,79 +695,96 @@ fn measured_final_admission_operations_for_healthy_packet_shapes() {
 
     let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
 
-    // Down-only.
-    let chords = [raw_zero_chord(700, 0, &[0x15])];
-    let mut down = ProductionDispatchTestHarness::create_harness(&chords);
-    let epoch = down.qpc_now_for_test().expect("epoch");
-    down.reanchor_playback_clock_for_test(epoch).unwrap();
-    down.configure_focus_owner_for_test(1, 177);
-    let down_packets = down.configure_mock_packet_sender_for_test(&[0]);
-    down.attach_executor_for_test().unwrap();
-    down.set_mock_sender_start_qpc_for_test(epoch);
-    enable_fresh_lease(&mut down, epoch);
-    reset_counts(&down);
-    let candidate = down
-        .prepare_candidate_for_test(
+    // Down-only widths. The gate cost must stay independent of chord width.
+    for width in [1_usize, 5, 15] {
+        let chords = [raw_zero_chord(
+            700 + width as u32,
             0,
-            down.current_executor_chord_for_test(),
-            TimelineTicks::ZERO,
-        )
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        down.pre_wait_admission_for_test(),
-        super::super::PreWaitAdmission::Proceed
-    );
-    assert_eq!(
-        down.dispatch_candidate_for_test(candidate, false),
-        DispatchOutcome::Dispatched
-    );
-    report_counts("down-only", &down, &down_packets);
-    let _ = down.finalize_for_test();
+            &PHYSICAL_INSTRUMENT_SCAN_CODES[..width],
+        )];
+        let mut down = ProductionDispatchTestHarness::create_harness(&chords);
+        let epoch = down.qpc_now_for_test().expect("epoch");
+        down.reanchor_playback_clock_for_test(epoch).unwrap();
+        down.configure_focus_owner_for_test(1, 177);
+        let down_packets = down.configure_mock_packet_sender_for_test(&[0]);
+        down.attach_executor_for_test().unwrap();
+        down.set_mock_sender_start_qpc_for_test(epoch);
+        enable_fresh_lease(&mut down, epoch);
+        reset_counts(&down);
+        let candidate = down
+            .prepare_candidate_for_test(
+                0,
+                down.current_executor_chord_for_test(),
+                TimelineTicks::ZERO,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            down.pre_wait_admission_for_test(),
+            super::super::PreWaitAdmission::Proceed
+        );
+        assert_eq!(
+            down.dispatch_candidate_for_test(candidate, false),
+            DispatchOutcome::Dispatched
+        );
+        report_counts(&format!("down-only-{width}"), &down, &down_packets);
+        let _ = down.finalize_for_test();
+    }
 
-    // Up-only. Setup Down and wait occur before the measured suffix.
-    let chords = [raw_zero_chord(710, 0, &[0x15])];
-    let mut up = ProductionDispatchTestHarness::create_harness(&chords);
-    let epoch = up.qpc_now_for_test().expect("epoch");
-    up.reanchor_playback_clock_for_test(epoch).unwrap();
-    up.configure_focus_owner_for_test(1, 177);
-    let up_packets = up.configure_mock_packet_sender_for_test(&[0, 0]);
-    up.attach_executor_for_test().unwrap();
-    up.set_mock_sender_start_qpc_for_test(epoch);
-    let first = up
-        .prepare_candidate_for_test(0, up.current_executor_chord_for_test(), TimelineTicks::ZERO)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        up.dispatch_candidate_for_test(first, false),
-        DispatchOutcome::Dispatched
-    );
-    let up_at = qpc_at_offset(&up, epoch, 20_000);
-    wait_until_qpc(&up, up_at);
-    up.set_mock_sender_start_qpc_for_test(up.qpc_now_for_test().unwrap());
-    clear_packets(&up_packets);
-    let up_measurement_epoch = up.qpc_now_for_test().unwrap();
-    enable_fresh_lease(&mut up, up_measurement_epoch);
-    reset_counts(&up);
-    let up_candidate = up
-        .prepare_candidate_for_test(0b0001, None, qpc_offset(&up, 20_000))
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        up.pre_wait_admission_for_test(),
-        super::super::PreWaitAdmission::Proceed
-    );
-    assert_eq!(
-        up.dispatch_candidate_for_test(up_candidate, false),
-        DispatchOutcome::Dispatched
-    );
-    report_counts("up-only", &up, &up_packets);
-    let _ = up.finalize_for_test();
+    // Up-only widths. Setup Down and wait occur before each measured suffix.
+    for width in [1_usize, 5, 15] {
+        let key_mask = (1_u16 << width) - 1;
+        let chords = [raw_zero_chord(
+            710 + width as u32,
+            0,
+            &PHYSICAL_INSTRUMENT_SCAN_CODES[..width],
+        )];
+        let mut up = ProductionDispatchTestHarness::create_harness(&chords);
+        let epoch = up.qpc_now_for_test().expect("epoch");
+        up.reanchor_playback_clock_for_test(epoch).unwrap();
+        up.configure_focus_owner_for_test(1, 177);
+        let up_packets = up.configure_mock_packet_sender_for_test(&[0, 0]);
+        up.attach_executor_for_test().unwrap();
+        up.set_mock_sender_start_qpc_for_test(epoch);
+        let first = up
+            .prepare_candidate_for_test(
+                0,
+                up.current_executor_chord_for_test(),
+                TimelineTicks::ZERO,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            up.dispatch_candidate_for_test(first, false),
+            DispatchOutcome::Dispatched
+        );
+        let up_at = qpc_at_offset(&up, epoch, 20_000);
+        wait_until_qpc(&up, up_at);
+        up.set_mock_sender_start_qpc_for_test(up.qpc_now_for_test().unwrap());
+        clear_packets(&up_packets);
+        let up_measurement_epoch = up.qpc_now_for_test().unwrap();
+        enable_fresh_lease(&mut up, up_measurement_epoch);
+        reset_counts(&up);
+        let up_candidate = up
+            .prepare_candidate_for_test(key_mask, None, qpc_offset(&up, 20_000))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            up.pre_wait_admission_for_test(),
+            super::super::PreWaitAdmission::Proceed
+        );
+        assert_eq!(
+            up.dispatch_candidate_for_test(up_candidate, false),
+            DispatchOutcome::Dispatched
+        );
+        report_counts(&format!("up-only-{width}"), &up, &up_packets);
+        let _ = up.finalize_for_test();
+    }
 
-    // Mixed Up(A)+Down(B).
+    // Full-width Mixed packet: seven Ups and eight Downs, one transport call.
     let chords = [
-        raw_zero_chord(720, 0, &[0x15]),
-        raw_zero_chord(722, 20_000, &[0x16]),
+        raw_zero_chord(720, 0, &PHYSICAL_INSTRUMENT_SCAN_CODES[..7]),
+        raw_zero_chord(722, 20_000, &PHYSICAL_INSTRUMENT_SCAN_CODES[7..15]),
     ];
     let mut mixed = ProductionDispatchTestHarness::create_harness(&chords);
     let epoch = mixed.qpc_now_for_test().expect("epoch");
@@ -802,7 +825,7 @@ fn measured_final_admission_operations_for_healthy_packet_shapes() {
         mixed.dispatch_candidate_for_test(mixed_candidate, false),
         DispatchOutcome::Dispatched
     );
-    report_counts("mixed", &mixed, &mixed_packets);
+    report_counts("mixed-15", &mixed, &mixed_packets);
     let _ = mixed.finalize_for_test();
 
     // Mixed modifier block replans to the independent Up-only packet.

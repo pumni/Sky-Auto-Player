@@ -330,7 +330,7 @@ fn install_held_modifier_and_gate_trace(
     }));
 }
 
-fn assert_fresh_up_admission_was_used(harness: &ProductionDispatchTestHarness) {
+fn assert_fresh_up_admission_keeps_required_checks(harness: &ProductionDispatchTestHarness) {
     assert!(harness.config.focus.require_focus);
     assert!(
         harness
@@ -340,7 +340,11 @@ fn assert_fresh_up_admission_was_used(harness: &ProductionDispatchTestHarness) {
             .is_some()
     );
     assert_eq!(harness.runtime.final_lease_qpc_sample_count_for_test, 1);
-    assert!(harness.target_proof_generation_revalidations_for_test() > 0);
+    assert_eq!(
+        harness.target_proof_generation_revalidations_for_test(),
+        0,
+        "the armed target stamp is immutable; fresh foreground and process proofs remain required"
+    );
     assert_eq!(sky_dispatch_win32::focus::foreground_query_count(), 1);
     assert_eq!(sky_dispatch_win32::focus::owner_query_count(), 1);
     assert_eq!(
@@ -630,7 +634,7 @@ fn scheduler_reachable_mixed_modifier_fallback_trace_spans_both_gates_without_wa
     );
     drop(markers);
 
-    assert_fresh_up_admission_was_used(&harness);
+    assert_fresh_up_admission_keeps_required_checks(&harness);
     assert_eq!(harness.release_obligation_mask_for_test(), 0);
     assert_eq!(harness.in_flight_mask_for_test(), 0);
     assert_eq!(
@@ -707,7 +711,7 @@ fn missing_optional_gate_qpc_evidence_does_not_change_authorization() {
             _ => unreachable!(),
         }
         assert_eq!(harness.runtime.precision_gate_qpc_sample_count_for_test, 2);
-        assert_fresh_up_admission_was_used(&harness);
+        assert_fresh_up_admission_keeps_required_checks(&harness);
         assert_eq!(harness.release_obligation_mask_for_test(), 0);
         drop(markers);
         let _ = harness.finalize_for_test();

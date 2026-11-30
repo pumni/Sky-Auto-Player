@@ -206,7 +206,6 @@ pub(crate) struct FinalControlSignals<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct FinalTargetSignals<'a> {
-    pub(crate) expected: TargetStamp,
     pub(crate) require_focus: bool,
     pub(crate) focus_active: &'a AtomicBool,
     pub(crate) target: &'a SessionTarget,
@@ -248,22 +247,12 @@ pub(crate) fn final_control_precheck(signals: FinalControlSignals<'_>) -> FinalC
     FinalControlAdmission::Allowed
 }
 
-#[inline(always)]
-pub(crate) fn final_down_control_verdict(signals: FinalControlSignals<'_>) -> FinalDownVerdict {
-    match final_control_precheck(signals) {
-        FinalControlAdmission::Allowed => FinalDownVerdict::Allowed,
-        FinalControlAdmission::PanicRequested
-        | FinalControlAdmission::QuitRequested
-        | FinalControlAdmission::SkipRequested
-        | FinalControlAdmission::PauseRequested
-        | FinalControlAdmission::SystemSuspendRequested => FinalDownVerdict::ControlRejected,
-    }
-}
-
 /// Cheap target and published-focus hints used before modifier observation.
 #[inline(always)]
 pub(crate) fn final_down_target_hint(target: &FinalTargetSignals<'_>) -> FinalDownVerdict {
-    if !target_stamp_still_current(target.target, target.expected) {
+    // The armed target stamp is immutable. Only the independent invalidation
+    // latches can change while this worker owns the session.
+    if !target.target.is_valid() {
         return FinalDownVerdict::TargetChanged;
     }
     if !focus_matches(target.require_focus, target.focus_active) {
@@ -275,11 +264,10 @@ pub(crate) fn final_down_target_hint(target: &FinalTargetSignals<'_>) -> FinalDo
 #[inline(always)]
 pub(crate) fn final_down_atomic_revalidation(
     target: &SessionTarget,
-    expected: TargetStamp,
     require_focus: bool,
     focus_active: &AtomicBool,
 ) -> FinalDownVerdict {
-    if !target.is_valid() || !target.is_current(expected.hwnd, expected.generation) {
+    if !target.is_valid() {
         return FinalDownVerdict::TargetChanged;
     }
     if !focus_matches(require_focus, focus_active) {
@@ -356,15 +344,9 @@ fn fresh_final_release_owner_proof(
     require_focus: bool,
     release_owner: &ReleaseOwnerProof,
 ) -> Result<(), FinalDownVerdict> {
-    if release_owner.target_hwnd() != expected.hwnd
-        || release_owner.target_generation() != expected.generation
-    {
-        return Err(FinalDownVerdict::TargetChanged);
-    }
-
     // Reject an already-invalidated immutable session before querying the
-    // foreground or retained process. Keep the final proof check below too,
-    // because the target may still be invalidated while those reads run.
+    // foreground or retained process. A second invalidation-latch read after
+    // those external checks remains at the final atomic admission boundary.
     if !target.is_valid() {
         return Err(FinalDownVerdict::TargetChanged);
     }
@@ -436,9 +418,10 @@ fn fresh_final_release_owner_proof(
             ));
         }
     }
-    if !target.release_owner_proof_is_current(release_owner) {
-        return Err(FinalDownVerdict::TargetChanged);
-    }
+    // The backend proof is a clone of the target's OnceLock-bound proof,
+    // installed before Armed. Its HWND, generation, PID, and authority cannot
+    // change while the worker owns the backend. The final target invalidation
+    // check follows immediately after this external foreground observation.
     Ok(())
 }
 
@@ -682,14 +665,13 @@ pub(crate) fn verify_final_packet_admission(
 ) -> FinalDownAdmissionResult {
     // 1. Control check: Down-bearing callers check early before target/modifier.
     if packet_kind.has_down()
-        && final_down_control_verdict(control_signals) != FinalDownVerdict::Allowed
+        && final_control_precheck(control_signals) != FinalControlAdmission::Allowed
     {
         return FinalDownAdmissionResult::Replan;
     }
 
     // 2. Cheap target and published-focus hint.
     let target_hint = final_down_target_hint(&FinalTargetSignals {
-        expected,
         require_focus,
         focus_active,
         target,
@@ -832,8 +814,7 @@ pub(crate) fn verify_final_packet_admission(
         );
     }
 
-    let final_target_verdict =
-        final_down_atomic_revalidation(target, expected, require_focus, focus_active);
+    let final_target_verdict = final_down_atomic_revalidation(target, require_focus, focus_active);
     if final_target_verdict != FinalDownVerdict::Allowed {
         apply_final_down_rejection(final_target_verdict, runtime, metrics);
         if final_target_verdict == FinalDownVerdict::FocusLost
@@ -856,9 +837,8 @@ pub(crate) fn verify_final_packet_admission(
     }
 
     // 6. Final control state check immediately before raw send.
-    let final_control_verdict = final_down_control_verdict(control_signals);
-    if final_control_verdict != FinalDownVerdict::Allowed {
-        apply_final_down_rejection(final_control_verdict, runtime, metrics);
+    if final_control_precheck(control_signals) != FinalControlAdmission::Allowed {
+        apply_final_down_rejection(FinalDownVerdict::ControlRejected, runtime, metrics);
         return FinalDownAdmissionResult::Replan;
     }
 

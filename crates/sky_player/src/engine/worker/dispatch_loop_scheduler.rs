@@ -241,25 +241,12 @@ pub(crate) fn pre_wait_admission(
     control_signals: FinalControlSignals<'_>,
     runtime: &mut super::WorkerRuntime,
 ) -> PreWaitAdmission {
-    let Some(expected) = load_target_stamp(target) else {
+    // WorkerResources carries the target stamp captured at Armed. At this
+    // pre-wait boundary only the one-way invalidation latches can change.
+    if !target.is_valid() {
         runtime.verified_target = None;
         runtime.terminal_error.get_or_insert_with(|| {
-            if target.is_valid() {
-                "pre-wait admission rejected the immutable session target".to_string()
-            } else {
-                "immutable session target or owner identity was invalidated".to_string()
-            }
-        });
-        return PreWaitAdmission::Exit;
-    };
-    if !target_stamp_still_current(target, expected) {
-        runtime.verified_target = None;
-        runtime.terminal_error.get_or_insert_with(|| {
-            if target.is_valid() {
-                "target stamp no longer matches its immutable session binding".to_string()
-            } else {
-                "immutable session target or owner identity was invalidated".to_string()
-            }
+            "immutable session target or owner identity was invalidated".to_string()
         });
         return PreWaitAdmission::Exit;
     }

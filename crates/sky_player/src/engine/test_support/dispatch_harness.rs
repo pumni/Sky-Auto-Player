@@ -191,6 +191,10 @@ impl ProductionDispatchTestHarness {
         let playback = PlaybackClockState::new(epoch);
         let telemetry = TelemetryCollector::new(TelemetryMode::Ring, 64);
         let mut resources = WorkerResources {
+            target_stamp: crate::engine::worker::TargetStamp {
+                hwnd: 1,
+                generation: 0,
+            },
             clock,
             waiter: HybridWaiter::new(),
             backend,

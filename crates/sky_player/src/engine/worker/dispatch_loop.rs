@@ -598,10 +598,6 @@ pub struct DispatchCandidate {
     pub(crate) prepared_packet: sky_dispatch_win32::input::PreparedPhysicalPacket,
     pub(crate) authored_target_ticks: TimelineTicks,
     pub(crate) timing_window: sky_dispatch_core::executor::DispatchTimingWindow,
-    /// Stable HWND/generation snapshot captured immediately before final
-    /// admission. Down-bearing packets also pass physical-key preflight
-    /// against this exact stamp.
-    pub(crate) target_stamp: Option<TargetStamp>,
     pub(crate) up_slot_timing_summary: Option<sky_dispatch_core::executor::UpSlotTimingSummary>,
     pub(crate) up_slot_timings: Option<SmallVec<[sky_dispatch_core::executor::UpSlotTiming; 15]>>,
 }
@@ -658,7 +654,6 @@ struct EffectivePacket<'a> {
     down_chord: Option<sky_dispatch_core::executor::PreparedChord>,
     authored_target_ticks: TimelineTicks,
     timing_window: sky_dispatch_core::executor::DispatchTimingWindow,
-    target_stamp: Option<TargetStamp>,
     source_action_index: u32,
     trace_kind: u8,
     up_slot_timing_summary: Option<sky_dispatch_core::executor::UpSlotTimingSummary>,
@@ -752,7 +747,6 @@ fn effective_packet(candidate: &DispatchCandidate) -> EffectivePacket<'_> {
         down_chord: candidate.down_chord,
         authored_target_ticks: candidate.authored_target_ticks,
         timing_window: candidate.timing_window,
-        target_stamp: candidate.target_stamp,
         source_action_index: candidate.source_action_index(),
         trace_kind: candidate.trace_kind(),
         up_slot_timing_summary: candidate.up_slot_timing_summary,
@@ -789,7 +783,6 @@ fn effective_up_prefix(
         down_chord: None,
         authored_target_ticks,
         timing_window,
-        target_stamp: candidate.target_stamp,
         source_action_index: summary.first_source_action_index,
         trace_kind: crate::engine::TRACE_KIND_UP,
         up_slot_timing_summary: candidate.up_slot_timing_summary,
@@ -944,12 +937,16 @@ pub(crate) fn prepare_dispatch_candidate(
     let down_mask = down_chord.map_or(0, |c| c.key_mask);
     let has_down = down_mask != 0;
     let packet_masks = sky_dispatch_win32::input::PhysicalPacket::new(up_mask, down_mask);
+    let target_stamp = resources.target_stamp;
 
-    let target_stamp = if has_down {
-        let Some(target_stamp) = load_target_stamp(target) else {
-            runtime.verified_target = None;
-            return Ok(None);
-        };
+    // WorkerResources owns the target stamp captured at Armed. The session
+    // target can only invalidate after that boundary, so runtime checks need
+    // the one-way latch rather than repeatedly reloading the immutable stamp.
+    if !target.is_valid() {
+        runtime.verified_target = None;
+        return Ok(None);
+    }
+    if has_down {
         if let Err(error) = ensure_preflight_for_target(
             &resources.backend,
             target_stamp,
@@ -964,16 +961,7 @@ pub(crate) fn prepare_dispatch_candidate(
             runtime.verified_target = None;
             return Ok(None);
         }
-        Some(target_stamp)
-    } else if up_mask != 0 {
-        let Some(target_stamp) = load_target_stamp(target) else {
-            runtime.verified_target = None;
-            return Ok(None);
-        };
-        Some(target_stamp)
-    } else {
-        None
-    };
+    }
 
     if up_mask != 0
         && up_slot_timing_summary.is_none_or(|summary| {
@@ -1018,7 +1006,6 @@ pub(crate) fn prepare_dispatch_candidate(
         prepared_packet,
         authored_target_ticks,
         timing_window,
-        target_stamp,
         up_slot_timing_summary,
         up_slot_timings,
     }))
@@ -1093,33 +1080,7 @@ pub(crate) fn dispatch_candidate(
         supervisor_expired,
         system_power: Some(system_power),
     };
-    let expected_target = candidate
-        .target_stamp
-        .expect("musical packet target stamp is captured during preparation");
-    let up_origin = if candidate.packet().up_mask != 0 {
-        match resources
-            .backend
-            .release_owner_proof_for_mask(candidate.packet().up_mask)
-        {
-            Ok(Some(proof)) => Some(proof),
-            Ok(None) => {
-                runtime.terminal_error = Some(format!(
-                    "musical Up owner proof is missing for mask 0x{:04x}; release obligation retained",
-                    candidate.packet().up_mask
-                ));
-                return DispatchAttemptOutcome::Exit;
-            }
-            Err(error) => {
-                runtime.terminal_error = Some(format!(
-                    "musical Up owner proof is missing or conflicted for mask 0x{:04x}; release obligation retained: {error}",
-                    candidate.packet().up_mask
-                ));
-                return DispatchAttemptOutcome::Exit;
-            }
-        }
-    } else {
-        None
-    };
+    let expected_target = resources.target_stamp;
 
     // Keep one optional start for the complete final-admission sequence. A
     // Mixed modifier rejection and its Up-prefix re-admission are one measured
@@ -1208,19 +1169,6 @@ pub(crate) fn dispatch_candidate(
             runtime.terminal_error = Some(gate_rejection_record(&candidate, &err));
             return DispatchAttemptOutcome::Exit;
         }
-    }
-
-    if let Some(up_origin) = up_origin.as_ref()
-        && !resources
-            .backend
-            .session_release_owner_proof()
-            .is_some_and(|release_owner| up_origin.same_owner(release_owner))
-    {
-        runtime.terminal_error = Some(format!(
-            "musical Up origin owner differs from current packet owner; up_mask=0x{:04x}; release obligation retained",
-            candidate.packet().up_mask
-        ));
-        return DispatchAttemptOutcome::Exit;
     }
 
     let previous_sendinput_completion_qpc = runtime.last_physical_send_completion_qpc;
@@ -1321,13 +1269,6 @@ pub(crate) fn dispatch_candidate(
         // anomalous syscall and must not be attributed to the next packet.
         runtime.last_physical_send_completion_qpc = None;
 
-        let Some(expected_target) = candidate.target_stamp else {
-            runtime.verified_target = None;
-            runtime.terminal_error = Some(format!(
-                "post-call anomaly has no retained target stamp; release remains pending: {anomaly_record}"
-            ));
-            return DispatchAttemptOutcome::Exit;
-        };
         if proven_raw_zero_down_only(&candidate, send_result) {
             let chord = candidate
                 .down_chord
@@ -1715,11 +1656,13 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                 system_power: Some(system_power),
             };
             let cleanup_terminal_requested = || {
-                quit_requested.load(Ordering::Acquire)
-                    || skip_requested.load(Ordering::Acquire)
-                    || panic_requested.load(Ordering::Acquire)
-                    || supervisor_expired.is_expired()
-                    || system_power.system_suspend_terminal()
+                pause_exit_terminal_requested(
+                    quit_requested,
+                    skip_requested,
+                    panic_requested,
+                    supervisor_expired,
+                    system_power,
+                )
             };
             #[cfg(any(test, feature = "test-support"))]
             if command_timing.needs_observation() {

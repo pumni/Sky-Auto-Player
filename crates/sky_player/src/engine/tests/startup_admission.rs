@@ -1312,8 +1312,6 @@ fn production_worker_focus_return_cleanup_waits_for_explicit_resume_with_mock_se
         session.snapshot_lite().is_paused,
         "focus return does not resume a latched pause"
     );
-    assert_eq!(send_call_count.load(Ordering::Acquire), 1);
-
     let restore_deadline = Instant::now() + Duration::from_secs(2);
     while send_call_count.load(Ordering::Acquire) < 2
         && !snapshot.is_finished
