@@ -137,20 +137,20 @@ try {
         $gatePlan = $plan | ConvertTo-Json -Depth 40 | ConvertFrom-Json
         $gatePlan.execution_root = $gateOutputRoot
         $gatePlanPath = Join-Path $temporaryRoot ('entry-' + $Name + '-plan.json')
-        [System.IO.File]::WriteAllText($gatePlanPath, ($gatePlan | ConvertTo-Json -Depth 40) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
-        $gatePlanHash = Get-TestHash $gatePlanPath
         $gateOutputRootArg = $gateOutputRoot
         $rowId = [string]$gatePlan.approved_row_order[0]
-        $expectedPlanHash = $gatePlanHash
+        $expectedPlanHash = $null
         $expectedSenderHash = [string]$manifest.binary_sha256
         $expectedHostHash = $hostHash
         switch ($Mutation) {
-            'plan' { $expectedPlanHash = Get-InvalidTestHash $gatePlanHash }
             'row' { $rowId = [string]$gatePlan.approved_row_order[1] }
             'host' { $expectedHostHash = Get-InvalidTestHash $hostHash }
             'artifact' { $expectedSenderHash = Get-InvalidTestHash ([string]$manifest.binary_sha256) }
             'preflight' { $gatePlan.preflights.results[0].case_output_log_sha256 = Get-InvalidTestHash ([string]$gatePlan.preflights.results[0].case_output_log_sha256) }
         }
+        [System.IO.File]::WriteAllText($gatePlanPath, ($gatePlan | ConvertTo-Json -Depth 40) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+        $gatePlanHash = Get-TestHash $gatePlanPath
+        $expectedPlanHash = if ($Mutation -eq 'plan') { Get-InvalidTestHash $gatePlanHash } else { $gatePlanHash }
         $arguments = [System.Collections.Generic.List[string]]::new()
         foreach ($argument in @('-NoProfile', '-File', $runner,
             '-QualificationProfile', 'PlaybackCoreLifecycleV4', '-Scenario', 'canonical-single',
