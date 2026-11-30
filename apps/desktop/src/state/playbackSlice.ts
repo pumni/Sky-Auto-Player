@@ -1,6 +1,7 @@
 import type {
   DesktopBridge,
   LibrarySource,
+  PlaybackControlProjectionDto,
   PlaybackDecisionAcceptance,
   PlaybackDecisionId,
   SearchResult,
@@ -121,11 +122,34 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
     pauseGeneration: number,
   ) => {
     if (request === null) return null;
-    if (state === 'playing' || state === 'finished' || state === 'failed') return null;
+    if (state === 'finished' || state === 'failed') return null;
     // Paused is only a transport state. A same-generation Paused event may
     // predate the explicit request, so only a newer generation supersedes it.
     return pauseGeneration > request.pauseGeneration ? null : request;
   };
+
+  const playbackObservationIsStale = (
+    current: DesktopStore['playback'],
+    seq: number,
+    control: PlaybackControlProjectionDto,
+    state: PlaybackUiState,
+  ) =>
+    seq <= current.lastEventSequence ||
+    control.pause_generation < current.control.pause_generation ||
+    (current.resumeRequest !== null &&
+      state === 'playing' &&
+      (control.pause_generation <= current.resumeRequest.pauseGeneration ||
+        control.resume_pending));
+
+  const resumeCommitObserved = (
+    request: DesktopStore['playback']['resumeRequest'],
+    state: PlaybackUiState,
+    control: PlaybackControlProjectionDto,
+  ) =>
+    request !== null &&
+    state === 'playing' &&
+    control.pause_generation > request.pauseGeneration &&
+    !control.resume_pending;
 
   const invalidatePlaybackMembershipContext = (source: LibrarySource): void => {
     const key = sourceKey(source);
@@ -397,6 +421,7 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
     set,
     beginOperation,
     finishOperation,
+    operationIsCurrent,
     getTransportOperationEpoch,
     nextReconciliationToken,
     reconcilePlaybackAfterTimeout,
@@ -430,7 +455,25 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
       const current = get().playback;
       if (!acceptsSessionEvent(event.payload.session_id, event.payload.song_id)) return true;
       const sameSession = current.sessionId === event.payload.session_id;
-      if (sameSession && event.payload.seq <= current.lastEventSequence) return true;
+      if (
+        sameSession &&
+        playbackObservationIsStale(
+          current,
+          event.payload.seq,
+          event.payload.control,
+          event.payload.state,
+        )
+      ) {
+        if (event.payload.seq > current.lastEventSequence) {
+          set({ playback: { ...current, lastEventSequence: event.payload.seq } });
+        }
+        return true;
+      }
+      const committedResume = resumeCommitObserved(
+        current.resumeRequest,
+        event.payload.state,
+        event.payload.control,
+      );
       const pending = sessionLedger.pendingStartForSong(event.payload.song_id);
       const identity = bindSessionIdentity(event.payload.session_id, event.payload.song_id);
       const playbackContext = pending?.context ?? current.context;
@@ -443,17 +486,14 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
           event.payload.state,
         ) ||
         (current.transportOperation === 'pausing' && event.payload.state === 'paused') ||
-        (current.transportOperation === 'resuming' && event.payload.state === 'playing');
+        (current.transportOperation === 'resuming' && committedResume);
       if (confirmsOperation) clearOperationFromEvent();
       if (pending) sessionLedger.removePendingStart(pending.epoch);
       const startRequestId =
         current.sessionId === event.payload.session_id || current.startRequestId === pending?.epoch
           ? null
           : current.startRequestId;
-      const control =
-        sameSession && event.payload.control.pause_generation < current.control.pause_generation
-          ? current.control
-          : event.payload.control;
+      const control = event.payload.control;
       set({
         playback: {
           ...current,
@@ -486,7 +526,25 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
       const current = get().playback;
       if (!acceptsSessionEvent(event.payload.session_id, event.payload.song_id)) return true;
       const sameSession = current.sessionId === event.payload.session_id;
-      if (sameSession && event.payload.seq <= current.lastEventSequence) return true;
+      if (
+        sameSession &&
+        playbackObservationIsStale(
+          current,
+          event.payload.seq,
+          event.payload.control,
+          event.payload.state,
+        )
+      ) {
+        if (event.payload.seq > current.lastEventSequence) {
+          set({ playback: { ...current, lastEventSequence: event.payload.seq } });
+        }
+        return true;
+      }
+      const committedResume = resumeCommitObserved(
+        current.resumeRequest,
+        event.payload.state,
+        event.payload.control,
+      );
       const pending = sessionLedger.pendingStartForSong(event.payload.song_id);
       const identity = bindSessionIdentity(event.payload.session_id, event.payload.song_id);
       const playbackContext = pending?.context ?? current.context;
@@ -499,13 +557,10 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
           event.payload.state,
         ) ||
         (current.transportOperation === 'pausing' && event.payload.state === 'paused') ||
-        (current.transportOperation === 'resuming' && event.payload.state === 'playing');
+        (current.transportOperation === 'resuming' && committedResume);
       if (confirmsOperation) clearOperationFromEvent();
       if (pending) sessionLedger.removePendingStart(pending.epoch);
-      const control =
-        sameSession && event.payload.control.pause_generation < current.control.pause_generation
-          ? current.control
-          : event.payload.control;
+      const control = event.payload.control;
       set({
         playback: {
           ...current,

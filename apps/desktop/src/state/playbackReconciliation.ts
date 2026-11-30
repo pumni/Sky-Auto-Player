@@ -116,13 +116,18 @@ export function createPlaybackReconciliation(
     expectedStartRequestId: number | null,
     startupOnly = false,
   ): Promise<void> => {
+    const requestPlayback = get().playback;
+    const requestSequence = requestPlayback.lastEventSequence;
+    const requestTransportEpoch = transportOperationEpoch;
     const canApply = () => {
       if (playbackReconciliationEpoch !== token) return false;
       const current = get().playback;
       return (
-        (current.sessionId === expectedSessionId &&
-          current.startRequestId === expectedStartRequestId) ||
-        (current.transportOperation === operation && transportOperationEpoch === epoch)
+        current.lastEventSequence === requestSequence &&
+        ((current.sessionId === expectedSessionId &&
+          current.startRequestId === expectedStartRequestId &&
+          transportOperationEpoch === requestTransportEpoch) ||
+          (current.transportOperation === operation && transportOperationEpoch === epoch))
       );
     };
 
@@ -136,6 +141,18 @@ export function createPlaybackReconciliation(
 
       if (status.active) {
         const nativeSession = status.active;
+        const sameSession = current.sessionId === nativeSession.session_id;
+        if (
+          sameSession &&
+          (nativeSession.seq < current.lastEventSequence ||
+            nativeSession.control.pause_generation < current.control.pause_generation ||
+            (current.resumeRequest !== null &&
+              nativeSession.state === 'playing' &&
+              (nativeSession.control.pause_generation <= current.resumeRequest.pauseGeneration ||
+                nativeSession.control.resume_pending)))
+        ) {
+          return;
+        }
         const library = getLibrary();
         const row = selectSongById(library, nativeSession.song_id);
         const identity =
@@ -157,24 +174,20 @@ export function createPlaybackReconciliation(
         const playbackContext =
           pending?.context ??
           (current.currentSong?.songId === nativeSession.song_id ? current.context : null);
-        const sameSession = current.sessionId === nativeSession.session_id;
-        const control =
-          sameSession && nativeSession.control.pause_generation < current.control.pause_generation
-            ? current.control
-            : nativeSession.control;
+        const control = nativeSession.control;
         const resumeRequest = (() => {
-          if (nativeSession.state !== 'paused') return null;
           const currentRequest = sameSession ? current.resumeRequest : null;
-          if (
-            currentRequest !== null &&
-            control.pause_generation <= currentRequest.pauseGeneration
-          ) {
-            // Status can race an older same-generation Paused sample. It is
-            // not an acknowledgement unless the generation has advanced.
-            return currentRequest;
+          if (currentRequest !== null) {
+            if (control.pause_generation > currentRequest.pauseGeneration) return null;
+            // A same-generation status observation does not resolve Resume.
+            return { ...currentRequest, phase: 'pending' as const };
           }
           if (control.resume_pending) {
-            return { pauseGeneration: control.pause_generation, phase: 'pending' as const };
+            return {
+              pauseGeneration: control.pause_generation,
+              operationEpoch: transportOperationEpoch + 1,
+              phase: 'pending' as const,
+            };
           }
           return null;
         })();
@@ -353,10 +366,18 @@ export function createPlaybackReconciliation(
     clearTransportTimer();
     const epoch = ++transportOperationEpoch;
     playbackReconciliationEpoch += 1;
+    const resumeRequest = current.resumeRequest
+      ? {
+          ...current.resumeRequest,
+          operationEpoch: epoch,
+          phase: 'pending' as const,
+        }
+      : null;
     set({
       playback: {
         ...current,
         transportOperation: operation,
+        resumeRequest,
         error: operation === 'stopping' ? current.error : null,
       },
     });

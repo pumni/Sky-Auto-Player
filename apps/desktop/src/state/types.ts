@@ -70,6 +70,7 @@ export interface PlaybackContext {
 
 export interface PendingResumeRequest {
   pauseGeneration: number;
+  operationEpoch: number;
   phase: 'submitting' | 'pending';
 }
 

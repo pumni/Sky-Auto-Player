@@ -151,7 +151,7 @@ describe('PlayerTransport', () => {
         currentSong,
         transportOperation: 'resuming',
         control: { pause_generation: 4, resume_pending: true },
-        resumeRequest: { pauseGeneration: 4, phase: 'pending' },
+        resumeRequest: { pauseGeneration: 4, operationEpoch: 7, phase: 'pending' },
         snapshot: {
           session_id: sessionId,
           seq: 1,
@@ -202,7 +202,7 @@ describe('PlayerTransport', () => {
         currentSong,
         transportOperation: 'resuming',
         control: { pause_generation: 4, resume_pending: true },
-        resumeRequest: { pauseGeneration: 4, phase: 'pending' },
+        resumeRequest: { pauseGeneration: 4, operationEpoch: 7, phase: 'pending' },
         snapshot: {
           session_id: sessionId,
           seq: 2,

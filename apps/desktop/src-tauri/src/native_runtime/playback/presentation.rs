@@ -44,7 +44,10 @@ impl NativePlaybackPresentation {
         #[cfg(all(test, feature = "tauri-test"))] test_hook: Option<PlaybackPresentationTestHook>,
     ) -> Result<Arc<Self>, String> {
         let (critical, receiver) = mpsc::sync_channel(PLAYBACK_PRESENTATION_CRITICAL_CAPACITY);
-        let queue = Arc::new(PlaybackPresentationQueue::default());
+        let queue = Arc::new(PlaybackPresentationQueue {
+            next_order: AtomicU64::new(active.sequence.load(Ordering::Acquire)),
+            ..PlaybackPresentationQueue::default()
+        });
         let weak_active = Arc::downgrade(active);
         let worker_queue = Arc::clone(&queue);
         let worker = thread::Builder::new()
@@ -77,11 +80,14 @@ impl NativePlaybackPresentation {
         message: Option<String>,
         outcome: Option<String>,
     ) -> Result<(), String> {
+        let control = active.control_projection();
         let order = self.queue.next_order.fetch_add(1, Ordering::Relaxed) + 1;
+        active.sequence.fetch_max(order, Ordering::Release);
         self.try_publish_critical(
             active,
             PlaybackPresentationMessage::State {
                 order,
+                control,
                 state,
                 message,
                 outcome,
@@ -100,8 +106,12 @@ impl NativePlaybackPresentation {
             self.queue.snapshot_dropped.fetch_add(1, Ordering::Relaxed);
             return false;
         }
+        let control = active.control_projection();
+        let order = self.queue.next_order.fetch_add(1, Ordering::Relaxed) + 1;
+        active.sequence.fetch_max(order, Ordering::Release);
         let frame = PlaybackPresentationFrame {
-            order: self.queue.next_order.fetch_add(1, Ordering::Relaxed) + 1,
+            order,
+            control,
             elapsed_us,
             pre_roll_remaining_us,
             status,
@@ -137,11 +147,14 @@ impl NativePlaybackPresentation {
         finalization: PlaybackPresentationFinalization,
         completed: PlaybackPresentationCompletion,
     ) -> Result<(), String> {
+        let control = active.control_projection();
         let order = self.queue.next_order.fetch_add(1, Ordering::Relaxed) + 1;
+        active.sequence.fetch_max(order, Ordering::Release);
         self.try_publish_critical(
             active,
             PlaybackPresentationMessage::Finalize {
                 order,
+                control,
                 finalization,
                 completed,
             },
@@ -468,14 +481,7 @@ pub(in crate::native_runtime) fn process_playback_presentation_work(
                 queue.record_snapshot_drop();
                 return Ok(false);
             }
-            publish_playback_snapshot_cancellable(
-                events,
-                &active,
-                frame.elapsed_us,
-                frame.pre_roll_remaining_us,
-                frame.status,
-                &queue.closed,
-            )?;
+            publish_playback_snapshot_cancellable(events, &active, frame, &queue.closed)?;
             *snapshot_published = true;
             if queue.closed.load(Ordering::Acquire)
                 || active.event_delivery_failure.load(Ordering::Acquire)
@@ -499,23 +505,27 @@ pub(in crate::native_runtime) fn process_playback_presentation_work(
             Ok(false)
         }
         PresentationWork::Critical(PlaybackPresentationMessage::State {
+            order,
+            control,
             state,
             message,
             outcome,
-            ..
         }) => {
             if queue.closed.load(Ordering::Acquire)
                 || active.event_delivery_failure.load(Ordering::Acquire)
             {
                 return Ok(false);
             }
-            publish_playback_state(events, &active, state, message, outcome)?;
+            publish_playback_state_observed(
+                events, &active, order, control, state, message, outcome,
+            )?;
             Ok(false)
         }
         PresentationWork::Critical(PlaybackPresentationMessage::Finalize {
+            order,
+            control,
             finalization,
             completed,
-            ..
         }) => {
             if queue.closed.load(Ordering::Acquire)
                 || active.event_delivery_failure.load(Ordering::Acquire)
@@ -541,9 +551,11 @@ pub(in crate::native_runtime) fn process_playback_presentation_work(
                 if queue.closed.load(Ordering::Acquire) {
                     return Err("playback presentation closed during final diagnostics".into());
                 }
-                publish_playback_state(
+                publish_playback_state_observed(
                     events,
                     &active,
+                    order,
+                    control,
                     finalization.state,
                     finalization.message,
                     finalization.outcome,
@@ -615,14 +627,28 @@ pub(in crate::native_runtime) fn publish_playback_state(
     message: Option<String>,
     outcome: Option<String>,
 ) -> Result<(), String> {
+    let control = active.control_projection();
+    let seq = active.sequence.fetch_add(1, Ordering::Relaxed) + 1;
+    publish_playback_state_observed(events, active, seq, control, state, message, outcome)
+}
+
+pub(in crate::native_runtime) fn publish_playback_state_observed(
+    events: &Arc<Mutex<NativeEventHub>>,
+    active: &NativeActivePlayback,
+    seq: u64,
+    control: PlaybackControlProjectionDto,
+    state: PlaybackEventState,
+    message: Option<String>,
+    outcome: Option<String>,
+) -> Result<(), String> {
     let event = UiEvent::PlaybackStateChanged {
         v: crate::DESKTOP_PROTOCOL_VERSION,
         payload: PlaybackStateChangedPayload {
             session_id: active.session_id.clone(),
-            seq: active.sequence.fetch_add(1, Ordering::Relaxed) + 1,
+            seq,
             song_id: active.song_id.clone(),
             state,
-            control: active.control_projection(),
+            control,
             physical: active.physical,
             message,
             outcome,
@@ -674,12 +700,18 @@ pub(in crate::native_runtime) fn publish_playback_snapshot(
     pre_roll_remaining_us: u64,
     status: EnginePollStatus,
 ) -> Result<(), String> {
+    let control = active.control_projection();
+    let seq = active.sequence.fetch_add(1, Ordering::Relaxed) + 1;
     publish_playback_snapshot_inner(
         events,
         active,
-        elapsed_us,
-        pre_roll_remaining_us,
-        status,
+        PlaybackPresentationFrame {
+            order: seq,
+            control,
+            elapsed_us,
+            pre_roll_remaining_us,
+            status,
+        },
         None,
     )
 }
@@ -687,27 +719,16 @@ pub(in crate::native_runtime) fn publish_playback_snapshot(
 pub(in crate::native_runtime) fn publish_playback_snapshot_cancellable(
     events: &Arc<Mutex<NativeEventHub>>,
     active: &NativeActivePlayback,
-    elapsed_us: u64,
-    pre_roll_remaining_us: u64,
-    status: EnginePollStatus,
+    frame: PlaybackPresentationFrame,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
-    publish_playback_snapshot_inner(
-        events,
-        active,
-        elapsed_us,
-        pre_roll_remaining_us,
-        status,
-        Some(cancelled),
-    )
+    publish_playback_snapshot_inner(events, active, frame, Some(cancelled))
 }
 
 pub(in crate::native_runtime) fn publish_playback_snapshot_inner(
     events: &Arc<Mutex<NativeEventHub>>,
     active: &NativeActivePlayback,
-    elapsed_us: u64,
-    pre_roll_remaining_us: u64,
-    status: EnginePollStatus,
+    frame: PlaybackPresentationFrame,
     cancelled: Option<&AtomicBool>,
 ) -> Result<(), String> {
     let (focus_state, health, input_path_degraded, message) = if let Some(player) = &active.player {
@@ -755,14 +776,14 @@ pub(in crate::native_runtime) fn publish_playback_snapshot_inner(
         v: crate::DESKTOP_PROTOCOL_VERSION,
         payload: PlaybackSnapshotPayload {
             session_id: active.session_id.clone(),
-            seq: active.sequence.fetch_add(1, Ordering::Relaxed) + 1,
-            state: playback_event_state(status),
-            control: active.control_projection(),
+            seq: frame.order,
+            state: playback_event_state(frame.status),
+            control: frame.control,
             song_id: active.song_id.clone(),
             title: active.title.clone(),
-            current_us: elapsed_us,
+            current_us: frame.elapsed_us,
             total_us: active.total_us,
-            pre_roll_remaining_us,
+            pre_roll_remaining_us: frame.pre_roll_remaining_us,
             focus_state,
             health,
             input_path_degraded,

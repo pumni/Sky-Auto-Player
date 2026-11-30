@@ -28,6 +28,7 @@ export interface PlaybackTransportContext {
     preemptTransport?: boolean,
   ) => number | null;
   finishOperation: (epoch: number, error?: string | null) => boolean;
+  operationIsCurrent: (epoch: number) => boolean;
   getTransportOperationEpoch: () => number;
   nextReconciliationToken: () => number;
   reconcilePlaybackAfterTimeout: (
@@ -56,6 +57,7 @@ export function createPlaybackTransportActions(
     set,
     beginOperation,
     finishOperation,
+    operationIsCurrent,
     getTransportOperationEpoch,
     nextReconciliationToken,
     reconcilePlaybackAfterTimeout,
@@ -87,18 +89,20 @@ export function createPlaybackTransportActions(
           pauseGeneration: playback.control.pause_generation,
         });
         const latest = get().playback;
-        if (latest.sessionId === sessionId) {
-          set({
-            playback: {
-              ...latest,
-              control:
-                acknowledgement.control.pause_generation >= latest.control.pause_generation
-                  ? acknowledgement.control
-                  : latest.control,
-              resumeRequest: acknowledgement.accepted ? null : latest.resumeRequest,
-            },
-          });
-        }
+        if (
+          latest.sessionId !== sessionId ||
+          acknowledgement.session_id !== sessionId ||
+          !operationIsCurrent(operationEpoch) ||
+          acknowledgement.control.pause_generation < latest.control.pause_generation
+        )
+          return;
+        set({
+          playback: {
+            ...latest,
+            control: acknowledgement.control,
+            resumeRequest: acknowledgement.accepted ? null : latest.resumeRequest,
+          },
+        });
         if (['finished', 'failed'].includes(acknowledgement.state)) {
           const token = nextReconciliationToken();
           await reconcilePlaybackAfterTimeout(
@@ -110,7 +114,9 @@ export function createPlaybackTransportActions(
           );
         }
       } catch (error) {
-        finishOperation(operationEpoch, error instanceof Error ? error.message : String(error));
+        if (get().playback.sessionId === sessionId && operationIsCurrent(operationEpoch)) {
+          finishOperation(operationEpoch, error instanceof Error ? error.message : String(error));
+        }
       }
     },
 
@@ -158,36 +164,41 @@ export function createPlaybackTransportActions(
           pauseGeneration: playback.control.pause_generation,
         });
         const latest = get().playback;
-        if (latest.sessionId === sessionId) {
-          set({
-            playback: {
-              ...latest,
-              control:
-                acknowledgement.control.pause_generation >= latest.control.pause_generation
-                  ? acknowledgement.control
-                  : latest.control,
-              state:
-                acknowledgement.accepted &&
-                acknowledgement.state === 'paused' &&
-                acknowledgement.pending_command === null
-                  ? 'paused'
-                  : latest.state,
-              resumeRequest:
-                cancelResume &&
-                acknowledgement.accepted &&
-                acknowledgement.state === 'paused' &&
-                acknowledgement.pending_command === null &&
-                canceledResumeGeneration !== undefined &&
-                acknowledgement.control.pause_generation > canceledResumeGeneration
-                  ? null
-                  : latest.resumeRequest,
-            },
-          });
-        }
+        if (
+          latest.sessionId !== sessionId ||
+          acknowledgement.session_id !== sessionId ||
+          !operationIsCurrent(operationEpoch) ||
+          acknowledgement.control.pause_generation < latest.control.pause_generation
+        )
+          return;
+        set({
+          playback: {
+            ...latest,
+            control: acknowledgement.control,
+            state:
+              acknowledgement.accepted &&
+              acknowledgement.state === 'paused' &&
+              acknowledgement.pending_command === null
+                ? 'paused'
+                : latest.state,
+            resumeRequest:
+              cancelResume &&
+              acknowledgement.accepted &&
+              acknowledgement.state === 'paused' &&
+              acknowledgement.pending_command === null &&
+              canceledResumeGeneration !== undefined &&
+              acknowledgement.control.pause_generation > canceledResumeGeneration
+                ? null
+                : latest.resumeRequest,
+          },
+        });
         if (acknowledgement.state === 'paused' && acknowledgement.pending_command === null)
           finishOperation(operationEpoch);
       } catch (error) {
-        finishOperation(operationEpoch, error instanceof Error ? error.message : String(error));
+        if (get().playback.sessionId === sessionId && operationIsCurrent(operationEpoch)) {
+          finishOperation(operationEpoch, error instanceof Error ? error.message : String(error));
+          void get().retryPlaybackStatus();
+        }
       }
     },
 
@@ -204,10 +215,11 @@ export function createPlaybackTransportActions(
       const operationEpoch = beginOperation('resuming');
       if (operationEpoch === null) return;
       const pauseGeneration = playback.control.pause_generation;
+      const resumeRequest = { pauseGeneration, operationEpoch, phase: 'submitting' as const };
       set({
         playback: {
           ...get().playback,
-          resumeRequest: { pauseGeneration, phase: 'submitting' },
+          resumeRequest,
         },
       });
       try {
@@ -215,41 +227,47 @@ export function createPlaybackTransportActions(
         const latest = get().playback;
         if (
           latest.sessionId !== sessionId ||
-          latest.resumeRequest?.pauseGeneration !== pauseGeneration
+          acknowledgement.session_id !== sessionId ||
+          latest.resumeRequest?.pauseGeneration !== pauseGeneration ||
+          latest.resumeRequest.operationEpoch !== operationEpoch ||
+          acknowledgement.control.pause_generation < latest.control.pause_generation
         ) {
           return;
         }
-        const control =
-          acknowledgement.control.pause_generation >= latest.control.pause_generation
-            ? acknowledgement.control
-            : latest.control;
-        const resolved =
-          acknowledgement.accepted &&
-          (acknowledgement.state === 'playing' ||
-            acknowledgement.state === 'finished' ||
-            acknowledgement.state === 'failed' ||
-            acknowledgement.state === 'stopping' ||
-            acknowledgement.control.pause_generation > pauseGeneration);
+        const terminal = ['finished', 'failed', 'stopping'].includes(acknowledgement.state);
+        const committed =
+          acknowledgement.control.pause_generation > pauseGeneration &&
+          !acknowledgement.control.resume_pending;
+        const resolved = acknowledgement.accepted && (terminal || committed);
         set({
           playback: {
             ...latest,
-            control,
-            state: acknowledgement.state === 'playing' ? 'playing' : latest.state,
-            resumeRequest: resolved ? null : { pauseGeneration, phase: 'pending' },
+            control: acknowledgement.control,
+            state: resolved ? acknowledgement.state : latest.state,
+            resumeRequest: resolved ? null : { ...resumeRequest, phase: 'pending' },
             error: null,
           },
         });
         // A Paused acknowledgement alone does not complete Resume. Keep the
         // generation-bound request visible until commit, supersession or cancel.
         finishOperation(operationEpoch);
-      } catch (error) {
+        if (!resolved) void get().retryPlaybackStatus();
+      } catch {
         const latest = get().playback;
-        const ownsRequest = latest.resumeRequest?.pauseGeneration === pauseGeneration;
+        const ownsRequest =
+          latest.sessionId === sessionId &&
+          latest.resumeRequest?.pauseGeneration === pauseGeneration &&
+          latest.resumeRequest.operationEpoch === operationEpoch;
         if (ownsRequest) {
-          set({ playback: { ...latest, resumeRequest: null } });
+          set({
+            playback: {
+              ...latest,
+              resumeRequest: { ...latest.resumeRequest!, phase: 'pending' },
+            },
+          });
+          finishOperation(operationEpoch);
+          void get().retryPlaybackStatus();
         }
-        finishOperation(operationEpoch, error instanceof Error ? error.message : String(error));
-        if (ownsRequest) void get().retryPlaybackStatus();
       }
     },
 

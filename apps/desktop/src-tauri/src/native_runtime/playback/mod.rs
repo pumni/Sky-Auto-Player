@@ -213,6 +213,7 @@ pub(super) enum PlaybackPresentationStage {
 #[derive(Clone, Copy)]
 pub(super) struct PlaybackPresentationFrame {
     pub(super) order: u64,
+    pub(super) control: PlaybackControlProjectionDto,
     pub(super) elapsed_us: u64,
     pub(super) pre_roll_remaining_us: u64,
     pub(super) status: EnginePollStatus,
@@ -221,12 +222,14 @@ pub(super) struct PlaybackPresentationFrame {
 pub(super) enum PlaybackPresentationMessage {
     State {
         order: u64,
+        control: PlaybackControlProjectionDto,
         state: PlaybackEventState,
         message: Option<String>,
         outcome: Option<String>,
     },
     Finalize {
         order: u64,
+        control: PlaybackControlProjectionDto,
         finalization: PlaybackPresentationFinalization,
         completed: PlaybackPresentationCompletion,
     },
