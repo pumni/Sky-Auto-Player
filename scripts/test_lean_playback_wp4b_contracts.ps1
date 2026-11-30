@@ -62,6 +62,7 @@ $syntheticPlanPath = Join-Path $syntheticRoot 'plan.json'
 $syntheticPlanShaPath = Join-Path $syntheticRoot 'plan.sha256'
 $producerFixturePath = Join-Path $syntheticRoot 'producer-fixtures.json'
 Copy-Item -LiteralPath $manifestFull -Destination $syntheticManifestPath
+$syntheticManifest = Get-Content -LiteralPath $syntheticManifestPath -Raw | ConvertFrom-Json
 $syntheticManifestHash = Get-TestHash $syntheticManifestPath
 $syntheticPlan = $plan | ConvertTo-Json -Depth 40 | ConvertFrom-Json
 $syntheticPlan.execution_root = [System.IO.Path]::GetFullPath($syntheticExecutionRoot)
