@@ -22,7 +22,7 @@ mod acceptance {
 #[path = "evidence_report.rs"] mod evidence_report;
 #[cfg(windows)]
 use lifecycle_wait::{
-    wait_for_focus_pause, wait_for_resume, wait_for_startup_armed,
+    wait_for_focus_pause, wait_for_operator_foreground, wait_for_resume, wait_for_startup_armed,
     wait_for_terminal_outcome,
 };
 #[cfg(windows)]
@@ -240,7 +240,7 @@ struct AuthorizedTargets {
     probe: Option<ReadyRecord>,
 }
 fn usage() -> &'static str {
-    "Usage: rt-native-acceptance run --allow-real-input --run-id <id> --sink-ready <path> --sink-events <path> --target-hwnd <decimal|0xhex> --scenario <name> --evidence <path> [--admission-variant <control-a|candidate-b-up-diagnostic>] [--timing-observer-for-qualification] [--timing-margin-us <0..3000, step 100>] [--sample-seconds 15] [--game-fps <60|120>] [--focus-probe-ready <path> --focus-probe-events <path> --focus-probe-hwnd <decimal|0xhex> --focus-activation-request <path>]"
+    "Usage: rt-native-acceptance run --allow-real-input --run-id <id> --sink-ready <path> --sink-events <path> --target-hwnd <decimal|0xhex> --scenario <name> --evidence <path> [--admission-variant <control-a|candidate-b-up-diagnostic>] [--timing-observer-for-qualification] [--timing-margin-us <0..3000, step 100>] [--sample-seconds 15] [--game-fps <60|120>] [--operator-foreground-only] [--focus-probe-ready <path> --focus-probe-events <path> --focus-probe-hwnd <decimal|0xhex> --focus-activation-request <path>]"
 }
 fn protocol_expectation(role: &str) -> Result<(&'static str, &'static str, &'static str, &'static str), String> {
     match role {
@@ -356,6 +356,12 @@ fn expected_sink_physical_keys(
         // System suspend is terminal for this physical session. Only the first
         // committed Down and its safety Up can be observed; later authored
         // events are not expected after terminal cleanup.
+        let first_key = expected_physical_keys(profile, &[0]);
+        (first_key.clone(), first_key)
+    } else if scenario == Scenario::FocusReturnNoResume {
+        // This row deliberately stops after a latched focus loss and a verified
+        // return without Resume. The later authored note is intentionally not
+        // part of the expected receive-only stream.
         let first_key = expected_physical_keys(profile, &[0]);
         (first_key.clone(), first_key)
     } else {
@@ -529,7 +535,7 @@ fn drain_event_window(
     drain_event_window_with(&mut reader, &mut clock, mode, expected_down, expected_up)
 }
 #[cfg(any(windows, test))]
-fn needs_supervisor_progress_heartbeat(scenario: Scenario, sample_seconds: Option<u8>) -> bool { !matches!(scenario, Scenario::SupervisorLeaseExpiry | Scenario::LeaseAgeWatchdogDelayed) && (sample_seconds.is_some() || matches!(scenario, Scenario::ShortUpGapStress | Scenario::FocusLoss | Scenario::SuspendResume)) }
+fn needs_supervisor_progress_heartbeat(scenario: Scenario, sample_seconds: Option<u8>) -> bool { !matches!(scenario, Scenario::SupervisorLeaseExpiry | Scenario::LeaseAgeWatchdogDelayed) && (sample_seconds.is_some() || matches!(scenario, Scenario::ShortUpGapStress | Scenario::FocusLoss | Scenario::FocusReturnNoResume | Scenario::FocusLossBackgroundResume | Scenario::SuspendResume)) }
 
 #[cfg(windows)]
 fn run_windows(args: RunArgs) -> i32 {
@@ -568,7 +574,10 @@ fn run_windows(args: RunArgs) -> i32 {
     // successful SetForegroundWindow call; this harness pre-check is only a
     // setup convenience for an already-satisfied target state.
     if !foreground_window_matches(sink_hwnd)
-        && (minimal.is_some() || !focus_window_and_verify(sink_hwnd, Duration::from_millis(250)))
+        && (args.operator_foreground_only
+            || args.scenario.uses_operator_focus()
+            || minimal.is_some()
+            || !focus_window_and_verify(sink_hwnd, Duration::from_millis(250)))
     {
         inconclusive!("receive-only sink could not be made the exact foreground HWND", json!({}));
     }
@@ -706,10 +715,19 @@ fn run_windows(args: RunArgs) -> i32 {
         let first_pair = expected_physical_keys(plan.profile.as_ref(), &[0]);
         if let Some(code) = finish_preterminal(&args, &session, wait_for_sink_events(&args.sink_events, historical_sink().0, &historical_sink().1, &first_pair, &first_pair)) { return code; }
         let probe_hwnd = original_probe.expect("focus scenario probe").hwnd as isize;
-        if !focus_window_and_verify(probe_hwnd, Duration::from_millis(250)) {
-            let _ = session.quit();
-            let _ = session.join(Duration::from_secs(5));
-            inconclusive!("focus probe could not become the exact foreground HWND", json!({}));
+        if args.scenario.uses_operator_focus() {
+            println!("WP4 lifecycle focus case armed. The next transition is limited to this run's ReceiveOnly sink and inert focus probe.");
+            if !wait_for_operator_foreground(probe_hwnd, "inert focus probe", Duration::from_secs(30)) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("operator did not focus the exact project-owned probe before the bounded deadline", snapshot_json(&session.snapshot()));
+            }
+        } else {
+            if !focus_window_and_verify(probe_hwnd, Duration::from_millis(250)) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("focus probe could not become the exact foreground HWND", json!({}));
+            }
         }
         if publish_foreground_focus_hint(&session, sink_hwnd) {
             let _ = session.quit();
@@ -730,51 +748,128 @@ fn run_windows(args: RunArgs) -> i32 {
             let _ = session.join(Duration::from_secs(5));
             inconclusive!("focus loss did not commit before the bounded proof deadline", snapshot_json(&session.snapshot()));
         }
-        if let Err(error) = fs::write(args.focus_activation_request.as_deref().expect("focus activation request path"), b"activate") {
-            let _ = session.quit();
-            let _ = session.join(Duration::from_secs(5));
-            inconclusive!(&format!("failed to record the sink focus-activation request: {error}"), snapshot_json(&session.snapshot()));
-        }
-        if !focus_window_and_verify(sink_hwnd, Duration::from_millis(250)) {
-            let _ = session.quit();
-            let _ = session.join(Duration::from_secs(5));
-            inconclusive!("sink could not be restored as the exact foreground HWND", snapshot_json(&session.snapshot()));
-        }
-        if !publish_foreground_focus_hint(&session, sink_hwnd) {
-            let _ = session.quit();
-            let _ = session.join(Duration::from_secs(5));
-            inconclusive!("foreground restoration did not publish a focused target hint", snapshot_json(&session.snapshot()));
-        }
-        resume_requested_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
-            .ok()
-            .map(|ticks| ticks.as_u64());
-        if let Err(error) = session.resume() {
-            let _ = session.quit();
-            let _ = session.join(Duration::from_secs(5));
-            inconclusive!(&format!("explicit Resume after focus return was rejected: {error}"), snapshot_json(&session.snapshot()));
-        }
-        resume_call_completed_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
-            .ok()
-            .map(|ticks| ticks.as_u64());
-        resume_requested = true;
-        let resume_commit_deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            if let Some((commit_qpc, commit_elapsed)) = session.manual_resume_commit_for_test() {
-                resume_worker_commit_qpc_ticks = Some(commit_qpc);
-                resume_worker_commit_elapsed_ticks = Some(commit_elapsed);
-                break;
-            }
-            if Instant::now() >= resume_commit_deadline {
+        pause_observed = observed;
+        if args.scenario == Scenario::FocusReturnNoResume {
+            if !wait_for_operator_foreground(sink_hwnd, "ReceiveOnly sink", Duration::from_secs(30)) {
                 let _ = session.quit();
                 let _ = session.join(Duration::from_secs(5));
-                inconclusive!("worker did not publish its committed focus-loss Resume QPC", snapshot_json(&session.snapshot()));
+                inconclusive!("operator did not return foreground to the exact ReceiveOnly sink before the bounded deadline", snapshot_json(&session.snapshot()));
             }
-            thread::yield_now();
-        }
-        if !wait_for_resume(&session) {
-            let _ = session.quit();
-            let _ = session.join(Duration::from_secs(5));
-            inconclusive!("explicit Resume did not commit before the bounded proof deadline", snapshot_json(&session.snapshot()));
+            if !publish_foreground_focus_hint(&session, sink_hwnd) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("operator return did not produce an exact focused-target hint", snapshot_json(&session.snapshot()));
+            }
+            // The second onset is at 5 s. Wait beyond it while the worker is
+            // latched, then stop and require only the first note pair.
+            thread::sleep(Duration::from_millis(5_500));
+            if !session.poll_state().is_paused {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                return write_report(&args, Verdict::Fail, "focus return resumed playback without an explicit Resume", snapshot_json(&session.snapshot()));
+            }
+            stop_requested_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
+                .ok()
+                .map(|ticks| ticks.as_u64());
+            if let Err(error) = session.quit() {
+                inconclusive!(&error, snapshot_json(&session.snapshot()));
+            }
+            stop_requested = true;
+        } else if args.scenario == Scenario::FocusLossBackgroundResume {
+            resume_requested_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
+                .ok()
+                .map(|ticks| ticks.as_u64());
+            if let Err(error) = session.resume() {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!(&format!("background explicit Resume request was rejected: {error}"), snapshot_json(&session.snapshot()));
+            }
+            resume_call_completed_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
+                .ok()
+                .map(|ticks| ticks.as_u64());
+            resume_requested = true;
+            let (_, pending) = session.pause_control_projection();
+            if !pending || !session.poll_state().is_paused {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                return write_report(&args, Verdict::Fail, "background Resume did not remain pending while the target was unfocused", snapshot_json(&session.snapshot()));
+            }
+            if !wait_for_operator_foreground(sink_hwnd, "ReceiveOnly sink", Duration::from_secs(30)) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("operator did not return foreground to the exact ReceiveOnly sink before the bounded deadline", snapshot_json(&session.snapshot()));
+            }
+            if !publish_foreground_focus_hint(&session, sink_hwnd) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("operator return did not produce an exact focused-target hint", snapshot_json(&session.snapshot()));
+            }
+            let resume_commit_deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if let Some((commit_qpc, commit_elapsed)) = session.manual_resume_commit_for_test() {
+                    resume_worker_commit_qpc_ticks = Some(commit_qpc);
+                    resume_worker_commit_elapsed_ticks = Some(commit_elapsed);
+                    break;
+                }
+                if Instant::now() >= resume_commit_deadline {
+                    let _ = session.quit();
+                    let _ = session.join(Duration::from_secs(5));
+                    inconclusive!("worker did not publish the committed background Resume QPC", snapshot_json(&session.snapshot()));
+                }
+                thread::yield_now();
+            }
+            if !wait_for_resume(&session) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("background Resume did not commit after exact foreground return", snapshot_json(&session.snapshot()));
+            }
+        } else {
+            if let Err(error) = fs::write(args.focus_activation_request.as_deref().expect("focus activation request path"), b"activate") {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!(&format!("failed to record the sink focus-activation request: {error}"), snapshot_json(&session.snapshot()));
+            }
+            if !focus_window_and_verify(sink_hwnd, Duration::from_millis(250)) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("sink could not be restored as the exact foreground HWND", snapshot_json(&session.snapshot()));
+            }
+            if !publish_foreground_focus_hint(&session, sink_hwnd) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("foreground restoration did not publish a focused target hint", snapshot_json(&session.snapshot()));
+            }
+            resume_requested_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
+                .ok()
+                .map(|ticks| ticks.as_u64());
+            if let Err(error) = session.resume() {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!(&format!("explicit Resume after focus return was rejected: {error}"), snapshot_json(&session.snapshot()));
+            }
+            resume_call_completed_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
+                .ok()
+                .map(|ticks| ticks.as_u64());
+            resume_requested = true;
+            let resume_commit_deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if let Some((commit_qpc, commit_elapsed)) = session.manual_resume_commit_for_test() {
+                    resume_worker_commit_qpc_ticks = Some(commit_qpc);
+                    resume_worker_commit_elapsed_ticks = Some(commit_elapsed);
+                    break;
+                }
+                if Instant::now() >= resume_commit_deadline {
+                    let _ = session.quit();
+                    let _ = session.join(Duration::from_secs(5));
+                    inconclusive!("worker did not publish its committed focus-loss Resume QPC", snapshot_json(&session.snapshot()));
+                }
+                thread::yield_now();
+            }
+            if !wait_for_resume(&session) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("explicit Resume did not commit before the bounded proof deadline", snapshot_json(&session.snapshot()));
+            }
         }
         observed
     } else if args.scenario == Scenario::CleanupFullRelease {

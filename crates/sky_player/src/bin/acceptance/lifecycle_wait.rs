@@ -11,6 +11,27 @@ pub(super) fn publish_foreground_focus_hint(
     focused
 }
 
+pub(super) fn wait_for_operator_foreground(
+    target_hwnd: isize,
+    label: &str,
+    timeout: Duration,
+) -> bool {
+    println!(
+        "WP4 operator action: focus only this run's project-owned {label} window (HWND 0x{:X}). Do not switch to another application.",
+        target_hwnd
+    );
+    let deadline = Instant::now() + timeout;
+    loop {
+        if super::foreground_window_matches(target_hwnd) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 pub(super) fn wait_for_startup_armed(session: &NativeDispatchSession) -> bool {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {

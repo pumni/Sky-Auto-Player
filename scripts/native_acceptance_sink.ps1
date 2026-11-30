@@ -13,6 +13,7 @@ param(
     [string]$ObserverMode = 'LegacyInline',
     [string]$ObserverSummaryFile,
     [string]$ActivateRequestFile,
+    [switch]$ManualFocusOnly,
     [double]$DurationSeconds = 0
 )
 
@@ -796,6 +797,9 @@ if ($ObserverMode -in @('SchedulerQueuedV2', 'SchedulerQueuedV3Compat3') -and
 if ($ObserverMode -eq 'LegacyInline' -and -not [string]::IsNullOrWhiteSpace($ObserverSummaryFile)) {
     throw 'ObserverSummaryFile is only valid for queued Scheduler observer modes'
 }
+if ($ManualFocusOnly -and -not [string]::IsNullOrWhiteSpace($ActivateRequestFile)) {
+    throw '-ManualFocusOnly forbids the programmatic ActivateRequestFile path'
+}
 
 Add-Type @"
 using System;
@@ -950,7 +954,7 @@ if ($ObserverMode -eq 'LegacyInline') {
     $form.Add_NativeKeyMessage({ param($Sender, $Event) & $record $Sender $Event })
 }
 $form.Add_Shown({
-    if (-not $isProbe) {
+    if (-not $isProbe -and -not $ManualFocusOnly) {
         $form.Activate()
         $form.Focus()
         [void][NativeAcceptanceSinkFocus]::SetForegroundWindow($form.Handle)
@@ -1023,7 +1027,7 @@ if ($DurationSeconds -gt 0) {
     $timer.Start()
 }
 
-if (-not [string]::IsNullOrWhiteSpace($ActivateRequestFile)) {
+if (-not $ManualFocusOnly -and -not [string]::IsNullOrWhiteSpace($ActivateRequestFile)) {
     $activationTimer = New-Object System.Windows.Forms.Timer
     $activationTimer.Interval = 20
     $activationTimer.Add_Tick({

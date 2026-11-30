@@ -47,7 +47,7 @@ function Get-DispatchSessionRedesignM3Profile {
 }
 
 function Get-PlaybackCoreLifecycleProfile {
-    param([ValidateSet(1, 2, 3)] [int]$Version = 1)
+    param([ValidateSet(1, 2, 3, 4)] [int]$Version = 1)
     $performanceWorkloads = @(
         'mixed-up-down',
         'dense-alternating',
@@ -66,13 +66,43 @@ function Get-PlaybackCoreLifecycleProfile {
         'supervisor-lease-expiry'
     )
     if ($Version -ge 2) { $safetyScenarios += @('short-up-gap-stress', 'pause-resume-active-cleanup') }
+    if ($Version -eq 4) {
+        $safetyScenarios = @(
+            'canonical-single', 'canonical-chord', 'canonical-max-chord', 'dense-alternating', 'mixed-up-down', 'short-up-gap-stress',
+            'focus-return-no-resume', 'focus-loss-background-resume', 'owner-mismatch', 'owner-query-failure',
+            'owner-process-termination', 'preflight-user-held', 'target-hwnd-change', 'pause-resume', 'pause-resume-active-cleanup', 'suspend-resume', 'stop-cleanup',
+            'skip-cleanup', 'cleanup-full-release', 'supervisor-lease-expiry', 'modifier-held-final-boundary',
+            'modifier-held-after-owned', 'ambiguous-packet'
+        )
+    }
+    $runnerProvenancePaths = @(
+        'scripts/build_dispatch_core_harness.ps1',
+        'scripts/dispatch_harness_manifest.psm1',
+        'scripts/dispatch_qualification_profiles.psm1',
+        'scripts/qualify_dispatch_core.ps1',
+        'scripts/run_native_acceptance_case.ps1',
+        'scripts/dispatch_qualification_report.psm1',
+        'scripts/dispatch_qualification_orchestration.psm1',
+        'scripts/dispatch_pair_screen.psm1',
+        'scripts/native_acceptance_sink.ps1',
+        'scripts/lib/playback_core_lifecycle_collector.psm1',
+        'scripts/test_qualify_dispatch_core_contracts.ps1',
+        'docs/playback-verification.md'
+    )
+    if ($Version -eq 4) {
+        $runnerProvenancePaths += @(
+            'scripts/prepare_lean_playback_wp4a_v1.ps1',
+            'scripts/fixtures/lean-native-playback-wp4a-v1.json',
+            'docs/evidence/lean-native-playback/wp4a.md'
+        )
+    }
     [pscustomobject]@{
         Version = $Version
-        Name = switch ($Version) { 1 { 'PlaybackCoreLifecycle' } 2 { 'PlaybackCoreLifecycleV2' } 3 { 'PlaybackCoreLifecycleV3' } }
-        WorkloadVersion = switch ($Version) { 1 { 'playback-core-lifecycle-v1' } 2 { 'playback-core-lifecycle-v2' } 3 { 'playback-core-lifecycle-v3-cookie-0183-v1' } }
-        HarnessManifestSchemaVersion = $Version
-        BaselineRevision = switch ($Version) { 1 { '2544daa13eb23fdf03bd922e65b96fcffaba421c' } 2 { '1d00c3b71fbf1f94003865bad6c4eba6d8dcd902' } 3 { '4bc4a8409d3250da012be6e92f6681e721c17f3a' } }
-        BaselineTree = switch ($Version) { 1 { '155882714df131ddc9b9985133a1f0611736b7cd' } 2 { '25a20291b9cf84b1283804f451b33e3c4605507c' } 3 { '8e2ce7c115458d95b9e13aa144b3d6cc16c083a4' } }
+        Name = switch ($Version) { 1 { 'PlaybackCoreLifecycle' } 2 { 'PlaybackCoreLifecycleV2' } 3 { 'PlaybackCoreLifecycleV3' } 4 { 'PlaybackCoreLifecycleV4' } }
+        WorkloadVersion = switch ($Version) { 1 { 'playback-core-lifecycle-v1' } 2 { 'playback-core-lifecycle-v2' } 3 { 'playback-core-lifecycle-v3-cookie-0183-v1' } 4 { 'lean-native-playback-wp4-explicit-resume-v1' } }
+        HarnessManifestSchemaVersion = if ($Version -eq 4) { 5 } else { $Version }
+        BaselineRevision = switch ($Version) { 1 { '2544daa13eb23fdf03bd922e65b96fcffaba421c' } 2 { '1d00c3b71fbf1f94003865bad6c4eba6d8dcd902' } 3 { '4bc4a8409d3250da012be6e92f6681e721c17f3a' } 4 { '7eacf87d01220a11efec14bc22fcd0bd652c99bb' } }
+        BaselineTree = switch ($Version) { 1 { '155882714df131ddc9b9985133a1f0611736b7cd' } 2 { '25a20291b9cf84b1283804f451b33e3c4605507c' } 3 { '8e2ce7c115458d95b9e13aa144b3d6cc16c083a4' } 4 { '2d4e5868f606b14a0424ce9f9a224f95353e184b' } }
         LineageAnchorRevision = if ($Version -eq 3) { '1d00c3b71fbf1f94003865bad6c4eba6d8dcd902' } else { $null }
         BaselineSuccessorRevision = if ($Version -eq 3) { '4bc4a8409d3250da012be6e92f6681e721c17f3a' } else { $null }
         BaselineSuccessorTree = if ($Version -eq 3) { '8e2ce7c115458d95b9e13aa144b3d6cc16c083a4' } else { $null }
@@ -80,7 +110,7 @@ function Get-PlaybackCoreLifecycleProfile {
         BaselineSuccessorRef = if ($Version -eq 3) { 'refs/heads/qualification/playback-core-lifecycle-v3-baseline' } else { $null }
         BaselineSuccessorLockSha256 = if ($Version -eq 3) { 'baaf6e57419a1f28d9a880d655a48863676fe2fe0ddcd9a1467153912af13b68' } else { $null }
         AuthoredPrefixParityContract = if ($Version -ge 2) { 'timestamp-kind-scan-mask-v1' } else { $null }
-        CandidateLineageBranch = if ($Version -eq 1) { 'refactor/playback-core-lifecycle' } else { 'refactor/playback-remove-release-gap' }
+        CandidateLineageBranch = if ($Version -eq 1) { 'refactor/playback-core-lifecycle' } elseif ($Version -eq 4) { 'refactor/lean-native-playback-core' } else { 'refactor/playback-remove-release-gap' }
         Target = 'x86_64-pc-windows-msvc'
         CargoProfile = 'dist'
         RequiredFeatures = @('real-input-acceptance')
@@ -92,11 +122,19 @@ function Get-PlaybackCoreLifecycleProfile {
         ObserverEventSchemaVersion = 3
         PerformanceTimingMarginUs = 500
         SafetyTimingMarginUs = 500
-        PairCount = 6
+        PairCount = if ($Version -eq 4) { 3 } else { 6 }
         SampleSeconds = 15
-        PairOrder = 'AB/BA alternating'
-        LoadCells = @('Quiet', 'Contention')
-        PerformanceWorkloads = $performanceWorkloads
+        PairOrder = if ($Version -eq 4) { 'counterbalanced width blocks: 1,5,15 / 5,15,1 / 15,1,5; 3 independent runs per width' } else { 'AB/BA alternating' }
+        LoadCells = if ($Version -eq 4) { @('Quiet') } else { @('Quiet', 'Contention') }
+        PerformanceWorkloads = if ($Version -eq 4) { @('chord-width-pilot-v1') } else { $performanceWorkloads }
+        CharacterizationWidths = if ($Version -eq 4) { @(1, 5, 15) } else { @() }
+        CharacterizationRunsPerWidth = if ($Version -eq 4) { 3 } else { 0 }
+        CharacterizationWidthOrder = if ($Version -eq 4) { @('1,5,15', '5,15,1', '15,1,5') } else { @() }
+        CharacterizationOnsetCount = if ($Version -eq 4) { 150 } else { 0 }
+        CharacterizationCadenceUs = if ($Version -eq 4) { 100000 } else { 0 }
+        TimingObserverForQualification = $true
+        TimingReceiver = if ($Version -eq 4) { 'lean-receive-only-v1' } else { $null }
+        PreflightOnly = ($Version -eq 4)
         SafetyScenarios = $safetyScenarios
         Statistics = @('p50', 'p95', 'p99', 'max')
         Metrics = @(
@@ -116,26 +154,13 @@ function Get-PlaybackCoreLifecycleProfile {
             capture_status = 'NOT_RUN'
             required_at_run = 'owner-approved exact project-owned ReceiveOnly HWND, PID, and retained process identity'
         }
-        RunnerProvenancePaths = @(
-            'scripts/build_dispatch_core_harness.ps1',
-            'scripts/dispatch_harness_manifest.psm1',
-            'scripts/dispatch_qualification_profiles.psm1',
-            'scripts/qualify_dispatch_core.ps1',
-            'scripts/run_native_acceptance_case.ps1',
-            'scripts/dispatch_qualification_report.psm1',
-            'scripts/dispatch_qualification_orchestration.psm1',
-            'scripts/dispatch_pair_screen.psm1',
-            'scripts/native_acceptance_sink.ps1',
-            'scripts/lib/playback_core_lifecycle_collector.psm1',
-            'scripts/test_qualify_dispatch_core_contracts.ps1',
-            'docs/playback-verification.md'
-        )
+        RunnerProvenancePaths = $runnerProvenancePaths
     }
 }
 
 function Get-PlaybackCoreLifecycleProfileForName {
-    param([Parameter(Mandatory)] [ValidateSet('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')] [string]$Name)
-    $version = switch ($Name) { 'PlaybackCoreLifecycle' { 1 } 'PlaybackCoreLifecycleV2' { 2 } 'PlaybackCoreLifecycleV3' { 3 } }
+    param([Parameter(Mandatory)] [ValidateSet('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')] [string]$Name)
+    $version = switch ($Name) { 'PlaybackCoreLifecycle' { 1 } 'PlaybackCoreLifecycleV2' { 2 } 'PlaybackCoreLifecycleV3' { 3 } 'PlaybackCoreLifecycleV4' { 4 } }
     Get-PlaybackCoreLifecycleProfile -Version $version
 }
 
@@ -486,7 +511,7 @@ function Assert-PlaybackCoreLifecycleV3LockfileBytes {
 }
 
 function Get-PlaybackCoreLifecycleRunnerIdentity {
-    param([Parameter(Mandatory)] [string]$RunnerRoot, [ValidateSet(1, 2, 3)] [int]$ProfileVersion = 1)
+    param([Parameter(Mandatory)] [string]$RunnerRoot, [ValidateSet(1, 2, 3, 4)] [int]$ProfileVersion = 1)
     $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
     if ($ProfileVersion -eq 3) {
         Assert-PlaybackCoreLifecycleV3LockfileBytes -RepositoryRoot $RunnerRoot -SourceRole Candidate | Out-Null
@@ -497,8 +522,13 @@ function Get-PlaybackCoreLifecycleRunnerIdentity {
         $identity.branch -ne $profile.CandidateLineageBranch) {
         throw ('PlaybackCoreLifecycle runner must be a clean checkout on ' + $profile.CandidateLineageBranch)
     }
-    $remoteLine = @(& git -C $identity.root ls-remote origin ('refs/heads/' + $profile.CandidateLineageBranch) 2>&1)
-    $remoteExit = $LASTEXITCODE
+    if ($ProfileVersion -eq 4) {
+        $remoteLine = @(Invoke-PlaybackCoreLifecycleV4RemoteTip -RepositoryRoot $identity.root -Branch $profile.CandidateLineageBranch)
+        $remoteExit = 0
+    } else {
+        $remoteLine = @(& git -C $identity.root ls-remote origin ('refs/heads/' + $profile.CandidateLineageBranch) 2>&1)
+        $remoteExit = $LASTEXITCODE
+    }
     if ($remoteExit -ne 0) { throw ('could not verify PlaybackCoreLifecycle candidate against origin: ' + ($remoteLine -join ' ')) }
     $remoteRows = @($remoteLine | ForEach-Object { [string]$_ } | Where-Object { $_ -match ('^([0-9a-f]{40})\s+refs/heads/' + [regex]::Escape($profile.CandidateLineageBranch) + '$') })
     if ($remoteRows.Count -ne 1) { throw 'origin does not advertise exactly one PlaybackCoreLifecycle candidate branch tip' }
@@ -513,7 +543,7 @@ function Get-PlaybackCoreLifecycleRunnerIdentity {
             throw 'PlaybackCoreLifecycleV3 pinned baseline successor ref is missing or does not point to the exact B1 commit'
         }
     } else {
-        if ($identity.revision -ne $lineageTip) { throw 'PlaybackCoreLifecycle runner must match the pushed candidate branch tip' }
+    if ($identity.revision -ne $lineageTip) { throw 'PlaybackCoreLifecycle runner must match the pushed candidate branch tip' }
         & git -C $identity.root merge-base --is-ancestor $profile.BaselineRevision $lineageTip
         if ($LASTEXITCODE -ne 0) { throw 'PlaybackCoreLifecycle candidate is not descended from the pinned redesign baseline' }
     }
@@ -538,12 +568,46 @@ function Get-PlaybackCoreLifecycleRunnerIdentity {
     }
 }
 
+function Invoke-PlaybackCoreLifecycleV4RemoteTip {
+    param([Parameter(Mandatory)] [string]$RepositoryRoot, [Parameter(Mandatory)] [string]$Branch)
+    $gitPath = (Get-Command git.exe -ErrorAction Stop).Source
+    $start = [System.Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $gitPath
+    $start.Arguments = 'ls-remote --exit-code origin "refs/heads/' + $Branch + '"'
+    $start.WorkingDirectory = [System.IO.Path]::GetFullPath($RepositoryRoot)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.Environment['GIT_TERMINAL_PROMPT'] = '0'
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    try {
+        if (-not $process.Start()) { throw 'git ls-remote did not start' }
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(30000)) {
+            try { $process.Kill() } catch { }
+            $process.WaitForExit()
+            throw 'PlaybackCoreLifecycleV4 bounded remote proof timed out after 30000 ms'
+        }
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 0) {
+            throw ('PlaybackCoreLifecycleV4 bounded remote proof failed (exit ' + $process.ExitCode + '): ' + $stderr.Trim())
+        }
+        return @($stdout -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    } finally {
+        $process.Dispose()
+    }
+}
+
 function Assert-PlaybackCoreLifecycleSourceCheckout {
     param(
         [Parameter(Mandatory)] [string]$SourceRoot,
         [Parameter(Mandatory)] [ValidateSet('Baseline', 'Candidate')] [string]$SourceRole,
         [Parameter(Mandatory)] [string]$RunnerRoot,
-        [ValidateSet(1, 2, 3)] [int]$ProfileVersion = 1
+        [ValidateSet(1, 2, 3, 4)] [int]$ProfileVersion = 1
     )
     $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
     if ($ProfileVersion -eq 3) {
@@ -561,7 +625,8 @@ function Assert-PlaybackCoreLifecycleSourceCheckout {
         ($SourceRole -eq 'Candidate' -and $identity.root -ne $runnerIdentity.root)) {
         throw ('PlaybackCoreLifecycle ' + $SourceRole + ' must match its exact clean source identity and role')
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $identity.root 'rust\Cargo.toml') -PathType Leaf)) {
+    $workspaceManifest = if ($ProfileVersion -eq 4) { 'Cargo.toml' } else { 'rust\Cargo.toml' }
+    if (-not (Test-Path -LiteralPath (Join-Path $identity.root $workspaceManifest) -PathType Leaf)) {
         throw ('PlaybackCoreLifecycle ' + $SourceRole + ' source root is missing the Rust workspace')
     }
     $identity

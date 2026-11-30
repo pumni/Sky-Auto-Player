@@ -257,6 +257,13 @@ pub(super) fn scenario_plan_for_settings_with_pilot(
                 vec![0, 1],
                 true,
             ),
+            Scenario::FocusReturnNoResume | Scenario::FocusLossBackgroundResume => (
+                vec![onset(0, 500_000, &[0]), onset(1, 5_000_000, &[1])],
+                None,
+                vec![0, 1],
+                vec![0, 1],
+                true,
+            ),
             Scenario::TargetHwndChange
             | Scenario::OwnerMismatch
             | Scenario::OwnerQueryFailure

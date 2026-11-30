@@ -48,6 +48,8 @@ pub(super) enum Scenario {
     ModifierHeldAfterOwned,
     CleanupFullRelease,
     FocusLoss,
+    FocusReturnNoResume,
+    FocusLossBackgroundResume,
     TargetHwndChange,
     OwnerMismatch,
     OwnerQueryFailure,
@@ -86,6 +88,8 @@ impl Scenario {
             "modifier-held-after-owned" => Ok(Self::ModifierHeldAfterOwned),
             "cleanup-full-release" => Ok(Self::CleanupFullRelease),
             "focus-loss" => Ok(Self::FocusLoss),
+            "focus-return-no-resume" => Ok(Self::FocusReturnNoResume),
+            "focus-loss-background-resume" => Ok(Self::FocusLossBackgroundResume),
             "target-hwnd-change" => Ok(Self::TargetHwndChange),
             "owner-mismatch" => Ok(Self::OwnerMismatch),
             "owner-query-failure" => Ok(Self::OwnerQueryFailure),
@@ -125,6 +129,8 @@ impl Scenario {
             Self::ModifierHeldAfterOwned => "modifier-held-after-owned",
             Self::CleanupFullRelease => "cleanup-full-release",
             Self::FocusLoss => "focus-loss",
+            Self::FocusReturnNoResume => "focus-return-no-resume",
+            Self::FocusLossBackgroundResume => "focus-loss-background-resume",
             Self::TargetHwndChange => "target-hwnd-change",
             Self::OwnerMismatch => "owner-mismatch",
             Self::OwnerQueryFailure => "owner-query-failure",
@@ -145,7 +151,14 @@ impl Scenario {
     }
 
     pub(super) const fn needs_focus_probe(self) -> bool {
-        matches!(self, Self::FocusLoss)
+        matches!(
+            self,
+            Self::FocusLoss | Self::FocusReturnNoResume | Self::FocusLossBackgroundResume
+        )
+    }
+
+    pub(super) const fn uses_operator_focus(self) -> bool {
+        matches!(self, Self::FocusReturnNoResume | Self::FocusLossBackgroundResume)
     }
 
     pub(super) const fn supports_timed_sample(self) -> bool {
@@ -181,6 +194,7 @@ pub(super) struct RunArgs {
     pub(super) focus_probe_events: Option<PathBuf>,
     pub(super) focus_probe_hwnd: Option<isize>,
     pub(super) focus_activation_request: Option<PathBuf>,
+    pub(super) operator_foreground_only: bool,
     pub(super) hol_stall_us: u64,
     pub(super) hol_cycles: Option<u32>,
 }
@@ -275,6 +289,7 @@ where
     let mut focus_probe_events = None;
     let mut focus_probe_hwnd = None;
     let mut focus_activation_request = None;
+    let mut operator_foreground_only = false;
     let mut hol_stall_us = 0u64;
     let mut hol_cycles = None;
     let mut guard_mode = None;
@@ -306,6 +321,13 @@ where
                 return Err("duplicate --timing-observer-for-qualification".to_string());
             }
             timing_observer_for_qualification = true;
+            continue;
+        }
+        if flag == "--operator-foreground-only" {
+            if operator_foreground_only {
+                return Err("duplicate --operator-foreground-only".to_string());
+            }
+            operator_foreground_only = true;
             continue;
         }
         match flag.as_str() {
@@ -466,6 +488,7 @@ where
         focus_probe_events,
         focus_probe_hwnd,
         focus_activation_request,
+        operator_foreground_only,
         hol_stall_us,
         hol_cycles,
     };
@@ -486,14 +509,21 @@ where
                 .to_string(),
         );
     }
-    if run.scenario.needs_focus_probe() != run.focus_activation_request.is_some() {
+    let activation_request_expected = run.scenario.needs_focus_probe() && !run.scenario.uses_operator_focus();
+    if activation_request_expected != run.focus_activation_request.is_some() {
         return Err(
-            "focus-loss requires --focus-activation-request and other scenarios may not use it"
+            "automated focus-loss requires --focus-activation-request; operator focus scenarios forbid it"
+                .to_string(),
+        );
+    }
+    if run.scenario.uses_operator_focus() != run.operator_foreground_only {
+        return Err(
+            "--operator-foreground-only is required only for the operator-driven focus scenarios"
                 .to_string(),
         );
     }
     if !run.scenario.needs_focus_probe() && probe_count != 0 {
-        return Err("focus-probe arguments are valid only for focus-loss".to_string());
+        return Err("focus-probe arguments are valid only for focus-loss scenarios".to_string());
     }
     if run.sample_seconds.is_some() && !run.scenario.supports_timed_sample() {
         return Err(
@@ -620,6 +650,73 @@ mod tests {
             out.push(secs.to_string());
         }
         out
+    }
+
+    fn operator_focus_args(scenario: &str) -> Vec<String> {
+        [
+            "run",
+            "--allow-real-input",
+            "--run-id",
+            "wp4-manual-focus-check",
+            "--sink-ready",
+            "sink-ready.json",
+            "--sink-events",
+            "sink-events.jsonl",
+            "--target-hwnd",
+            "123",
+            "--scenario",
+            scenario,
+            "--evidence",
+            "evidence.json",
+            "--focus-probe-ready",
+            "focus-ready.json",
+            "--focus-probe-events",
+            "focus-events.jsonl",
+            "--focus-probe-hwnd",
+            "456",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+    }
+
+    #[test]
+    fn wp4_operator_focus_scenarios_require_only_exact_probe_identity_arguments() {
+        for scenario in ["focus-return-no-resume", "focus-loss-background-resume"] {
+            assert!(parse_args(operator_focus_args(scenario)).is_err());
+            let mut manual_foreground = operator_focus_args(scenario);
+            manual_foreground.push("--operator-foreground-only".to_string());
+            let ParsedCommand::Run(run) =
+                parse_args(manual_foreground).expect("valid manual focus args")
+            else {
+                panic!("expected run");
+            };
+            assert!(run.scenario.needs_focus_probe());
+            assert!(run.scenario.uses_operator_focus());
+            assert!(run.focus_activation_request.is_none());
+            assert!(run.operator_foreground_only);
+
+            let mut with_automation = operator_focus_args(scenario);
+            with_automation.extend([
+                "--focus-activation-request".to_string(),
+                "activate.request".to_string(),
+            ]);
+            assert!(parse_args(with_automation).is_err());
+        }
+
+        let ParsedCommand::Run(normal) = parse_args(args("frozen"))
+            .expect("ordinary scenario does not require a focus activation request")
+        else {
+            panic!("expected run");
+        };
+        assert!(!normal.operator_foreground_only);
+
+        let mut historical = operator_focus_args("focus-loss");
+        historical.extend([
+            "--focus-activation-request".to_string(),
+            "activate.request".to_string(),
+        ]);
+        assert!(parse_args(historical).is_ok());
     }
 
     #[test]

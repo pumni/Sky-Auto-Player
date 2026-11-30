@@ -351,6 +351,8 @@ fn canonical_and_noncanonical_expectations_are_physical() {
         "preflight-user-held",
         "modifier-held-final-boundary",
         "modifier-held-after-owned",
+        "focus-return-no-resume",
+        "focus-loss-background-resume",
         "target-hwnd-change",
         "owner-mismatch",
         "owner-query-failure",
@@ -369,6 +371,22 @@ fn canonical_and_noncanonical_expectations_are_physical() {
             "scenario {name}"
         );
     }
+}
+
+#[test]
+fn wp4_manual_focus_plans_keep_the_original_note_and_bound_the_resume_window() {
+    for scenario in [Scenario::FocusReturnNoResume, Scenario::FocusLossBackgroundResume] {
+        let plan = scenario_plan(scenario, ACCEPTANCE_TIMING_MARGIN_US).unwrap();
+        assert_eq!(plan.schedule.chords().len(), 2);
+        assert_eq!(plan.schedule.chords()[0].scheduled_us, 500_000);
+        assert_eq!(plan.schedule.chords()[1].scheduled_us, 5_000_000);
+        assert_eq!(plan.expected_down_slots, vec![0, 1]);
+        assert_eq!(plan.expected_up_slots, vec![0, 1]);
+        assert!(scenario.needs_focus_probe());
+        assert!(scenario.uses_operator_focus());
+    }
+    let historical = scenario_plan(Scenario::FocusLoss, ACCEPTANCE_TIMING_MARGIN_US).unwrap();
+    assert_eq!(historical.schedule.chords()[1].scheduled_us, 3_000_000);
 }
 #[test]
 fn ownership_scoped_lifecycle_scenarios_expect_only_owned_cleanup_keys() {

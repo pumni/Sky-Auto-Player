@@ -68,7 +68,7 @@ sender test.
 
 The current report projection uses report schema version 2 for
 **DispatchCleanupM3**, **DispatchSessionRedesignM3**, **PlaybackCoreLifecycle**,
-and **PlaybackCoreLifecycleV2** because these profiles share the projection
+**PlaybackCoreLifecycleV2**, and **PlaybackCoreLifecycleV4** because these profiles share the projection
 that omits the retired post-cleanup delay fields. Other profiles retain their
 existing report schema version. This report version is separate from each
 harness binary manifest schema; historical v2/v3 evidence readers and the
@@ -323,6 +323,69 @@ playback Start evidence. V2 uses the pinned baseline's existing Armed evidence
 to measure all 60; it must fail-stop as incomplete if any required sample is
 missing or invalid. Keep these profile results separate because v1 cannot be
 backfilled with fields that its source did not emit.
+
+### PlaybackCoreLifecycleV4: WP4A exact-source preparation
+
+V4 is a separate, explicitly versioned WP4 profile for the accepted WP3 source
+and WP2 explicit-Resume lifecycle. It uses harness manifest schema 5 and the
+root Cargo workspace. V1/V2/V3 manifests, baseline pins, assertions and evidence
+remain unchanged. The V4 baseline is WP3 source
+`7eacf87d01220a11efec14bc22fcd0bd652c99bb`, tree
+`2d4e5868f606b14a0424ce9f9a224f95353e184b`.
+
+Prepare from the clean, pushed `refactor/lean-native-playback-core` tip with a
+fresh absolute `OutputRoot` outside the checkout:
+
+```powershell
+pwsh -NoProfile -File scripts/prepare_lean_playback_wp4a_v1.ps1 `
+  -OutputRoot 'D:\evidence\lean-wp4a-<unique-id>'
+```
+
+The preparer verifies the current remote tip before and after the build,
+creates an exact-source `dist` sender and the existing test-support-only
+`lean-receive-only-v1` executable, binds the manifest/fixture/scripts/lock and
+build outputs, then invokes the existing case runner in `-PreflightOnly` mode
+for all 32 rows. Nine timing rows use three 15-second runs per width at 1/5/15
+in width-block order `1,5,15`, `5,15,1`, `15,1,5`; 23 finite safety/lifecycle
+rows cover exact stream cases, explicit Resume, cleanup, terminal precedence,
+target/owner authority, modifier admission and conditional ambiguous-packet
+classification. Every preflight must report `receiver_started=false`,
+`harness_started=false`, and `output_created=false`. The generated `plan.json`
+and `plan.sha256`, case preflight logs, builder logs, manifest, sender and
+minimal-receiver hashes stay under that external root. The plan records actual
+host/OS/CPU/RAM/boot/session/desktop/power/QPC data; receiver HWND/PID/HKL and
+IME remain `NOT_RUN` because no receiver is launched.
+
+The timing workload is fixed at 60 FPS, 500 us margin, H=17167 us, 100 ms
+cadence, 150 onsets, Control A, quiet load, AC power, and the existing
+qualification observer. Runtime policy stays at 1000 us spin, 50 ms preroll,
+Games MMCSS with existing fallback, thread QoS opt-out, process QoS Default,
+Hold-only releases and current packet order. The minimal receiver is the
+planned timing diagnostic; the existing WinForms ReceiveOnly observer remains
+the correctness authority. Its test-only executable is built and hash-bound
+in V4, but WP4A does not launch it.
+
+Manual focus scenarios permit operator focus changes only between the
+run-specific ReceiveOnly sink and inert probe. V4 passes an operator-only
+foreground flag so the harness does not call `SetForegroundWindow`; the V4
+case runner never grants foreground permission to the receiver. The existing
+V1/V2/V3 auto-focus compatibility path is unchanged. Cancellation, new-loss
+supersession, stale generations, pending Resume recovery, and desktop state
+projection are verified in deterministic Rust/desktop tests rather than
+duplicated as physical stress rows.
+
+V4 direct physical execution remains locked in WP4A. This profile and plan do
+not grant native execution or owner consent. A later WP4B Leader decision and
+separate exact owner authorization are required. Do not use an old WP1 or
+ChordWidthPilot approval for V4. Any change to source, fixture, runner, manifest,
+binary, host executable, machine boot/session/desktop or plan invalidates the
+bound preparation. Physical stream parity, timing, and WP2/WP3 speedup are
+`NOT RUN` / `NOT ESTABLISHED` in WP4A.
+
+Use the exact planned owner scope in
+[`docs/evidence/lean-native-playback/wp4a.md`](evidence/lean-native-playback/wp4a.md)
+and the finite row details in
+[`scripts/fixtures/lean-native-playback-wp4a-v1.json`](../scripts/fixtures/lean-native-playback-wp4a-v1.json).
 
 ## Pinned Stage 1 Prepare capacity comparison
 

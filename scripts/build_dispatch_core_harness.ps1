@@ -4,7 +4,7 @@ param(
     [ValidateSet('frozen')]
     [string]$GuardMode = 'frozen',
     [switch]$QpcReadCounting,
-    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')]
+    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')]
     [string]$QualificationProfile = 'DispatchCore',
     [ValidateSet('Baseline', 'Candidate')]
     [string]$SourceRole,
@@ -20,18 +20,19 @@ $targetTriple = 'x86_64-pc-windows-msvc'
 $profile = 'dist'
 $isDispatchCleanupM3 = $QualificationProfile -eq 'DispatchCleanupM3'
 $isSessionRedesignProfile = $QualificationProfile -eq 'DispatchSessionRedesignM3'
-$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')
+$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')
+$isPlaybackCoreLifecycleV4 = $QualificationProfile -eq 'PlaybackCoreLifecycleV4'
 $usesSessionQualificationContracts = $isDispatchCleanupM3 -or $isSessionRedesignProfile -or $isPlaybackCoreLifecycle
 $dispatchCleanupM3 = if ($isDispatchCleanupM3) { Get-DispatchCleanupM3Profile } else { $null }
 $sessionRedesignProfile = if ($isSessionRedesignProfile) { Get-DispatchSessionRedesignM3Profile } else { $null }
 $playbackCoreProfile = if ($isPlaybackCoreLifecycle) { Get-PlaybackCoreLifecycleProfileForName -Name $QualificationProfile } else { $null }
 $sourceRootPath = if ($SourceRoot) { [System.IO.Path]::GetFullPath($SourceRoot) } else { $root }
-$rustRoot = Join-Path $sourceRootPath 'rust'
+$rustRoot = if ($isPlaybackCoreLifecycleV4) { $sourceRootPath } else { Join-Path $sourceRootPath 'rust' }
 $features = [System.Collections.Generic.List[string]]::new()
 $features.Add('real-input-acceptance')
 if ($QpcReadCounting) { $features.Add('qpc-read-counting') }
 $featureArgument = $features -join ','
-$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')
+$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')
 $workloadVersion = if ($isDispatchCleanupM3) { $dispatchCleanupM3.WorkloadVersion } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.WorkloadVersion } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.WorkloadVersion } elseif ($QualificationProfile -eq 'FrameSnapshot') { 'frame-snapshot-v1' } elseif ($QualificationProfile -eq 'Scheduler') { 'scheduler-single-owner-v1' } else { 'dispatch-core-646-a1' }
 $baseRevision = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineRevision } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineRevision } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.BaselineRevision } elseif ($QualificationProfile -eq 'FrameSnapshot') { '8a800ff07a5dc362a5ee3aaa59204ff40b6ae327' } elseif ($QualificationProfile -eq 'Scheduler') { 'b9ed666e3ddddc4952831626f1654e1cc9071a10' } else { '843cc0c6a1392dfff0ca4b017551bd1ffb180579' }
 $baseTree = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineTree } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineTree } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.BaselineTree } elseif ($QualificationProfile -eq 'FrameSnapshot') { '48eec424c155e98fa1a81ad018bc832b6e6b964f' } elseif ($QualificationProfile -eq 'Scheduler') { 'f554c41b23a3969d02ed29842d4178f6143c9d86' } else { $null }
@@ -175,12 +176,15 @@ $rustcVersion = $null
 $cargoVersion = $null
 $cleanExit = 1
 $buildExit = 1
+$minimalBuildExit = if ($isPlaybackCoreLifecycleV4) { 1 } else { $null }
 $cleanOutput = @()
 $buildOutput = @()
+$minimalBuildOutput = @()
 $sourceManifest = Join-Path $rustRoot 'Cargo.toml'
 $cargoCleanCommand = 'cargo clean --manifest-path "' + $sourceManifest + '" --profile ' + $profile + ' --target ' + $targetTriple
 $cargoBuildCommand = 'cargo build --locked --manifest-path "' + $sourceManifest + '" -p sky_player --profile ' + $profile + ' --target ' + $targetTriple + ' --features ' + $featureArgument + ' --bin rt-native-acceptance'
 $buildLog = Join-Path $destination 'build.log'
+$minimalBuildLog = Join-Path $destination 'minimal-receiver-build.log'
 
 if ($usesSessionQualificationContracts) {
     $env:CARGO_TARGET_DIR = $cargoTargetRoot
@@ -214,6 +218,15 @@ try {
     $ErrorActionPreference = $prevEap
     $buildOutput | Set-Content -LiteralPath $buildLog -Encoding UTF8
     if ($buildExit -ne 0) { throw ('cargo build failed with exit code ' + $buildExit) }
+    if ($isPlaybackCoreLifecycleV4) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $minimalBuildOutput = @(& cargo build --locked --manifest-path $sourceManifest -p sky_dispatch_win32 --profile $profile --target $targetTriple --features test-support --example lean-receive-only 2>&1)
+        $minimalBuildExit = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        $minimalBuildOutput | Set-Content -LiteralPath $minimalBuildLog -Encoding UTF8
+        if ($minimalBuildExit -ne 0) { throw ('minimal ReceiveOnly build failed with exit code ' + $minimalBuildExit) }
+    }
 } finally {
     if ($usesSessionQualificationContracts) {
         Pop-Location
@@ -230,6 +243,15 @@ if (-not (Test-Path -LiteralPath $builtBinary -PathType Leaf)) { throw 'cargo bu
 $binaryPath = Join-Path $destination 'rt-native-acceptance.exe'
 Copy-Item -LiteralPath $builtBinary -Destination $binaryPath
 $binaryHash = Get-Sha256 $binaryPath
+$minimalBinaryPath = $null
+$minimalBinaryHash = $null
+if ($isPlaybackCoreLifecycleV4) {
+    $builtMinimalBinary = Join-Path $cargoTargetRoot ($targetTriple + '\dist\examples\lean-receive-only.exe')
+    if (-not (Test-Path -LiteralPath $builtMinimalBinary -PathType Leaf)) { throw 'cargo build did not produce the expected V4 minimal ReceiveOnly executable' }
+    $minimalBinaryPath = Join-Path $destination 'lean-receive-only.exe'
+    Copy-Item -LiteralPath $builtMinimalBinary -Destination $minimalBinaryPath
+    $minimalBinaryHash = Get-Sha256 $minimalBinaryPath
+}
 $builderHash = Get-Sha256 $PSCommandPath
 $builderCopy = Join-Path $destination 'build_dispatch_core_harness.ps1'
 Copy-Item -LiteralPath $PSCommandPath -Destination $builderCopy
@@ -348,7 +370,7 @@ if ($isSessionRedesignProfile) {
     Assert-DispatchSessionRedesignM3ManifestIdentity -Manifest $manifest -ExpectedRole $SourceRole -RepositoryRoot $root | Out-Null
 }
 if ($isPlaybackCoreLifecycle) {
-    $cargoLockPath = Join-Path $sourceRootPath 'rust\Cargo.lock'
+    $cargoLockPath = if ($isPlaybackCoreLifecycleV4) { Join-Path $sourceRootPath 'Cargo.lock' } else { Join-Path $sourceRootPath 'rust\Cargo.lock' }
     if (-not (Test-Path -LiteralPath $cargoLockPath -PathType Leaf)) { throw 'PlaybackCoreLifecycle source checkout is missing rust/Cargo.lock' }
     $manifest['baseline_source_revision'] = $playbackCoreProfile.BaselineRevision
     $manifest['baseline_source_tree_sha'] = $playbackCoreProfile.BaselineTree
@@ -369,9 +391,23 @@ if ($isPlaybackCoreLifecycle) {
         statistics = @($playbackCoreProfile.Statistics)
         metrics = @($playbackCoreProfile.Metrics)
         native_status = 'NOT_RUN'
+        characterization_widths = @($playbackCoreProfile.CharacterizationWidths)
+        characterization_runs_per_width = $playbackCoreProfile.CharacterizationRunsPerWidth
+        characterization_width_order = @($playbackCoreProfile.CharacterizationWidthOrder)
+        characterization_onset_count = $playbackCoreProfile.CharacterizationOnsetCount
+        characterization_cadence_us = $playbackCoreProfile.CharacterizationCadenceUs
+        timing_receiver = $playbackCoreProfile.TimingReceiver
+        physical_execution_status = if ($isPlaybackCoreLifecycleV4) { 'LOCKED_WP4B_AUTHORIZATION_REQUIRED' } else { 'NOT_RUN' }
     }
     $manifest['cargo_lock_path'] = $cargoLockPath
     $manifest['cargo_lock_sha256'] = Get-Sha256 $cargoLockPath
+    if ($isPlaybackCoreLifecycleV4) {
+        $manifest['minimal_receiver_path'] = $minimalBinaryPath
+        $manifest['minimal_receiver_sha256'] = $minimalBinaryHash
+        $manifest['minimal_receiver_build_command'] = 'cargo build --locked --manifest-path "' + $sourceManifest + '" -p sky_dispatch_win32 --profile dist --target ' + $targetTriple + ' --features test-support --example lean-receive-only'
+        $manifest['minimal_receiver_build_exit_code'] = $minimalBuildExit
+        $manifest['minimal_receiver_feature'] = 'test-support'
+    }
     $manifest['receiveonly_observer_schema_version'] = $playbackCoreProfile.ObserverSchemaVersion
     $manifest['receiveonly_observer_event_schema_version'] = $playbackCoreProfile.ObserverEventSchemaVersion
     $manifest['runner_source_revision'] = $runnerIdentity.revision
@@ -399,10 +435,12 @@ $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -En
 $manifestHash = Get-Sha256 $manifestPath
 $checksumLines = [System.Collections.Generic.List[string]]::new()
 $checksumLines.Add($binaryHash + '  rt-native-acceptance.exe')
+if ($minimalBinaryHash) { $checksumLines.Add($minimalBinaryHash + '  lean-receive-only.exe') }
 $checksumLines.Add($manifestHash + '  manifest.json')
 $checksumLines.Add($builderHash + '  build_dispatch_core_harness.ps1')
 $checksumLines.Add((Get-Sha256 $buildLog) + '  build.log')
 $checksumLines.Add((Get-Sha256 (Join-Path $destination 'clean.log')) + '  clean.log')
+if ($isPlaybackCoreLifecycleV4) { $checksumLines.Add((Get-Sha256 $minimalBuildLog) + '  minimal-receiver-build.log') }
 foreach ($entry in $runnerScriptProvenance) {
     $evidenceFile = Join-Path $destination ($entry.evidence_path.Replace('/', '\'))
     $checksumLines.Add(([string]$entry.sha256 + '  ' + [string]$entry.evidence_path.Replace('\', '/')))
