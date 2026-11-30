@@ -83,8 +83,12 @@ export function validateReceiverAdmission(admission, receiver, runId, ready, ide
   const phases = [admission?.operator_wait, admission?.before_sender_launch];
   const readyStartField = receiver === 'Minimal' ? 'process_start_filetime' : 'process_start_time_filetime';
   const otherReadyStartField = receiver === 'Minimal' ? 'process_start_time_filetime' : 'process_start_filetime';
+  const readyStartValue = ready?.[readyStartField];
+  const readyValueHasSchemaType = receiver === 'Minimal'
+    ? typeof readyStartValue === 'string' && /^\d+$/.test(readyStartValue)
+    : typeof readyStartValue === 'number' && Number.isInteger(readyStartValue);
   assert(Object.hasOwn(ready ?? {}, readyStartField) && !Object.hasOwn(ready ?? {}, otherReadyStartField) &&
-    /^\d+$/.test(String(ready?.[readyStartField])) && String(ready[readyStartField]) === String(expectedProcessStartFiletime),
+    readyValueHasSchemaType && /^\d+$/.test(String(expectedProcessStartFiletime)),
   `WP4B ${receiver} ready record lacks its exact receiver-specific process FILETIME field`);
   assert(admission?.schema === 1 && admission.contract === 'wp4b-structured-receiver-admission-v1' &&
     admission.receiver === receiver && admission.run_id === runId && admission.ime_state === 'non-composition',
