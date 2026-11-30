@@ -1,5 +1,5 @@
 Set-StrictMode -Version Latest
-Import-Module (Join-Path $PSScriptRoot '..\dispatch_qualification_profiles.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '..\dispatch_qualification_profiles.psm1')
 
 function Get-Wp4bSha256 {
     param([Parameter(Mandatory)] [string]$Path)
