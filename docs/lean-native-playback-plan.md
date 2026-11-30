@@ -1,6 +1,6 @@
 # Lean Native Playback Core — implementation and review plan
 
-Status (2026-11-29): WP1 ACCEPTED WITH LIMITATIONS (campaign INCOMPLETE, closed); WP2 ASSIGNED; WP3–WP4 NOT AUTHORIZED YET.
+Status (2026-11-30): WP1 ACCEPTED WITH LIMITATIONS (campaign INCOMPLETE, closed); WP2 SOURCE ACCEPTED; WP3 ASSIGNED; WP4 NOT AUTHORIZED YET. Native lifecycle qualification deferred to WP4.
 Baseline: `0efe856d28e624853a96b83b4f0fb2b9bbc60027`.
 Branch: `refactor/lean-native-playback-core` (one shared branch for all work).
 Normative behavior: [design specification](lean-native-playback-spec.md).
@@ -37,7 +37,7 @@ Open decisions/blockers and recommended options:
 
 Keep concise evidence summaries on branch (e.g. docs/evidence/lean-native-playback/wp1.md, subject to owning evidence conventions). Raw artifacts outside worktree per runbook; attach sanitized artifacts or stable accessible links/hashes, no huge logs/binaries in source. No fabricated output. Do not treat PlanOnly/mock as native evidence.
 
-## 1. WP1 — Measurement foundation and baseline (ASSIGNED NOW)
+## 1. WP1 — Measurement foundation and baseline (CLOSED WITH LIMITATIONS)
 
 Goal: establish a low-observer-overhead receiver and reproducible baseline without changing production semantics. Complete the entire lab path, not just receiver code.
 
@@ -63,7 +63,7 @@ Leader accepts partial characterization at source `b3e8d32856c37e7b1cb75252c9666
 
 The measurements are adequate to proceed with lifecycle refactoring. No hold, batch, spin, MMCSS or QoS changes authorized. The published deltas are medians of differences in per-run quantiles, not event-paired quantiles. Width 5 shows a receiver-path tail difference, not proof of causation by chord width; width 15 is incomplete. Do not infer all pairs improved from aggregate median. Worker CPU is too variable to establish a winner.
 
-## 2. WP2 — Unified focus lifecycle, clock and event-driven supervisor (ASSIGNED)
+## 2. WP2 — Unified focus lifecycle, clock and event-driven supervisor (SOURCE ACCEPTED)
 
 Goal: one coherent user-facing behavior migration from automatic focus resume to explicit Resume, spanning native worker, shell, watcher, clock, config, UI status, tests and contracts.
 
@@ -83,9 +83,13 @@ Distinguish sender exit, persisted analysis, and independently observed outer ca
 
 ### WP2 review emphasis
 
-Implement full lifecycle + supervisor + consumer migration as one cohesive package. No WP3 admission restructuring, raw transport rewrite, runtime tuning or new production framework. Keep exact external target/lease/modifier and cleanup semantics. Focus notification is only a hint/invalidation; never authorize input. Verify generation-fenced intent against the current session and pause episode at commit, including loss during cleanup, stale UI commands and focus-return-then-loss coalescing; no auto musical resume. Manual pause while pending cancels intent. UI must not claim playing until worker acknowledgment. Explicit pending Resume can be represented via compatible existing status; escalate only if wire changes needed. Clean paused state waits interruptibly, no periodic timers solely for auto-resume; retain independent lease, suspend, stop and identity maintenance. Report deletion ledger for all obsolete auto-resume state and configuration, including tests, scripts, DTOs, UI/translation and docs. Historical fixtures and intentionally retained live wire compatibility are exceptions only with rationale. Run full check-all, focused race/clock/cleanup tests, static/audit and format/lint; push and request review without waiting for CI. Native WP2 qualification will be scoped separately by leader and owner after source review. WP3 remains unauthorized.
+Implement full lifecycle + supervisor + consumer migration as one cohesive package. No WP3 admission restructuring, raw transport rewrite, runtime tuning or new production framework. Keep exact external target/lease/modifier and cleanup semantics. Focus notification is only a hint/invalidation; never authorize input. Verify generation-fenced intent against the current session and pause episode at commit, including loss during cleanup, stale UI commands and focus-return-then-loss coalescing; no auto musical resume. Manual pause while pending cancels intent. UI must not claim playing until worker acknowledgment. Explicit pending Resume can be represented via compatible existing status; escalate only if wire changes needed. Clean paused state waits interruptibly, no periodic timers solely for auto-resume; retain independent lease, suspend, stop and identity maintenance. Report deletion ledger for all obsolete auto-resume state and configuration, including tests, scripts, DTOs, UI/translation and docs. Historical fixtures and intentionally retained live wire compatibility are exceptions only with rationale. Run full check-all, focused race/clock/cleanup tests, static/audit and format/lint; push and request review without waiting for CI. Native WP2 qualification is deferred to the consolidated WP4 acceptance campaign, with separate owner approval. The subsequent disposition below supersedes the historical WP2 assignment.
 
-## 3. WP3 — Lean dispatch, immutable authority, control and telemetry (planned)
+### WP2 disposition — source accepted
+
+Accepted at `bf44f7b04f968fff0b022360c78b756099db5b61` after the R1–R5, R1a/R1b/R2a and presentation corrections. [Final handoff](https://github.com/pumni/Sky-Auto-Player/pull/700#issuecomment-7271770166); [exact-head CI](https://github.com/pumni/Sky-Auto-Player/actions/runs/46373904738) success. Full check-all and 175 desktop E2E passes / one opt-in capture skip reported. The approved generation-bound desktop wire migration supersedes the initial compatibility preference. Keep the unified pause control word and clock, typed focus-loss result, observation ownership and request fences. Ambiguous IPC failure is conservatively reconciled/cancelable, not proof of native cancellation; include real lifecycle/UI recovery checks in final qualification. No native qualification or physical stream parity claim at this SHA. Do not reopen WP2 architecture in WP3; fix a concrete regression if discovered, with evidence. Consolidate physical lifecycle and stream-parity qualification into WP4, subject to separate exact-scope owner approval. WP1 remains closed.
+
+## 3. WP3 — Lean dispatch, immutable authority, control and telemetry (ASSIGNED)
 
 Goal: reduce actual healthy-path work and structural duplication while preserving full authority and transport behavior.
 
@@ -95,6 +99,10 @@ Goal: reduce actual healthy-path work and structural duplication while preservin
 - Keep transport journal masks, retry limits, recovery/quarantine ownership, raw input builder, scheduler behavior. No arbitrary rewrite of Prepare or retirement. SECURITY.md can clarify immutable internal proof vs external verification, update exact static audit only for approved necessary API surface. Keep independent tests/assembly oracle.
 - Tests: final gate race hooks before/after lease/focus, modifier/up independence, retained process incarnation, invalidation, control precedence, panic before/after syscall, QPC/partial/zero send, no replay, cleanup probes, quarantine/successor, zero alloc 1/5/15/mixed. Cross-check event-stream parity, snapshot/telemetry schema and output.
 - Exit: deletion ledger and actual diff demonstrate less duplicate production code; paired admission/telemetry measurement when authorized; do not land speculative micro-optimization without evidence. Leader reviews exact candidate, decides optional candidate retention.
+
+### WP3 execution constraints and evidence
+
+Starting production source is the accepted WP2 SHA above. First trace actual construction, ownership and invalidation of armed target and journal, and inventory the healthy 1/5/15-key and mixed packet paths (atomic loads, QPC samples, external Win32 checks, allocations, locks, timing projections, metric writes/copies). Compare against the accepted WP2 source with existing test-only counting and mock seams, not invented performance claims. Separate internal duplicate checks from mandatory fresh external observations. Do not change target, lease, modifier, final control, safety-cleanup, partial/zero-send, journal, no-replay or quarantine semantics; keep auditable final call boundary. Test external checks on Up-only and mixed packets explicitly. Simplify existing structs and helpers in place; no generalized typestate, new worker, dependency, hook or parallel implementation. Retain the WP2 pause control word; no additional packed controls unless leader separately approves a measured candidate. If existing telemetry already defers work, document actual remaining cost and leave it alone rather than move work speculatively. Preserve report schemas and mandatory QPC evidence. No arbitrary LOC or speedup target; show before/after source-level counts and nonphysical parity/zero-allocation evidence, clearly label mock measurements; no physical performance conclusion. Keep all runtime constants unchanged. Run existing independent assembly/static oracle and full check-all, report exact commands and exit codes. Native A/B, lifecycle and stream parity are deferred to WP4; no native physical run, WP1 retry, timing candidate experiment, merge or release authorized. Deliver the entire WP3 package in cohesive commits on the existing branch, immediate review without waiting for CI; do not begin WP4.
 
 ## 4. WP4 — Runtime characterization, convergence and final acceptance (planned)
 
