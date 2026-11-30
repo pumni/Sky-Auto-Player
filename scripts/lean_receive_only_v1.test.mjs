@@ -32,22 +32,39 @@ test('reports every pair, uses matched sample populations and retains signed dif
   assert.equal(summary.by_width[1].metrics.mismatched, undefined);
 });
 
-test('bounded Git drains both output streams and terminates only its timed out process', () => {
-  const output = runBoundedGit(['-e', "process.stdout.write('o'.repeat(200000)); process.stderr.write('e'.repeat(200000));"], {
+test('bounded Git drains both output streams and terminates only its timed out process', async () => {
+  const output = await runBoundedGit(['-e', "process.stdout.write('o'.repeat(200000)); process.stderr.write('e'.repeat(200000));"], {
     executable: process.execPath, timeoutMs: 5000,
   });
   assert.equal(output.ok, true);
   assert.equal(output.stdout.length, 200000);
   assert.equal(output.stderr.length, 200000);
 
-  const timeout = runBoundedGit(['-e', 'setTimeout(() => {}, 5000)'], {
+  const timeout = await runBoundedGit(['-e', 'setTimeout(() => {}, 5000)'], {
     executable: process.execPath, timeoutMs: 100,
   });
   assert.equal(timeout.ok, false);
   assert.equal(timeout.failure, 'git_timeout');
 });
 
-test('campaign close checks one live tip after exact local identity validation', () => {
+test('bounded Git completes when its exited parent leaves inherited pipes open', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const script = `$info=[Diagnostics.ProcessStartInfo]::new($PSHOME + '\\pwsh.exe'); ` +
+    `$info.UseShellExecute=$false; $info.CreateNoWindow=$true; ` +
+    `foreach($argument in @('-NoProfile','-Command','Start-Sleep -Seconds 5')){$info.ArgumentList.Add($argument)}; ` +
+    `$null=[Diagnostics.Process]::Start($info); ` +
+    `[Console]::Out.WriteLine(('a'*40)+' refs/heads/refactor/lean-native-playback-core'); exit 0`;
+  const started = Date.now();
+  const result = await runBoundedGit(['-NoProfile', '-Command', script], {
+    executable: process.env.PWSH ?? 'pwsh.exe', timeoutMs: 1000,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.failure, 'git_pipe_drain_timeout');
+  assert.ok(Date.now() - started < 2000);
+});
+
+test('campaign close checks one live tip after exact local identity validation', async () => {
   const revision = 'a'.repeat(40);
   const tree = 'b'.repeat(40);
   const manifest = { source: { revision, tree } };
@@ -67,7 +84,7 @@ test('campaign close checks one live tip after exact local identity validation',
     }
     return { ok: Object.hasOwn(outputs, command), stdout: outputs[command] ?? '', stderr: '' };
   };
-  const proof = getWp1CampaignCloseProof(manifest, { runGit: fakeGit });
+  const proof = await getWp1CampaignCloseProof(manifest, { runGit: fakeGit });
   assert.equal(proof.status, 'VERIFIED');
   assert.equal(proof.expected_tip, revision);
   assert.equal(proof.observed_tip, revision);
@@ -75,7 +92,7 @@ test('campaign close checks one live tip after exact local identity validation',
   assert.equal(calls.find(({ args }) => args.includes('ls-remote')).options.timeoutMs, 30000);
 });
 
-test('campaign close preserves measurements but marks remote failure or local drift incomplete', () => {
+test('campaign close preserves measurements but marks remote failure or local drift incomplete', async () => {
   const revision = 'a'.repeat(40);
   const tree = 'b'.repeat(40);
   const manifest = { source: { revision, tree } };
@@ -94,7 +111,7 @@ test('campaign close preserves measurements but marks remote failure or local dr
     return { ok: Object.hasOwn(outputs, command), stdout: outputs[command] ?? '', stderr: '' };
   };
   let queried = 0;
-  const unavailable = getWp1CampaignCloseProof(manifest, { runGit: (args) => {
+  const unavailable = await getWp1CampaignCloseProof(manifest, { runGit: (args) => {
     if (args.includes('ls-remote')) { queried += 1; return { ok: false, failure: 'git_timeout', stdout: '', stderr: '' }; }
     return base(args);
   } });
@@ -103,7 +120,7 @@ test('campaign close preserves measurements but marks remote failure or local dr
   assert.equal(queried, 1);
 
   queried = 0;
-  const drifted = getWp1CampaignCloseProof(manifest, { runGit: (args) => {
+  const drifted = await getWp1CampaignCloseProof(manifest, { runGit: (args) => {
     if (args.includes('ls-remote')) { queried += 1; }
     const result = base(args);
     if (args.slice(2).join(' ') === 'rev-parse HEAD') result.stdout = 'c'.repeat(40);

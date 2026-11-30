@@ -161,14 +161,42 @@ pub(super) struct SessionCommands {
 const PAUSE_MANUAL: u64 = 1;
 const PAUSE_FOCUS: u64 = 2;
 const PAUSE_REASONS_MASK: u64 = PAUSE_MANUAL | PAUSE_FOCUS;
-const PAUSE_GENERATION_MAX: u64 = u64::MAX >> 2;
+const RESUME_DISPOSITION_SHIFT: u32 = 2;
+const RESUME_DISPOSITION_MASK: u64 = 0b111 << RESUME_DISPOSITION_SHIFT;
+const PAUSE_GENERATION_SHIFT: u32 = 5;
+const PAUSE_GENERATION_BITS: u32 = 29;
+const PAUSE_GENERATION_MAX: u64 = (1 << PAUSE_GENERATION_BITS) - 1;
+const RESUME_TOKEN_SHIFT: u32 = PAUSE_GENERATION_SHIFT + PAUSE_GENERATION_BITS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ResumeDisposition {
+    None = 0,
+    Pending = 1,
+    Committed = 2,
+    Canceled = 3,
+    Superseded = 4,
+}
+
+impl ResumeDisposition {
+    fn from_bits(bits: u64) -> Self {
+        match bits {
+            1 => Self::Pending,
+            2 => Self::Committed,
+            3 => Self::Canceled,
+            4 => Self::Superseded,
+            _ => Self::None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PauseSnapshot {
-    encoded: u64,
     pub(crate) generation: u64,
     pub(crate) manual: bool,
     pub(crate) focus: bool,
+    disposition: ResumeDisposition,
+    resume_token: u64,
 }
 
 impl PauseSnapshot {
@@ -177,35 +205,43 @@ impl PauseSnapshot {
     }
 }
 
-/// Cross-thread pause intent and resume fence. Reason bits and generation
-/// share one atomic word so a focus edge cannot race a Resume commit between
-/// validation and clearing the pause latch.
+/// Cross-thread pause state, Resume intent and its acknowledgment share one
+/// atomic word so commands cannot overwrite newer pause generations.
 pub(crate) struct PauseControl {
     state: AtomicU64,
-    resume_intent: AtomicU64,
 }
 
 impl Default for PauseControl {
     fn default() -> Self {
         Self {
             state: AtomicU64::new(0),
-            resume_intent: AtomicU64::new(0),
         }
     }
 }
 
 impl PauseControl {
-    fn encode(generation: u64, reasons: u64) -> u64 {
-        (generation << 2) | (reasons & PAUSE_REASONS_MASK)
+    fn encode(
+        generation: u64,
+        reasons: u64,
+        disposition: ResumeDisposition,
+        resume_token: u64,
+    ) -> u64 {
+        (resume_token << RESUME_TOKEN_SHIFT)
+            | (generation << PAUSE_GENERATION_SHIFT)
+            | ((disposition as u64) << RESUME_DISPOSITION_SHIFT)
+            | (reasons & PAUSE_REASONS_MASK)
     }
 
     fn decode(encoded: u64) -> PauseSnapshot {
         let reasons = encoded & PAUSE_REASONS_MASK;
         PauseSnapshot {
-            encoded,
-            generation: encoded >> 2,
+            generation: (encoded >> PAUSE_GENERATION_SHIFT) & PAUSE_GENERATION_MAX,
             manual: reasons & PAUSE_MANUAL != 0,
             focus: reasons & PAUSE_FOCUS != 0,
+            disposition: ResumeDisposition::from_bits(
+                (encoded & RESUME_DISPOSITION_MASK) >> RESUME_DISPOSITION_SHIFT,
+            ),
+            resume_token: encoded >> RESUME_TOKEN_SHIFT,
         }
     }
 
@@ -221,37 +257,18 @@ impl PauseControl {
         let mut current = self.state.load(Ordering::Acquire);
         loop {
             let snapshot = Self::decode(current);
-            let generation = snapshot
-                .generation
-                .checked_add(1)
-                .filter(|generation| *generation <= PAUSE_GENERATION_MAX)
-                .ok_or("playback pause generation overflow")?;
-            let next = Self::encode(generation, current | PAUSE_MANUAL);
-            match self.state.compare_exchange_weak(
-                current,
-                next,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => {
-                    self.resume_intent.store(0, Ordering::Release);
-                    return Ok(generation);
-                }
-                Err(observed) => current = observed,
-            }
-        }
-    }
-
-    pub(crate) fn observe_focus_loss(&self) -> Result<u64, &'static str> {
-        let mut current = self.state.load(Ordering::Acquire);
-        loop {
-            let snapshot = Self::decode(current);
-            let generation = snapshot
-                .generation
-                .checked_add(1)
-                .filter(|generation| *generation <= PAUSE_GENERATION_MAX)
-                .ok_or("playback pause generation overflow")?;
-            let next = Self::encode(generation, current | PAUSE_FOCUS);
+            let generation = next_pause_generation(snapshot.generation)?;
+            let disposition = if snapshot.disposition == ResumeDisposition::Pending {
+                ResumeDisposition::Canceled
+            } else {
+                snapshot.disposition
+            };
+            let next = Self::encode(
+                generation,
+                current | PAUSE_MANUAL,
+                disposition,
+                snapshot.resume_token,
+            );
             match self.state.compare_exchange_weak(
                 current,
                 next,
@@ -264,78 +281,139 @@ impl PauseControl {
         }
     }
 
-    pub(crate) fn request_resume(&self) -> Result<u64, &'static str> {
-        let snapshot = self.snapshot();
-        if !snapshot.is_paused() {
-            return Err("resume requires an acknowledged pause");
+    pub(crate) fn observe_focus_loss(&self) -> Result<u64, &'static str> {
+        let mut current = self.state.load(Ordering::Acquire);
+        loop {
+            let snapshot = Self::decode(current);
+            let generation = next_pause_generation(snapshot.generation)?;
+            let disposition = if snapshot.disposition == ResumeDisposition::Pending {
+                ResumeDisposition::Superseded
+            } else {
+                snapshot.disposition
+            };
+            let next = Self::encode(
+                generation,
+                current | PAUSE_FOCUS,
+                disposition,
+                snapshot.resume_token,
+            );
+            match self.state.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(generation),
+                Err(observed) => current = observed,
+            }
         }
-        let request = snapshot
-            .generation
-            .checked_add(1)
-            .ok_or("playback pause generation overflow")?;
-        self.resume_intent.store(request, Ordering::Release);
-        Ok(snapshot.generation)
+    }
+
+    pub(crate) fn request_resume(&self, expected_generation: u64) -> Result<u64, &'static str> {
+        let mut current = self.state.load(Ordering::Acquire);
+        loop {
+            let snapshot = Self::decode(current);
+            if snapshot.generation != expected_generation {
+                return Err("resume pause generation is stale");
+            }
+            if !snapshot.is_paused() {
+                return Err("resume requires an acknowledged pause");
+            }
+            if snapshot.disposition == ResumeDisposition::Pending
+                && snapshot.resume_token == expected_generation
+            {
+                return Ok(expected_generation);
+            }
+            let next = Self::encode(
+                snapshot.generation,
+                current & PAUSE_REASONS_MASK,
+                ResumeDisposition::Pending,
+                expected_generation,
+            );
+            match self.state.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(expected_generation),
+                Err(observed) => current = observed,
+            }
+        }
     }
 
     pub(crate) fn resume_intent_matches(&self, snapshot: PauseSnapshot) -> bool {
-        snapshot.is_paused()
-            && self.state.load(Ordering::Acquire) == snapshot.encoded
-            && self.resume_intent.load(Ordering::Acquire) == snapshot.generation + 1
+        let current = Self::decode(self.state.load(Ordering::Acquire));
+        current.generation == snapshot.generation
+            && current.is_paused()
+            && current.disposition == ResumeDisposition::Pending
+            && current.resume_token == snapshot.generation
     }
 
     pub(crate) fn try_commit_resume(&self, snapshot: PauseSnapshot) -> Result<bool, &'static str> {
-        if !snapshot.is_paused() {
-            return Ok(false);
-        }
-        let next_generation = snapshot
-            .generation
-            .checked_add(1)
-            .filter(|generation| *generation <= PAUSE_GENERATION_MAX)
-            .ok_or("playback pause generation overflow")?;
-        if self.resume_intent.load(Ordering::Acquire) != snapshot.generation + 1 {
-            return Ok(false);
-        }
-        if self
-            .state
-            .compare_exchange(
-                snapshot.encoded,
-                Self::encode(next_generation, 0),
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_err()
+        let current = self.state.load(Ordering::Acquire);
+        let current_snapshot = Self::decode(current);
+        if current_snapshot.generation != snapshot.generation
+            || !current_snapshot.is_paused()
+            || current_snapshot.disposition != ResumeDisposition::Pending
+            || current_snapshot.resume_token != snapshot.generation
         {
             return Ok(false);
         }
-        let _ = self.resume_intent.compare_exchange(
-            snapshot.generation + 1,
-            0,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
-        Ok(true)
+        let next_generation = next_pause_generation(current_snapshot.generation)?;
+        if self
+            .state
+            .compare_exchange(
+                current,
+                Self::encode(
+                    next_generation,
+                    0,
+                    ResumeDisposition::Committed,
+                    snapshot.generation,
+                ),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
-    pub(crate) fn resume_intent_is_stale(&self) -> bool {
-        let request = self.resume_intent.load(Ordering::Acquire);
-        if request == 0 {
-            return false;
-        }
+    pub(crate) fn resume_disposition(&self, token: u64) -> ResumeDisposition {
         let snapshot = self.snapshot();
-        if snapshot.is_paused() {
-            request != snapshot.generation + 1
+        if snapshot.resume_token == token {
+            snapshot.disposition
+        } else if snapshot.generation > token {
+            ResumeDisposition::Superseded
         } else {
-            // Resume CAS clears the pause latch before it clears this intent.
-            // Do not tell the shell that the request went stale in that small
-            // committed-but-not-yet-published window.
-            request != snapshot.generation
+            ResumeDisposition::None
         }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        Self::decode(self.state.load(Ordering::Acquire)).generation
+    }
+
+    pub(crate) fn pause_request_is_acknowledged(&self, token: u64) -> bool {
+        self.generation() >= token
     }
 
     pub(crate) fn resume_intent_pending(&self) -> bool {
         let snapshot = self.snapshot();
-        self.resume_intent_matches(snapshot)
+        snapshot.is_paused()
+            && snapshot.disposition == ResumeDisposition::Pending
+            && snapshot.resume_token == snapshot.generation
     }
+}
+
+fn next_pause_generation(generation: u64) -> Result<u64, &'static str> {
+    generation
+        .checked_add(1)
+        .filter(|next| *next <= PAUSE_GENERATION_MAX)
+        .ok_or("playback pause generation overflow")
 }
 
 pub(crate) const SUPERVISOR_EXPIRY_REASON_LEASE_EXPIRED: u8 = 1;

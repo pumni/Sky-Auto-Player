@@ -188,8 +188,7 @@ impl ProductionDispatchTestHarness {
             .map_err(|error| format!("test QPC sample failed: {error:?}"))?
             .checked_add_duration(test_epoch_margin)
             .map_err(|error| format!("test epoch overflow: {error}"))?;
-        let playback = PlaybackClockState::new(epoch, DurationTicks::ZERO)
-            .map_err(|error| format!("test playback clock: {error}"))?;
+        let playback = PlaybackClockState::new(epoch);
         let telemetry = TelemetryCollector::new(TelemetryMode::Ring, 64);
         let mut resources = WorkerResources {
             clock,
@@ -491,7 +490,6 @@ impl ProductionDispatchTestHarness {
     }
 
     pub fn reanchor_playback_clock_for_test(&mut self, epoch: QpcTicks) -> Result<(), String> {
-        self.resources.playback.start_perf = epoch;
         self.resources.playback.epoch = epoch;
         self.progress_clock.publish(&self.resources.playback);
         Ok(())
@@ -510,14 +508,11 @@ impl ProductionDispatchTestHarness {
         Ok(())
     }
 
-    pub fn commit_resume_for_test(
-        &mut self,
-        reason: sky_dispatch_core::clock::PauseReason,
-        now: QpcTicks,
-    ) -> Result<QpcTicks, String> {
-        self.resources
+    pub fn commit_resume_for_test(&mut self, now: QpcTicks) -> Result<QpcTicks, String> {
+        let _closed_interval = self
+            .resources
             .playback
-            .exit_pause(reason, now)
+            .resume_pause(now)
             .map_err(|error| format!("test Resume control: {error}"))?;
         self.progress_clock.publish(&self.resources.playback);
         Ok(self.resources.playback.epoch)
@@ -623,7 +618,7 @@ impl ProductionDispatchTestHarness {
             let snapshot = self.pause_control.snapshot();
             if snapshot.is_paused() {
                 self.pause_control
-                    .request_resume()
+                    .request_resume(self.pause_control.snapshot().generation)
                     .expect("test pause is latched");
                 self.pause_control
                     .try_commit_resume(snapshot)

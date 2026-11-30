@@ -1532,7 +1532,7 @@ fn fresh_lease_check_at_resume_decision_fails_closed_when_expired_during_cleanup
     // Resume worker:
     session.resume().expect("manual resume");
 
-    // The fresh lease check with resumed_ticks immediately before exit_pause
+    // The fresh lease check with resumed_ticks immediately before Resume commit
     // must catch the expired lease and terminate the worker fail-closed!
     assert!(
         session.join(Duration::from_secs(3)).expect("worker join"),

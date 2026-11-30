@@ -95,6 +95,15 @@ if ($env:GIT_TERMINAL_PROMPT -ne '0' -or $env:GCM_INTERACTIVE -ne 'Never' -or $e
 }
 if ($env:WP1_FAKE_GIT_MODE -eq 'timeout') { Start-Sleep -Seconds 10; exit 0 }
 if ($env:WP1_FAKE_GIT_MODE -eq 'failure') { [Console]::Error.WriteLine('synthetic remote failure'); exit 17 }
+if ($env:WP1_FAKE_GIT_MODE -eq 'inherited_pipe') {
+    $childInfo = [Diagnostics.ProcessStartInfo]::new($PSHOME + '\pwsh.exe')
+    $childInfo.UseShellExecute = $false
+    $childInfo.CreateNoWindow = $true
+    foreach ($argument in @('-NoProfile', '-Command', 'Start-Sleep -Milliseconds 5000')) {
+        $childInfo.ArgumentList.Add($argument)
+    }
+    $null = [Diagnostics.Process]::Start($childInfo)
+}
 [Console]::Out.WriteLine($env:WP1_FAKE_GIT_TIP + "`trefs/heads/refactor/lean-native-playback-core")
 '@ | Set-Content -LiteralPath $fakeGit -Encoding utf8
 $env:WP1_FAKE_GIT_TIP = 'a' * 40
@@ -125,10 +134,12 @@ try {
         throw 'WP1 rejected upstream proof did not prevent receiver launch'
     }
     $caseSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'lean_playback_wp1.ps1') -Raw
+    $priorRowGatePosition = $caseSource.IndexOf('scripts/report_lean_playback_wp1.mjs'') continuation', [StringComparison]::Ordinal)
     $proofQueryPosition = $caseSource.IndexOf('$remoteProof = Get-Wp1RemoteTipProof', [StringComparison]::Ordinal)
     $proofGatePosition = $caseSource.IndexOf('Assert-Wp1RemoteTipProof -Proof $remoteProof', [StringComparison]::Ordinal)
     $receiverLaunchPosition = $caseSource.IndexOf('$process = Start-Wp1Receiver', [StringComparison]::Ordinal)
-    if ($proofQueryPosition -lt 0 -or $proofGatePosition -le $proofQueryPosition -or
+    if ($priorRowGatePosition -lt 0 -or $priorRowGatePosition -ge $proofQueryPosition -or
+        $proofQueryPosition -lt 0 -or $proofGatePosition -le $proofQueryPosition -or
         $receiverLaunchPosition -le $proofGatePosition -or
         ([regex]::Matches($caseSource, '\$remoteProof = Get-Wp1RemoteTipProof')).Count -ne 1) {
         throw 'WP1 case runner must validate exactly one live upstream proof before the first receiver launch'
@@ -151,6 +162,14 @@ try {
         -GitExecutable $pwsh -GitPrefixArguments @('-NoProfile', '-File', $fakeGit) -TimeoutMilliseconds 200
     if ($timeout.status -cne 'INCOMPLETE' -or $timeout.failure -cne 'git_timeout' -or $timer.ElapsedMilliseconds -gt 4000) {
         throw "WP1 Git timeout was not bounded: elapsed=$($timer.ElapsedMilliseconds) proof=$($timeout | ConvertTo-Json -Compress)"
+    }
+    $env:WP1_FAKE_GIT_MODE = 'inherited_pipe'
+    $timer.Restart()
+    $pipeTimeout = Get-Wp1RemoteTipProof -ExpectedRevision ('a' * 40) `
+        -GitExecutable $pwsh -GitPrefixArguments @('-NoProfile', '-File', $fakeGit) -TimeoutMilliseconds 1000
+    if ($pipeTimeout.status -cne 'INCOMPLETE' -or $pipeTimeout.failure -cne 'git_pipe_drain_timeout' -or
+        $timer.ElapsedMilliseconds -gt 2000) {
+        throw "WP1 inherited-pipe drain was not bounded: elapsed=$($timer.ElapsedMilliseconds) proof=$($pipeTimeout | ConvertTo-Json -Compress)"
     }
 } finally {
     Remove-Item Env:WP1_FAKE_GIT_TIP -ErrorAction SilentlyContinue

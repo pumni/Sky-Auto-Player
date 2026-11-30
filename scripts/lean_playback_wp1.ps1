@@ -53,6 +53,7 @@ function Get-Wp1RemoteTipProof {
     $process = $null
     $stdoutTask = $null
     $stderrTask = $null
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     $observedRevision = $null
     $failure = $null
     try {
@@ -79,25 +80,50 @@ function Get-Wp1RemoteTipProof {
         # Drain both pipes asynchronously while the bounded wait is in progress.
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
         $stderrTask = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit($TimeoutMilliseconds)) {
+        $remaining = [Math]::Max(0, $TimeoutMilliseconds - [int]$timer.ElapsedMilliseconds)
+        if (-not $process.WaitForExit($remaining)) {
             $failure = 'git_timeout'
             try { $process.Kill() } catch { $failure = 'git_kill_failed' }
-            if (-not $process.WaitForExit(5000)) { $failure = 'git_termination_failed' }
-            $process.StandardOutput.Close()
-            $process.StandardError.Close()
+            try { $process.StandardOutput.Close() } catch { }
+            try { $process.StandardError.Close() } catch { }
         } else {
-            $process.WaitForExit()
-            $stdout = $stdoutTask.GetAwaiter().GetResult()
-            $stderr = $stderrTask.GetAwaiter().GetResult()
-            if ($process.ExitCode -ne 0) {
-                $failure = 'git_exit_nonzero'
+            $remaining = [Math]::Max(0, $TimeoutMilliseconds - [int]$timer.ElapsedMilliseconds)
+            if ($remaining -le 0) {
+                $failure = 'git_pipe_drain_timeout'
+                try { $process.StandardOutput.Close() } catch { }
+                try { $process.StandardError.Close() } catch { }
             } else {
-                $lines = @($stdout -split "`r?`n" | Where-Object { $_.Length -gt 0 })
-                if ($lines.Count -ne 1 -or $lines[0] -notmatch '^([0-9a-f]{40,64})\s+refs/heads/refactor/lean-native-playback-core$') {
-                    $failure = 'git_response_invalid'
+                $drainTasks = [Threading.Tasks.Task[]]::new(2)
+                $drainTasks[0] = $stdoutTask
+                $drainTasks[1] = $stderrTask
+                try {
+                    $drained = [Threading.Tasks.Task]::WaitAll($drainTasks, $remaining)
+                } catch {
+                    $drained = $false
+                    $failure = 'git_pipe_drain_failed'
+                }
+                if (-not $drained) {
+                    if (-not $failure) { $failure = 'git_pipe_drain_timeout' }
+                    try { $process.StandardOutput.Close() } catch { }
+                    try { $process.StandardError.Close() } catch { }
                 } else {
-                    $observedRevision = $Matches[1]
-                    if ($observedRevision -cne $ExpectedRevision) { $failure = 'remote_tip_mismatch' }
+                    try {
+                        $stdout = $stdoutTask.GetAwaiter().GetResult()
+                        $stderr = $stderrTask.GetAwaiter().GetResult()
+                    } catch {
+                        $failure = 'git_pipe_drain_failed'
+                    }
+                    if (-not $failure -and $process.ExitCode -ne 0) {
+                        $failure = 'git_exit_nonzero'
+                    } elseif (-not $failure) {
+                        $lines = @($stdout -split "`r?`n" | Where-Object { $_.Length -gt 0 })
+                        if ($lines.Count -ne 1 -or $lines[0] -notmatch '^([0-9a-f]{40,64})\s+refs/heads/refactor/lean-native-playback-core$') {
+                            $failure = 'git_response_invalid'
+                        } else {
+                            $observedRevision = $Matches[1]
+                            if ($observedRevision -cne $ExpectedRevision) { $failure = 'remote_tip_mismatch' }
+                        }
+                    }
                 }
             }
             [void]$stderr # Read deliberately, but never persist credential/helper diagnostics.
@@ -147,8 +173,9 @@ function Invoke-Wp1ObservedProcess {
     $processStartFiletime = $process.StartTime.ToUniversalTime().ToFileTimeUtc()
     $wrapperTimeout = -not $process.WaitForExit($WrapperTimeoutMilliseconds)
     if ($wrapperTimeout) {
-        # Preserve the cleanup path. Record the wrapper ceiling separately and
-        # keep observing until the case process actually terminates.
+        # This is a timeout marker, not a hard process deadline. Preserve the
+        # cleanup path and keep observing until the case process actually
+        # terminates; completion receipt creation is deferred until then.
         Write-Warning 'WP1 wrapper wait ceiling elapsed; awaiting case exit without terminating its cleanup path.'
         $process.WaitForExit()
     } else {
@@ -452,11 +479,10 @@ function Invoke-Wp1Case {
     if (Test-Path -LiteralPath $runDir) { throw 'WP1 row already attempted' }
     foreach ($previous in $rows) {
         if ($previous.id -eq $row.id) { break }
-        $previousResult = Join-Path (Join-Path $outputPath $previous.id) 'analysis.json'
-        if (-not (Test-Path -LiteralPath $previousResult -PathType Leaf)) { throw 'WP1 prior row missing or failed' }
-        $prior = Get-Content -Raw -LiteralPath $previousResult | ConvertFrom-Json
-        if ($prior.valid -cne $true -or $prior.row_id -cne $previous.id -or $prior.plan_sha256 -cne $approval.plan) {
-            throw 'WP1 prior row invalid; no retries are allowed'
+        & node (Join-Path $root 'scripts/report_lean_playback_wp1.mjs') continuation `
+            $planPath $approval.plan $manifestPath $manifestHash $outputPath $previous.id | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "WP1 prior row $($previous.id) lacks strict completed-row evidence; no retries are allowed"
         }
     }
     Assert-Wp1Inputs

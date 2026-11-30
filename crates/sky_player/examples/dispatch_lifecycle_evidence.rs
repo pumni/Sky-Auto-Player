@@ -276,7 +276,7 @@ fn run_pause_resume(clock: QpcClock, frequency_hz: u64) -> Result<Value, String>
         .map_err(|error| format!("QPC read at Resume commit: {error:?}"))?;
     harness.set_pause_requested_for_test(false);
     let resumed_epoch = harness
-        .commit_resume_for_test(PauseReason::Manual, resume_commit_qpc)
+        .commit_resume_for_test(resume_commit_qpc)
         .map_err(|error| format!("Resume control commit failed: {error}"))?;
     if harness.is_paused_for_test() {
         return Err("Resume control did not close the manual pause".into());

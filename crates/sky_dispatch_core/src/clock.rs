@@ -43,28 +43,18 @@ impl PauseReasons {
 
 #[derive(Debug, Clone)]
 pub struct PlaybackClockState {
-    pub start_perf: QpcTicks,
-    pub pause_time: DurationTicks,
     pub pause_reasons: PauseReasons,
     pub pause_interval_started: Option<QpcTicks>,
-    pub pause_open_reason: Option<PauseReason>,
     pub epoch: QpcTicks,
 }
 
 impl PlaybackClockState {
-    pub fn new(
-        start_perf: QpcTicks,
-        pause_time: DurationTicks,
-    ) -> Result<Self, TimeArithmeticError> {
-        let epoch = start_perf.checked_add_duration(pause_time)?;
-        Ok(Self {
-            start_perf,
-            pause_time,
+    pub fn new(epoch: QpcTicks) -> Self {
+        Self {
             pause_reasons: PauseReasons::default(),
             pause_interval_started: None,
-            pause_open_reason: None,
             epoch,
-        })
+        }
     }
 
     pub fn is_paused(&self) -> bool {
@@ -87,48 +77,28 @@ impl PlaybackClockState {
         self.pause_reasons.insert(reason);
         if was_empty {
             self.pause_interval_started = Some(now);
-            self.pause_open_reason = Some(reason);
         }
         Ok(was_empty)
     }
 
-    pub fn exit_pause(
+    /// Close the one open pause interval and shift the playback epoch once.
+    /// All arithmetic is checked before any state is changed.
+    pub fn resume_pause(
         &mut self,
-        reason: PauseReason,
         now: QpcTicks,
-    ) -> Result<Option<(DurationTicks, PauseReason)>, TimeArithmeticError> {
-        if !self.pause_reasons.contains(reason) {
-            return Ok(None);
-        }
-        let remaining_reasons = PauseReasons(self.pause_reasons.0 & !reason.bit());
-        if !remaining_reasons.is_empty() {
-            self.pause_reasons = remaining_reasons;
+    ) -> Result<Option<DurationTicks>, TimeArithmeticError> {
+        if self.pause_reasons.is_empty() {
             return Ok(None);
         }
         let started = self
             .pause_interval_started
             .ok_or(TimeArithmeticError::NegativeOrder)?;
         let duration = now.checked_duration_since(started)?;
-        let pause_time = self.pause_time.checked_add(duration)?;
-        let epoch = self.start_perf.checked_add_duration(pause_time)?;
-        let attribution = self.pause_open_reason.unwrap_or(reason);
-        self.pause_reasons = remaining_reasons;
+        let epoch = self.epoch.checked_add_duration(duration)?;
+        self.pause_reasons = PauseReasons::default();
         self.pause_interval_started = None;
-        self.pause_open_reason = None;
-        self.pause_time = pause_time;
         self.epoch = epoch;
-        Ok(Some((duration, attribution)))
-    }
-
-    pub fn update_pause_time(
-        &mut self,
-        duration: DurationTicks,
-    ) -> Result<(), TimeArithmeticError> {
-        let pause_time = self.pause_time.checked_add(duration)?;
-        let epoch = self.start_perf.checked_add_duration(pause_time)?;
-        self.pause_time = pause_time;
-        self.epoch = epoch;
-        Ok(())
+        Ok(Some(duration))
     }
 
     pub fn get_elapsed(&self, now: QpcTicks) -> Result<TimelineTicks, TimeArithmeticError> {
@@ -166,8 +136,7 @@ mod tests {
 
     #[test]
     fn test_pause_single_interval_overlap() {
-        let mut clock =
-            PlaybackClockState::new(QpcTicks::from_raw(1000), DurationTicks::ZERO).unwrap();
+        let mut clock = PlaybackClockState::new(QpcTicks::from_raw(1000));
         assert_eq!(
             clock.get_elapsed(QpcTicks::from_raw(1100)).unwrap(),
             TimelineTicks::from_raw(100)
@@ -188,22 +157,12 @@ mod tests {
                 .unwrap()
         );
 
-        // Manual exits at 1300 -> interval still open by focus
-        assert_eq!(
-            clock
-                .exit_pause(PauseReason::Manual, QpcTicks::from_raw(1300))
-                .unwrap(),
-            None
-        );
-        assert!(clock.is_paused());
-
-        // Focus exits at 1500 -> interval closes, total duration = 1500 - 1100 = 400 us, attributed to manual
-        let (duration, open_reason) = clock
-            .exit_pause(PauseReason::Focus, QpcTicks::from_raw(1500))
+        // Resume closes the whole interval once, regardless of overlapping reasons.
+        let duration = clock
+            .resume_pause(QpcTicks::from_raw(1500))
             .unwrap()
             .unwrap();
         assert_eq!(duration, DurationTicks::from_raw(400));
-        assert_eq!(open_reason, PauseReason::Manual);
         assert!(!clock.is_paused());
 
         // Elapsed at 1600 should be (1600 - (1000 + 400)) = 200 us
@@ -215,40 +174,30 @@ mod tests {
 
     #[test]
     fn pause_can_begin_before_a_future_physical_epoch() {
-        let mut clock =
-            PlaybackClockState::new(QpcTicks::from_raw(1_000), DurationTicks::ZERO).unwrap();
+        let mut clock = PlaybackClockState::new(QpcTicks::from_raw(1_000));
         assert!(
             clock
                 .enter_pause(PauseReason::Focus, QpcTicks::from_raw(900))
                 .unwrap()
         );
         assert_eq!(
-            clock
-                .exit_pause(PauseReason::Focus, QpcTicks::from_raw(1_100))
-                .unwrap(),
-            Some((DurationTicks::from_raw(200), PauseReason::Focus))
+            clock.resume_pause(QpcTicks::from_raw(1_100)).unwrap(),
+            Some(DurationTicks::from_raw(200))
         );
         assert_eq!(clock.epoch, QpcTicks::from_raw(1_200));
     }
 
     #[test]
     fn failed_pause_exit_keeps_the_open_interval_intact() {
-        let mut clock =
-            PlaybackClockState::new(QpcTicks::from_raw(u64::MAX), DurationTicks::ZERO).unwrap();
+        let mut clock = PlaybackClockState::new(QpcTicks::from_raw(u64::MAX));
         clock
             .enter_pause(PauseReason::Manual, QpcTicks::from_raw(0))
             .unwrap();
         let before = clock.clone();
 
-        assert!(
-            clock
-                .exit_pause(PauseReason::Manual, QpcTicks::from_raw(1))
-                .is_err()
-        );
+        assert!(clock.resume_pause(QpcTicks::from_raw(1)).is_err());
         assert!(clock.is_paused());
         assert_eq!(clock.pause_interval_started, before.pause_interval_started);
-        assert_eq!(clock.pause_open_reason, before.pause_open_reason);
-        assert_eq!(clock.pause_time, before.pause_time);
         assert_eq!(clock.epoch, before.epoch);
     }
 }

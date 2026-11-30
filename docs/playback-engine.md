@@ -234,6 +234,17 @@ a later observed loss after focus returns invalidates that intent. A manual
 Pause also revokes a pending Resume. Neither path steals focus or rewinds the
 current cursor.
 
+The worker stores pause reasons, the checked pause generation, Resume intent,
+and its tokenized disposition in one atomic state word. Desktop pending
+controls carry the generation they refer to and are cleared only if the
+monitor still sees that exact pending token. The existing IPC command continues
+to carry only the session ID and command name. The native handler captures the
+current generation before waiting on its command-state locks, so delay inside
+that handler is fenced. A request held upstream of native handler entry cannot
+be distinguished from a new Resume request for a later pause episode without a
+wire generation; changing that contract requires a separate compatibility
+decision.
+
 Pause cleanup may run after the original target is foreground again without a
 Resume. It uses the retained session authority, verifies journal cleanup and
 preflight, and emits no musical Down. Manual Pause is published as acknowledged
@@ -250,7 +261,7 @@ its 20 ms lease heartbeat and 100 ms snapshot, focus, and identity maintenance. 
 uses bounded polling; a failed supervisor event takes the existing safe-stop
 path before its polling fallback.
 
-Before resuming dispatch (`exit_pause`), the worker revalidates all authority
+At the Resume commit boundary, the worker revalidates all authority
 prerequisites via `validate_resume_prerequisites`:
 1. Supervisor lease freshness (`!is_expired()` and `!check_expired()`).
 2. Target window identity validity and generation match.

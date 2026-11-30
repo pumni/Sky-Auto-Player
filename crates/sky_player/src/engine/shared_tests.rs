@@ -1,5 +1,5 @@
 use super::{
-    PauseControl, SYSTEM_POWER_PENDING_MASK, SYSTEM_POWER_RESUME_PENDING,
+    PauseControl, ResumeDisposition, SYSTEM_POWER_PENDING_MASK, SYSTEM_POWER_RESUME_PENDING,
     SYSTEM_POWER_SUSPEND_PENDING, SharedProgressClock, SupervisorLeaseAdmission,
     SupervisorLeaseState, SystemPowerEndpoint, SystemPowerState,
 };
@@ -24,14 +24,24 @@ fn focus_return_keeps_the_latched_pause_until_explicit_resume() {
     assert!(focus_pause.is_paused());
     assert!(!pause.resume_intent_matches(focus_pause));
 
-    pause.request_resume().expect("explicit Resume request");
+    pause
+        .request_resume(focus_pause.generation)
+        .expect("explicit Resume request");
     assert!(pause.resume_intent_matches(focus_pause));
+    assert_eq!(
+        pause.resume_disposition(focus_pause.generation),
+        ResumeDisposition::Pending
+    );
     assert!(
         pause
             .try_commit_resume(focus_pause)
             .expect("resume generation")
     );
     assert!(!pause.snapshot().is_paused());
+    assert_eq!(
+        pause.resume_disposition(focus_pause.generation),
+        ResumeDisposition::Committed
+    );
 }
 
 #[test]
@@ -39,13 +49,19 @@ fn a_new_focus_edge_fences_an_older_resume_intent() {
     let pause = PauseControl::default();
     pause.observe_focus_loss().expect("first focus edge");
     let old_pause = pause.snapshot();
-    pause.request_resume().expect("explicit Resume request");
+    pause
+        .request_resume(old_pause.generation)
+        .expect("explicit Resume request");
 
     pause.observe_focus_loss().expect("newer focus edge");
     let current_pause = pause.snapshot();
     assert!(current_pause.is_paused());
     assert!(current_pause.generation > old_pause.generation);
     assert!(!pause.resume_intent_matches(current_pause));
+    assert_eq!(
+        pause.resume_disposition(old_pause.generation),
+        ResumeDisposition::Superseded
+    );
     assert!(
         !pause
             .try_commit_resume(old_pause)
@@ -55,26 +71,21 @@ fn a_new_focus_edge_fences_an_older_resume_intent() {
 }
 
 #[test]
-fn shell_staleness_check_distinguishes_resume_commit_from_a_new_pause() {
+fn commit_ack_survives_a_new_focus_loss_before_active_publication() {
     let pause = PauseControl::default();
     pause.observe_focus_loss().expect("focus edge");
     let paused = pause.snapshot();
-    pause.request_resume().expect("explicit Resume request");
-
-    // Model the worker's pause-latch CAS before its immediately following
-    // Resume-intent clear and progress publication.
-    let committed_generation = paused.generation + 1;
-    pause.state.store(
-        PauseControl::encode(committed_generation, 0),
-        Ordering::Release,
+    pause
+        .request_resume(paused.generation)
+        .expect("explicit Resume request");
+    assert!(pause.try_commit_resume(paused).expect("resume CAS"));
+    pause.observe_focus_loss().expect("loss before shell poll");
+    assert!(pause.snapshot().focus);
+    assert_eq!(
+        pause.resume_disposition(paused.generation),
+        ResumeDisposition::Committed,
+        "the shell can acknowledge the committed Resume even though Paused is republished"
     );
-    assert!(!pause.resume_intent_is_stale());
-
-    pause.state.store(
-        PauseControl::encode(committed_generation + 1, super::PAUSE_FOCUS),
-        Ordering::Release,
-    );
-    assert!(pause.resume_intent_is_stale());
 }
 
 #[test]
@@ -82,7 +93,9 @@ fn manual_pause_revokes_a_pending_resume() {
     let pause = PauseControl::default();
     pause.observe_focus_loss().expect("focus edge");
     let first = pause.snapshot();
-    pause.request_resume().expect("explicit Resume request");
+    pause
+        .request_resume(first.generation)
+        .expect("explicit Resume request");
 
     pause
         .request_manual_pause()
@@ -91,7 +104,37 @@ fn manual_pause_revokes_a_pending_resume() {
     assert!(latest.manual && latest.focus);
     assert!(latest.generation > first.generation);
     assert!(!pause.resume_intent_matches(latest));
+    assert_eq!(
+        pause.resume_disposition(first.generation),
+        ResumeDisposition::Canceled
+    );
     assert!(!pause.try_commit_resume(first).expect("stale commit check"));
+    assert!(
+        pause.request_resume(first.generation).is_err(),
+        "a delayed Resume cannot be rebound to a newer pause"
+    );
+}
+
+#[test]
+fn newer_resume_survives_a_delayed_old_resume_commit_after_manual_pause() {
+    let pause = PauseControl::default();
+    pause.observe_focus_loss().expect("focus edge");
+    let old = pause.snapshot();
+    pause.request_resume(old.generation).expect("old Resume");
+
+    // This ordering used to be lost when the Pause path cleared a second
+    // atomic after publishing its generation.
+    pause.request_manual_pause().expect("new manual Pause CAS");
+    let latest = pause.snapshot();
+    pause
+        .request_resume(latest.generation)
+        .expect("new Resume after manual Pause");
+    assert!(!pause.try_commit_resume(old).expect("delayed old commit"));
+    assert!(pause.resume_intent_matches(pause.snapshot()));
+    assert_eq!(
+        pause.resume_disposition(latest.generation),
+        ResumeDisposition::Pending
+    );
 }
 
 #[test]
@@ -99,7 +142,9 @@ fn focus_edge_racing_resume_commit_always_leaves_focus_loss_latched() {
     let pause = Arc::new(PauseControl::default());
     pause.observe_focus_loss().expect("focus edge");
     let snapshot = pause.snapshot();
-    pause.request_resume().expect("explicit Resume request");
+    pause
+        .request_resume(snapshot.generation)
+        .expect("explicit Resume request");
     let barrier = Arc::new(Barrier::new(3));
 
     let resume_pause = Arc::clone(&pause);
@@ -126,7 +171,7 @@ fn focus_edge_racing_resume_commit_always_leaves_focus_loss_latched() {
 
 #[test]
 fn progress_projection_advances_without_worker_publication() {
-    let clock = PlaybackClockState::new(QpcTicks::from_raw(1_000), DurationTicks::ZERO).unwrap();
+    let clock = PlaybackClockState::new(QpcTicks::from_raw(1_000));
     let shared = SharedProgressClock::default();
     shared.publish(&clock);
     let anchor = shared.load().expect("published playback anchor");
@@ -166,8 +211,7 @@ fn final_down_lease_proof_rechecks_a_cas_race_once_and_fails_closed() {
 
 #[test]
 fn progress_projection_freezes_pause_and_excludes_pause_on_resume() {
-    let mut clock =
-        PlaybackClockState::new(QpcTicks::from_raw(1_000), DurationTicks::ZERO).unwrap();
+    let mut clock = PlaybackClockState::new(QpcTicks::from_raw(1_000));
     let shared = SharedProgressClock::default();
     let qpc_clock = test_qpc_clock();
 
@@ -182,9 +226,7 @@ fn progress_projection_freezes_pause_and_excludes_pause_on_resume() {
         1_000
     );
 
-    clock
-        .exit_pause(PauseReason::Manual, QpcTicks::from_raw(5_000))
-        .unwrap();
+    clock.resume_pause(QpcTicks::from_raw(5_000)).unwrap();
     shared.publish(&clock);
     let resumed_anchor = shared.load().expect("published resume anchor");
     assert!(!resumed_anchor.paused);
@@ -196,7 +238,7 @@ fn progress_projection_freezes_pause_and_excludes_pause_on_resume() {
 
 #[test]
 fn progress_projection_clamps_before_future_epoch() {
-    let clock = PlaybackClockState::new(QpcTicks::from_raw(2_000), DurationTicks::ZERO).unwrap();
+    let clock = PlaybackClockState::new(QpcTicks::from_raw(2_000));
     let shared = SharedProgressClock::default();
     shared.publish(&clock);
     let anchor = shared.load().expect("published future anchor");
@@ -209,7 +251,7 @@ fn progress_projection_clamps_before_future_epoch() {
 
 #[test]
 fn terminal_progress_projection_stays_frozen() {
-    let clock = PlaybackClockState::new(QpcTicks::from_raw(1_000), DurationTicks::ZERO).unwrap();
+    let clock = PlaybackClockState::new(QpcTicks::from_raw(1_000));
     let shared = SharedProgressClock::default();
     shared.publish_terminal(&clock, QpcTicks::from_raw(3_000));
     let anchor = shared.load().expect("published terminal anchor");
@@ -223,8 +265,7 @@ fn terminal_progress_projection_stays_frozen() {
 
 #[test]
 fn focus_pause_before_future_epoch_remains_clamped() {
-    let mut clock =
-        PlaybackClockState::new(QpcTicks::from_raw(1_000), DurationTicks::ZERO).unwrap();
+    let mut clock = PlaybackClockState::new(QpcTicks::from_raw(1_000));
     clock
         .enter_pause(PauseReason::Focus, QpcTicks::from_raw(900))
         .unwrap();

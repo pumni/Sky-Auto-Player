@@ -170,11 +170,11 @@ fn immediate_resume_worker_decision_sends_due_down_before_retired_cleanup_floor(
             .expect("Resume QPC tick increment"),
     );
     harness
-        .commit_resume_for_test(
-            sky_dispatch_core::clock::PauseReason::Manual,
-            resume_commit_qpc,
-        )
-        .expect("commit immediate Resume at controlled QPC");
+        .resources
+        .playback
+        .resume_pause(resume_commit_qpc)
+        .expect("checked immediate Resume at controlled QPC");
+    harness.progress_clock.publish(&harness.resources.playback);
     assert!(!harness.is_paused_for_test());
 
     let retired_floor_ticks = qpc_clock

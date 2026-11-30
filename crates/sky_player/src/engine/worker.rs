@@ -316,6 +316,10 @@ pub(crate) struct WorkerRuntime {
     pub(crate) precision_gate_qpc_sample_count_for_test: u8,
     #[cfg(test)]
     pub(crate) precision_gate_qpc_sample_failure_index_for_test: Option<u8>,
+    /// A pause creates a lifecycle cleanup obligation even when the tracked
+    /// key mask is empty: scheduler state and a partially admitted packet
+    /// must be retired under the original target authority before Resume.
+    /// This remains true while background focus withholds cleanup.
     pause_cleanup_pending: bool,
     pub(crate) modifier_hold_started_ticks: Option<QpcTicks>,
     last_dispatch_deadline_wake_qpc: Option<QpcTicks>,

@@ -114,6 +114,7 @@ fn native_monitor_runtime_stall_expires_lease_and_resumption_cannot_heal_it() {
             target_hwnd: Some(0),
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
+            dry_run_pause_generation: AtomicU64::new(0),
             player: Some(player.clone()),
             supervisor_wake: Arc::new(
                 sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
@@ -716,6 +717,7 @@ fn native_monitor_real_unwind_drops_guard_and_signals_panic_release_once() {
             target_hwnd: Some(0),
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
+            dry_run_pause_generation: AtomicU64::new(0),
             player: Some(player.clone()),
             supervisor_wake: Arc::new(
                 sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
@@ -898,6 +900,7 @@ fn native_monitor_intentional_stop_disarms_guard_without_unwind_signal() {
             target_hwnd: Some(0),
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
+            dry_run_pause_generation: AtomicU64::new(0),
             player: Some(player.clone()),
             supervisor_wake: Arc::new(
                 sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
@@ -989,6 +992,7 @@ fn native_monitor_activation_failure_does_not_arm_guard() {
             target_hwnd: Some(0),
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
+            dry_run_pause_generation: AtomicU64::new(0),
             player: None,
             supervisor_wake: Arc::new(
                 sky_dispatch_win32::event::OwnedEvent::new_auto_reset()

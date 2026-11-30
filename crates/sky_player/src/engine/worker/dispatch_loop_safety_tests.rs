@@ -1,7 +1,11 @@
 use super::replan_timing::prepare_from_worker_direct_evaluation;
 use super::support::{qpc_offset, send_decision_at, test_chord};
+use crate::engine::shared::{
+    PauseControl, ResumeDisposition, SupervisorLeaseState, SystemPowerState,
+};
 use crate::engine::test_support::ProductionDispatchTestHarness;
 use crate::engine::worker::{DispatchOutcome, FinalDownAdmissionResult};
+use sky_dispatch_core::clock::{PauseReason, PlaybackClockState};
 use sky_dispatch_core::executor::DispatchDecision;
 use sky_dispatch_core::time::{DurationTicks, QpcTicks, TimelineTicks};
 use sky_dispatch_win32::input::{
@@ -10,6 +14,97 @@ use sky_dispatch_win32::input::{
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+#[test]
+fn exact_foreground_mismatch_during_resume_supersedes_and_allows_a_fresh_request() {
+    struct ForegroundReset;
+    impl Drop for ForegroundReset {
+        fn drop(&mut self) {
+            sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+            sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
+        }
+    }
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundReset;
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(2));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(202)));
+
+    let focus_active = AtomicBool::new(true);
+    let pause = PauseControl::default();
+    pause.observe_focus_loss().expect("original focus loss");
+    let original = pause.snapshot();
+    pause
+        .request_resume(original.generation)
+        .expect("Resume for original pause");
+    let mut clock = PlaybackClockState::new(QpcTicks::from_raw(10));
+    clock
+        .enter_pause(PauseReason::Focus, QpcTicks::from_raw(20))
+        .unwrap();
+    let candidate = super::super::prepare_resume_clock_candidate(&clock, QpcTicks::from_raw(30))
+        .expect("checked local clock candidate");
+
+    assert!(
+        !super::super::record_resume_focus_loss_if_observed(&pause, &focus_active, true, 1,)
+            .expect("missed watcher edge becomes a pause generation")
+    );
+    assert!(
+        !super::super::commit_resume_clock_candidate(&pause, original, &mut clock, candidate,)
+            .expect("stale Resume cannot commit")
+    );
+    assert!(clock.is_paused());
+    assert_eq!(
+        pause.resume_disposition(original.generation),
+        ResumeDisposition::Superseded
+    );
+
+    let latest = pause.snapshot();
+    pause
+        .request_resume(latest.generation)
+        .expect("fresh Resume for observed exact mismatch");
+    assert!(pause.resume_intent_matches(latest));
+}
+
+#[test]
+fn clock_failure_and_terminal_control_leave_resume_uncommitted() {
+    let pause = PauseControl::default();
+    pause.observe_focus_loss().expect("focus loss");
+    let snapshot = pause.snapshot();
+    pause
+        .request_resume(snapshot.generation)
+        .expect("Resume request");
+
+    let mut overflowing_clock = PlaybackClockState::new(QpcTicks::from_raw(u64::MAX));
+    overflowing_clock
+        .enter_pause(PauseReason::Manual, QpcTicks::from_raw(0))
+        .unwrap();
+    assert!(
+        super::super::prepare_resume_clock_candidate(&overflowing_clock, QpcTicks::from_raw(1),)
+            .is_err()
+    );
+    assert_eq!(
+        pause.resume_disposition(snapshot.generation),
+        ResumeDisposition::Pending
+    );
+    assert!(overflowing_clock.is_paused());
+
+    let quit = AtomicBool::new(false);
+    let skip = AtomicBool::new(true);
+    let panic = AtomicBool::new(false);
+    let supervisor = SupervisorLeaseState::new(QpcTicks::ZERO);
+    let power = SystemPowerState::default();
+    assert!(super::super::pause_exit_terminal_requested(
+        &quit,
+        &skip,
+        &panic,
+        &supervisor,
+        &power,
+    ));
+    assert!(pause.is_paused());
+    assert_eq!(
+        pause.resume_disposition(snapshot.generation),
+        ResumeDisposition::Pending
+    );
+}
 
 #[test]
 fn attempted_mixed_down_terminates_after_one_packet_and_verified_cleanup() {
@@ -358,7 +453,7 @@ fn focus_loss_before_first_down_keeps_onset_unattempted_until_safe_resume() {
     assert!(harness.pause_control.is_paused());
     harness
         .pause_control
-        .request_resume()
+        .request_resume(pause_snapshot.generation)
         .expect("explicit Resume is accepted for the observed pause generation");
     assert!(
         harness
@@ -370,7 +465,7 @@ fn focus_loss_before_first_down_keeps_onset_unattempted_until_safe_resume() {
     harness
         .resources
         .playback
-        .exit_pause(sky_dispatch_core::clock::PauseReason::Focus, restored_at)
+        .resume_pause(restored_at)
         .expect("close focus pause interval");
     harness.progress_clock.publish(&harness.resources.playback);
     let resumed = harness
@@ -634,7 +729,7 @@ fn fresh_foreground_rejection_latches_focus_pause_until_explicit_resume() {
     let pause_snapshot = harness.pause_control.snapshot();
     harness
         .pause_control
-        .request_resume()
+        .request_resume(pause_snapshot.generation)
         .expect("explicit Resume from the observed focus pause");
     assert!(
         harness
@@ -646,7 +741,7 @@ fn fresh_foreground_rejection_latches_focus_pause_until_explicit_resume() {
     harness
         .resources
         .playback
-        .exit_pause(sky_dispatch_core::clock::PauseReason::Focus, resumed_at)
+        .resume_pause(resumed_at)
         .expect("close the focus interval after verified cleanup and Resume");
     harness.progress_clock.publish(&harness.resources.playback);
     assert!(!harness.resources.playback.is_paused());

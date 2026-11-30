@@ -207,7 +207,7 @@ fn production_verified_cleanup_resume_fixture() -> (
     let resume_at = harness.qpc_now_for_test().expect("Resume command QPC");
     harness.set_pause_requested_for_test(false);
     let resumed_epoch = harness
-        .commit_resume_for_test(sky_dispatch_core::clock::PauseReason::Manual, resume_at)
+        .commit_resume_for_test(resume_at)
         .expect("commit Resume control");
     (harness, packets, resumed_epoch)
 }

@@ -347,3 +347,65 @@ fn repeated_pending_controls_and_invalid_transitions_match_command_contract() {
         .expect_err("foreign session");
     assert!(foreign_error.contains("stale or foreign"));
 }
+
+#[test]
+fn stale_supervisor_observation_cannot_clear_a_newer_pending_generation() {
+    let old = PendingPlaybackControl {
+        command: PlaybackPendingControl::Resume,
+        generation: 4,
+    };
+    let newer = PendingPlaybackControl {
+        command: PlaybackPendingControl::Resume,
+        generation: 5,
+    };
+    let pending = Mutex::new(Some(old));
+
+    let observed = pending
+        .lock()
+        .expect("first pending token")
+        .expect("old pending control");
+    *pending.lock().expect("replace pending token") = Some(newer);
+
+    assert!(!clear_pending_if_matches(&pending, observed));
+    assert_eq!(
+        *pending.lock().expect("new pending token remains"),
+        Some(newer)
+    );
+}
+
+#[test]
+fn manual_cancel_allows_a_fresh_resume_and_stop_retires_old_intent() {
+    let events = Arc::new(Mutex::new(NativeEventHub::default()));
+    let service = NativePlaybackService::new(ActivityCoordinator::default());
+    let active = active_for_control(
+        PlaybackSessionState::Paused,
+        Some(PlaybackPendingControl::Resume),
+    );
+    *service.active.lock().expect("active") = Some(active.clone());
+
+    let cancelled = service
+        .command("playback.pause", active.session_id.clone(), events.clone())
+        .expect("manual Pause cancels the pending generation");
+    assert_eq!(cancelled.pending_command, None);
+    let fresh = service
+        .command("playback.resume", active.session_id.clone(), events.clone())
+        .expect("fresh Resume is not stuck behind the canceled token");
+    assert_eq!(fresh.state, PlaybackSessionState::Playing);
+    assert_eq!(fresh.pending_command, None);
+
+    let active = active_for_control(
+        PlaybackSessionState::Paused,
+        Some(PlaybackPendingControl::Resume),
+    );
+    *service.active.lock().expect("replace active") = Some(active.clone());
+    let stopped = service
+        .command("playback.stop", active.session_id.clone(), events.clone())
+        .expect("Stop retires the queued Resume");
+    assert_eq!(stopped.state, PlaybackSessionState::Stopping);
+    assert_eq!(stopped.pending_command, None);
+    assert!(
+        service
+            .command("playback.resume", active.session_id.clone(), events)
+            .is_err()
+    );
+}

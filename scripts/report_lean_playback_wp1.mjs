@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { analyzePilotRun, extractExactIntegerField, summarizeTicks } from './analyze_chord_reception.mjs';
 import { pairedSessionOrder } from './lean_receive_only_v1.mjs';
@@ -28,34 +29,87 @@ export function runBoundedGit(args, { executable = 'git', timeoutMs = 30_000 } =
   };
   delete env.GIT_ASKPASS;
   delete env.SSH_ASKPASS;
-  const result = spawnSync(executable, args, {
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    killSignal: 'SIGKILL',
-    maxBuffer: 1024 * 1024,
-    windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env,
-  });
-  if (result.error) {
-    return {
-      ok: false,
-      failure: result.error.code === 'ETIMEDOUT' ? 'git_timeout' : 'git_spawn_or_io_error',
-      stdout: result.stdout ?? '',
-      stderr: result.stderr ?? '',
-      exitCode: null,
+  return new Promise((resolve) => {
+    const deadline = performance.now() + timeoutMs;
+    let child;
+    let stdout = '';
+    let stderr = '';
+    let exitCode = null;
+    let exited = false;
+    let stdoutEnded = false;
+    let stderrEnded = false;
+    let settled = false;
+    let timeoutTimer;
+    const settle = (failure = null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutTimer);
+      if (failure && child && !exited) child.kill('SIGKILL');
+      if (failure) {
+        child?.stdout?.destroy();
+        child?.stderr?.destroy();
+        resolve({ ok: false, failure, stdout, stderr, exitCode });
+      } else {
+        resolve({
+          ok: exitCode === 0,
+          failure: exitCode === 0 ? null : 'git_exit_nonzero',
+          stdout,
+          stderr,
+          exitCode,
+        });
+      }
     };
-  }
-  return {
-    ok: result.status === 0,
-    failure: result.status === 0 ? null : 'git_exit_nonzero',
-    stdout: result.stdout ?? '',
-    stderr: result.stderr ?? '',
-    exitCode: result.status,
-  };
+    const maybeComplete = () => {
+      if (exited && stdoutEnded && stderrEnded) settle();
+    };
+    const armDeadline = () => {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        settle(exited ? 'git_pipe_drain_timeout' : 'git_timeout');
+      } else {
+        timeoutTimer = setTimeout(() => {
+          settle(exited ? 'git_pipe_drain_timeout' : 'git_timeout');
+        }, remaining);
+      }
+    };
+    try {
+      child = spawn(executable, args, {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env,
+      });
+      const append = (name, chunk) => {
+        const current = name === 'stdout' ? stdout : stderr;
+        if (current.length + chunk.length > 1024 * 1024) {
+          settle('git_output_limit_exceeded');
+        } else if (name === 'stdout') {
+          stdout += chunk;
+        } else {
+          stderr += chunk;
+        }
+      };
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => append('stdout', chunk));
+      child.stderr.on('data', (chunk) => append('stderr', chunk));
+      child.stdout.on('end', () => { stdoutEnded = true; maybeComplete(); });
+      child.stderr.on('end', () => { stderrEnded = true; maybeComplete(); });
+      child.stdout.on('error', () => settle('git_pipe_read_failed'));
+      child.stderr.on('error', () => settle('git_pipe_read_failed'));
+      child.once('error', () => settle('git_spawn_or_io_error'));
+      child.once('exit', (code) => {
+        exited = true;
+        exitCode = code;
+        maybeComplete();
+      });
+      armDeadline();
+    } catch {
+      settle('git_spawn_or_io_error');
+    }
+  });
 }
 
-export function getWp1CampaignCloseProof(manifest, { runGit = runBoundedGit, now = () => new Date() } = {}) {
+export async function getWp1CampaignCloseProof(manifest, { runGit = runBoundedGit, now = () => new Date() } = {}) {
   const expectedTip = manifest.source?.revision;
   const proof = {
     contract: 'wp1-campaign-close-proof-v1',
@@ -78,7 +132,8 @@ export function getWp1CampaignCloseProof(manifest, { runGit = runBoundedGit, now
     ['remote', 'get-url', 'origin'],
     ['status', '--porcelain', '--untracked-files=all'],
   ];
-  const local = localCommands.map((args) => runGit(['-C', repoRoot, ...args], { timeoutMs: 5_000 }));
+  const local = await Promise.all(localCommands.map((args) =>
+    runGit(['-C', repoRoot, ...args], { timeoutMs: 5_000 })));
   if (local.some((result) => !result.ok)) {
     proof.failure = 'local_identity_query_failed';
     proof.completed_utc = now().toISOString();
@@ -96,7 +151,7 @@ export function getWp1CampaignCloseProof(manifest, { runGit = runBoundedGit, now
   proof.local_source_valid = !localSourceMismatch;
 
   proof.remote_query_started_utc = now().toISOString();
-  const remote = runGit(['-C', repoRoot, '-c', 'core.askpass=', '-c', 'credential.helper=',
+  const remote = await runGit(['-C', repoRoot, '-c', 'core.askpass=', '-c', 'credential.helper=',
     '-c', 'credential.interactive=never', '-c', 'core.sshCommand=ssh -o BatchMode=yes',
     'ls-remote', '--exit-code', 'origin', `refs/heads/${wp1Branch}`], {
     timeoutMs: 30_000,
@@ -172,6 +227,26 @@ function validateCompletionReceipt(outputRoot, row, planSha256, manifestSha256, 
   assert(sameHashMap(receipt.raw_sha256, actualRawHashes),
     'completion receipt raw evidence hashes mismatch');
   return { ...receipt, raw_file_count: Object.keys(actualRawHashes).length };
+}
+
+export function validateCompletedPriorCase(
+  outputRoot, row, planSha256, manifestSha256, manifest, { requireSuccessfulExit = true } = {}) {
+  const directory = path.join(outputRoot, row.id);
+  assert(!fs.existsSync(path.join(directory, 'failure.json')),
+    'prior row has a failure record');
+  assert(!fs.existsSync(path.join(directory, 'runner-failure.json')),
+    'prior row has a runner failure record');
+  const result = readCase(outputRoot, row, planSha256, manifestSha256, manifest);
+  assert(result.valid === true, 'prior row analysis is invalid');
+  const completion = validateCompletionReceipt(
+    outputRoot, row, planSha256, manifestSha256, result);
+  if (requireSuccessfulExit) {
+    assert(completion.wrapper_timeout === false,
+      'prior row outer wrapper exceeded its wait ceiling');
+    assert(completion.case_exit_code === 0,
+      'prior row observed outer process did not exit successfully');
+  }
+  return { result, completion };
 }
 
 function readCase(outputRoot, row, planSha256, manifestSha256, manifest) {
@@ -279,7 +354,7 @@ export function summarizePairs(perRun, freq) {
   return { pairs, by_width: byWidth };
 }
 
-export function buildPairedReport(output, planSha, manifestSha, manifest, { campaignCloseProof = null } = {}) {
+export async function buildPairedReport(output, planSha, manifestSha, manifest, { campaignCloseProof = null } = {}) {
   const rows = pairedSessionOrder();
   const perRun = rows.map((row) => {
     let status = 'NOT RUN';
@@ -291,8 +366,12 @@ export function buildPairedReport(output, planSha, manifestSha, manifest, { camp
       if (fs.existsSync(failurePath)) return {
         row_id: row.id, status: 'FAIL', valid: false, failure: json(failurePath),
       };
-      const result = readCase(output, row, planSha, manifestSha, manifest);
-      const completion = validateCompletionReceipt(output, row, planSha, manifestSha, result);
+      const runnerFailurePath = path.join(directory, 'runner-failure.json');
+      if (fs.existsSync(runnerFailurePath)) return {
+        row_id: row.id, status: 'FAIL', valid: false, failure: json(runnerFailurePath),
+      };
+      const { result, completion } = validateCompletedPriorCase(
+        output, row, planSha, manifestSha, manifest, { requireSuccessfulExit: false });
       if (completion.wrapper_timeout) {
         return {
           ...result, status: 'INCOMPLETE', valid: false,
@@ -308,7 +387,7 @@ export function buildPairedReport(output, planSha, manifestSha, manifest, { camp
         };
       }
       return {
-        ...result, status: result.valid ? 'PASS' : 'FAIL',
+        ...result, status: 'PASS', valid: true,
         completion: {
           wrapper_timeout: false,
           case_exit_code: completion.case_exit_code,
@@ -321,7 +400,7 @@ export function buildPairedReport(output, planSha, manifestSha, manifest, { camp
       return { row_id: row.id, status, valid: false, reason: error.message };
     }
   });
-  const closeProof = campaignCloseProof ?? getWp1CampaignCloseProof(manifest);
+  const closeProof = campaignCloseProof ?? await getWp1CampaignCloseProof(manifest);
   const report = {
     schema: 2,
     finalization_contract: 'wp1-observed-outer-case-exit-v1',
@@ -337,9 +416,9 @@ export function buildPairedReport(output, planSha, manifestSha, manifest, { camp
   return report;
 }
 
-function main(argv) {
+async function main(argv) {
   const [mode, planFile, planSha, manifestFile, manifestSha, output, rowId] = argv;
-  assert((['case', 'diagnostic'].includes(mode) && argv.length === 7) ||
+  assert((['case', 'diagnostic', 'continuation'].includes(mode) && argv.length === 7) ||
     (mode === 'paired' && argv.length === 6), 'invalid reporting command');
   assert(/^[0-9a-f]{64}$/.test(planSha) && /^[0-9a-f]{64}$/.test(manifestSha) &&
     hash(planFile) === planSha && hash(manifestFile) === manifestSha, 'approved plan or manifest hash mismatch');
@@ -350,28 +429,35 @@ function main(argv) {
     JSON.stringify(plan.rows) === JSON.stringify(rows) && manifest.profile === plan.profile &&
     manifest.schema === 1 && manifest.build_provenance === 'fresh_pinned_dist_build' &&
     path.resolve(output) === path.resolve(manifest.output_root), 'invalid approved plan/manifest bindings');
-  if (mode === 'case' || mode === 'diagnostic') {
+  if (mode === 'case' || mode === 'diagnostic' || mode === 'continuation') {
     const row = rows.find((candidate) => candidate.id === rowId);
     assert(row, 'unknown approved row');
+    if (mode === 'continuation') {
+      const { completion } = validateCompletedPriorCase(output, row, planSha, manifestSha, manifest);
+      process.stdout.write(JSON.stringify({ row_id: row.id, continuation_valid: true,
+        case_exit_code: completion.case_exit_code }) + '\n');
+      return;
+    }
     const result = readCase(output, row, planSha, manifestSha, manifest);
     if (mode === 'diagnostic') {
       // Read-only replay never contributes to campaign aggregation.
       process.stdout.write(JSON.stringify({ ...result, diagnostic_only: true, accepted_for_aggregation: false,
-        historical_failure_record_present: fs.existsSync(path.join(output, row.id, 'failure.json')) }, null, 2) + '\n');
+        historical_failure_record_present: fs.existsSync(path.join(output, row.id, 'failure.json')),
+        historical_runner_failure_record_present: fs.existsSync(path.join(output, row.id, 'runner-failure.json')) }, null, 2) + '\n');
     } else {
       fs.writeFileSync(path.join(output, row.id, 'analysis.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
     }
     process.exitCode = result.valid ? 0 : 1;
     return;
   }
-  const report = buildPairedReport(output, planSha, manifestSha, manifest);
+  const report = await buildPairedReport(output, planSha, manifestSha, manifest);
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   process.exitCode = report.campaign_complete ? 0 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { main(process.argv.slice(2)); } catch (error) {
+  main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(error.message + '\n');
     process.exitCode = 1;
-  }
+  });
 }

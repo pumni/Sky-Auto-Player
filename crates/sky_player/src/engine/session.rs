@@ -1135,18 +1135,33 @@ impl NativeDispatchSession {
         }
         #[cfg(not(any(test, feature = "test-support")))]
         {
-            if self.shared.lifecycle.lifecycle.load(Ordering::Acquire) != LIFECYCLE_RUNNING {
-                return Err("session commands require a running worker".to_string());
-            }
-            self.shared
-                .commands
-                .pause_control
-                .request_manual_pause()
-                .map_err(str::to_string)?;
-            let _ = self.shared.commands.interrupt.signal();
-            self.signal_supervisor_wake();
-            Ok(())
+            self.pause_with_control_generation().map(|_| ())
         }
+    }
+
+    /// Request a manual Pause and return the control generation created by
+    /// this request. The desktop supervisor uses it to acknowledge only this
+    /// pause lifecycle even when newer focus transitions coalesce publication.
+    pub fn pause_with_control_generation(&self) -> Result<u64, String> {
+        if self.shared.lifecycle.lifecycle.load(Ordering::Acquire) != LIFECYCLE_RUNNING {
+            return Err("session commands require a running worker".to_string());
+        }
+        let generation = self
+            .shared
+            .commands
+            .pause_control
+            .request_manual_pause()
+            .map_err(str::to_string)?;
+        let _ = self.shared.commands.interrupt.signal();
+        self.signal_supervisor_wake();
+        Ok(generation)
+    }
+
+    /// Snapshot the current pause episode before a caller enters its own
+    /// command queue. Passing this value back to `resume_for_generation`
+    /// prevents a delayed command from authorizing a later pause episode.
+    pub fn pause_control_generation(&self) -> u64 {
+        self.shared.commands.pause_control.generation()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1210,6 +1225,13 @@ impl NativeDispatchSession {
     }
 
     pub fn resume(&self) -> Result<(), String> {
+        let expected_generation = self.pause_control_generation();
+        self.resume_for_generation(expected_generation).map(|_| ())
+    }
+
+    /// Request Resume only for the pause episode captured by the command
+    /// caller. Returns that episode token for generation-bound supervision.
+    pub fn resume_for_generation(&self, expected_generation: u64) -> Result<u64, String> {
         if self.shared.lifecycle.lifecycle.load(Ordering::Acquire) != LIFECYCLE_RUNNING {
             return Err("session commands require a running worker".to_string());
         }
@@ -1221,11 +1243,11 @@ impl NativeDispatchSession {
         self.shared
             .commands
             .pause_control
-            .request_resume()
+            .request_resume(expected_generation)
             .map_err(str::to_string)?;
         let _ = self.shared.commands.interrupt.signal();
         self.signal_supervisor_wake();
-        Ok(())
+        Ok(expected_generation)
     }
 
     pub fn skip(&self) -> Result<(), String> {
@@ -1907,10 +1929,20 @@ impl NativeDispatchSession {
         }
     }
 
-    /// Whether a queued Resume lost its pause-generation fence to a newer
-    /// manual Pause or observed focus-loss edge.
-    pub fn resume_intent_is_stale(&self) -> bool {
-        self.shared.commands.pause_control.resume_intent_is_stale()
+    /// Worker acknowledgment for the exact pause episode that authorized a
+    /// Resume request. This remains observable if progress publication is
+    /// coalesced with a subsequent focus-loss pause.
+    pub fn resume_disposition(&self, token: u64) -> super::ResumeDisposition {
+        self.shared.commands.pause_control.resume_disposition(token)
+    }
+
+    /// Whether the worker's paused publication acknowledges this manual
+    /// pause request or a later pause episode.
+    pub fn pause_request_is_acknowledged(&self, token: u64) -> bool {
+        self.shared
+            .commands
+            .pause_control
+            .pause_request_is_acknowledged(token)
     }
 
     /// Whether terminal supervision has latched expiry authority. A latched

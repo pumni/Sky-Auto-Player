@@ -95,7 +95,6 @@ fn paused_wait_state_is_stable(
 
 #[allow(clippy::too_many_arguments)]
 fn wait_for_blocked_resume_replan(
-    now_qpc: sky_dispatch_win32::clock::QpcTicks,
     control_signals: FinalControlSignals<'_>,
     expected_pause: PauseSnapshot,
     focus_active: &AtomicBool,
@@ -103,10 +102,7 @@ fn wait_for_blocked_resume_replan(
     require_focus: bool,
     target: &SessionTarget,
     expected_target: Option<TargetStamp>,
-    qpc_clock: sky_dispatch_win32::clock::QpcClock,
-    waiter: &sky_dispatch_win32::wait::HybridWaiter,
     interrupt: &sky_dispatch_win32::event::OwnedEvent,
-    local_metrics: &mut super::WorkerMetricsLocal,
     terminal_error: &mut Option<String>,
 ) -> bool {
     let Some(system_power) = control_signals.system_power else {
@@ -133,7 +129,6 @@ fn wait_for_blocked_resume_replan(
         return true;
     }
 
-    let _ = (now_qpc, qpc_clock, waiter, local_metrics);
     match interrupt.wait_indefinitely() {
         Ok(()) => true,
         Err(error) => {
@@ -167,25 +162,18 @@ enum ResumeTargetCheck {
     Exit,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_resume_target_or_wait(
-    now_ticks: sky_dispatch_win32::clock::QpcTicks,
     resume_wait_signals: FinalControlSignals<'_>,
     expected_pause: PauseSnapshot,
     focus_active: &AtomicBool,
     require_focus: bool,
     target: &SessionTarget,
-    must_match: Option<TargetStamp>,
-    qpc_clock: sky_dispatch_win32::clock::QpcClock,
-    waiter: &sky_dispatch_win32::wait::HybridWaiter,
     interrupt: &sky_dispatch_win32::event::OwnedEvent,
     runtime: &mut super::WorkerRuntime,
-    metrics: &mut super::WorkerMetricsLocal,
 ) -> ResumeTargetCheck {
     let Some(stamp) = load_target_stamp(target) else {
         runtime.verified_target = None;
         return if wait_for_blocked_resume_replan(
-            now_ticks,
             resume_wait_signals,
             expected_pause,
             focus_active,
@@ -193,10 +181,7 @@ fn resolve_resume_target_or_wait(
             require_focus,
             target,
             None,
-            qpc_clock,
-            waiter,
             interrupt,
-            metrics,
             &mut runtime.terminal_error,
         ) {
             ResumeTargetCheck::Replan
@@ -204,15 +189,9 @@ fn resolve_resume_target_or_wait(
             ResumeTargetCheck::Exit
         };
     };
-    let stale_against_expected = must_match
-        .is_some_and(|expected| !target_stamp_still_current(target, expected) || stamp != expected);
-    if !focus_matches_hwnd(require_focus, focus_active, stamp.hwnd)
-        || !target_stamp_still_current(target, stamp)
-        || stale_against_expected
-    {
+    if !focus_matches(require_focus, focus_active) || !target_stamp_still_current(target, stamp) {
         runtime.verified_target = None;
         return if wait_for_blocked_resume_replan(
-            now_ticks,
             resume_wait_signals,
             expected_pause,
             focus_active,
@@ -220,10 +199,7 @@ fn resolve_resume_target_or_wait(
             require_focus,
             target,
             Some(stamp),
-            qpc_clock,
-            waiter,
             interrupt,
-            metrics,
             &mut runtime.terminal_error,
         ) {
             ResumeTargetCheck::Replan
@@ -239,6 +215,10 @@ struct PauseExitContext<'a> {
     expected_pause: PauseSnapshot,
     qpc_clock: sky_dispatch_win32::clock::QpcClock,
     supervisor_expired: &'a SupervisorLeaseState,
+    quit_requested: &'a AtomicBool,
+    skip_requested: &'a AtomicBool,
+    panic_requested: &'a AtomicBool,
+    system_power: &'a SystemPowerState,
     lease_timeout_ticks: DurationTicks,
     target: &'a SessionTarget,
     expected_target: TargetStamp,
@@ -257,6 +237,10 @@ fn complete_pause_exit(
         expected_pause,
         qpc_clock,
         supervisor_expired,
+        quit_requested,
+        skip_requested,
+        panic_requested,
+        system_power,
         lease_timeout_ticks,
         target,
         expected_target,
@@ -264,6 +248,15 @@ fn complete_pause_exit(
         require_focus,
         backend,
     } = context;
+    if pause_exit_terminal_requested(
+        quit_requested,
+        skip_requested,
+        panic_requested,
+        supervisor_expired,
+        system_power,
+    ) {
+        return Ok(None);
+    }
     let validation_ticks = match qpc_clock.now() {
         Ok(value) => value,
         Err(error) => {
@@ -291,9 +284,22 @@ fn complete_pause_exit(
         runtime.terminal_error = Some(error);
         return Err(());
     }
-    if !focus_matches_hwnd(require_focus, focus_active, expected_target.hwnd) {
+    if !record_resume_focus_loss_if_observed(
+        pause_control,
+        focus_active,
+        require_focus,
+        expected_target.hwnd,
+    )
+    .unwrap_or_else(|error| {
+        runtime.terminal_error = Some(error.to_string());
+        false
+    }) {
         runtime.verified_target = None;
-        return Ok(None);
+        return if runtime.terminal_error.is_some() {
+            Err(())
+        } else {
+            Ok(None)
+        };
     }
     let resumed_ticks = match qpc_clock.now() {
         Ok(value) => value,
@@ -302,6 +308,28 @@ fn complete_pause_exit(
             return Err(());
         }
     };
+    let resumed_clock = match prepare_resume_clock_candidate(playback, resumed_ticks) {
+        Ok(candidate) => candidate,
+        Err(error) => {
+            runtime.verified_target = None;
+            runtime.terminal_error = Some(format!("playback clock failure: {error}"));
+            return Err(());
+        }
+    };
+
+    // This is the Resume commit boundary. The candidate clock transition is
+    // already checked locally; terminal controls, lease, target, exact
+    // foreground and the generation-bound intent are revalidated immediately
+    // before the single atomic pause-state commit.
+    if pause_exit_terminal_requested(
+        quit_requested,
+        skip_requested,
+        panic_requested,
+        supervisor_expired,
+        system_power,
+    ) {
+        return Ok(None);
+    }
     if supervisor_expired.is_expired()
         || supervisor_expired.check_expired(resumed_ticks, lease_timeout_ticks)
     {
@@ -309,14 +337,32 @@ fn complete_pause_exit(
         runtime.terminal_error = Some("supervisor lease expired while paused".to_string());
         return Err(());
     }
-    if !target_stamp_still_current(target, expected_target)
-        || !focus_matches(require_focus, focus_active)
-        || !pause_control.resume_intent_matches(expected_pause)
-    {
+    if !target_stamp_still_current(target, expected_target) {
         runtime.verified_target = None;
         return Ok(None);
     }
-    match pause_control.try_commit_resume(expected_pause) {
+    if !record_resume_focus_loss_if_observed(
+        pause_control,
+        focus_active,
+        require_focus,
+        expected_target.hwnd,
+    )
+    .unwrap_or_else(|error| {
+        runtime.terminal_error = Some(error.to_string());
+        false
+    }) {
+        runtime.verified_target = None;
+        return if runtime.terminal_error.is_some() {
+            Err(())
+        } else {
+            Ok(None)
+        };
+    }
+    if !pause_control.resume_intent_matches(expected_pause) {
+        runtime.verified_target = None;
+        return Ok(None);
+    }
+    match commit_resume_clock_candidate(pause_control, expected_pause, playback, resumed_clock) {
         Ok(true) => {}
         Ok(false) => return Ok(None),
         Err(error) => {
@@ -324,21 +370,58 @@ fn complete_pause_exit(
             return Err(());
         }
     }
-    if playback.has_pause_reason(PauseReason::Manual)
-        && let Err(error) = playback.exit_pause(PauseReason::Manual, resumed_ticks)
-    {
-        runtime.verified_target = None;
-        runtime.terminal_error = Some(format!("playback clock failure: {error}"));
-        return Err(());
-    }
-    if playback.has_pause_reason(PauseReason::Focus)
-        && let Err(error) = playback.exit_pause(PauseReason::Focus, resumed_ticks)
-    {
-        runtime.verified_target = None;
-        runtime.terminal_error = Some(format!("playback clock failure: {error}"));
-        return Err(());
-    }
     Ok(Some(resumed_ticks))
+}
+
+fn pause_exit_terminal_requested(
+    quit_requested: &AtomicBool,
+    skip_requested: &AtomicBool,
+    panic_requested: &AtomicBool,
+    supervisor_expired: &SupervisorLeaseState,
+    system_power: &SystemPowerState,
+) -> bool {
+    quit_requested.load(Ordering::Acquire)
+        || skip_requested.load(Ordering::Acquire)
+        || panic_requested.load(Ordering::Acquire)
+        || supervisor_expired.is_expired()
+        || system_power.system_suspend_terminal()
+}
+
+fn record_resume_focus_loss_if_observed(
+    pause_control: &PauseControl,
+    focus_active: &AtomicBool,
+    require_focus: bool,
+    expected_hwnd: isize,
+) -> Result<bool, &'static str> {
+    if focus_matches_hwnd(require_focus, focus_active, expected_hwnd) {
+        return Ok(true);
+    }
+    if require_focus {
+        pause_control.observe_focus_loss()?;
+    }
+    Ok(false)
+}
+
+fn prepare_resume_clock_candidate(
+    playback: &super::PlaybackClockState,
+    resumed_ticks: sky_dispatch_win32::clock::QpcTicks,
+) -> Result<super::PlaybackClockState, sky_dispatch_core::time::TimeArithmeticError> {
+    let mut candidate = playback.clone();
+    candidate.resume_pause(resumed_ticks)?;
+    Ok(candidate)
+}
+
+fn commit_resume_clock_candidate(
+    pause_control: &PauseControl,
+    expected_pause: PauseSnapshot,
+    playback: &mut super::PlaybackClockState,
+    candidate: super::PlaybackClockState,
+) -> Result<bool, &'static str> {
+    if !pause_control.try_commit_resume(expected_pause)? {
+        return Ok(false);
+    }
+    *playback = candidate;
+    Ok(true)
 }
 
 pub(crate) fn publish_live_metrics_after_dispatch(
@@ -1740,23 +1823,31 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                     && focus_matches(config.focus.require_focus, focus_active)
                 {
                     let preflight_target = match resolve_resume_target_or_wait(
-                        now_ticks,
                         resume_wait_signals,
                         pause_snapshot,
                         focus_active,
                         config.focus.require_focus,
                         target,
-                        None,
-                        qpc_clock,
-                        &resources.waiter,
                         interrupt,
                         &mut core.runtime,
-                        &mut core.metrics,
                     ) {
                         ResumeTargetCheck::Ready(stamp) => stamp,
                         ResumeTargetCheck::Replan => continue,
                         ResumeTargetCheck::Exit => break,
                     };
+                    match record_resume_focus_loss_if_observed(
+                        pause_control,
+                        focus_active,
+                        config.focus.require_focus,
+                        preflight_target.hwnd,
+                    ) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(error) => {
+                            core.runtime.terminal_error = Some(error.to_string());
+                            break;
+                        }
+                    }
                     if let Err(error) = validate_resume_prerequisites(
                         now_ticks,
                         target,
@@ -1769,6 +1860,19 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         core.runtime.verified_target = None;
                         core.runtime.terminal_error = Some(error);
                         break;
+                    }
+                    match record_resume_focus_loss_if_observed(
+                        pause_control,
+                        focus_active,
+                        config.focus.require_focus,
+                        preflight_target.hwnd,
+                    ) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(error) => {
+                            core.runtime.terminal_error = Some(error.to_string());
+                            break;
+                        }
                     }
                     if resources.backend.release_obligation_mask() != 0
                         && let Err(error) = suspend_live_input_for_dispatch_with_control(
@@ -1787,6 +1891,19 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                             Some(format!("resume journal cleanup failed: {error}"));
                         break;
                     }
+                    match record_resume_focus_loss_if_observed(
+                        pause_control,
+                        focus_active,
+                        config.focus.require_focus,
+                        preflight_target.hwnd,
+                    ) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(error) => {
+                            core.runtime.terminal_error = Some(error.to_string());
+                            break;
+                        }
+                    }
                     if let Err(error) = ensure_preflight_for_target(
                         &resources.backend,
                         preflight_target,
@@ -1798,12 +1915,29 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         ));
                         break;
                     }
+                    match record_resume_focus_loss_if_observed(
+                        pause_control,
+                        focus_active,
+                        config.focus.require_focus,
+                        preflight_target.hwnd,
+                    ) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(error) => {
+                            core.runtime.terminal_error = Some(error.to_string());
+                            break;
+                        }
+                    }
                     let resumed_ticks = match complete_pause_exit(
                         PauseExitContext {
                             pause_control,
                             expected_pause: pause_snapshot,
                             qpc_clock,
                             supervisor_expired,
+                            quit_requested,
+                            skip_requested,
+                            panic_requested,
+                            system_power,
                             lease_timeout_ticks: timing.lease_timeout_ticks,
                             target,
                             expected_target: preflight_target,

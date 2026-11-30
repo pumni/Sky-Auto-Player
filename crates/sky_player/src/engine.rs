@@ -28,9 +28,9 @@ pub use session::NativeAcceptanceLifecycleEvidence;
 pub use session::{
     NativeDispatchSession, OwnerIdentityPollResult, SupervisorLifetimeGuard, SystemPowerSnapshot,
 };
-pub use shared::SystemPowerEndpoint;
 #[cfg(any(test, feature = "test-support"))]
 pub use shared::SystemPowerState;
+pub use shared::{ResumeDisposition, SystemPowerEndpoint};
 pub use snapshot::{
     EnginePollSnapshot, EnginePollStatus, EngineProgressSnapshot, EngineSnapshot,
     WorkerProgressState,
