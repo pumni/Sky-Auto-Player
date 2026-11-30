@@ -979,6 +979,24 @@ try {
     $sink = Wait-ReadyRecord $readyPath $sinkProcess
     Assert-SinkIdentity $sink $sessionId $receiveOnlyObserverVersion
     $foregroundPermissionGranted = if ($isManualForegroundOnly) { $false } else { [NativeAcceptanceForegroundPermission]::AllowSetForegroundWindow([uint32]$sink.pid) }
+    $wp4bOperatorWait = $null
+    $wp4bReceiverIdentity = $null
+    if ($wp4bContext) {
+        $wp4bReceiverSha256 = [string]$Wp4bExpectedWinFormsScriptSha256
+        $wp4bReceiverStartFiletime = [string]$sink.process_start_time_filetime
+        $wp4bOperatorWait = Wait-Wp4bReceiverAdmission -Process $sinkProcess -Ready $sink -Receiver 'WinForms' `
+            -ExpectedImagePath $pwshExecutablePath -ExpectedProcessStartFiletime $wp4bReceiverStartFiletime `
+            -ExpectedSessionId $sessionId -ExpectedReceiverSha256 $wp4bReceiverSha256 -ImeState $ConfirmedImeState
+        $wp4bReceiverIdentity = [ordered]@{
+            receiver = 'WinForms'; run_id = [string]$sink.run_id; role = [string]$sink.role
+            sink_kind = [string]$sink.sink_kind; target_class = [string]$sink.target_class
+            game_target = [bool]$sink.game_target; event_log_id = [string]$sink.event_log_id
+            pid = [int]$sink.pid; hwnd = [string]$sink.hwnd
+            process_start_filetime = $wp4bReceiverStartFiletime
+            process_image_path = $pwshExecutablePath; session_id = $sessionId
+            receiver_sha256 = $wp4bReceiverSha256; window_class = [string]$wp4bOperatorWait.window_class
+        }
+    }
 
     if ($Scenario -in @('focus-loss', 'focus-return-no-resume', 'focus-loss-background-resume')) {
         $probeArgv = @('-NoProfile', '-File', $sinkScript, '-Mode', 'InertFocusProbe', '-RunId', $runId, '-ReadyFile', $probeReadyPath, '-EventLog', $probeEventsPath)
@@ -1079,7 +1097,7 @@ try {
         power_scheme = (& powercfg /getactivescheme | Out-String).Trim()
         sink_ready_path = 'sink-ready.json'
         sink_event_path = 'sink-events.jsonl'
-        sink_observer_summary_path = if ($receiveOnlyObserverVersion) { 'sink-observer-summary.json' } else { $null }
+        sink_observer_summary_path = if ($receiveOnlyObserverVersion -and $Scenario -ne 'owner-process-termination') { 'sink-observer-summary.json' } else { $null }
         receiveonly_observer_mode = if ($receiveOnlyObserverVersion) { 'SchedulerQueuedV3Compat3' } else { 'LegacyInline' }
         receiveonly_observer_version = $receiveOnlyObserverVersion
         sink_pid = [int]$sink.pid
@@ -1133,7 +1151,7 @@ try {
         $harnessArgs += @('--focus-probe-ready', $probeReadyPath, '--focus-probe-events', $probeEventsPath, '--focus-probe-hwnd', ([long]$probe.hwnd).ToString([System.Globalization.CultureInfo]::InvariantCulture))
         if (-not $isOperatorFocusScenario) { $harnessArgs += @('--focus-activation-request', $focusActivationRequestPath) }
     }
-    if ($isOperatorFocusScenario) { $harnessArgs += '--operator-foreground-only' }
+    if ($isPlaybackCoreLifecycleV4) { $harnessArgs += '--operator-foreground-only' }
     if ($wp4bContext) { Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null }
     if ($harnessManifest -and (Get-Sha256 $HarnessManifestPath) -ne $harnessManifestHash) {
         throw 'immutable harness manifest changed after identity validation'
@@ -1154,38 +1172,44 @@ try {
         }
     }
 
-    # Ask the sink to activate through the existing bounded foreground handshake.
-    if (-not $isManualForegroundOnly -and $focusActivationRequestPath) {
-        New-Item -ItemType File -Path $focusActivationRequestPath -Force | Out-Null
-    }
-
-    # Bounded foreground handshake: ensure the exact ReceiveOnly sink window is in the foreground.
-    # Background processes on Windows 11 cannot unconditionally steal foreground focus.
-    # Verify GetForegroundWindow matches the sink HWND. If not, prompt the operator to click it.
-    $targetHwnd = [IntPtr][long]$sink.hwnd
-    $foregroundDeadline = (Get-Date).AddSeconds(15)
-    $foregroundConfirmed = $false
-    while ((Get-Date) -lt $foregroundDeadline) {
-        $fg = [NativeAcceptanceForegroundPermission]::GetForegroundWindow()
-        if ($fg -eq $targetHwnd) {
-            $foregroundConfirmed = $true
-            break
-        }
-        Write-Host "Waiting for ReceiveOnly Sink window (HWND: $targetHwnd) to acquire foreground. Please click this exact project-owned window if needed..."
-        Start-Sleep -Milliseconds 500
-    }
-    if (-not $foregroundConfirmed) {
-        $lastFg = [NativeAcceptanceForegroundPermission]::GetForegroundWindow()
-        throw "Failed to bring ReceiveOnly sink (HWND: $targetHwnd) to foreground within 15 seconds (Current foreground HWND: $lastFg). Failing closed to ensure 0 physical sends."
-    }
-
     if ($wp4bContext) {
-        Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null
         $env:SKY_WP4B_TARGET_HWND = ([long]$sink.hwnd).ToString([System.Globalization.CultureInfo]::InvariantCulture)
-        if ([NativeAcceptanceForegroundPermission]::GetForegroundWindow().ToInt64() -ne [long]$sink.hwnd) {
-            throw 'WP4B WinForms ReceiveOnly sink focus changed during the final local source/artifact binding check'
+        # This is the last complete source/artifact check. Repeat PID, HWND,
+        # process incarnation/path/session, actual window class, owner PID,
+        # foreground HWND, HKL and independent IME state after it.
+        Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null
+        $wp4bFinalAdmission = Get-Wp4bReceiverAdmission -Process $sinkProcess -Ready $sink -Receiver 'WinForms' `
+            -Phase 'before_sender_launch' -ExpectedImagePath $pwshExecutablePath `
+            -ExpectedProcessStartFiletime $wp4bReceiverStartFiletime -ExpectedSessionId $sessionId `
+            -ExpectedReceiverSha256 $wp4bReceiverSha256 -ImeState $ConfirmedImeState
+        $wp4bAdmission = New-Wp4bReceiverAdmissionReceipt -Receiver 'WinForms' -RunId $runId `
+            -Identity $wp4bReceiverIdentity -OperatorWait $wp4bOperatorWait -BeforeSenderLaunch $wp4bFinalAdmission `
+            -ImeState $ConfirmedImeState
+        $wp4bAdmission | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $runDir 'receiver-admission.json') -Encoding UTF8
+        if ($wp4bFinalAdmission.failures.Count) {
+            throw ('WP4B final WinForms receiver admission failed: ' + ($wp4bFinalAdmission.failures -join ', '))
+        }
+    } else {
+        # Ask the non-WP4B sink to activate through its existing bounded handshake.
+        if (-not $isManualForegroundOnly -and $focusActivationRequestPath) {
+            New-Item -ItemType File -Path $focusActivationRequestPath -Force | Out-Null
+        }
+        $targetHwnd = [IntPtr][long]$sink.hwnd
+        $foregroundDeadline = (Get-Date).AddSeconds(15)
+        $foregroundConfirmed = $false
+        while ((Get-Date) -lt $foregroundDeadline) {
+            $fg = [NativeAcceptanceForegroundPermission]::GetForegroundWindow()
+            if ($fg -eq $targetHwnd) { $foregroundConfirmed = $true; break }
+            Write-Host "Waiting for ReceiveOnly Sink window (HWND: $targetHwnd) to acquire foreground. Please click this exact project-owned window if needed..."
+            Start-Sleep -Milliseconds 500
+        }
+        if (-not $foregroundConfirmed) {
+            $lastFg = [NativeAcceptanceForegroundPermission]::GetForegroundWindow()
+            throw "Failed to bring ReceiveOnly sink (HWND: $targetHwnd) to foreground within 15 seconds (Current foreground HWND: $lastFg). Failing closed to ensure 0 physical sends."
         }
     }
+    # For WP4B the structured final admission and receipt are immediately
+    # adjacent to the sender launch; no foreground activation is requested.
     if ($isManualForegroundOnly) {
         & $harness @harnessArgs 2>&1 | Tee-Object -FilePath $stdoutPath
         $nativeExit = $LASTEXITCODE
@@ -1317,6 +1341,66 @@ try {
         raw_events = $observedWindow
     }
     $window | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $windowPath -Encoding UTF8
+    if ($Scenario -eq 'owner-process-termination') {
+        $terminationHeader = if ($sinkRecords.Count -gt 0) { $sinkRecords[0] } else { $null }
+        $terminationExitCode = if ($sinkProcess.HasExited) { [int]$sinkProcess.ExitCode } else { $null }
+        $terminationEvidence = [ordered]@{
+            schema = 1
+            contract = 'wp4b-owner-process-termination-evidence-v1'
+            run_id = $runId
+            receiver = 'WinForms'
+            expected_exit_code = 0x646
+            observed_exit_code = $terminationExitCode
+            process_exited = [bool]$sinkProcess.HasExited
+            process_termination_verified = [bool]$ownerProcessTerminationVerified
+            identity = [ordered]@{
+                pid = [int]$sink.pid; hwnd = [string]$sink.hwnd
+                process_start_filetime = [string]$sink.process_start_time_filetime
+                process_image_path = $pwshExecutablePath
+                process_image_basename = [System.IO.Path]::GetFileName($pwshExecutablePath)
+                session_id = $sessionId; event_log_id = [string]$sink.event_log_id
+                receiver_sha256 = [string]$Wp4bExpectedWinFormsScriptSha256
+            }
+            fixture = $report.details.owner_process_termination_fixture
+            receiver_stream = [ordered]@{
+                path = 'sink-events.jsonl'; record_count = $sinkRecords.Count
+                header_only = $sinkRecords.Count -eq 1 -and $terminationHeader.kind -eq 'stream_start' -and
+                    $terminationHeader.sequence -eq 0 -and $terminationHeader.run_id -eq $runId -and
+                    $terminationHeader.event_log_id -eq $sink.event_log_id
+                header = $terminationHeader
+                events_after_header = [Math]::Max(0, $sinkRecords.Count - 1)
+            }
+            observer_summary = [ordered]@{
+                path = 'sink-observer-summary.json'
+                intentionally_absent_after_owner_termination = -not (Test-Path -LiteralPath $sinkObserverSummaryPath -PathType Leaf)
+            }
+            native_report = [ordered]@{
+                status = [string]$report.status
+                outcome = [string]$details.outcome
+                terminal_error = [string]$details.terminal_error
+                terminal_trigger_reason = [string]$details.terminal_trigger_reason
+                owner_identity_failure_case = [bool]$details.owner_identity_failure_case
+                down_sender_attempt_count = $details.down_sender_attempt_count
+                owner_process_terminated_at_first_down_checkpoint = [bool]$details.control_actions.owner_process_terminated_at_first_down_checkpoint
+                active_count = [long]$details.active_count
+                possibly_active_count = [long]$details.possibly_active_count
+                failed_release_count = [long]$details.failed_release_count
+                final_release_obligation_mask = [long]$details.final_release_obligation_mask
+                sendinput_partial_events = [long]$details.sendinput_partial_events
+                sendinput_zero_progress_failures = [long]$details.sendinput_zero_progress_failures
+                release_attempts_total = [long]$details.release_attempts_total
+                release_outcome = $details.release_outcome
+                lifecycle_measurement = $details.lifecycle_measurement
+                sink_event_log_id = [string]$details.sink_event_log_id
+                sink_cursor_sequence_before_arm = [long]$details.sink_cursor_sequence_before_arm
+                expected_sink_event_count = [long]$details.expected_sink_event_count
+                observed_sink_event_count = [long]$details.observed_sink_event_count
+                sink_event_count = [long]$details.sink_event_count
+            }
+            window_report_match = [bool]$windowIntegrity
+        }
+        $terminationEvidence | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $runDir 'owner-process-termination.json') -Encoding UTF8
+    }
     $invocation = [ordered]@{
         run_id = $runId
         qualification_profile = $QualificationProfile
@@ -1381,6 +1465,8 @@ try {
             process_start_time_filetime = [long]$sink.process_start_time_filetime
             event_log_id = [string]$sink.event_log_id
         }
+        receiver_admission_path = if ($wp4bContext) { 'receiver-admission.json' } else { $null }
+        owner_process_termination_path = if ($wp4bContext -and $Scenario -eq 'owner-process-termination') { 'owner-process-termination.json' } else { $null }
         wp4b = if ($wp4bContext) { [ordered]@{
             contract = 'lean-native-playback-wp4b-execution-v1'
             row_id = [string]$wp4bContext.row.row_id
@@ -1393,6 +1479,8 @@ try {
             runner_provenance_sha256 = [string]$Wp4bExpectedProvenanceSha256
             machine_context_sha256 = [string]$Wp4bExpectedMachineContextSha256
             attempt_path = [IO.Path]::GetFileName($Wp4bAttemptPath)
+            operator_foreground_only = [bool]$isPlaybackCoreLifecycleV4
+            foreground_activation_policy = if ($isPlaybackCoreLifecycleV4) { 'operator-only-fail-closed' } else { $null }
             operator_foreground_contract = if ($isOperatorFocusScenario) { 'sampled-20ms-exact-sink-probe-third-party-fail-closed-transient-edges-may-be-unobserved' } else { $null }
         } } else { $null }
         focus_probe_identity = if ($probe) { [ordered]@{
@@ -1432,6 +1520,12 @@ try {
         observer_internal_failures = if ($observerSummary) { [long]$observerSummary.observer_internal_failures } else { $null }
         owner_process_termination_verified = $ownerProcessTerminationVerified
         report_path = 'rt-native-acceptance.jsonl'
+    }
+    if ($wp4bContext) {
+        $invocation = New-Wp4bInvocationRecord -Base $invocation -Context $wp4bContext `
+            -ReceiverSha256 ([string]$Wp4bExpectedWinFormsScriptSha256) `
+            -Hkl ([string]$wp4bFinalAdmission.hkl) -ImeState $ConfirmedImeState `
+            -OperatorFocusScenario:$isOperatorFocusScenario
     }
     $invocation | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $invocationPath -Encoding UTF8
     if ($wp4bContext) {

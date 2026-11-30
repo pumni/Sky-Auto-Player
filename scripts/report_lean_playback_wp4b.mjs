@@ -78,9 +78,47 @@ export function validateOperatorFocusEvidence(details, report) {
   return true;
 }
 
+export function validateReceiverAdmission(admission, receiver, runId, ready, identity, expectedImagePath,
+  expectedProcessStartFiletime, expectedReceiverSha256, expectedSessionId) {
+  const phases = [admission?.operator_wait, admission?.before_sender_launch];
+  assert(admission?.schema === 1 && admission.contract === 'wp4b-structured-receiver-admission-v1' &&
+    admission.receiver === receiver && admission.run_id === runId && admission.ime_state === 'non-composition',
+  `WP4B ${receiver} structured receiver admission header or independent IME confirmation mismatch`);
+  assert(identity?.run_id === runId && identity?.receiver === receiver &&
+    identity.pid === ready?.pid && String(identity.hwnd) === String(ready?.hwnd) &&
+    String(identity.process_start_filetime) === String(expectedProcessStartFiletime) &&
+    path.resolve(identity.process_image_path).toLowerCase() === path.resolve(expectedImagePath).toLowerCase() &&
+    identity.session_id === expectedSessionId && identity.receiver_sha256 === expectedReceiverSha256 &&
+    typeof identity.window_class === 'string',
+  `WP4B ${receiver} structured admission process incarnation, image, session or artifact identity mismatch`);
+  if (receiver === 'WinForms') {
+    assert(identity.role === 'ReceiveOnly' && identity.sink_kind === 'SkyAutoPlayer.NativeAcceptanceSink' &&
+      identity.target_class === 'project-owned-non-game-receive-only' && identity.game_target === false &&
+      identity.event_log_id === ready?.event_log_id && identity.window_class.startsWith('WindowsForms10.Window.'),
+    'WP4B WinForms structured admission lacks exact project-owned non-game receiver identity');
+  } else {
+    assert(receiver === 'Minimal' && identity.kind === 'lean-receive-only-v1' && identity.schema === 1 &&
+      identity.window_class === 'Sky Auto Player Minimal ReceiveOnly V1',
+    'WP4B minimal structured admission lacks exact minimal receiver identity');
+  }
+  assert(phases[0]?.phase === 'operator_wait' && phases[1]?.phase === 'before_sender_launch' &&
+    phases.every((phase) => phase.receiver === receiver && phase.run_id === runId &&
+      Array.isArray(phase.failures) && phase.failures.length === 0 &&
+      String(phase.expected_hwnd) === String(ready?.hwnd) && phase.expected_pid === ready?.pid &&
+      String(phase.foreground_hwnd) === String(ready?.hwnd) && phase.owner_pid === ready?.pid &&
+      Number.isInteger(phase.thread_id) && phase.thread_id > 0 &&
+      phase.window_class === identity.window_class && phase.hkl === '04090409' &&
+      phase.expected_hkl === '04090409' && phase.ime_state === 'non-composition' &&
+      phase.process_exited === false && phase.session_id === expectedSessionId &&
+      String(phase.process_start_filetime) === String(expectedProcessStartFiletime) &&
+      path.resolve(phase.process_image_path).toLowerCase() === path.resolve(expectedImagePath).toLowerCase() &&
+      phase.receiver_sha256 === expectedReceiverSha256),
+  `WP4B ${receiver} admission lacks exact foreground, owner, thread HKL, process or ENG-US evidence`);
+  return true;
+}
+
 export function validateMinimalAdmissionEvidence(identity, admission, ready, invocation, row, plan, manifest) {
   const live = invocation?.minimal_live;
-  const phases = [admission?.operator_wait, admission?.before_sender_launch];
   assert(identity?.kind === 'lean-receive-only-v1' && identity.schema === 1 &&
     identity.run_id === invocation?.run_id && identity.pid === ready?.pid &&
     String(identity.hwnd) === String(ready?.hwnd) &&
@@ -96,13 +134,9 @@ export function validateMinimalAdmissionEvidence(identity, admission, ready, inv
     String(live.process_start_filetime) === String(identity.process_start_filetime) &&
     live.receiver_sha256 === identity.receiver_sha256 && live.exit_code === 0,
   'WP4B observed minimal receiver process exit or incarnation does not match the launch receipt');
-  assert(phases.every((phase) => phase && Array.isArray(phase.failures) && phase.failures.length === 0 &&
-    String(phase.expected_hwnd) === String(ready.hwnd) && phase.expected_pid === ready.pid &&
-    String(phase.foreground_hwnd) === String(ready.hwnd) && phase.owner_pid === ready.pid &&
-    phase.window_class === 'Sky Auto Player Minimal ReceiveOnly V1' && phase.hkl === '04090409' &&
-    phase.expected_hkl === '04090409' && phase.process_exited === false &&
-    phase.session_id === plan?.machine_context?.session_id),
-  'WP4B minimal receiver foreground, owner PID, session, class or ENG-US admission evidence mismatch');
+  validateReceiverAdmission(admission, 'Minimal', invocation.run_id, ready, identity,
+    manifest.minimal_receiver_path, identity.process_start_filetime, manifest.minimal_receiver_sha256,
+    plan?.machine_context?.session_id);
   return true;
 }
 
@@ -204,6 +238,12 @@ function parseJsonLines(file) {
   return lines.map((line) => JSON.parse(line));
 }
 
+function extractNestedExactIntegerField(rawJson, objectName, fieldName) {
+  const escaped = objectName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`"${escaped}"\\s*:\\s*\\{([^{}]*)\\}`, 's').exec(rawJson);
+  return match ? extractExactIntegerField(`{${match[1]}}`, fieldName) : null;
+}
+
 function validateAttempt(attempt, row, index, plan, manifest, planSha, manifestSha) {
   assert(attempt?.schema === 1 && attempt.contract === 'wp4b-observed-attempt-v1' &&
     attempt.row_id === row.row_id && attempt.row_index === index && typeof attempt.run_id === 'string' && /^[a-f0-9]{32}$/.test(attempt.run_id) &&
@@ -235,12 +275,20 @@ export function validateInvocationBinding(invocation, row, index, plan, manifest
     invocation.wp4b.machine_context_sha256 === plan.machine_context_sha256,
   'WP4B invocation row or exact artifact bindings mismatch');
   assert(invocation.run_id === expectedRunId && invocation.qualification_profile === 'PlaybackCoreLifecycleV4' &&
+    invocation.row_id === row.row_id && invocation.receiver === (row.receiver === 'WinForms' ? 'WinForms' : 'Minimal') &&
+    invocation.receiver_sha256 === (row.receiver === 'WinForms' ? plan.build.artifacts.winforms_sink_script_sha256 : manifest.minimal_receiver_sha256) &&
+    invocation.hkl === '04090409' && invocation.ime_state === 'non-composition' &&
+    invocation.operator_foreground_only === true &&
+    invocation.foreground_activation_policy === 'operator-only-fail-closed' &&
+    invocation.receiver_admission_path === 'receiver-admission.json' &&
+    invocation.wp4b.operator_foreground_only === true &&
+    invocation.wp4b.foreground_activation_policy === 'operator-only-fail-closed' &&
     invocation.owner_approved_receive_only_run === true && invocation.status === 'PASS' && invocation.exit_code === 0 &&
     invocation.source_revision === plan.source.revision && invocation.source_tree_sha === plan.source.tree &&
     invocation.harness_source_revision === plan.source.revision && invocation.harness_source_tree_sha === plan.source.tree &&
     invocation.harness_source_role === 'Candidate' && invocation.harness_binary_sha256 === manifest.binary_sha256 &&
     invocation.source_tree_clean === true && invocation.cpu_contention === false,
-  'WP4B invocation source, run or execution identity mismatch');
+  'WP4B invocation source, run, row, receiver, admission or execution identity mismatch');
   return true;
 }
 
@@ -315,17 +363,106 @@ function validateProbeEvidence(directory, invocation, report, runId) {
   return ready;
 }
 
+export function validateOwnerProcessTerminationEvidence(evidence, report, ready, invocation,
+  exactStartFiletime, exactFixtureStartFiletime, exactTerminationStartFiletime,
+  expectedImagePath, expectedReceiverSha256, expectedSessionId, events, directory) {
+  const details = report?.details;
+  const fixture = details?.owner_process_termination_fixture;
+  const lifecycle = details?.lifecycle_measurement;
+  const release = details?.release_outcome;
+  const identity = evidence?.identity;
+  const header = events?.[0];
+  assert(evidence?.schema === 1 && evidence.contract === 'wp4b-owner-process-termination-evidence-v1' &&
+    evidence.run_id === report?.run_id && evidence.receiver === 'WinForms' &&
+    evidence.expected_exit_code === 0x646 && evidence.observed_exit_code === 0x646 &&
+    evidence.process_exited === true && evidence.process_termination_verified === true &&
+    invocation?.owner_process_termination_verified === true &&
+    identity?.pid === ready?.pid && String(identity.hwnd) === String(ready?.hwnd) &&
+    String(identity.process_start_filetime) === String(exactStartFiletime) &&
+    path.resolve(identity.process_image_path).toLowerCase() === path.resolve(expectedImagePath).toLowerCase() &&
+    identity.process_image_basename?.toLowerCase() === path.basename(expectedImagePath).toLowerCase() &&
+    identity.session_id === expectedSessionId && identity.event_log_id === ready?.event_log_id &&
+    identity.receiver_sha256 === expectedReceiverSha256,
+  'WP4B owner-process-termination observed exit or retained process identity mismatch');
+  assert(fixture?.method === 'TerminateProcess on the identity-verified ReceiveOnly sink at FirstDownAdmission' &&
+    fixture.os_process_terminated === true && fixture.owner_pid === ready?.pid &&
+    String(fixture.owner_hwnd) === String(ready?.hwnd) &&
+    String(exactFixtureStartFiletime) === String(exactStartFiletime) &&
+    String(exactTerminationStartFiletime) === String(exactStartFiletime) &&
+    fixture.owner_process_image_basename?.toLowerCase() === path.basename(expectedImagePath).toLowerCase() &&
+    fixture.exit_code === 0x646 && evidence.native_report?.status === 'PASS' &&
+    evidence.native_report.owner_identity_failure_case === true && evidence.native_report.down_sender_attempt_count === 0 &&
+    evidence.native_report.owner_process_terminated_at_first_down_checkpoint === true &&
+    details?.owner_identity_failure_case === true && details?.down_sender_attempt_count === 0 &&
+    details?.control_actions?.owner_process_terminated_at_first_down_checkpoint === true,
+  'WP4B owner-process-termination fixture or zero-Down admission evidence mismatch');
+  assert(evidence.receiver_stream?.path === 'sink-events.jsonl' && events?.length === 1 &&
+    evidence.receiver_stream.record_count === 1 && evidence.receiver_stream.header_only === true &&
+    evidence.receiver_stream.events_after_header === 0 && header?.kind === 'stream_start' && header.sequence === 0 &&
+    header.run_id === report.run_id && header.event_log_id === ready.event_log_id &&
+    evidence.observer_summary?.path === 'sink-observer-summary.json' &&
+    evidence.observer_summary.intentionally_absent_after_owner_termination === true &&
+    invocation.owner_process_termination_path === 'owner-process-termination.json' &&
+    !fs.existsSync(path.join(directory, 'sink-observer-summary.json')),
+  'WP4B owner-process-termination must use its verified header-only stream and intentional summary absence');
+  const terminalError = details?.terminal_error;
+  assert(report.status === 'PASS' && details?.outcome === 'error' &&
+    typeof terminalError === 'string' &&
+    (/prepared_down_owner_process_terminated/.test(terminalError) || /focus_lost_during_preroll/.test(terminalError)) &&
+    ['owner_authority_invalidated_during_preparation', 'focus_authority_invalidated_during_preparation'].includes(details?.terminal_trigger_reason) &&
+    evidence.native_report.outcome === details.outcome && evidence.native_report.terminal_error === terminalError &&
+    evidence.native_report.terminal_trigger_reason === details.terminal_trigger_reason &&
+    details.active_count === 0 && details.possibly_active_count === 0 && details.failed_release_count === 0 &&
+    details.final_release_obligation_mask === 0 && details.sendinput_partial_events === 0 &&
+    details.sendinput_zero_progress_failures === 0 && details.release_attempts_total === 0 &&
+    release?.attempted_mask === 0 && release?.attempts === 0 && release?.released_successfully === true &&
+    release?.stuck_mask === 0 && release?.verification_inconclusive === false && release?.transport_anomaly === false &&
+    lifecycle?.schema_version === 2 && lifecycle?.native_session_identity?.run_id === report.run_id &&
+    lifecycle?.native_session_identity?.scenario === 'owner-process-termination' &&
+    Number.isSafeInteger(lifecycle?.playback_armed_qpc_ticks) && lifecycle.playback_armed_qpc_ticks > 0 &&
+    Number.isSafeInteger(lifecycle?.worker_joined_qpc_ticks) && lifecycle.worker_joined_qpc_ticks >= lifecycle.playback_armed_qpc_ticks &&
+    Number.isSafeInteger(lifecycle?.worker_release_verified_qpc_ticks) && lifecycle.worker_release_verified_qpc_ticks > 0 &&
+    lifecycle.worker_release_verified_qpc_ticks <= lifecycle.worker_joined_qpc_ticks &&
+    lifecycle.raw_up_syscall_count === 0 &&
+    lifecycle.raw_up_syscall_count_source === 'sum of worker TerminalSendAttemptEvidence.raw_calls' &&
+    evidence.native_report.active_count === 0 && evidence.native_report.possibly_active_count === 0 &&
+    evidence.native_report.failed_release_count === 0 && evidence.native_report.final_release_obligation_mask === 0 &&
+    evidence.native_report.sendinput_partial_events === 0 && evidence.native_report.sendinput_zero_progress_failures === 0 &&
+    evidence.native_report.release_attempts_total === 0 && evidence.native_report.release_outcome?.attempted_mask === 0 &&
+    evidence.native_report.release_outcome?.attempts === 0 && evidence.native_report.release_outcome?.released_successfully === true &&
+    evidence.native_report.lifecycle_measurement?.worker_joined_qpc_ticks === lifecycle.worker_joined_qpc_ticks &&
+    evidence.native_report.lifecycle_measurement?.worker_release_verified_qpc_ticks === lifecycle.worker_release_verified_qpc_ticks &&
+    evidence.native_report.lifecycle_measurement?.raw_up_syscall_count === 0 &&
+    evidence.native_report.sink_event_log_id === ready.event_log_id &&
+    evidence.native_report.sink_cursor_sequence_before_arm === 0 &&
+    evidence.native_report.expected_sink_event_count === 0 && evidence.native_report.observed_sink_event_count === 0 &&
+    evidence.native_report.sink_event_count === 0 && evidence.window_report_match === true &&
+    invocation.report_window_match === true,
+  'WP4B owner-process-termination terminal, retirement, release or sender-journal evidence mismatch');
+  return true;
+}
+
 function analyzeSafetyRow(directory, row, index, plan, manifest, planSha, manifestSha) {
   const reportFile = path.join(directory, 'rt-native-acceptance.jsonl');
   const invocationFile = path.join(directory, 'invocation.json');
-  const reportLines = parseJsonLines(reportFile);
+  const reportText = readText(reportFile);
+  const reportLines = reportText.split(/\r?\n/).filter((line) => line.trim().length > 0).map((line) => JSON.parse(line));
   assert(reportLines.length === 1, 'WP4B safety row must contain exactly one native sender report');
   const report = reportLines[0];
-  const invocation = readJson(invocationFile);
+  const invocationText = readText(invocationFile);
+  const invocation = JSON.parse(invocationText);
   const attempt = readJson(path.join(directory, 'attempt.json'));
-  const ready = readJson(path.join(directory, 'sink-ready.json'));
-  const summary = readJson(path.join(directory, 'sink-observer-summary.json'));
+  const readyText = readText(path.join(directory, 'sink-ready.json'));
+  const ready = JSON.parse(readyText);
+  const admission = readJson(path.join(directory, 'receiver-admission.json'));
+  const terminationEvidencePath = path.join(directory, 'owner-process-termination.json');
+  const isOwnerTermination = row.scenario === 'owner-process-termination';
+  const terminationEvidenceText = isOwnerTermination ? readText(terminationEvidencePath) : null;
+  const terminationEvidence = isOwnerTermination ? JSON.parse(terminationEvidenceText) : null;
+  const summary = isOwnerTermination ? null : readJson(path.join(directory, 'sink-observer-summary.json'));
   const events = parseJsonLines(path.join(directory, 'sink-events.jsonl'));
+  const readyStartFiletime = extractExactIntegerField(readyText, 'process_start_time_filetime');
+  const invocationStartFiletime = extractNestedExactIntegerField(invocationText, 'target_identity', 'process_start_time_filetime');
   validateAttempt(attempt, row, index, plan, manifest, planSha, manifestSha);
   validateInvocationBinding(invocation, row, index, plan, manifest, planSha, manifestSha, attempt.run_id);
   assert(report.run_id === attempt.run_id && report.scenario === row.scenario &&
@@ -334,15 +471,26 @@ function analyzeSafetyRow(directory, row, index, plan, manifest, planSha, manife
     invocation.workload === row.workload && invocation.workload_version === manifest.workload_version &&
     invocation.scenario === row.scenario && invocation.timing_margin_us === 500 && invocation.game_fps === 60 &&
     invocation.sample_seconds === null && invocation.report_window_match === true &&
+    invocation.target_identity?.game_target === false && invocation.target_identity?.role === 'ReceiveOnly' &&
     invocation.receiveonly_observer_mode === 'SchedulerQueuedV3Compat3' &&
     invocation.receiveonly_observer_version === 'scheduler-receiveonly-queue-v3-compat3',
   'WP4B WinForms correctness-observer invocation identity mismatch');
   assert(ready.schema_version === 3 && ready.event_schema_version === 3 && ready.role === 'ReceiveOnly' &&
+    ready.sink_kind === 'SkyAutoPlayer.NativeAcceptanceSink' && ready.target_class === 'project-owned-non-game-receive-only' &&
     ready.run_id === attempt.run_id && ready.game_target === false && ready.observer_mode === 'SchedulerQueuedV3Compat3' &&
     ready.observer_version === 'scheduler-receiveonly-queue-v3-compat3' && ready.event_log_id === invocation.event_log_id &&
     ready.pid === invocation.target_identity?.pid && ready.hwnd === invocation.target_identity?.hwnd &&
     String(ready.process_start_time_filetime) === String(invocation.target_identity?.process_start_time_filetime),
   'WP4B WinForms ReceiveOnly ready/live target binding mismatch');
+  assert(readyStartFiletime !== null && invocationStartFiletime === readyStartFiletime,
+  'WP4B WinForms invocation and ready exact FILETIME binding mismatch');
+  validateReceiverAdmission(admission, 'WinForms', attempt.run_id, ready, admission.identity,
+    plan.build.artifacts.winforms_host_executable_path, readyStartFiletime,
+    plan.build.artifacts.winforms_sink_script_sha256, plan.machine_context.session_id);
+  assert(invocation.hkl === '04090409' && invocation.ime_state === 'non-composition' &&
+    admission.ime_state === invocation.ime_state && invocation.receiver === 'WinForms' &&
+    invocation.receiver_sha256 === plan.build.artifacts.winforms_sink_script_sha256,
+  'WP4B WinForms invocation HKL, IME, receiver or sink artifact mismatch');
   assert(events.length >= 1 && events[0].kind === 'stream_start' && events[0].sequence === 0 &&
     events.every((event, eventIndex) => event.schema_version === 3 && event.run_id === attempt.run_id &&
       event.role === 'ReceiveOnly' && event.event_log_id === ready.event_log_id && event.sequence === eventIndex &&
@@ -357,6 +505,16 @@ function analyzeSafetyRow(directory, row, index, plan, manifest, planSha, manife
     expectedCount === details.sink_event_count && events.length - 1 === expectedCount &&
     details.sink_event_log_id === ready.event_log_id,
   'WP4B WinForms event window does not match the sender journal and exact expected count');
+  if (isOwnerTermination) {
+    assert(expectedCount === 0 && events.length === 1 &&
+      validateOwnerProcessTerminationEvidence(terminationEvidence, report, ready, invocation,
+        readyStartFiletime,
+        extractExactIntegerField(reportText, 'owner_process_start_time_filetime'),
+        extractExactIntegerField(terminationEvidenceText, 'owner_process_start_time_filetime'),
+        plan.build.artifacts.winforms_host_executable_path,
+        plan.build.artifacts.winforms_sink_script_sha256, plan.machine_context.session_id, events, directory),
+    'WP4B owner-process-termination did not finalize with the expected verified header-only outcome');
+  } else {
   assert(summary.schema_version === 1 && summary.run_id === attempt.run_id && summary.role === 'ReceiveOnly' &&
     summary.event_log_id === ready.event_log_id && summary.target_hwnd === ready.hwnd && summary.target_pid === ready.pid &&
     summary.observer_mode === 'SchedulerQueuedV3Compat3' && summary.observer_version === 'scheduler-receiveonly-queue-v3-compat3' &&
@@ -365,6 +523,7 @@ function analyzeSafetyRow(directory, row, index, plan, manifest, planSha, manife
     summary.observer_internal_failures === 0 && summary.queue_dropped === 0 && summary.queue_overflow === false &&
     summary.events_seen === expectedCount && summary.events_enqueued === expectedCount && summary.events_written === expectedCount,
   'WP4B WinForms observer finalized counts, flush, drain or overflow evidence mismatch');
+  }
 
   let probeReady = null;
   if (row.scenario === 'focus-return-no-resume' || row.scenario === 'focus-loss-background-resume') {
@@ -409,7 +568,8 @@ function analyzeSafetyRow(directory, row, index, plan, manifest, planSha, manife
     explicit_background_resume: row.scenario === 'focus-loss-background-resume' ? details.background_resume_request : null,
     evidence: Object.fromEntries([
       'attempt.json', 'rt-native-acceptance.jsonl', 'invocation.json', 'sink-ready.json',
-      'sink-events.jsonl', 'sink-observer-summary.json',
+      'sink-events.jsonl', ...(isOwnerTermination ? ['owner-process-termination.json'] : ['sink-observer-summary.json']),
+      'receiver-admission.json',
       ...(probeReady ? ['focus-probe-ready.json', 'focus-probe-events.jsonl'] : []),
     ].map((relative) => [relative, hashFile(path.join(directory, relative))])),
   };
@@ -461,6 +621,8 @@ function main(argv) {
   const directory = path.join(outputRoot, rowId);
   assert(path.resolve(directory).startsWith(path.resolve(outputRoot) + path.sep), 'WP4B row path escapes approved execution root');
   assert(fs.existsSync(directory) && fs.statSync(directory).isDirectory(), 'WP4B row evidence directory is missing');
+  const attempt = readJson(path.join(directory, 'attempt.json'));
+  assert(attempt.synthetic_test_only !== true, 'WP4B synthetic regression fixtures cannot enter native case or continuation commands');
   if (mode === 'case') {
     assert(!fs.existsSync(path.join(directory, 'analysis.json')) && !fs.existsSync(path.join(directory, 'completion-receipt.json')),
       'WP4B row has already been analyzed or finalized; retry is forbidden');
@@ -484,4 +646,4 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
 }
 
-export { analyzeCase, rawEvidenceHashes, validateAttempt, validatePlanAndArtifacts };
+export { analyzeCase, rawEvidenceHashes, validateAttempt, validatePlanAndArtifacts, validateCompletedRow };

@@ -19,6 +19,8 @@ if (-not [System.IO.Path]::GetFullPath($temporaryRoot).StartsWith($expectedTempo
     throw 'WP4B test temporary root is not the unique expected direct child of the system temp directory'
 }
 $previousResumeFixture = $env:SKY_WP4B_RESUME_FIXTURE_PATH
+Import-Module (Join-Path $root 'scripts\lib\lean_native_playback_wp4b.psm1') -Force
+. (Join-Path $root 'scripts\lean_playback_wp4b.ps1')
 
 function Assert-Test([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
@@ -52,6 +54,157 @@ Assert-Test ($manifest.cargo_features -join ',' -ceq 'real-input-acceptance,play
     'V4 native execution feature gate is absent from the exact built manifest'
 
 [void][System.IO.Directory]::CreateDirectory($temporaryRoot)
+$syntheticRoot = Join-Path $temporaryRoot 'synthetic-wp4b'
+$syntheticExecutionRoot = Join-Path $syntheticRoot 'execution'
+[void][System.IO.Directory]::CreateDirectory($syntheticRoot)
+$syntheticManifestPath = Join-Path $syntheticRoot 'manifest.json'
+$syntheticPlanPath = Join-Path $syntheticRoot 'plan.json'
+$syntheticPlanShaPath = Join-Path $syntheticRoot 'plan.sha256'
+$producerFixturePath = Join-Path $syntheticRoot 'producer-fixtures.json'
+Copy-Item -LiteralPath $manifestFull -Destination $syntheticManifestPath
+$syntheticManifestHash = Get-TestHash $syntheticManifestPath
+$syntheticPlan = $plan | ConvertTo-Json -Depth 40 | ConvertFrom-Json
+$syntheticPlan.execution_root = [System.IO.Path]::GetFullPath($syntheticExecutionRoot)
+$syntheticPlan.build.manifest_path = [System.IO.Path]::GetFullPath($syntheticManifestPath)
+$syntheticPlan.build.manifest_sha256 = $syntheticManifestHash
+$syntheticPlan.synthetic_test_only = $true
+$syntheticPlanJson = $syntheticPlan | ConvertTo-Json -Depth 40
+[System.IO.File]::WriteAllText($syntheticPlanPath, $syntheticPlanJson + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+$syntheticPlanHash = Get-TestHash $syntheticPlanPath
+[System.IO.File]::WriteAllText($syntheticPlanShaPath, $syntheticPlanHash + '  plan.json' + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+
+$producerFixtures = [System.Collections.Generic.List[object]]::new()
+$syntheticBaseStart = [long]133900000000000001
+$syntheticRemoteProof = [ordered]@{
+    contract = 'playback-core-lifecycle-v4-remote-tip-proof-v1'
+    status = 'VERIFIED'; branch = 'refactor/lean-native-playback-core'
+    expected_tip = [string]$syntheticPlan.source.revision; observed_tip = [string]$syntheticPlan.source.revision
+    timeout_ms = 30000; started_utc = '2026-11-30T00:00:00.000Z'
+    remote_query_started_utc = '2026-11-30T00:00:00.010Z'
+    remote_query_completed_utc = '2026-11-30T00:00:00.020Z'
+    completed_utc = '2026-11-30T00:00:00.030Z'
+}
+for ($index = 0; $index -lt 32; $index++) {
+    $row = $syntheticPlan.scheduled_rows[$index]
+    $runId = [guid]::NewGuid().ToString('N')
+    $syntheticPid = 50000 + $index
+    $hwnd = 900000 + $index
+    $startFiletime = ($syntheticBaseStart + $index).ToString()
+    $isWinForms = [string]$row.receiver -ceq 'WinForms'
+    $receiver = if ($isWinForms) { 'WinForms' } else { 'Minimal' }
+    $receiverSha = if ($isWinForms) { [string]$syntheticPlan.build.artifacts.winforms_sink_script_sha256 } else { [string]$syntheticManifest.minimal_receiver_sha256 }
+    $imagePath = if ($isWinForms) { [string]$syntheticPlan.build.artifacts.winforms_host_executable_path } else { [string]$syntheticManifest.minimal_receiver_path }
+    $windowClass = if ($isWinForms) { 'WindowsForms10.Window.8.app.0.18c' } else { 'Sky Auto Player Minimal ReceiveOnly V1' }
+    $eventLogId = 'wp4b-test-' + $runId
+    $expectedCount = if ($row.row_kind -eq 'timing-characterization') { 300 * [int]$row.width } elseif ($row.scenario -eq 'owner-process-termination' -or $row.scenario -eq 'preflight-user-held') { 0 } elseif ($row.scenario -eq 'focus-return-no-resume') { 2 } elseif ($row.scenario -eq 'focus-loss-background-resume') { 4 } elseif ($row.scenario -eq 'ambiguous-packet') { 5 } else { 2 }
+    $identity = if ($isWinForms) {
+        [ordered]@{
+            receiver = 'WinForms'; run_id = $runId; role = 'ReceiveOnly'
+            sink_kind = 'SkyAutoPlayer.NativeAcceptanceSink'; target_class = 'project-owned-non-game-receive-only'
+            game_target = $false; event_log_id = $eventLogId; pid = $syntheticPid; hwnd = [string]$hwnd
+            process_start_filetime = $startFiletime; process_image_path = $imagePath
+            session_id = [int]$syntheticPlan.machine_context.session_id
+            receiver_sha256 = $receiverSha; window_class = $windowClass
+        }
+    } else {
+        [ordered]@{
+            receiver = 'Minimal'; kind = 'lean-receive-only-v1'; schema = 1; run_id = $runId
+            pid = $syntheticPid; hwnd = [string]$hwnd; process_start_filetime = $startFiletime
+            receiver_sha256 = $receiverSha; sender_sha256 = [string]$syntheticManifest.binary_sha256
+            expected_count = $expectedCount; qpc_frequency = [string]$syntheticPlan.machine_context.qpc_frequency_hz
+            process_image_path = $imagePath; session_id = [int]$syntheticPlan.machine_context.session_id
+            window_class = $windowClass
+        }
+    }
+    $makePhase = {
+        param([string]$PhaseName)
+        [ordered]@{
+            phase = $PhaseName; receiver = $receiver; run_id = $runId
+            expected_hwnd = $hwnd; expected_pid = $syntheticPid; foreground_hwnd = $hwnd; owner_pid = $syntheticPid
+            thread_id = 700 + $index; window_class = $windowClass
+            hkl = '04090409'; expected_hkl = '04090409'; ime_state = 'non-composition'
+            process_exited = $false; session_id = [int]$syntheticPlan.machine_context.session_id
+            process_start_filetime = $startFiletime; process_image_path = $imagePath
+            receiver_sha256 = $receiverSha; failures = @()
+        }
+    }
+    $admission = New-Wp4bReceiverAdmissionReceipt -Receiver $receiver -RunId $runId -Identity $identity `
+        -OperatorWait (& $makePhase 'operator_wait') -BeforeSenderLaunch (& $makePhase 'before_sender_launch') `
+        -ImeState 'non-composition'
+    $admission.synthetic_test_only = $true
+    $attempt = New-Wp4bAttemptRecord -Row $row -RowIndex $index -RunId $runId `
+        -PlanSha256 $syntheticPlanHash -ManifestSha256 $syntheticManifestHash `
+        -SourceRevision ([string]$syntheticPlan.source.revision) -SourceTree ([string]$syntheticPlan.source.tree) `
+        -RemoteProof $syntheticRemoteProof -CampaignToken ('synthetic-token-' + $runId) `
+        -CaseProcessId (60000 + $index) -CaseProcessStartFiletime $startFiletime `
+        -ObserverStartedUtc '2026-11-30T00:00:00.040Z'
+    $attempt.synthetic_test_only = $true
+    $targetIdentity = if ($isWinForms) {
+        [ordered]@{ role = 'ReceiveOnly'; sink_kind = 'SkyAutoPlayer.NativeAcceptanceSink'
+            target_class = 'project-owned-non-game-receive-only'; game_target = $false
+            pid = $syntheticPid; hwnd = $hwnd; process_start_time_filetime = [long]$startFiletime; event_log_id = $eventLogId }
+    } else { $null }
+    $focusProbe = if ($row.scenario -in @('focus-return-no-resume', 'focus-loss-background-resume')) {
+        [ordered]@{ pid = 80000 + $index; hwnd = 980000 + $index
+            process_start_time_filetime = ($syntheticBaseStart + 1000 + $index).ToString()
+            event_log_id = 'wp4b-probe-' + $runId; role = 'InertFocusProbe' }
+    } else { $null }
+    $base = [ordered]@{
+        run_id = $runId; qualification_profile = 'PlaybackCoreLifecycleV4'
+        source_revision = [string]$syntheticPlan.source.revision; source_tree_sha = [string]$syntheticPlan.source.tree
+        source_tree_clean = $true; harness_source_revision = [string]$syntheticPlan.source.revision
+        harness_source_tree_sha = [string]$syntheticPlan.source.tree; harness_source_role = 'Candidate'
+        harness_binary_sha256 = [string]$syntheticManifest.binary_sha256
+        owner_approved_receive_only_run = $true; status = 'PASS'; exit_code = 0; cpu_contention = $false
+        workload = [string]$row.workload
+        workload_version = if ($isWinForms) { [string]$syntheticManifest.workload_version } else { [string]$row.workload }
+        scenario = [string]$row.scenario; timing_margin_us = 500; game_fps = 60
+        sample_seconds = if ($row.row_kind -eq 'timing-characterization') { 15 } else { $null }
+        configured_H_us = 17167; report_window_match = $true
+        receiveonly_observer_mode = if ($isWinForms) { 'SchedulerQueuedV3Compat3' } else { 'lean-receive-only-v1' }
+        receiveonly_observer_version = if ($isWinForms) { 'scheduler-receiveonly-queue-v3-compat3' } else { 'lean-receive-only-v1' }
+        event_log_id = if ($isWinForms) { $eventLogId } else { $null }
+        target_identity = $targetIdentity
+        minimal_live = if (-not $isWinForms) { [ordered]@{ pid = $syntheticPid; hwnd = [string]$hwnd
+            process_start_filetime = $startFiletime; receiver_sha256 = $receiverSha; exit_code = 0 } } else { $null }
+        owner_process_termination_verified = [bool]($row.scenario -ceq 'owner-process-termination')
+        focus_probe_identity = $focusProbe
+    }
+    $bindings = [pscustomobject]@{
+        plan_sha256 = $syntheticPlanHash; manifest_sha256 = $syntheticManifestHash
+        fixture_sha256 = [string]$syntheticPlan.build.artifacts.fixture_sha256
+        runner_provenance_sha256 = [string]$syntheticPlan.build.wp4b_runner_provenance_sha256
+        machine_context_sha256 = [string]$syntheticPlan.machine_context_sha256
+    }
+    $context = [pscustomobject]@{ row = $row; row_index = $index; plan = $syntheticPlan
+        bindings = $bindings; attempt_path = (Join-Path (Join-Path $syntheticExecutionRoot ([string]$row.row_id)) 'attempt.json') }
+    $invocation = New-Wp4bInvocationRecord -Base $base -Context $context -ReceiverSha256 $receiverSha `
+        -Hkl '04090409' -ImeState 'non-composition' `
+        -OperatorFocusScenario:($row.scenario -in @('focus-return-no-resume', 'focus-loss-background-resume'))
+    $invocation.synthetic_test_only = $true
+    $invocationJson = $invocation | ConvertTo-Json -Depth 20 -Compress
+    $producerFixtures.Add([ordered]@{
+        row_id = [string]$row.row_id; run_id = $runId; pid = $syntheticPid; hwnd = $hwnd
+        start_filetime = $startFiletime; event_log_id = $eventLogId; receiver = $receiver
+        receiver_sha256 = $receiverSha; image_path = $imagePath; window_class = $windowClass
+        expected_count = $expectedCount; attempt = $attempt; invocation = $invocation
+        admission = $admission; receiver_identity = $identity; focus_probe = $focusProbe
+        invocation_json = $invocationJson
+    })
+}
+[System.IO.File]::WriteAllText($producerFixturePath, ($producerFixtures | ConvertTo-Json -Depth 30) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+Assert-Test ((Get-Wp4bCampaignVerdict -CaseExitCode 0 -WrapperTimeout:$false -ContinuationExitCode 0 -AnalysisStatus PASS -AnalysisValid:$true).qualified_pass) `
+    'WP4B fully finalized PASS must remain qualified'
+$unfinishedPass = Get-Wp4bCampaignVerdict -CaseExitCode 0 -WrapperTimeout:$false -ContinuationExitCode 1 -AnalysisStatus PASS -AnalysisValid:$true
+Assert-Test (-not $unfinishedPass.qualified_pass -and -not $unfinishedPass.finalized -and $unfinishedPass.status -ceq 'INCOMPLETE') `
+    'WP4B unfinalized PASS analysis was reported as a qualified PASS'
+$timedOutPass = Get-Wp4bCampaignVerdict -CaseExitCode 0 -WrapperTimeout:$true -ContinuationExitCode 0 -AnalysisStatus PASS -AnalysisValid:$true
+Assert-Test (-not $timedOutPass.qualified_pass -and $timedOutPass.status -ceq 'INCOMPLETE') 'WP4B timed-out row was reported as a qualified PASS'
+$failedChildPass = Get-Wp4bCampaignVerdict -CaseExitCode 1 -WrapperTimeout:$false -ContinuationExitCode 0 -AnalysisStatus PASS -AnalysisValid:$true
+Assert-Test (-not $failedChildPass.qualified_pass -and $failedChildPass.status -ceq 'FAIL') 'WP4B nonzero case exit was reported as a qualified PASS'
+$invalidAnalysisPass = Get-Wp4bCampaignVerdict -CaseExitCode 0 -WrapperTimeout:$false -ContinuationExitCode 0 -AnalysisStatus PASS -AnalysisValid:$false
+Assert-Test (-not $invalidAnalysisPass.qualified_pass -and $invalidAnalysisPass.status -ceq 'FAIL') 'WP4B invalid analysis PASS was reported as qualified'
+
 $focusFixturePath = Join-Path $temporaryRoot 'background-resume-evidence.json'
 $focusFixture = [ordered]@{
     probe_ready = [ordered]@{ hwnd = 8429112 }
@@ -77,12 +230,32 @@ $focusFixture = [ordered]@{
 }
 [System.IO.File]::WriteAllText($focusFixturePath, ($focusFixture | ConvertTo-Json -Depth 12) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
 $env:SKY_WP4B_RESUME_FIXTURE_PATH = $focusFixturePath
+$env:SKY_WP4B_SYNTHETIC_MODE = 'build'
+$env:SKY_WP4B_SYNTHETIC_PLAN_PATH = $syntheticPlanPath
+$env:SKY_WP4B_SYNTHETIC_PLAN_SHA256 = $syntheticPlanHash
+$env:SKY_WP4B_SYNTHETIC_MANIFEST_PATH = $syntheticManifestPath
+$env:SKY_WP4B_SYNTHETIC_MANIFEST_SHA256 = $syntheticManifestHash
+$env:SKY_WP4B_SYNTHETIC_ROOT = $syntheticExecutionRoot
+$env:SKY_WP4B_PRODUCER_FIXTURE_PATH = $producerFixturePath
 
 try {
     $node = (Get-Command node.exe -ErrorAction Stop).Source
     & $node --test (Join-Path $PSScriptRoot 'lean_playback_wp4b.test.mjs')
     $nodeExit = $LASTEXITCODE
     Assert-Test ($nodeExit -eq 0) ('WP4B Node serializer/analyzer contract tests failed: exit=' + $nodeExit)
+
+    foreach ($row in $syntheticPlan.scheduled_rows) {
+        $rowDirectory = Join-Path $syntheticExecutionRoot ([string]$row.row_id)
+        $attempt = Get-Content -LiteralPath (Join-Path $rowDirectory 'attempt.json') -Raw | ConvertFrom-Json
+        [void](New-Wp4bCompletionReceipt -Directory $rowDirectory -Attempt $attempt `
+            -CaseProcessId ([int]$attempt.case_process_id) -CaseProcessStartFiletime ([string]$attempt.case_process_start_filetime) `
+            -ObserverStartedUtc ([string]$attempt.observer_started_utc) -ObservedExitUtc '2026-11-30T00:00:01.000Z' `
+            -WrapperTimeout:$false -CaseExitCode 0)
+    }
+    $env:SKY_WP4B_SYNTHETIC_MODE = 'verify'
+    & $node --test (Join-Path $PSScriptRoot 'lean_playback_wp4b.test.mjs')
+    $verifyExit = $LASTEXITCODE
+    Assert-Test ($verifyExit -eq 0) ('WP4B synthetic observed-completion receipt replay failed: exit=' + $verifyExit)
 
     $pwsh = (Get-Command pwsh.exe -ErrorAction Stop).Source
     $runner = Join-Path $PSScriptRoot 'run_native_acceptance_case.ps1'
@@ -199,6 +372,9 @@ try {
 } finally {
     if ($null -eq $previousResumeFixture) { Remove-Item Env:SKY_WP4B_RESUME_FIXTURE_PATH -ErrorAction SilentlyContinue }
     else { $env:SKY_WP4B_RESUME_FIXTURE_PATH = $previousResumeFixture }
+    Remove-Item Env:SKY_WP4B_SYNTHETIC_MODE, Env:SKY_WP4B_SYNTHETIC_PLAN_PATH, Env:SKY_WP4B_SYNTHETIC_PLAN_SHA256, `
+        Env:SKY_WP4B_SYNTHETIC_MANIFEST_PATH, Env:SKY_WP4B_SYNTHETIC_MANIFEST_SHA256, Env:SKY_WP4B_SYNTHETIC_ROOT, `
+        Env:SKY_WP4B_PRODUCER_FIXTURE_PATH -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $temporaryRoot) {
         $resolvedTemporaryRoot = [System.IO.Path]::GetFullPath($temporaryRoot)
         if (-not $resolvedTemporaryRoot.StartsWith($expectedTemporaryParent, [System.StringComparison]::OrdinalIgnoreCase) -or

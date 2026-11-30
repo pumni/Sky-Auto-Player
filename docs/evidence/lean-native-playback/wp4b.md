@@ -36,6 +36,24 @@ telemetry, completion handshake, settle interval, capture, actual receiver
 exit, and offline chord analyzer result. The report analyzer rechecks report,
 invocation, attempt, source, artifacts, row identity, and receiver evidence.
 
+Both receiver arms now write the same structured admission contract with an
+operator-wait sample and a final pre-launch sample. Each sample binds the exact
+run, PID, HWND, process start FILETIME, executable path, session, receiver
+artifact hash, actual window class, thread owner, foreground HWND, receiver
+thread HKL `04090409`, and independently supplied `non-composition` state. The
+final complete sample follows the last source and artifact verification and is
+written immediately before the sender starts. Every V4 sender receives
+`--operator-foreground-only`; neither receiver arm is asked to activate a
+window.
+
+`owner-process-termination` is the deliberate exception to graceful observer
+finalization. Its raw evidence binds the existing Rust termination fixture to
+the observed owner PID/HWND/FILETIME/image and exit code `0x646`, requires the
+header-only event stream, zero Down attempts, terminal retirement and zero raw
+Up syscalls, and records why `sink-observer-summary.json` is absent. The
+independent analyzer validates this evidence directly instead of requiring a
+summary from the terminated process.
+
 The explicit background-Resume row records the exact inert probe HWND sampled
 at the successful `Resume` request, the request and call-completion QPC values,
 and the worker commit QPC. A pass requires all three values in order and the
@@ -69,6 +87,19 @@ reporter independently replays the previous row and requires a clean PASS,
 zero wrapper timeout, zero process exit, matching raw-file hashes, and matching
 analysis hash. There is no subset, resume, replacement, or retry path. One
 bounded campaign-close remote proof is recorded after completion or fail-stop.
+The campaign keeps raw analysis status, completion status, and qualified-pass
+status separately. A row receives `PASS` only after case exit zero, no wrapper
+timeout, a successful completion continuation, and a valid PASS replay; an
+unfinalized or invalid row cannot promote the 32-row campaign to PASS.
+
+The focused nonphysical regression suite builds producer records through the
+PowerShell serializer, analyzes all 32 synthetic rows through the production
+reporter, then creates observed-exit receipts through the production receipt
+builder and replays all raw hashes. Synthetic fixtures carry an explicit
+test-only marker and the native CLI rejects them. The replay also exercises
+missing summaries, unexpected owner termination, HKL and foreground changes
+for both arms, third-party focus, activation-policy changes, conditional
+injection non-reachability, and incomplete completion receipts.
 
 ## Preparation command
 

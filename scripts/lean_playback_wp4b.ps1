@@ -272,42 +272,155 @@ function Wait-Wp4bReadyRecord {
     Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
 }
 
+function New-Wp4bInvocationRecord {
+    param(
+        [Parameter(Mandatory)] [System.Collections.IDictionary]$Base,
+        [Parameter(Mandatory)] [object]$Context,
+        [Parameter(Mandatory)] [string]$ReceiverSha256,
+        [Parameter(Mandatory)] [string]$Hkl,
+        [Parameter(Mandatory)] [string]$ImeState,
+        [switch]$OperatorFocusScenario
+    )
+    $row = $Context.row
+    $base['row_id'] = [string]$row.row_id
+    $base['receiver'] = if ([string]$row.receiver -ceq 'WinForms') { 'WinForms' } else { 'Minimal' }
+    $base['receiver_sha256'] = $ReceiverSha256
+    $base['hkl'] = $Hkl
+    $base['ime_state'] = $ImeState
+    $base['operator_foreground_only'] = $true
+    $base['foreground_activation_policy'] = 'operator-only-fail-closed'
+    $base['receiver_admission_path'] = 'receiver-admission.json'
+    $base['owner_process_termination_path'] = if ([string]$row.scenario -ceq 'owner-process-termination') {
+        'owner-process-termination.json'
+    } else { $null }
+    $base['wp4b'] = [ordered]@{
+        contract = 'lean-native-playback-wp4b-execution-v1'
+        row_id = [string]$row.row_id
+        row_index = [int]$Context.row_index
+        receiver = [string]$row.receiver
+        receiver_sha256 = $ReceiverSha256
+        plan_sha256 = [string]$Context.bindings.plan_sha256
+        manifest_sha256 = [string]$Context.bindings.manifest_sha256
+        fixture_sha256 = [string]$Context.bindings.fixture_sha256
+        runner_provenance_sha256 = [string]$Context.bindings.runner_provenance_sha256
+        machine_context_sha256 = [string]$Context.bindings.machine_context_sha256
+        attempt_path = [IO.Path]::GetFileName([string]$Context.attempt_path)
+        operator_foreground_only = $true
+        foreground_activation_policy = 'operator-only-fail-closed'
+        operator_foreground_contract = if ($OperatorFocusScenario) {
+            'sampled-20ms-exact-sink-probe-third-party-fail-closed-transient-edges-may-be-unobserved'
+        } else { $null }
+    }
+    $Base
+}
+
+function New-Wp4bReceiverAdmissionReceipt {
+    param(
+        [Parameter(Mandatory)] [ValidateSet('WinForms', 'Minimal')] [string]$Receiver,
+        [Parameter(Mandatory)] [string]$RunId,
+        [Parameter(Mandatory)] [object]$Identity,
+        [Parameter(Mandatory)] [object]$OperatorWait,
+        [Parameter(Mandatory)] [object]$BeforeSenderLaunch,
+        [Parameter(Mandatory)] [string]$ImeState
+    )
+    [ordered]@{
+        schema = 1
+        contract = 'wp4b-structured-receiver-admission-v1'
+        receiver = $Receiver
+        run_id = $RunId
+        ime_state = $ImeState
+        identity = $Identity
+        operator_wait = $OperatorWait
+        before_sender_launch = $BeforeSenderLaunch
+    }
+}
+
 function Get-Wp4bReceiverAdmission {
-    param([Parameter(Mandatory)] [Diagnostics.Process]$Process, [Parameter(Mandatory)] [long]$Hwnd, [string]$Phase)
+    param(
+        [Parameter(Mandatory)] [Diagnostics.Process]$Process,
+        [Parameter(Mandatory)] [object]$Ready,
+        [Parameter(Mandatory)] [ValidateSet('WinForms', 'Minimal')] [string]$Receiver,
+        [Parameter(Mandatory)] [string]$Phase,
+        [Parameter(Mandatory)] [string]$ExpectedImagePath,
+        [Parameter(Mandatory)] [string]$ExpectedProcessStartFiletime,
+        [Parameter(Mandatory)] [int]$ExpectedSessionId,
+        [Parameter(Mandatory)] [string]$ExpectedReceiverSha256,
+        [Parameter(Mandatory)] [string]$ImeState
+    )
     $Process.Refresh()
     $exited = $Process.HasExited
-    $observation = [NativeAcceptanceForegroundPermission]::ObserveWp1Window([IntPtr]$Hwnd, [uint32]$Process.Id)
+    $hwnd = [long]$Ready.hwnd
+    $observation = [NativeAcceptanceForegroundPermission]::ObserveWp1Window([IntPtr]$hwnd, [uint32]$Process.Id)
+    $actualImagePath = if (-not $exited) { [IO.Path]::GetFullPath($Process.Path) } else { '' }
+    $actualStartFiletime = if (-not $exited) { $Process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() } else { '' }
+    $actualSessionId = if (-not $exited) { [int]$Process.SessionId } else { -1 }
+    $expectedClass = if ($Receiver -eq 'Minimal') { 'Sky Auto Player Minimal ReceiveOnly V1' } else { $null }
     $failures = [System.Collections.Generic.List[string]]::new()
-    if ($exited -or $Process.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId) { $failures.Add('receiver_exited_or_session_mismatch') }
-    if ($Hwnd -le 0 -or $observation.ThreadId -eq 0 -or $observation.OwnerPid -ne $Process.Id) { $failures.Add('receiver_window_owner_mismatch') }
-    if ($observation.WindowClass -cne 'Sky Auto Player Minimal ReceiveOnly V1') { $failures.Add('receiver_window_class_mismatch') }
-    if ($observation.ForegroundHwnd -ne $Hwnd -or $observation.ForegroundHwnd -eq 0) { $failures.Add('receiver_not_foreground') }
+    if ($ImeState -cne 'non-composition') { $failures.Add('operator_ime_state_not_non_composition') }
+    if ($exited -or $actualSessionId -ne $ExpectedSessionId) { $failures.Add('receiver_exited_or_session_mismatch') }
+    if ($hwnd -le 0 -or $observation.ThreadId -eq 0 -or $observation.OwnerPid -ne $Process.Id -or
+        [int]$Ready.pid -ne $Process.Id) { $failures.Add('receiver_window_owner_mismatch') }
+    if ($Process.Id -ne [int]$Ready.pid -or $actualStartFiletime -cne $ExpectedProcessStartFiletime -or
+        [string]$Ready.process_start_time_filetime -cne $ExpectedProcessStartFiletime -or
+        $actualImagePath -ine [IO.Path]::GetFullPath($ExpectedImagePath)) {
+        $failures.Add('receiver_process_incarnation_or_image_mismatch')
+    }
+    if ($Receiver -eq 'Minimal') {
+        if ($Ready.kind -cne 'lean-receive-only-v1' -or $Ready.schema -ne 1 -or
+            $Ready.receiver_sha256 -cne $ExpectedReceiverSha256 -or $observation.WindowClass -cne $expectedClass) {
+            $failures.Add('receiver_window_class_or_artifact_mismatch')
+        }
+    } elseif ($Ready.schema_version -ne 3 -or $Ready.event_schema_version -ne 3 -or
+        $Ready.role -cne 'ReceiveOnly' -or $Ready.sink_kind -cne 'SkyAutoPlayer.NativeAcceptanceSink' -or
+        $Ready.target_class -cne 'project-owned-non-game-receive-only' -or [bool]$Ready.game_target -or
+        $Ready.process -cne 'native_acceptance_sink.ps1' -or
+        -not $observation.WindowClass.StartsWith('WindowsForms10.Window.', [StringComparison]::Ordinal)) {
+        $failures.Add('receiver_window_class_or_artifact_mismatch')
+    }
+    if ($observation.ForegroundHwnd -ne $hwnd -or $observation.ForegroundHwnd -eq 0) { $failures.Add('receiver_not_foreground') }
     if ($observation.Layout -cne '04090409') { $failures.Add('receiver_hkl_not_eng_us') }
     [ordered]@{
-        phase = $Phase; expected_hwnd = $Hwnd; expected_pid = $Process.Id
+        phase = $Phase; receiver = $Receiver; run_id = [string]$Ready.run_id
+        expected_hwnd = $hwnd; expected_pid = $Process.Id
         foreground_hwnd = $observation.ForegroundHwnd; owner_pid = $observation.OwnerPid
         thread_id = $observation.ThreadId; window_class = $observation.WindowClass
         hkl = $observation.Layout; expected_hkl = '04090409'
-        process_exited = $exited; session_id = $Process.SessionId; failures = $failures.ToArray()
+        ime_state = $ImeState; process_exited = $exited; session_id = $actualSessionId
+        process_start_filetime = $actualStartFiletime; process_image_path = $actualImagePath
+        receiver_sha256 = $ExpectedReceiverSha256; failures = $failures.ToArray()
     }
 }
 
 function Wait-Wp4bReceiverAdmission {
-    param([Parameter(Mandatory)] [Diagnostics.Process]$Process, [Parameter(Mandatory)] [long]$Hwnd, [Parameter(Mandatory)] [string]$Path)
-    Write-Host 'Focus only this run project-owned minimal ReceiveOnly window with ENG-US and non-composition. Leave it focused and do not type.'
+    param(
+        [Parameter(Mandatory)] [Diagnostics.Process]$Process,
+        [Parameter(Mandatory)] [object]$Ready,
+        [Parameter(Mandatory)] [ValidateSet('WinForms', 'Minimal')] [string]$Receiver,
+        [Parameter(Mandatory)] [string]$ExpectedImagePath,
+        [Parameter(Mandatory)] [string]$ExpectedProcessStartFiletime,
+        [Parameter(Mandatory)] [int]$ExpectedSessionId,
+        [Parameter(Mandatory)] [string]$ExpectedReceiverSha256,
+        [Parameter(Mandatory)] [string]$ImeState
+    )
+    Write-Host ('Focus only this run project-owned ' + $Receiver + ' ReceiveOnly window with ENG-US and independently confirmed non-composition. Leave it focused and do not type.')
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $lastText = $null
     do {
-        $sample = Get-Wp4bReceiverAdmission -Process $Process -Hwnd $Hwnd -Phase 'operator_wait'
+        $sample = Get-Wp4bReceiverAdmission -Process $Process -Ready $Ready -Receiver $Receiver `
+            -Phase 'operator_wait' -ExpectedImagePath $ExpectedImagePath `
+            -ExpectedProcessStartFiletime $ExpectedProcessStartFiletime -ExpectedSessionId $ExpectedSessionId `
+            -ExpectedReceiverSha256 $ExpectedReceiverSha256 -ImeState $ImeState
         $text = $sample.failures -join ', '
         if ($text -and $text -cne $lastText) { Write-Host ('WP4B receiver admission waits: ' + $text + ' foreground=' + $sample.foreground_hwnd + ' hkl=' + $sample.hkl) }
         $lastText = $text
         if (-not $sample.failures.Count -or $sample.failures -contains 'receiver_exited_or_session_mismatch' -or
             $sample.failures -contains 'receiver_window_owner_mismatch' -or $sample.failures -contains 'receiver_window_class_mismatch' -or
+            $sample.failures -contains 'receiver_process_incarnation_or_image_mismatch' -or
+            $sample.failures -contains 'receiver_window_class_or_artifact_mismatch' -or
+            $sample.failures -contains 'operator_ime_state_not_non_composition' -or
             $clock.ElapsedMilliseconds -ge 12000) { break }
         Start-Sleep -Milliseconds 100
     } while ($true)
-    $sample | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $Path -Encoding UTF8
     if ($sample.failures.Count) { throw ('WP4B receiver admission failed: ' + ($sample.failures -join ', ')) }
     $sample
 }
@@ -359,23 +472,21 @@ function Invoke-Wp4bMinimalTimingCase {
             $ready.hwnd -le 0) {
             throw 'WP4B minimal receiver ready record/live executable identity mismatch'
         }
-        $receiverIdentity = [ordered]@{
+    $receiverIdentity = [ordered]@{
             kind = [string]$ready.kind; schema = [int]$ready.schema; run_id = [string]$ready.run_id
+            receiver = 'Minimal'
             pid = [int]$receiver.Id; hwnd = [long]$ready.hwnd; process_start_filetime = $startFiletime
             receiver_sha256 = $receiverSha; sender_sha256 = [string]$Context.bindings.sender_sha256
             expected_count = $count; qpc_frequency = [string]$ready.qpc_frequency
             process_image_path = [IO.Path]::GetFullPath($receiver.Path)
+            session_id = [int]$receiver.SessionId
+            window_class = 'Sky Auto Player Minimal ReceiveOnly V1'
         }
         $receiverIdentity | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $runDirectory 'minimal-live-identity.json') -Encoding UTF8
-        $admission = Wait-Wp4bReceiverAdmission -Process $receiver -Hwnd ([long]$ready.hwnd) -Path $admissionPath
-        Assert-Wp4bLocalBindings -Context $Context | Out-Null
-        $finalAdmission = Get-Wp4bReceiverAdmission -Process $receiver -Hwnd ([long]$ready.hwnd) -Phase 'before_sender_launch'
-        [ordered]@{ operator_wait = $admission; before_sender_launch = $finalAdmission } |
-            ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $admissionPath -Encoding UTF8
-        if ($finalAdmission.failures.Count) { throw ('WP4B final minimal receiver admission failed: ' + ($finalAdmission.failures -join ', ')) }
-        if ([NativeAcceptanceForegroundPermission]::GetForegroundWindow().ToInt64() -ne [long]$ready.hwnd) {
-            throw 'WP4B minimal receiver was not the exact foreground HWND immediately before sender launch'
-        }
+        $operatorWait = Wait-Wp4bReceiverAdmission -Process $receiver -Ready $ready -Receiver 'Minimal' `
+            -ExpectedImagePath $Context.minimal_receiver_path -ExpectedProcessStartFiletime $startFiletime `
+            -ExpectedSessionId ([int]$Context.machine_context.session_id) -ExpectedReceiverSha256 $receiverSha `
+            -ImeState $ConfirmedImeState
 
         $reportPath = Join-Path $runDirectory 'rt-native-acceptance.jsonl'
         $senderArgs = @(
@@ -385,16 +496,22 @@ function Invoke-Wp4bMinimalTimingCase {
             '--scenario', 'chord-width-pilot-v1', '--pilot-chord-width', [string]$Context.row.width,
             '--timing-observer-for-qualification', '--timing-margin-us', '500', '--game-fps', '60',
             '--sample-seconds', '15', '--evidence', $reportPath,
-            '--minimal-receiver-image', [string]$Context.minimal_receiver_path
+            '--minimal-receiver-image', [string]$Context.minimal_receiver_path,
+            '--operator-foreground-only'
         )
-        if ([NativeAcceptanceForegroundPermission]::GetForegroundWindow().ToInt64() -ne [long]$ready.hwnd) {
-            throw 'WP4B minimal receiver lost foreground in the final adjacent pre-launch check'
-        }
         $env:SKY_WP4B_TARGET_HWND = ([long]$ready.hwnd).ToString([Globalization.CultureInfo]::InvariantCulture)
         Assert-Wp4bLocalBindings -Context $Context | Out-Null
-        if ([NativeAcceptanceForegroundPermission]::GetForegroundWindow().ToInt64() -ne [long]$ready.hwnd) {
-            throw 'WP4B minimal receiver focus changed during the final local source/artifact binding check'
-        }
+        $finalAdmission = Get-Wp4bReceiverAdmission -Process $receiver -Ready $ready -Receiver 'Minimal' `
+            -Phase 'before_sender_launch' -ExpectedImagePath $Context.minimal_receiver_path `
+            -ExpectedProcessStartFiletime $startFiletime -ExpectedSessionId ([int]$Context.machine_context.session_id) `
+            -ExpectedReceiverSha256 $receiverSha -ImeState $ConfirmedImeState
+        $admission = New-Wp4bReceiverAdmissionReceipt -Receiver 'Minimal' -RunId ([string]$runId) `
+            -Identity $receiverIdentity -OperatorWait $operatorWait -BeforeSenderLaunch $finalAdmission `
+            -ImeState $ConfirmedImeState
+        $admission | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $admissionPath -Encoding UTF8
+        if ($finalAdmission.failures.Count) { throw ('WP4B final minimal receiver admission failed: ' + ($finalAdmission.failures -join ', ')) }
+        # No artifact reads, foreground requests or other work between the final
+        # complete admission receipt and launching the sender.
         & $Context.sender_path @senderArgs *> (Join-Path $runDirectory 'harness-output.log')
         $senderExit = [int]$LASTEXITCODE
         Assert-Wp4bLocalBindings -Context $Context | Out-Null
@@ -410,8 +527,8 @@ function Invoke-Wp4bMinimalTimingCase {
             receiver_sha256 = $receiverSha; exit_code = [int]$receiver.ExitCode
         }
         $invocation = [ordered]@{
-            run_id = [string]$runId; row_id = [string]$Context.row.row_id; receiver = 'Minimal'
-            receiver_sha256 = $receiverSha; plan_sha256 = [string]$Context.bindings.plan_sha256
+            run_id = [string]$runId
+            plan_sha256 = [string]$Context.bindings.plan_sha256
             manifest_sha256 = [string]$Context.bindings.manifest_sha256
             qualification_profile = 'PlaybackCoreLifecycleV4'
             source_revision = [string]$Context.plan.source.revision; source_tree_sha = [string]$Context.plan.source.tree
@@ -424,17 +541,9 @@ function Invoke-Wp4bMinimalTimingCase {
             receiveonly_observer_mode = 'lean-receive-only-v1'; receiveonly_observer_version = 'lean-receive-only-v1'
             hkl = [string]$finalAdmission.hkl; ime_state = 'non-composition'; minimal_live = $live
             event_log_id = $null; target_identity = $null
-            wp4b = [ordered]@{
-                contract = 'lean-native-playback-wp4b-execution-v1'; row_id = [string]$Context.row.row_id
-                row_index = [int]$Context.row_index; receiver = 'lean-receive-only-v1'
-                receiver_sha256 = $receiverSha
-                plan_sha256 = [string]$Context.bindings.plan_sha256; manifest_sha256 = [string]$Context.bindings.manifest_sha256
-                fixture_sha256 = [string]$Context.bindings.fixture_sha256
-                runner_provenance_sha256 = [string]$Context.bindings.runner_provenance_sha256
-                machine_context_sha256 = [string]$Context.bindings.machine_context_sha256
-                attempt_path = [IO.Path]::GetFileName($Wp4bAttemptPath)
-            }
         }
+        $invocation = New-Wp4bInvocationRecord -Base $invocation -Context $Context `
+            -ReceiverSha256 $receiverSha -Hkl ([string]$finalAdmission.hkl) -ImeState $ConfirmedImeState
         $invocation | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath (Join-Path $runDirectory 'invocation.json') -Encoding UTF8
         Assert-Wp4bLocalBindings -Context $Context | Out-Null
         & node (Join-Path $root 'scripts/report_lean_playback_wp4b.mjs') case `

@@ -42,7 +42,7 @@ function ceilTicks(us, freqHz) {
   return Number((BigInt(us) * BigInt(freqHz) + 999_999n) / 1_000_000n);
 }
 
-function buildValidPilotFixture(width, opts = {}) {
+export function buildValidPilotFixture(width, opts = {}) {
   const freqHz = opts.qpcFreqHz ?? QPC_FREQ;
   const onsets = opts.onsets ?? PILOT_ONSET_COUNT;
   const senderRecords = [];
@@ -648,8 +648,8 @@ test('separate receiver protocol check: native_acceptance_sink.ps1 -SelfTest emi
   }
 });
 
-function wp1Fixture(width) {
-  const fixture = buildValidPilotFixture(width);
+export function wp1Fixture(width, opts = {}) {
+  const fixture = buildValidPilotFixture(width, opts);
   const { acceptanceReport: report, invocation, sinkReady } = fixture;
   const runId = 'd'.repeat(32);
   const details = report.details;

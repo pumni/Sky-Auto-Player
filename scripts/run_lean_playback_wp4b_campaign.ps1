@@ -33,70 +33,6 @@ function Write-Wp4bAtomicJson {
     else { [System.IO.File]::Move($temporary, $Path) }
 }
 
-function Get-Wp4bRawEvidenceHashes {
-    param([Parameter(Mandatory)] [string]$Directory)
-    $root = Get-Item -LiteralPath $Directory -Force
-    if (($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or -not $root.PSIsContainer) {
-        throw 'WP4B evidence root must be a regular directory without reparse-point indirection'
-    }
-    $hashes = [ordered]@{}
-    $pending = [System.Collections.Generic.Stack[string]]::new()
-    $pending.Push([IO.Path]::GetFullPath($Directory))
-    while ($pending.Count -gt 0) {
-        $current = $pending.Pop()
-        foreach ($entry in Get-ChildItem -LiteralPath $current -Force) {
-            if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw ('WP4B evidence contains a reparse point: ' + $entry.FullName)
-            }
-            if ($entry.PSIsContainer) {
-                $pending.Push($entry.FullName)
-                continue
-            }
-            $relative = [IO.Path]::GetRelativePath($Directory, $entry.FullName).Replace('\', '/')
-            if ($relative -in @('analysis.json', 'completion-receipt.json')) { continue }
-            $hashes[$relative] = Get-Wp4bSha256 $entry.FullName
-        }
-    }
-    $hashes
-}
-
-function New-Wp4bCompletionReceipt {
-    param(
-        [Parameter(Mandatory)] [string]$Directory,
-        [Parameter(Mandatory)] [object]$Attempt,
-        [Parameter(Mandatory)] [int]$CaseProcessId,
-        [Parameter(Mandatory)] [string]$CaseProcessStartFiletime,
-        [Parameter(Mandatory)] [string]$ObserverStartedUtc,
-        [Parameter(Mandatory)] [string]$ObservedExitUtc,
-        [Parameter(Mandatory)] [bool]$WrapperTimeout,
-        [Parameter(Mandatory)] [int]$CaseExitCode
-    )
-    if ([int]$Attempt.case_process_id -ne $CaseProcessId -or
-        [string]$Attempt.case_process_start_filetime -cne $CaseProcessStartFiletime) {
-        throw 'WP4B observed child process identity differs from its attempt record'
-    }
-    $analysisPath = Join-Path $Directory 'analysis.json'
-    $receipt = [ordered]@{
-        schema = 1
-        contract = 'wp4b-observed-case-exit-v1'
-        row_id = [string]$Attempt.row_id
-        run_id = [string]$Attempt.run_id
-        plan_sha256 = [string]$Attempt.plan_sha256
-        manifest_sha256 = [string]$Attempt.manifest_sha256
-        case_process_id = $CaseProcessId
-        case_process_start_filetime = $CaseProcessStartFiletime
-        observer_started_utc = $ObserverStartedUtc
-        observed_exit_utc = $ObservedExitUtc
-        wrapper_timeout = $WrapperTimeout
-        wrapper_timeout_ms = 900000
-        case_exit_code = $CaseExitCode
-        analysis_sha256 = if (Test-Path -LiteralPath $analysisPath -PathType Leaf) { Get-Wp4bSha256 $analysisPath } else { $null }
-        raw_sha256 = Get-Wp4bRawEvidenceHashes $Directory
-    }
-    Write-Wp4bAtomicJson -Path (Join-Path $Directory 'completion-receipt.json') -Value $receipt
-    $receipt
-}
-
 function Invoke-Wp4bCaseProcess {
     param(
         [Parameter(Mandatory)] [object]$Row,
@@ -113,28 +49,8 @@ function Invoke-Wp4bCaseProcess {
     if (Test-Path -LiteralPath $directory) { throw ('WP4B duplicate row or retry rejected: ' + $Row.row_id) }
     [void][IO.Directory]::CreateDirectory($directory)
     $runId = [guid]::NewGuid().ToString('N')
-    $tokenBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($CampaignToken)
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try { $tokenHash = [Convert]::ToHexString($sha.ComputeHash($tokenBytes)).ToLowerInvariant() }
-    finally { $sha.Dispose() }
-    $attempt = [ordered]@{
-        schema = 1
-        contract = 'wp4b-observed-attempt-v1'
-        row_id = [string]$Row.row_id
-        row_index = [Array]::IndexOf([string[]]@($Plan.approved_row_order | ForEach-Object { [string]$_ }), [string]$Row.row_id)
-        run_id = $runId
-        plan_sha256 = $Approved.plan
-        manifest_sha256 = $Approved.manifest
-        source_revision = $Approved.source_revision
-        source_tree = $Approved.source_tree
-        remote_proof = $RemoteProof
-        campaign_token_sha256 = $tokenHash
-        case_process_id = $null
-        case_process_start_filetime = $null
-        observer_started_utc = [DateTimeOffset]::UtcNow.ToString('O')
-    }
+    $attempt = $null
     $attemptPath = Join-Path $directory 'attempt.json'
-    Write-Wp4bAtomicJson -Path $attemptPath -Value $attempt
 
     $caseScript = Join-Path $root 'scripts\run_native_acceptance_case.ps1'
     $arguments = [System.Collections.Generic.List[string]]::new()
@@ -188,9 +104,12 @@ function Invoke-Wp4bCaseProcess {
     $process = [Diagnostics.Process]::Start($start)
     if (-not $process) { throw ('WP4B case process could not start: ' + $Row.row_id) }
     $startFiletime = $process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
-    $attempt.case_process_id = $process.Id
-    $attempt.case_process_start_filetime = $startFiletime
-    $attempt.observer_started_utc = $observerStarted
+    $attempt = New-Wp4bAttemptRecord -Row $Row `
+        -RowIndex ([Array]::IndexOf([string[]]@($Plan.approved_row_order | ForEach-Object { [string]$_ }), [string]$Row.row_id)) `
+        -RunId $runId -PlanSha256 $Approved.plan -ManifestSha256 $Approved.manifest `
+        -SourceRevision $Approved.source_revision -SourceTree $Approved.source_tree `
+        -RemoteProof $RemoteProof -CampaignToken $CampaignToken -CaseProcessId $process.Id `
+        -CaseProcessStartFiletime $startFiletime -ObserverStartedUtc $observerStarted
     Write-Wp4bAtomicJson -Path $attemptPath -Value $attempt
 
     $wrapperTimeout = -not $process.WaitForExit(900000)
@@ -379,8 +298,14 @@ try {
             -ManifestSha $ExpectedApprovedManifestSha256 -ExecutionRoot $campaignRoot -RowId ([string]$row.row_id)
         $analysisPath = Join-Path $caseDirectory 'analysis.json'
         $analysis = if (Test-Path -LiteralPath $analysisPath -PathType Leaf) { Get-Content -LiteralPath $analysisPath -Raw | ConvertFrom-Json } else { $null }
-        $rowStatus = if ($processResult.wrapper_timeout) { 'INCOMPLETE' } elseif ($processResult.case_exit_code -ne 0) { [string]$analysis.status } else { [string]$analysis.status }
-        if ($rowStatus -notin @('PASS', 'INCONCLUSIVE', 'FAIL')) { $rowStatus = 'INCOMPLETE' }
+        $analysisStatus = if ($analysis) { [string]$analysis.status } else { 'MISSING' }
+        $verdict = Get-Wp4bCampaignVerdict -CaseExitCode ([int]$processResult.case_exit_code) `
+            -WrapperTimeout ([bool]$processResult.wrapper_timeout) -ContinuationExitCode $continuationExit `
+            -AnalysisStatus $analysisStatus -AnalysisValid ([bool]$(if ($analysis) { $analysis.valid } else { $false }))
+        $rowStatus = [string]$verdict.status
+        $rowFinalized = [bool]$verdict.finalized
+        $qualifiedPass = [bool]$verdict.qualified_pass
+        $receiptPath = Join-Path $caseDirectory 'completion-receipt.json'
         $campaignReport.attempted_rows.Add([pscustomobject]@{
             row_id = [string]$row.row_id
             row_index = $index
@@ -390,16 +315,25 @@ try {
             width = [int]$row.width
             expected_report_status = [string]$row.expected_report_status
             observed_status = $rowStatus
+            analysis_status = $analysisStatus
+            qualified_pass = $qualifiedPass
+            finalized = $rowFinalized
             case_exit_code = [int]$processResult.case_exit_code
             wrapper_timeout = [bool]$processResult.wrapper_timeout
             continuation_exit_code = $continuationExit
-            receipt_sha256 = Get-Wp4bSha256 (Join-Path $caseDirectory 'completion-receipt.json')
+            receipt_sha256 = if (Test-Path -LiteralPath $receiptPath -PathType Leaf) { Get-Wp4bSha256 $receiptPath } else { $null }
             analysis_sha256 = if (Test-Path -LiteralPath $analysisPath -PathType Leaf) { Get-Wp4bSha256 $analysisPath } else { $null }
         })
-        if ($processResult.case_exit_code -ne 0 -or $processResult.wrapper_timeout -or $continuationExit -ne 0 -or $rowStatus -cne 'PASS') {
-            throw ('WP4B fail-stop at row ' + $row.row_id + ' status=' + $rowStatus + ' exit=' + $processResult.case_exit_code + ' continuation=' + $continuationExit)
+        if (-not $qualifiedPass) {
+            throw ('WP4B fail-stop at row ' + $row.row_id + ' status=' + $rowStatus +
+                ' analysis=' + $analysisStatus + ' exit=' + $processResult.case_exit_code +
+                ' timeout=' + [bool]$processResult.wrapper_timeout + ' continuation=' + $continuationExit)
         }
         Write-Output ('WP4B_ROW_PASS ' + $row.row_id + ' receiver=' + $row.receiver + ' index=' + ($index + 1) + '/32')
+    }
+    if ($campaignReport.attempted_rows.Count -ne 32 -or
+        @($campaignReport.attempted_rows | Where-Object { -not $_.qualified_pass -or -not $_.finalized -or $_.observed_status -cne 'PASS' }).Count -ne 0) {
+        throw 'WP4B campaign cannot report PASS while any approved row is unfinalized or unqualified'
     }
     $executionExitCode = 0
     $campaignReport.status = 'PASS'
@@ -418,7 +352,7 @@ try {
             plan_sha256 = $ExpectedApprovedPlanSha256
             manifest_sha256 = $ExpectedApprovedManifestSha256
             last_admitted_row_id = $lastAdmittedRowId
-            finalized_row_ids = @($campaignReport.attempted_rows | ForEach-Object { [string]$_.row_id })
+            finalized_row_ids = @($campaignReport.attempted_rows | Where-Object { $_.finalized -eq $true } | ForEach-Object { [string]$_.row_id })
             stop_reason = $campaignReport.stop_reason
             observed_utc = [DateTimeOffset]::UtcNow.ToString('O')
         })
@@ -440,6 +374,13 @@ try {
             [ordered]@{
                 row_id = $id
                 directory_exists = Test-Path -LiteralPath $directory -PathType Container
+                observed_status = if ($null -ne ($attempted = @($campaignReport.attempted_rows | Where-Object { [string]$_.row_id -ceq $id } | Select-Object -First 1))) { [string]$attempted.observed_status } else { 'NOT RUN' }
+                analysis_status = if ($attempted) { [string]$attempted.analysis_status } else { $null }
+                finalized = if ($attempted) { [bool]$attempted.finalized } else { $false }
+                qualified_pass = if ($attempted) { [bool]$attempted.qualified_pass } else { $false }
+                case_exit_code = if ($attempted) { [int]$attempted.case_exit_code } else { $null }
+                wrapper_timeout = if ($attempted) { [bool]$attempted.wrapper_timeout } else { $null }
+                continuation_exit_code = if ($attempted) { [int]$attempted.continuation_exit_code } else { $null }
                 attempt_sha256 = if (Test-Path -LiteralPath (Join-Path $directory 'attempt.json')) { Get-Wp4bSha256 (Join-Path $directory 'attempt.json') } else { $null }
                 analysis_sha256 = if (Test-Path -LiteralPath (Join-Path $directory 'analysis.json')) { Get-Wp4bSha256 (Join-Path $directory 'analysis.json') } else { $null }
                 completion_receipt_sha256 = if (Test-Path -LiteralPath (Join-Path $directory 'completion-receipt.json')) { Get-Wp4bSha256 (Join-Path $directory 'completion-receipt.json') } else { $null }

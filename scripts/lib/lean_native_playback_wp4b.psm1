@@ -146,4 +146,140 @@ function Assert-Wp4bExternalPath {
     $full
 }
 
-Export-ModuleMember -Function Get-Wp4bSha256, Get-Wp4bMachineContext, Get-Wp4bMachineContextHash, Get-Wp4bProvenanceBindings, Assert-Wp4bExternalPath
+function Get-Wp4bRawEvidenceHashes {
+    param([Parameter(Mandatory)] [string]$Directory)
+    $root = Get-Item -LiteralPath $Directory -Force
+    if (($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or -not $root.PSIsContainer) {
+        throw 'WP4B evidence root must be a regular directory without reparse-point indirection'
+    }
+    $hashes = [ordered]@{}
+    $pending = [System.Collections.Generic.Stack[string]]::new()
+    $pending.Push([IO.Path]::GetFullPath($Directory))
+    while ($pending.Count -gt 0) {
+        $current = $pending.Pop()
+        foreach ($entry in Get-ChildItem -LiteralPath $current -Force) {
+            if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw ('WP4B evidence contains a reparse point: ' + $entry.FullName)
+            }
+            if ($entry.PSIsContainer) {
+                $pending.Push($entry.FullName)
+                continue
+            }
+            $relative = [IO.Path]::GetRelativePath($Directory, $entry.FullName).Replace('\', '/')
+            if ($relative -in @('analysis.json', 'completion-receipt.json')) { continue }
+            $hashes[$relative] = Get-Wp4bSha256 $entry.FullName
+        }
+    }
+    $hashes
+}
+
+function Write-Wp4bModuleAtomicJson {
+    param([Parameter(Mandatory)] [string]$Path, [Parameter(Mandatory)] [object]$Value)
+    $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    [System.IO.File]::WriteAllText($temporary, ($Value | ConvertTo-Json -Depth 40) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+    if (Test-Path -LiteralPath $Path -PathType Leaf) { [System.IO.File]::Move($temporary, $Path, $true) }
+    else { [System.IO.File]::Move($temporary, $Path) }
+}
+
+function New-Wp4bAttemptRecord {
+    param(
+        [Parameter(Mandatory)] [object]$Row,
+        [Parameter(Mandatory)] [int]$RowIndex,
+        [Parameter(Mandatory)] [string]$RunId,
+        [Parameter(Mandatory)] [string]$PlanSha256,
+        [Parameter(Mandatory)] [string]$ManifestSha256,
+        [Parameter(Mandatory)] [string]$SourceRevision,
+        [Parameter(Mandatory)] [string]$SourceTree,
+        [Parameter(Mandatory)] [object]$RemoteProof,
+        [Parameter(Mandatory)] [string]$CampaignToken,
+        [Parameter(Mandatory)] [int]$CaseProcessId,
+        [Parameter(Mandatory)] [string]$CaseProcessStartFiletime,
+        [Parameter(Mandatory)] [string]$ObserverStartedUtc
+    )
+    $tokenBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($CampaignToken)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $tokenHash = [Convert]::ToHexString($sha.ComputeHash($tokenBytes)).ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    [ordered]@{
+        schema = 1
+        contract = 'wp4b-observed-attempt-v1'
+        row_id = [string]$Row.row_id
+        row_index = $RowIndex
+        run_id = $RunId
+        plan_sha256 = $PlanSha256
+        manifest_sha256 = $ManifestSha256
+        source_revision = $SourceRevision
+        source_tree = $SourceTree
+        remote_proof = $RemoteProof
+        campaign_token_sha256 = $tokenHash
+        case_process_id = $CaseProcessId
+        case_process_start_filetime = $CaseProcessStartFiletime
+        observer_started_utc = $ObserverStartedUtc
+    }
+}
+
+function Get-Wp4bCampaignVerdict {
+    param(
+        [Parameter(Mandatory)] [int]$CaseExitCode,
+        [Parameter(Mandatory)] [bool]$WrapperTimeout,
+        [Parameter(Mandatory)] [int]$ContinuationExitCode,
+        [Parameter(Mandatory)] [string]$AnalysisStatus,
+        [Parameter(Mandatory)] [bool]$AnalysisValid
+    )
+    $finalized = $ContinuationExitCode -eq 0
+    $qualifiedPass = $CaseExitCode -eq 0 -and -not $WrapperTimeout -and $finalized -and
+        $AnalysisStatus -ceq 'PASS' -and $AnalysisValid
+    if ($WrapperTimeout -or ($ContinuationExitCode -ne 0 -and $CaseExitCode -eq 0)) {
+        $status = 'INCOMPLETE'
+    } elseif ($CaseExitCode -ne 0) {
+        $status = if ($AnalysisStatus -ceq 'INCONCLUSIVE') { 'INCONCLUSIVE' } else { 'FAIL' }
+    } elseif ($qualifiedPass) {
+        $status = 'PASS'
+    } elseif ($AnalysisStatus -ceq 'PASS') {
+        $status = 'FAIL'
+    } elseif ($AnalysisStatus -in @('INCONCLUSIVE', 'FAIL')) {
+        $status = $AnalysisStatus
+    } else {
+        $status = 'INCOMPLETE'
+    }
+    [pscustomobject]@{ status = $status; finalized = $finalized; qualified_pass = $qualifiedPass }
+}
+
+function New-Wp4bCompletionReceipt {
+    param(
+        [Parameter(Mandatory)] [string]$Directory,
+        [Parameter(Mandatory)] [object]$Attempt,
+        [Parameter(Mandatory)] [int]$CaseProcessId,
+        [Parameter(Mandatory)] [string]$CaseProcessStartFiletime,
+        [Parameter(Mandatory)] [string]$ObserverStartedUtc,
+        [Parameter(Mandatory)] [string]$ObservedExitUtc,
+        [Parameter(Mandatory)] [bool]$WrapperTimeout,
+        [Parameter(Mandatory)] [int]$CaseExitCode
+    )
+    if ([int]$Attempt.case_process_id -ne $CaseProcessId -or
+        [string]$Attempt.case_process_start_filetime -cne $CaseProcessStartFiletime) {
+        throw 'WP4B observed child process identity differs from its attempt record'
+    }
+    $analysisPath = Join-Path $Directory 'analysis.json'
+    $receipt = [ordered]@{
+        schema = 1
+        contract = 'wp4b-observed-case-exit-v1'
+        row_id = [string]$Attempt.row_id
+        run_id = [string]$Attempt.run_id
+        plan_sha256 = [string]$Attempt.plan_sha256
+        manifest_sha256 = [string]$Attempt.manifest_sha256
+        case_process_id = $CaseProcessId
+        case_process_start_filetime = $CaseProcessStartFiletime
+        observer_started_utc = $ObserverStartedUtc
+        observed_exit_utc = $ObservedExitUtc
+        wrapper_timeout = $WrapperTimeout
+        wrapper_timeout_ms = 900000
+        case_exit_code = $CaseExitCode
+        analysis_sha256 = if (Test-Path -LiteralPath $analysisPath -PathType Leaf) { Get-Wp4bSha256 $analysisPath } else { $null }
+        raw_sha256 = Get-Wp4bRawEvidenceHashes $Directory
+    }
+    Write-Wp4bModuleAtomicJson -Path (Join-Path $Directory 'completion-receipt.json') -Value $receipt
+    $receipt
+}
+
+Export-ModuleMember -Function Get-Wp4bSha256, Get-Wp4bMachineContext, Get-Wp4bMachineContextHash, Get-Wp4bProvenanceBindings, Assert-Wp4bExternalPath, Get-Wp4bRawEvidenceHashes, New-Wp4bAttemptRecord, Get-Wp4bCampaignVerdict, New-Wp4bCompletionReceipt

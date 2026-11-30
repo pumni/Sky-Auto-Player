@@ -516,9 +516,15 @@ where
                 .to_string(),
         );
     }
-    if run.scenario.uses_operator_focus() != run.operator_foreground_only {
+    if run.scenario.uses_operator_focus() && !run.operator_foreground_only {
         return Err(
-            "--operator-foreground-only is required only for the operator-driven focus scenarios"
+            "--operator-foreground-only is required for the operator-driven focus scenarios"
+                .to_string(),
+        );
+    }
+    if run.operator_foreground_only && run.scenario == Scenario::FocusLoss {
+        return Err(
+            "operator-only foreground admission cannot be combined with automated focus-loss"
                 .to_string(),
         );
     }
@@ -710,6 +716,15 @@ mod tests {
             panic!("expected run");
         };
         assert!(!normal.operator_foreground_only);
+
+        let mut v4_row = args("frozen");
+        v4_row.push("--operator-foreground-only".to_string());
+        let ParsedCommand::Run(v4_row) =
+            parse_args(v4_row).expect("ordinary V4 rows can forbid focus activation")
+        else {
+            panic!("expected run");
+        };
+        assert!(v4_row.operator_foreground_only);
 
         let mut historical = operator_focus_args("focus-loss");
         historical.extend([
