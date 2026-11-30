@@ -637,8 +637,8 @@ function Get-PlaybackCoreLifecycleV4RemoteTipProof {
     $start.Environment['GCM_INTERACTIVE'] = 'Never'
     $start.Environment['SSH_ASKPASS_REQUIRE'] = 'never'
     $start.Environment['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
-    $start.Environment.Remove('GIT_ASKPASS')
-    $start.Environment.Remove('SSH_ASKPASS')
+    [void]$start.Environment.Remove('GIT_ASKPASS')
+    [void]$start.Environment.Remove('SSH_ASKPASS')
     $process = [System.Diagnostics.Process]::new()
     $process.StartInfo = $start
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -698,7 +698,7 @@ function Get-PlaybackCoreLifecycleV4RemoteTipProof {
     }
     if (-not $failure -and -not $observedTip) { $failure = 'git_response_invalid' }
     if (-not $failure -and $ExpectedTip -and $observedTip -cne $ExpectedTip) { $failure = 'remote_tip_mismatch' }
-    [ordered]@{
+    [pscustomobject][ordered]@{
         contract = 'playback-core-lifecycle-v4-remote-tip-proof-v1'
         expected_tip = $ExpectedTip
         observed_tip = $observedTip
@@ -711,6 +711,60 @@ function Get-PlaybackCoreLifecycleV4RemoteTipProof {
         status = if ($failure) { 'INCOMPLETE' } else { 'VERIFIED' }
         failure = $failure
     }
+}
+
+function Assert-PlaybackCoreLifecycleV4RemoteTipProof {
+    param(
+        [Parameter(Mandatory)] [AllowNull()] [object]$Proof,
+        [Parameter(Mandatory)] [ValidatePattern('^[0-9a-f]{40}$')] [string]$ExpectedTip,
+        [Parameter(Mandatory)] [ValidateNotNullOrEmpty()] [string]$ExpectedBranch,
+        [Parameter(Mandatory)] [ValidateSet('campaign-admission', 'persisted-case-entry', 'campaign-close', 'attempt-builder')] [string]$Stage
+    )
+    $label = 'WP4B ' + $Stage + ' remote proof'
+    if ($null -eq $Proof -or $Proof -is [System.Array] -or $Proof -is [System.Collections.IDictionary] -or
+        $Proof -is [bool] -or $Proof -isnot [pscustomobject]) {
+        throw ($label + ' must be exactly one structured proof object; arrays and collections are rejected')
+    }
+    $required = @(
+        'contract', 'expected_tip', 'observed_tip', 'branch', 'started_utc',
+        'remote_query_started_utc', 'remote_query_completed_utc', 'completed_utc',
+        'timeout_ms', 'status', 'failure'
+    )
+    foreach ($name in $required) {
+        if ($null -eq $Proof.PSObject.Properties[$name]) { throw ($label + ' omitted ' + $name) }
+    }
+    if ($Proof.contract -isnot [string] -or $Proof.contract -cne 'playback-core-lifecycle-v4-remote-tip-proof-v1' -or
+        $Proof.expected_tip -isnot [string] -or $Proof.expected_tip -cne $ExpectedTip -or
+        $Proof.observed_tip -isnot [string] -or $Proof.observed_tip -cne $ExpectedTip -or
+        $Proof.branch -isnot [string] -or $Proof.branch -cne $ExpectedBranch -or
+        $Proof.status -isnot [string] -or $Proof.status -cne 'VERIFIED' -or
+        $null -ne $Proof.failure -or
+        ($Proof.timeout_ms -isnot [int] -and $Proof.timeout_ms -isnot [long] -and $Proof.timeout_ms -isnot [short]) -or
+        [long]$Proof.timeout_ms -ne 30000) {
+        throw ($label + ' contract, expected/observed source, branch, timeout or VERIFIED status mismatched')
+    }
+    foreach ($name in @('started_utc', 'remote_query_started_utc', 'remote_query_completed_utc', 'completed_utc')) {
+        if ($Proof.$name -isnot [string] -or $Proof.$name -notmatch '(?:Z|[+-][0-9]{2}:[0-9]{2})$') {
+            throw ($label + ' has a missing or non-offset ' + $name + ' timestamp')
+        }
+    }
+    $startedUtc = [DateTimeOffset]::MinValue
+    $remoteStartedUtc = [DateTimeOffset]::MinValue
+    $remoteCompletedUtc = [DateTimeOffset]::MinValue
+    $completedUtc = [DateTimeOffset]::MinValue
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $styles = [Globalization.DateTimeStyles]::None
+    if (-not [DateTimeOffset]::TryParse([string]$Proof.started_utc, $culture, $styles, [ref]$startedUtc) -or
+        -not [DateTimeOffset]::TryParse([string]$Proof.remote_query_started_utc, $culture, $styles, [ref]$remoteStartedUtc) -or
+        -not [DateTimeOffset]::TryParse([string]$Proof.remote_query_completed_utc, $culture, $styles, [ref]$remoteCompletedUtc) -or
+        -not [DateTimeOffset]::TryParse([string]$Proof.completed_utc, $culture, $styles, [ref]$completedUtc)) {
+        throw ($label + ' contains an invalid timestamp')
+    }
+    if ($startedUtc -gt $remoteStartedUtc -or $remoteStartedUtc -gt $remoteCompletedUtc -or
+        $remoteCompletedUtc -gt $completedUtc -or ($completedUtc - $startedUtc).TotalMilliseconds -gt 30000) {
+        throw ($label + ' timestamps are out of order or exceed the existing 30000 ms bound')
+    }
+    $Proof
 }
 
 function Assert-PlaybackCoreLifecycleSourceCheckout {
@@ -1267,4 +1321,4 @@ function New-CompletionAnchoredPulseV1NonphysicalPlan {
     }
 }
 
-Export-ModuleMember -Function Get-DispatchSessionRedesignM3Profile, Get-DispatchCleanupM3Profile, Get-PlaybackCoreLifecycleProfile, Get-PlaybackCoreLifecycleProfileForName, Test-DispatchGitAncestor, Assert-PlaybackCoreLifecycleV3BaselineSuccessor, Assert-PlaybackCoreLifecycleV3CandidateLineage, Assert-PlaybackCoreLifecyclePairLineage, Assert-PlaybackCoreLifecycleV3LockfileBytes, Get-DispatchM3PathIdentity, Test-DispatchM3PathOutside, Get-DispatchM3GitCheckoutIdentity, Assert-DispatchCleanupM3SourceCheckout, Get-DispatchCleanupM3RunnerIdentity, Get-DispatchSessionRedesignM3RunnerIdentity, Assert-DispatchSessionRedesignM3SourceCheckout, Get-PlaybackCoreLifecycleRunnerIdentity, Get-PlaybackCoreLifecycleLocalRunnerIdentity, Get-PlaybackCoreLifecycleV4RemoteTipProof, Assert-PlaybackCoreLifecycleSourceCheckout, Get-CompletionAnchoredPulseV1Profile, Assert-CompletionAnchoredPulseV1LockfileBytes, Assert-CompletionAnchoredPulseV1Lineage, New-CompletionAnchoredPulseV1NonphysicalPlan
+Export-ModuleMember -Function Get-DispatchSessionRedesignM3Profile, Get-DispatchCleanupM3Profile, Get-PlaybackCoreLifecycleProfile, Get-PlaybackCoreLifecycleProfileForName, Test-DispatchGitAncestor, Assert-PlaybackCoreLifecycleV3BaselineSuccessor, Assert-PlaybackCoreLifecycleV3CandidateLineage, Assert-PlaybackCoreLifecyclePairLineage, Assert-PlaybackCoreLifecycleV3LockfileBytes, Get-DispatchM3PathIdentity, Test-DispatchM3PathOutside, Get-DispatchM3GitCheckoutIdentity, Assert-DispatchCleanupM3SourceCheckout, Get-DispatchCleanupM3RunnerIdentity, Get-DispatchSessionRedesignM3RunnerIdentity, Assert-DispatchSessionRedesignM3SourceCheckout, Get-PlaybackCoreLifecycleRunnerIdentity, Get-PlaybackCoreLifecycleLocalRunnerIdentity, Get-PlaybackCoreLifecycleV4RemoteTipProof, Assert-PlaybackCoreLifecycleV4RemoteTipProof, Assert-PlaybackCoreLifecycleSourceCheckout, Get-CompletionAnchoredPulseV1Profile, Assert-CompletionAnchoredPulseV1LockfileBytes, Assert-CompletionAnchoredPulseV1Lineage, New-CompletionAnchoredPulseV1NonphysicalPlan

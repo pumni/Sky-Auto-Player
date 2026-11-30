@@ -203,6 +203,10 @@ function Assert-Wp4bCaseEntry {
         }
         Start-Sleep -Milliseconds 20
     }
+    if (-not $attempt) { throw 'WP4B persisted case-entry attempt record is missing or malformed' }
+    $attemptRemoteProof = Assert-PlaybackCoreLifecycleV4RemoteTipProof -Proof $attempt.remote_proof `
+        -ExpectedTip $Wp4bExpectedSourceRevision -ExpectedBranch 'refactor/lean-native-playback-core' `
+        -Stage 'persisted-case-entry'
     $self = [Diagnostics.Process]::GetCurrentProcess()
     $selfStart = $self.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
     $token = [string]$env:SKY_WP4B_CAMPAIGN_TOKEN
@@ -213,14 +217,7 @@ function Assert-Wp4bCaseEntry {
     if (-not $attempt -or $attempt.row_id -cne $RowId -or $attempt.run_id -cne $RunId -or
         $attempt.plan_sha256 -cne $Wp4bExpectedPlanSha256 -or $attempt.manifest_sha256 -cne $Wp4bExpectedManifestSha256 -or
         [int]$attempt.case_process_id -ne $PID -or [string]$attempt.case_process_start_filetime -cne $selfStart -or
-        $attempt.campaign_token_sha256 -cne $tokenHash -or
-        $attempt.remote_proof.contract -cne 'playback-core-lifecycle-v4-remote-tip-proof-v1' -or
-        $attempt.remote_proof.status -cne 'VERIFIED' -or
-        $attempt.remote_proof.expected_tip -cne $Wp4bExpectedSourceRevision -or
-        $attempt.remote_proof.observed_tip -cne $Wp4bExpectedSourceRevision -or
-        $attempt.remote_proof.branch -cne 'refactor/lean-native-playback-core' -or
-        $attempt.remote_proof.timeout_ms -ne 30000 -or
-        [DateTimeOffset]::Parse([string]$attempt.remote_proof.started_utc) -gt [DateTimeOffset]::Parse([string]$attempt.remote_proof.completed_utc)) {
+        $attempt.campaign_token_sha256 -cne $tokenHash) {
         throw 'WP4B campaign attempt, observer process identity or one bounded pre-receiver remote proof is missing or mismatched'
     }
     $reportScript = Join-Path $PSScriptRoot 'report_lean_playback_wp4b.mjs'

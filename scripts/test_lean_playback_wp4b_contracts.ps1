@@ -193,7 +193,7 @@ foreach ($receiver in @('WinForms', 'Minimal')) {
 
 $producerFixtures = [System.Collections.Generic.List[object]]::new()
 $syntheticBaseStart = [long]133900000000000001
-$syntheticRemoteProof = [ordered]@{
+$syntheticRemoteProof = [pscustomobject][ordered]@{
     contract = 'playback-core-lifecycle-v4-remote-tip-proof-v1'
     status = 'VERIFIED'; branch = 'refactor/lean-native-playback-core'
     expected_tip = [string]$syntheticPlan.source.revision; observed_tip = [string]$syntheticPlan.source.revision
@@ -201,6 +201,7 @@ $syntheticRemoteProof = [ordered]@{
     remote_query_started_utc = '2026-11-30T00:00:00.010Z'
     remote_query_completed_utc = '2026-11-30T00:00:00.020Z'
     completed_utc = '2026-11-30T00:00:00.030Z'
+    failure = $null
 }
 for ($index = 0; $index -lt 32; $index++) {
     $row = $syntheticPlan.scheduled_rows[$index]
@@ -380,6 +381,172 @@ try {
 
     $pwsh = (Get-Command pwsh.exe -ErrorAction Stop).Source
     $runner = Join-Path $PSScriptRoot 'run_native_acceptance_case.ps1'
+
+    # Exercise the production remote-proof producer against an isolated local
+    # Git remote. This remains nonphysical and verifies its PowerShell output
+    # shape before any campaign or receiver process can be involved.
+    $git = (Get-Command git.exe -ErrorAction Stop).Source
+    $remoteProofRoot = Join-Path $temporaryRoot 'remote-proof-producer'
+    $remoteProofRepo = Join-Path $remoteProofRoot 'work'
+    $remoteProofOrigin = Join-Path $remoteProofRoot 'origin.git'
+    [void][IO.Directory]::CreateDirectory($remoteProofRoot)
+    $gitOutput = @(& $git init --bare --initial-branch=main $remoteProofOrigin 2>&1)
+    Assert-Test ($LASTEXITCODE -eq 0) ('Could not initialize nonphysical remote-proof origin: ' + ($gitOutput -join ' '))
+    $gitOutput = @(& $git init --initial-branch=main $remoteProofRepo 2>&1)
+    Assert-Test ($LASTEXITCODE -eq 0) ('Could not initialize nonphysical remote-proof checkout: ' + ($gitOutput -join ' '))
+    $gitOutput = @(& $git -C $remoteProofRepo config user.name 'WP4B proof contract' 2>&1)
+    Assert-Test ($LASTEXITCODE -eq 0) 'Could not configure the nonphysical remote-proof checkout'
+    $gitOutput = @(& $git -C $remoteProofRepo config user.email 'wp4b-proof-contract@invalid.example' 2>&1)
+    Assert-Test ($LASTEXITCODE -eq 0) 'Could not configure the nonphysical remote-proof checkout email'
+    [System.IO.File]::WriteAllText((Join-Path $remoteProofRepo 'proof-fixture.txt'), "nonphysical`n", [System.Text.UTF8Encoding]::new($false))
+    $gitOutput = @(& $git -C $remoteProofRepo add proof-fixture.txt 2>&1)
+    Assert-Test ($LASTEXITCODE -eq 0) 'Could not stage the nonphysical remote-proof fixture'
+    $gitOutput = @(& $git -C $remoteProofRepo commit -m 'nonphysical WP4B remote proof fixture' 2>&1)
+    Assert-Test ($LASTEXITCODE -eq 0) ('Could not commit the nonphysical remote-proof fixture: ' + ($gitOutput -join ' '))
+    $remoteProofTip = (& $git -C $remoteProofRepo rev-parse HEAD).Trim()
+    Assert-Test ($remoteProofTip -match '^[0-9a-f]{40}$') 'Nonphysical remote-proof fixture did not produce a commit id'
+    $gitOutput = @(& $git -C $remoteProofRepo remote add origin $remoteProofOrigin 2>&1)
+    Assert-Test ($LASTEXITCODE -eq 0) 'Could not add the nonphysical remote-proof origin'
+    $gitOutput = @(& $git -C $remoteProofRepo push origin ('HEAD:refs/heads/refactor/lean-native-playback-core') 2>&1)
+    Assert-Test ($LASTEXITCODE -eq 0) ('Could not publish the local-only remote-proof fixture: ' + ($gitOutput -join ' '))
+
+    $savedAskpass = @{}
+    foreach ($name in @('GIT_ASKPASS', 'SSH_ASKPASS')) {
+        $savedAskpass[$name] = [pscustomobject]@{ present = Test-Path ('Env:' + $name); value = [Environment]::GetEnvironmentVariable($name, 'Process') }
+    }
+    $remoteProofCaseCount = 0
+    try {
+        foreach ($askpassState in @('present', 'absent')) {
+            foreach ($tipState in @('match', 'mismatch')) {
+                foreach ($name in @('GIT_ASKPASS', 'SSH_ASKPASS')) {
+                    if ($askpassState -eq 'present') { [Environment]::SetEnvironmentVariable($name, ('wp4b-askpass-' + $name), 'Process') }
+                    else { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+                }
+                $expectedTip = if ($tipState -eq 'match') { $remoteProofTip } else { 'f' * 40 }
+                $proofOutput = @(Get-PlaybackCoreLifecycleV4RemoteTipProof -RepositoryRoot $remoteProofRepo `
+                    -Branch 'refactor/lean-native-playback-core' -ExpectedTip $expectedTip)
+                Assert-Test ($proofOutput.Count -eq 1 -and $proofOutput[0] -is [pscustomobject]) `
+                    ('Remote proof producer emitted extra or unstructured PowerShell output for askpass=' + $askpassState + ' tip=' + $tipState)
+                $proof = $proofOutput[0]
+                if ($tipState -eq 'match') {
+                    $proof = Assert-PlaybackCoreLifecycleV4RemoteTipProof -Proof $proof `
+                        -ExpectedTip $remoteProofTip -ExpectedBranch 'refactor/lean-native-playback-core' -Stage 'campaign-admission'
+                    Assert-Test ($proof.status -ceq 'VERIFIED' -and $proof.failure -eq $null -and
+                        $proof.observed_tip -ceq $remoteProofTip) 'Matching local Git proof did not classify VERIFIED'
+
+                    $attemptRecord = New-Wp4bAttemptRecord -Row $syntheticPlan.scheduled_rows[0] -RowIndex 0 `
+                        -RunId ('a' * 32) -PlanSha256 $syntheticPlanHash -ManifestSha256 $syntheticManifestHash `
+                        -SourceRevision $remoteProofTip -SourceTree ([string]$syntheticPlan.source.tree) `
+                        -RemoteProof $proof -CampaignToken ('b' * 64) -CaseProcessId $PID `
+                        -CaseProcessStartFiletime ([Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToFileTimeUtc().ToString()) `
+                        -ObserverStartedUtc ([DateTimeOffset]::UtcNow.ToString('O'))
+                    $attemptJson = $attemptRecord | ConvertTo-Json -Depth 16
+                    $roundTripAttempt = $attemptJson | ConvertFrom-Json
+                    $roundTripProof = Assert-PlaybackCoreLifecycleV4RemoteTipProof -Proof $roundTripAttempt.remote_proof `
+                        -ExpectedTip $remoteProofTip -ExpectedBranch 'refactor/lean-native-playback-core' -Stage 'persisted-case-entry'
+                    Assert-Test ($roundTripProof -is [pscustomobject] -and $roundTripProof.observed_tip -ceq $remoteProofTip) `
+                        'Production attempt builder JSON round trip changed the structured remote proof'
+                } else {
+                    Assert-Test ($proof.status -ceq 'INCOMPLETE' -and $proof.failure -ceq 'remote_tip_mismatch' -and
+                        $proof.expected_tip -ceq $expectedTip -and $proof.observed_tip -ceq $remoteProofTip) `
+                        'Mismatching local Git proof did not preserve the expected structured failure'
+                }
+                $remoteProofCaseCount++
+            }
+        }
+    } finally {
+        foreach ($name in @('GIT_ASKPASS', 'SSH_ASKPASS')) {
+            if ($savedAskpass[$name].present) { [Environment]::SetEnvironmentVariable($name, $savedAskpass[$name].value, 'Process') }
+            else { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+        }
+    }
+    Assert-Test ($remoteProofCaseCount -eq 4) 'Remote-proof producer ASKPASS/tip matrix did not cover all four cases'
+
+    $malformedRemoteProof = @($false, $false, $proof)
+    foreach ($stage in @('campaign-admission', 'persisted-case-entry', 'campaign-close', 'attempt-builder')) {
+        $arrayRejected = $false
+        try {
+            Assert-PlaybackCoreLifecycleV4RemoteTipProof -Proof $malformedRemoteProof `
+                -ExpectedTip $remoteProofTip -ExpectedBranch 'refactor/lean-native-playback-core' -Stage $stage | Out-Null
+        } catch { $arrayRejected = $_.Exception.Message -match 'exactly one structured proof object' }
+        Assert-Test $arrayRejected ('Malformed remote-proof array was not rejected at ' + $stage)
+    }
+    $arrayBuilderRejected = $false
+    try {
+        New-Wp4bAttemptRecord -Row $syntheticPlan.scheduled_rows[0] -RowIndex 0 `
+            -RunId ('a' * 32) -PlanSha256 $syntheticPlanHash -ManifestSha256 $syntheticManifestHash `
+            -SourceRevision $remoteProofTip -SourceTree ([string]$syntheticPlan.source.tree) `
+            -RemoteProof $malformedRemoteProof -CampaignToken ('b' * 64) -CaseProcessId $PID `
+            -CaseProcessStartFiletime '133900000000000001' -ObserverStartedUtc ([DateTimeOffset]::UtcNow.ToString('O')) | Out-Null
+    } catch { $arrayBuilderRejected = $_.Exception.Message -match 'exactly one structured proof object' }
+    Assert-Test $arrayBuilderRejected 'Production attempt builder accepted a malformed remote-proof array'
+
+    $entryGateRoot = Join-Path $temporaryRoot 'persisted-array-entry-gate'
+    $entryGateRowRoot = Join-Path $entryGateRoot ([string]$syntheticPlan.scheduled_rows[0].row_id)
+    [void][IO.Directory]::CreateDirectory($entryGateRowRoot)
+    $entryGatePlan = $syntheticPlan | ConvertTo-Json -Depth 40 | ConvertFrom-Json
+    $entryGatePlan.execution_root = [IO.Path]::GetFullPath($entryGateRoot)
+    $entryGatePlanPath = Join-Path $temporaryRoot 'persisted-array-entry-plan.json'
+    [System.IO.File]::WriteAllText($entryGatePlanPath, ($entryGatePlan | ConvertTo-Json -Depth 40) + [Environment]::NewLine,
+        [System.Text.UTF8Encoding]::new($false))
+    $entryGatePlanHash = Get-TestHash $entryGatePlanPath
+    $entryGateRow = $entryGatePlan.scheduled_rows[0]
+    $entryGateRunId = 'c' * 32
+    $entryGateToken = 'd' * 64
+    $entryGateProof = New-Wp4bAttemptRecord -Row $entryGateRow -RowIndex 0 -RunId $entryGateRunId `
+        -PlanSha256 $entryGatePlanHash -ManifestSha256 $syntheticManifestHash `
+        -SourceRevision ([string]$entryGatePlan.source.revision) -SourceTree ([string]$entryGatePlan.source.tree) `
+        -RemoteProof $syntheticRemoteProof -CampaignToken $entryGateToken -CaseProcessId $PID `
+        -CaseProcessStartFiletime ([Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToFileTimeUtc().ToString()) `
+        -ObserverStartedUtc ([DateTimeOffset]::UtcNow.ToString('O'))
+    $entryGateProof.remote_proof = @($false, $false, $syntheticRemoteProof)
+    $entryGateAttemptPath = Join-Path $temporaryRoot 'persisted-array-entry-attempt.json'
+    [System.IO.File]::WriteAllText($entryGateAttemptPath, ($entryGateProof | ConvertTo-Json -Depth 24) + [Environment]::NewLine,
+        [System.Text.UTF8Encoding]::new($false))
+
+    $entryGateBindings = @{
+        Wp4bExpectedPlanSha256 = $entryGatePlanHash
+        Wp4bExpectedSourceRevision = [string]$entryGatePlan.source.revision
+        Wp4bExpectedSourceTree = [string]$entryGatePlan.source.tree
+        Wp4bExpectedCargoLockSha256 = [string]$entryGatePlan.source.cargo_lock_sha256
+        Wp4bExpectedManifestSha256 = $syntheticManifestHash
+        Wp4bExpectedSenderSha256 = [string]$entryGatePlan.build.sender_binary_sha256
+        Wp4bExpectedMinimalReceiverSha256 = [string]$entryGatePlan.build.minimal_receiver_sha256
+        Wp4bExpectedWinFormsScriptSha256 = [string]$entryGatePlan.build.artifacts.winforms_sink_script_sha256
+        Wp4bExpectedWinFormsHostPath = [string]$entryGatePlan.build.artifacts.winforms_host_executable_path
+        Wp4bExpectedWinFormsHostSha256 = [string]$entryGatePlan.build.artifacts.winforms_host_executable_sha256
+        Wp4bExpectedFixtureSha256 = [string]$entryGatePlan.build.artifacts.fixture_sha256
+        Wp4bExpectedProvenanceSha256 = [string]$entryGatePlan.build.wp4b_runner_provenance_sha256
+        Wp4bExpectedMachineContextSha256 = [string]$entryGatePlan.machine_context_sha256
+    }
+    foreach ($name in $entryGateBindings.Keys) { Set-Variable -Name $name -Value $entryGateBindings[$name] -Scope Script }
+    $OwnerApprovedReceiveOnlyRun = $true
+    $Wp4bObservedInner = $true
+    $Wp4bRowId = [string]$entryGateRow.row_id
+    $Wp4bRunId = $entryGateRunId
+    $Wp4bPlanPath = $entryGatePlanPath
+    $Wp4bAttemptPath = $entryGateAttemptPath
+    $ConfirmedImeState = 'non-composition'
+    $pwshPath = $pwsh
+    $HarnessManifestPath = $syntheticManifestPath
+    $Scenario = [string]$entryGateRow.scenario
+    $Workload = [string]$entryGateRow.workload
+    $PilotChordWidth = [int]$entryGateRow.width
+    $SampleSeconds = [int]$entryGateRow.sample_seconds
+    $oldCampaignToken = [Environment]::GetEnvironmentVariable('SKY_WP4B_CAMPAIGN_TOKEN', 'Process')
+    [Environment]::SetEnvironmentVariable('SKY_WP4B_CAMPAIGN_TOKEN', $entryGateToken, 'Process')
+    $persistedArrayRejected = $false
+    try {
+        Assert-Wp4bCaseEntry -PlanPath $entryGatePlanPath -ManifestPath $syntheticManifestPath `
+            -OutputRoot $entryGateRoot -RowId ([string]$entryGateRow.row_id) -RunId $entryGateRunId `
+            -AttemptPath $entryGateAttemptPath | Out-Null
+    } catch { $persistedArrayRejected = $_.Exception.Message -match 'exactly one structured proof object' }
+    finally { [Environment]::SetEnvironmentVariable('SKY_WP4B_CAMPAIGN_TOKEN', $oldCampaignToken, 'Process') }
+    Assert-Test $persistedArrayRejected 'Persisted case-entry admission accepted an array-valued remote proof'
+    Assert-Test (@(Get-ChildItem -LiteralPath $entryGateRoot -File -Recurse -Filter 'sink-ready.json').Count -eq 0 -and
+        @(Get-ChildItem -LiteralPath $entryGateRoot -File -Recurse -Filter 'rt-native-acceptance.jsonl').Count -eq 0) `
+        'Persisted array proof was rejected only after receiver or sender evidence appeared'
+
     $directOutputRoot = Join-Path $temporaryRoot 'direct-case-output'
     $directOutput = @(& $pwsh -NoProfile -File $runner -QualificationProfile PlaybackCoreLifecycleV4 `
         -Scenario canonical-single -Workload safety-smoke -TimingMarginUs 500 -GameFps 60 `
@@ -489,6 +656,7 @@ try {
 
     Write-Output ('WP4B_CONTRACT_TESTS PASS node_exit=0 direct_runner_exit=' + $directExit + ' raw_sender_exit=' + $rawExit +
         ' owner_plan_row_host_artifact_preflight_negative=' + $script:wp4bEntryNegativeCount +
+        ' remote_proof_git_askpass_tip_cases=' + $remoteProofCaseCount + ' malformed_proof_stages=4 persisted_case_array_rejected=true' +
         ' preflights=' + $plan.preflights.passed_rows + '/32 receiver_started=false harness_started=false SendInput=0')
 } finally {
     if ($null -eq $previousResumeFixture) { Remove-Item Env:SKY_WP4B_RESUME_FIXTURE_PATH -ErrorAction SilentlyContinue }

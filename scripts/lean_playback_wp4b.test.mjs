@@ -353,6 +353,7 @@ test('attempt proof binds the exact approved row and finishes before its observe
     observed_tip: plan.source.revision, timeout_ms: 30000,
     started_utc: '2026-11-30T00:00:00.000Z', remote_query_started_utc: '2026-11-30T00:00:00.010Z',
     remote_query_completed_utc: '2026-11-30T00:00:00.020Z', completed_utc: '2026-11-30T00:00:00.030Z',
+    failure: null,
   };
   const attempt = {
     schema: 1, contract: 'wp4b-observed-attempt-v1', row_id: row.row_id, row_index: 0,
@@ -366,6 +367,8 @@ test('attempt proof binds the exact approved row and finishes before its observe
   assert.throws(() => validateAttempt({ ...attempt, row_index: 1 }, row, 0, plan, manifest,
     attempt.plan_sha256, attempt.manifest_sha256), /attempt identity/);
   assert.throws(() => validateAttempt({ ...attempt, observer_started_utc: '2026-11-29T23:59:59.000Z' }, row, 0, plan, manifest,
+    attempt.plan_sha256, attempt.manifest_sha256), /remote proof/);
+  assert.throws(() => validateAttempt({ ...attempt, remote_proof: [false, false, proof] }, row, 0, plan, manifest,
     attempt.plan_sha256, attempt.manifest_sha256), /remote proof/);
 });
 

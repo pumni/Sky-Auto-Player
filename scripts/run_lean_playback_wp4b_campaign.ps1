@@ -279,16 +279,35 @@ try {
         if ($currentProofIdentity.tree -cne $ExpectedApprovedSourceTree -or -not $currentProofIdentity.clean) {
             throw ('WP4B local source drift before row ' + $row.row_id)
         }
-        $remoteProof = Get-PlaybackCoreLifecycleV4RemoteTipProof -RepositoryRoot $root `
-            -Branch 'refactor/lean-native-playback-core' -ExpectedTip $ExpectedApprovedSourceRevision
-        $campaignReport.remote_proofs.Add([pscustomobject]@{ row_id = [string]$row.row_id; proof = $remoteProof })
-        if ($remoteProof.status -cne 'VERIFIED' -or $remoteProof.expected_tip -cne $ExpectedApprovedSourceRevision -or
-            $remoteProof.observed_tip -cne $ExpectedApprovedSourceRevision) {
+        $remoteProof = $null
+        try {
+            $remoteProof = Get-PlaybackCoreLifecycleV4RemoteTipProof -RepositoryRoot $root `
+                -Branch 'refactor/lean-native-playback-core' -ExpectedTip $ExpectedApprovedSourceRevision
+            $remoteProof = Assert-PlaybackCoreLifecycleV4RemoteTipProof -Proof $remoteProof `
+                -ExpectedTip $ExpectedApprovedSourceRevision -ExpectedBranch 'refactor/lean-native-playback-core' `
+                -Stage 'campaign-admission'
+        } catch {
+            $remoteProofFailure = $_.Exception.Message
             $stopRoot = Join-Path $campaignRoot 'stop-evidence'
             [void][IO.Directory]::CreateDirectory($stopRoot)
-            Write-Wp4bAtomicJson -Path (Join-Path $stopRoot ($row.row_id + '.remote-proof.json')) -Value $remoteProof
-            throw ('WP4B bounded pre-receiver remote proof failed for ' + $row.row_id + '; no receiver or sender launched')
+            $rejection = [ordered]@{
+                schema = 1
+                contract = 'wp4b-remote-proof-rejection-v1'
+                stage = 'campaign-admission'
+                row_id = [string]$row.row_id
+                expected_tip = $ExpectedApprovedSourceRevision
+                expected_branch = 'refactor/lean-native-playback-core'
+                raw_output = $remoteProof
+                rejection = $remoteProofFailure
+                observed_utc = [DateTimeOffset]::UtcNow.ToString('O')
+            }
+            $campaignReport.remote_proofs.Add([pscustomobject]@{
+                row_id = [string]$row.row_id; proof = $remoteProof; rejection = $remoteProofFailure
+            })
+            Write-Wp4bAtomicJson -Path (Join-Path $stopRoot ($row.row_id + '.remote-proof.json')) -Value $rejection
+            throw ('WP4B bounded pre-receiver remote proof rejected for ' + $row.row_id + '; no receiver or sender launched: ' + $remoteProofFailure)
         }
+        $campaignReport.remote_proofs.Add([pscustomobject]@{ row_id = [string]$row.row_id; proof = $remoteProof })
         $lastAdmittedRowId = [string]$row.row_id
         $processResult = Invoke-Wp4bCaseProcess -Row $row -Plan $approvedPlan -PlanPath $planPath `
             -ManifestPath $manifestPath -ExecutionRoot $campaignRoot -CampaignToken $campaignToken `
@@ -360,12 +379,34 @@ try {
     Write-Error -ErrorRecord $_ -ErrorAction Continue
 } finally {
     if ($closeProofRequired -and $approvedPlan) {
-        $campaignReport.campaign_close_proof = Get-PlaybackCoreLifecycleV4RemoteTipProof -RepositoryRoot $root `
-            -Branch 'refactor/lean-native-playback-core' -ExpectedTip $ExpectedApprovedSourceRevision
-        if ($campaignReport.campaign_close_proof.status -cne 'VERIFIED' -or
-            $campaignReport.campaign_close_proof.observed_tip -cne $ExpectedApprovedSourceRevision) {
+        $closeProofOutput = $null
+        try {
+            $closeProofOutput = Get-PlaybackCoreLifecycleV4RemoteTipProof -RepositoryRoot $root `
+                -Branch 'refactor/lean-native-playback-core' -ExpectedTip $ExpectedApprovedSourceRevision
+            $campaignReport.campaign_close_proof = Assert-PlaybackCoreLifecycleV4RemoteTipProof -Proof $closeProofOutput `
+                -ExpectedTip $ExpectedApprovedSourceRevision -ExpectedBranch 'refactor/lean-native-playback-core' `
+                -Stage 'campaign-close'
+        } catch {
+            $closeProofFailure = $_.Exception.Message
+            $campaignReport.campaign_close_proof = $null
+            $campaignReport.campaign_close_proof_rejection = [ordered]@{
+                schema = 1
+                contract = 'wp4b-remote-proof-rejection-v1'
+                stage = 'campaign-close'
+                expected_tip = $ExpectedApprovedSourceRevision
+                expected_branch = 'refactor/lean-native-playback-core'
+                raw_output = $closeProofOutput
+                rejection = $closeProofFailure
+                observed_utc = [DateTimeOffset]::UtcNow.ToString('O')
+            }
+            $stopDirectory = Join-Path $campaignRoot 'stop-evidence'
+            [void][IO.Directory]::CreateDirectory($stopDirectory)
+            Write-Wp4bAtomicJson -Path (Join-Path $stopDirectory 'campaign-close.remote-proof.json') `
+                -Value $campaignReport.campaign_close_proof_rejection
             $campaignReport.status = 'INCOMPLETE'
-            $campaignReport.stop_reason = if ($campaignReport.stop_reason) { $campaignReport.stop_reason + '; campaign-close remote proof incomplete' } else { 'campaign-close remote proof incomplete' }
+            $campaignReport.stop_reason = if ($campaignReport.stop_reason) {
+                $campaignReport.stop_reason + '; campaign-close remote proof rejected: ' + $closeProofFailure
+            } else { 'campaign-close remote proof rejected: ' + $closeProofFailure }
             $executionExitCode = 2
         }
         $campaignReport.inventory = @($approvedPlan.approved_row_order | ForEach-Object {

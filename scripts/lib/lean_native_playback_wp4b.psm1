@@ -196,6 +196,8 @@ function New-Wp4bAttemptRecord {
         [Parameter(Mandatory)] [string]$CaseProcessStartFiletime,
         [Parameter(Mandatory)] [string]$ObserverStartedUtc
     )
+    $RemoteProof = Assert-PlaybackCoreLifecycleV4RemoteTipProof -Proof $RemoteProof `
+        -ExpectedTip $SourceRevision -ExpectedBranch 'refactor/lean-native-playback-core' -Stage 'attempt-builder'
     $tokenBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($CampaignToken)
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try { $tokenHash = [Convert]::ToHexString($sha.ComputeHash($tokenBytes)).ToLowerInvariant() }
