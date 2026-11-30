@@ -20,6 +20,7 @@ use super::{
 #[cfg(any(test, feature = "test-support"))]
 use crate::engine::test_support::PacketSenderAttemptEvidence;
 use sky_dispatch_core::clock::PauseReason;
+use sky_dispatch_win32::input::PhysicalKeyPreflightError;
 use smallvec::SmallVec;
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -289,6 +290,8 @@ fn complete_pause_exit(
         focus_active,
         require_focus,
         expected_target.hwnd,
+        expected_pause,
+        true,
     )
     .unwrap_or_else(|error| {
         runtime.terminal_error = Some(error.to_string());
@@ -346,6 +349,8 @@ fn complete_pause_exit(
         focus_active,
         require_focus,
         expected_target.hwnd,
+        expected_pause,
+        true,
     )
     .unwrap_or_else(|error| {
         runtime.terminal_error = Some(error.to_string());
@@ -392,14 +397,31 @@ fn record_resume_focus_loss_if_observed(
     focus_active: &AtomicBool,
     require_focus: bool,
     expected_hwnd: isize,
+    expected_pause: PauseSnapshot,
+    confirmed_new_edge: bool,
 ) -> Result<bool, &'static str> {
     if focus_matches_hwnd(require_focus, focus_active, expected_hwnd) {
         return Ok(true);
     }
     if require_focus {
-        pause_control.observe_focus_loss()?;
+        pause_control.observe_resume_focus_loss(expected_pause, confirmed_new_edge)?;
     }
     Ok(false)
+}
+
+fn resume_preflight_focus_loss_requires_replan(
+    pause_control: &PauseControl,
+    expected_pause: PauseSnapshot,
+    require_focus: bool,
+    error: &PhysicalKeyPreflightError,
+) -> Result<bool, &'static str> {
+    if !require_focus || *error != PhysicalKeyPreflightError::FocusLostDuringProbe {
+        return Ok(false);
+    }
+    // The typed result is emitted only when the real instrument probe positively
+    // observes foreground loss. Other verification failures remain terminal.
+    let _ = pause_control.observe_resume_focus_loss(expected_pause, true)?;
+    Ok(true)
 }
 
 fn prepare_resume_clock_candidate(
@@ -1678,7 +1700,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
             let focus_ok = focus_matches(config.focus.require_focus, focus_active);
             let mut pause_snapshot = pause_control.snapshot();
             if config.focus.require_focus && !focus_ok && !pause_snapshot.focus {
-                if let Err(error) = pause_control.observe_focus_loss() {
+                if let Err(error) = pause_control.observe_focus_loss_for_snapshot(pause_snapshot) {
                     core.runtime.terminal_error = Some(error.to_string());
                     break;
                 }
@@ -1840,6 +1862,8 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         focus_active,
                         config.focus.require_focus,
                         preflight_target.hwnd,
+                        pause_snapshot,
+                        false,
                     ) {
                         Ok(true) => {}
                         Ok(false) => continue,
@@ -1866,6 +1890,8 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         focus_active,
                         config.focus.require_focus,
                         preflight_target.hwnd,
+                        pause_snapshot,
+                        true,
                     ) {
                         Ok(true) => {}
                         Ok(false) => continue,
@@ -1896,6 +1922,8 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         focus_active,
                         config.focus.require_focus,
                         preflight_target.hwnd,
+                        pause_snapshot,
+                        true,
                     ) {
                         Ok(true) => {}
                         Ok(false) => continue,
@@ -1910,6 +1938,19 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         &mut core.runtime.verified_target,
                     ) {
                         core.runtime.verified_target = None;
+                        match resume_preflight_focus_loss_requires_replan(
+                            pause_control,
+                            pause_snapshot,
+                            config.focus.require_focus,
+                            &error,
+                        ) {
+                            Ok(true) => continue,
+                            Ok(false) => {}
+                            Err(error) => {
+                                core.runtime.terminal_error = Some(error.to_string());
+                                break;
+                            }
+                        }
                         core.runtime.terminal_error = Some(format!(
                             "instrument key preflight failed on resume; release the 15 instrument keys before playback: {error}"
                         ));
@@ -1920,6 +1961,8 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         focus_active,
                         config.focus.require_focus,
                         preflight_target.hwnd,
+                        pause_snapshot,
+                        true,
                     ) {
                         Ok(true) => {}
                         Ok(false) => continue,

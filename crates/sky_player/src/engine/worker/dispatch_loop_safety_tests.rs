@@ -44,8 +44,15 @@ fn exact_foreground_mismatch_during_resume_supersedes_and_allows_a_fresh_request
         .expect("checked local clock candidate");
 
     assert!(
-        !super::super::record_resume_focus_loss_if_observed(&pause, &focus_active, true, 1,)
-            .expect("missed watcher edge becomes a pause generation")
+        !super::super::record_resume_focus_loss_if_observed(
+            &pause,
+            &focus_active,
+            true,
+            1,
+            original,
+            true,
+        )
+        .expect("missed watcher edge becomes a pause generation")
     );
     assert!(
         !super::super::commit_resume_clock_candidate(&pause, original, &mut clock, candidate,)
@@ -62,6 +69,124 @@ fn exact_foreground_mismatch_during_resume_supersedes_and_allows_a_fresh_request
         .request_resume(latest.generation)
         .expect("fresh Resume for observed exact mismatch");
     assert!(pause.resume_intent_matches(latest));
+}
+
+#[test]
+fn actual_resume_preflight_focus_loss_replans_but_inconclusive_and_user_held_remain_terminal() {
+    let mut focus_loss_harness = ProductionDispatchTestHarness::new_down_only();
+    let forced_focus_loss = Arc::new(AtomicBool::new(true));
+    focus_loss_harness
+        .resources
+        .backend
+        .set_force_preflight_focus_loss(Arc::clone(&forced_focus_loss));
+    let pause = &focus_loss_harness.pause_control;
+    let original_generation = pause.observe_focus_loss().expect("initial focus pause");
+    pause
+        .request_resume(original_generation)
+        .expect("Resume bound to focus pause");
+    let old_request = pause.snapshot();
+    let mut verified_target = None;
+    let focus_loss = super::super::ensure_preflight_for_target(
+        &focus_loss_harness.resources.backend,
+        super::super::TargetStamp {
+            hwnd: 1,
+            generation: 0,
+        },
+        &mut verified_target,
+    )
+    .expect_err("real preflight seam reports foreground loss");
+    assert_eq!(
+        focus_loss,
+        sky_dispatch_win32::input::PhysicalKeyPreflightError::FocusLostDuringProbe
+    );
+    assert!(
+        super::super::resume_preflight_focus_loss_requires_replan(
+            pause,
+            old_request,
+            true,
+            &focus_loss,
+        )
+        .expect("confirmed preflight focus loss is resumable")
+    );
+    assert!(pause.is_paused());
+    assert_eq!(
+        pause.resume_disposition(original_generation),
+        ResumeDisposition::Superseded
+    );
+    let fresh_generation = pause.snapshot().generation;
+    pause
+        .request_resume(fresh_generation)
+        .expect("fresh Resume after confirmed focus loss");
+    let fresh_request = pause.snapshot();
+    let unfocused = AtomicBool::new(false);
+    assert!(
+        !super::super::record_resume_focus_loss_if_observed(
+            pause,
+            &unfocused,
+            true,
+            1,
+            fresh_request,
+            false,
+        )
+        .expect("repeated already-background observation is benign")
+    );
+    assert_eq!(
+        pause.resume_disposition(fresh_generation),
+        ResumeDisposition::Pending,
+        "the first focus-loss observation must not supersede a fresh queued Resume"
+    );
+
+    for (user_held, expected) in [
+        (
+            true,
+            sky_dispatch_win32::input::PhysicalKeyPreflightError::UserHeld(vec![0x15]),
+        ),
+        (
+            false,
+            sky_dispatch_win32::input::PhysicalKeyPreflightError::VerificationInconclusive,
+        ),
+    ] {
+        let mut harness = ProductionDispatchTestHarness::new_down_only();
+        if user_held {
+            harness
+                .resources
+                .backend
+                .set_force_preflight_user_held_mask(1);
+        } else {
+            harness
+                .resources
+                .backend
+                .set_force_preflight_failure(Arc::new(AtomicBool::new(true)));
+        }
+        let pause = &harness.pause_control;
+        let generation = pause.observe_focus_loss().expect("initial focus pause");
+        pause
+            .request_resume(generation)
+            .expect("Resume before genuine preflight fault");
+        let request = pause.snapshot();
+        let mut verified_target = None;
+        let error = super::super::ensure_preflight_for_target(
+            &harness.resources.backend,
+            super::super::TargetStamp {
+                hwnd: 1,
+                generation: 0,
+            },
+            &mut verified_target,
+        )
+        .expect_err("genuine instrument preflight failure");
+        assert_eq!(error, expected);
+        assert!(
+            !super::super::resume_preflight_focus_loss_requires_replan(
+                pause, request, true, &error,
+            )
+            .expect("non-focus preflight failures remain ordinary terminal errors")
+        );
+        assert_eq!(
+            pause.resume_disposition(generation),
+            ResumeDisposition::Pending,
+            "instrument-held and inconclusive evidence must not be converted to focus loss"
+        );
+    }
 }
 
 #[test]

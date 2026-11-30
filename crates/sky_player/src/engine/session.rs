@@ -1135,14 +1135,14 @@ impl NativeDispatchSession {
         }
         #[cfg(not(any(test, feature = "test-support")))]
         {
-            self.pause_with_control_generation().map(|_| ())
+            self.pause_for_generation(self.pause_control_generation())
+                .map(|_| ())
         }
     }
 
-    /// Request a manual Pause and return the control generation created by
-    /// this request. The desktop supervisor uses it to acknowledge only this
-    /// pause lifecycle even when newer focus transitions coalesce publication.
-    pub fn pause_with_control_generation(&self) -> Result<u64, String> {
+    /// Request Pause only for the pause generation observed by the caller.
+    /// This lets a delayed explicit cancellation leave a newer Resume intact.
+    pub fn pause_for_generation(&self, expected_generation: u64) -> Result<u64, String> {
         if self.shared.lifecycle.lifecycle.load(Ordering::Acquire) != LIFECYCLE_RUNNING {
             return Err("session commands require a running worker".to_string());
         }
@@ -1150,7 +1150,7 @@ impl NativeDispatchSession {
             .shared
             .commands
             .pause_control
-            .request_manual_pause()
+            .request_manual_pause_for_generation(expected_generation)
             .map_err(str::to_string)?;
         let _ = self.shared.commands.interrupt.signal();
         self.signal_supervisor_wake();
@@ -1164,11 +1164,18 @@ impl NativeDispatchSession {
         self.shared.commands.pause_control.generation()
     }
 
+    /// Return the pause generation and whether Resume is still pending from
+    /// one atomic pause-control snapshot.
+    pub fn pause_control_projection(&self) -> (u64, bool) {
+        self.shared.commands.pause_control.projection()
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn pause_with_timing_token(&self) -> Result<u64, String> {
         if self.shared.lifecycle.lifecycle.load(Ordering::Acquire) != LIFECYCLE_RUNNING {
             return Err("session commands require a running worker".to_string());
         }
+        let expected_pause_generation = self.pause_control_generation();
         let request_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
             .map_err(|error| format!("QPC pause request failed: {error:?}"))?;
         let generation = self
@@ -1177,11 +1184,15 @@ impl NativeDispatchSession {
             .command_timing
             .request_pause(request_ticks)
             .map_err(|error| error.to_string())?;
-        self.shared
+        if let Err(error) = self
+            .shared
             .commands
             .pause_control
-            .request_manual_pause()
-            .map_err(str::to_string)?;
+            .request_manual_pause_for_generation(expected_pause_generation)
+        {
+            self.shared.commands.command_timing.cancel_pause_request();
+            return Err(error.to_string());
+        }
         let _ = self.shared.commands.interrupt.signal();
         self.signal_supervisor_wake();
         Ok(generation)

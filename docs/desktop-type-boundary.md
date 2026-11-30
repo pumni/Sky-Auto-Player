@@ -83,8 +83,10 @@ module shims, `any` casts, `@ts-ignore`, or relaxed compiler options to bypass t
 
 The UI uses the typed desktop bridge and application state. Imports from `@tauri-apps/**` stay
 inside `src/bridge/` and `src/platform/`, enforced by the existing Biome/ESLint boundary checks.
-Frontend presentation changes do not change native playback authority, settings schemas, IPC
-contracts, Windows `SendInput`, focus qualification, or cleanup behavior.
+Frontend presentation does not own native playback authority, settings schemas, Windows `SendInput`,
+focus qualification, or cleanup behavior. Playback pause commands carry the frontend-observed pause
+generation, and the native status, acknowledgment, and playback event projections expose the current
+generation and pending Resume bit. The generated bridge types remain the contract owner.
 
 ## Regression coverage and commands
 

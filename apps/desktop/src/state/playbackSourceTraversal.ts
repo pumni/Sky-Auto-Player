@@ -87,7 +87,10 @@ export function createPlaybackSourceTraversal(
         const retirement = waitForRetirement(sessionId);
         const state = get().playback.state;
         if (!['finished', 'failed'].includes(state)) {
-          await bridge.skipPlayback({ sessionId });
+          await bridge.skipPlayback({
+            sessionId,
+            pauseGeneration: get().playback.control.pause_generation,
+          });
         }
         const outcome = await retirement;
         if (outcome === null) {

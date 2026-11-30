@@ -21,6 +21,14 @@ impl TrackedKeyState {
             ));
         }
         #[cfg(any(test, feature = "test-support"))]
+        if self
+            .force_preflight_focus_loss
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return Err(PhysicalKeyPreflightError::FocusLostDuringProbe);
+        }
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(probe) = &self.preflight_physical_mask_probe {
             let held_mask = probe();
             if held_mask != 0 {
@@ -61,6 +69,9 @@ impl TrackedKeyState {
             LogicalInstrumentPhysicalState::Inconclusive => {
                 Err(PhysicalKeyPreflightError::VerificationInconclusive)
             }
+            LogicalInstrumentPhysicalState::FocusLost => {
+                Err(PhysicalKeyPreflightError::FocusLostDuringProbe)
+            }
         }
     }
 
@@ -98,11 +109,16 @@ impl TrackedKeyState {
             #[cfg(windows)]
             {
                 let _ = target_hwnd;
-                instrument_logical_physical_state_for_mask(
+                let state = instrument_logical_physical_state_for_mask(
                     &self.instrument_key_profile,
                     target_hwnd,
                     unresolved_mask,
-                )
+                );
+                if state == LogicalInstrumentPhysicalState::FocusLost {
+                    LogicalInstrumentPhysicalState::Inconclusive
+                } else {
+                    state
+                }
             }
             #[cfg(not(windows))]
             {

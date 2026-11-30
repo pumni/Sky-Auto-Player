@@ -29,6 +29,7 @@ const mockUpdateState = mockParams.get('mockUpdateState');
 const mockStartDelay = Number(mockParams.get('mockStartDelayMs'));
 const mockStartResponseDelay = Number(mockParams.get('mockStartResponseDelayMs'));
 const mockStatusQueryFailures = Number(mockParams.get('mockStatusQueryFailures'));
+const mockResumePendingCount = Number(mockParams.get('mockResumePendingCount'));
 const mockStartFailureCode = mockParams.get('mockStartFailure');
 const mockStartFailures: Record<string, { code: string; message: string }> = {
   target_not_found: {
@@ -133,6 +134,9 @@ const createBrowserBridge = async () => {
       : {}),
     ...(Number.isFinite(mockStatusQueryFailures) && mockStatusQueryFailures > 0
       ? { statusQueryFailures: Math.min(mockStatusQueryFailures, 10) }
+      : {}),
+    ...(Number.isFinite(mockResumePendingCount) && mockResumePendingCount > 0
+      ? { resumePendingCount: Math.min(mockResumePendingCount, 10) }
       : {}),
     ...(mockUpdateState === 'current'
       ? {

@@ -235,15 +235,19 @@ Pause also revokes a pending Resume. Neither path steals focus or rewinds the
 current cursor.
 
 The worker stores pause reasons, the checked pause generation, Resume intent,
-and its tokenized disposition in one atomic state word. Desktop pending
-controls carry the generation they refer to and are cleared only if the
-monitor still sees that exact pending token. The existing IPC command continues
-to carry only the session ID and command name. The native handler captures the
-current generation before waiting on its command-state locks, so delay inside
-that handler is fenced. A request held upstream of native handler entry cannot
-be distinguished from a new Resume request for a later pause episode without a
-wire generation; changing that contract requires a separate compatibility
-decision.
+and its tokenized disposition in one atomic state word. The desktop receives a
+coherent control projection containing the current generation and whether that
+generation has a pending Resume. Playback events and active status share the
+increasing session sequence, so startup reconciliation can discard delayed
+pre-reload events without overwriting newer control state.
+Every desktop playback command carries its observed `pauseGeneration`; Resume
+is rejected if that generation is missing or stale. A Resume request remains
+visible while the native worker waits for foreground, including after the
+generic operation timeout. A Paused snapshot does not acknowledge it. Only a
+Playing state or an explicit user cancellation clears the pending UI request.
+On frontend reload, startup status reconciliation restores a native pending
+Resume from this projection without treating an ordinary Paused state as an
+acknowledgment.
 
 Pause cleanup may run after the original target is foreground again without a
 Resume. It uses the retained session authority, verifies journal cleanup and
@@ -269,6 +273,11 @@ prerequisites via `validate_resume_prerequisites`:
 4. Target window foreground match (`focus_matches_hwnd`).
 5. Release-owner proof currency (matching exact target HWND, generation, and
    continuous owner PID).
+
+If the instrument preflight itself observes the exact target lose foreground,
+the worker records that focus edge against the Resume generation and returns
+to the paused wait. Held-key, inconclusive verification, identity, cleanup,
+lease, and transport failures retain their existing terminal handling.
 
 If uncommitted obligations exist in the journal upon resume, they are drained
 via `suspend_live_input_for_dispatch_with_control` before re-establishing the

@@ -208,7 +208,7 @@ describe('desktop store', () => {
     await waitFor(() => expect(navigationCalls).toBe(1));
     await initialization;
     const changed = {
-      v: 1 as const,
+      v: 2 as const,
       name: 'catalog.changed' as const,
       payload: { generation: 2, total: 500 },
     };
@@ -322,7 +322,7 @@ describe('desktop store', () => {
     });
 
     store.getState().applyEvent({
-      v: 1,
+      v: 2,
       name: 'catalog.load_failed',
       payload: { message: 'catalog source is unavailable' },
     });
@@ -357,7 +357,7 @@ describe('desktop store', () => {
 
     await bootstrapStarted;
     store.getState().applyEvent({
-      v: 1,
+      v: 2,
       name: 'catalog.load_failed',
       payload: { message: 'catalog source is unavailable' },
     });
@@ -535,7 +535,7 @@ describe('desktop store', () => {
       if (firstSearch && request.generation === 1) {
         firstSearch = false;
         listener?.({
-          v: 1,
+          v: 2,
           name: 'catalog.changed',
           payload: { generation: 2, total: 500 },
         });
@@ -578,7 +578,7 @@ describe('desktop store', () => {
       const nextGeneration = pendingGenerations.shift();
       if (nextGeneration !== undefined) {
         listener?.({
-          v: 1,
+          v: 2,
           name: 'catalog.changed',
           payload: { generation: nextGeneration, total: 500 },
         });
@@ -2103,7 +2103,7 @@ describe('desktop store', () => {
 
     act(() =>
       store.getState().applyEvent({
-        v: 1,
+        v: 2,
         name: 'catalog.changed',
         payload: {
           generation: store.getState().library.generation + 1,
@@ -2374,69 +2374,51 @@ describe('desktop store', () => {
     expect(pauseCalls).toBe(0);
   });
 
-  it('clears Pause and Resume operation state only after matching lifecycle events', async () => {
-    const bridge = createMockBridge({ playbackDurationMs: 5_000, startDelayMs: 5 });
-    const originalPause = bridge.pausePlayback;
+  it('rejects a delayed same-session Resume after Pause advances its observed generation', async () => {
+    const bridge = createMockBridge({ playbackDurationMs: 60_000, startDelayMs: 5 });
     const originalResume = bridge.resumePlayback;
-    let releasePause: (() => void) | undefined;
-    let releaseResume: (() => void) | undefined;
-    let pauseCalls = 0;
-    let resumeCalls = 0;
-    let resumeCancelled = false;
-    bridge.pausePlayback = async (request) => {
-      pauseCalls += 1;
-      if (pauseCalls > 1) resumeCancelled = true;
-      await new Promise<void>((resolve) => {
-        releasePause = resolve;
-      });
-      return originalPause(request);
-    };
+    let releaseResume!: () => void;
+    let resumeStarted!: () => void;
+    let delayFirstResume = true;
+    const started = new Promise<void>((resolve) => {
+      resumeStarted = resolve;
+    });
+    const delayed = new Promise<void>((resolve) => {
+      releaseResume = resolve;
+    });
     bridge.resumePlayback = async (request) => {
-      resumeCalls += 1;
-      await new Promise<void>((resolve) => {
-        releaseResume = resolve;
-      });
-      if (resumeCancelled) {
-        return {
-          accepted: true,
-          session_id: request.sessionId,
-          state: 'paused',
-          pending_command: null,
-          reason: null,
-        };
+      if (delayFirstResume) {
+        delayFirstResume = false;
+        resumeStarted();
+        await delayed;
       }
       return originalResume(request);
     };
     const store = createDesktopStore(bridge);
     await act(async () => store.getState().initialize());
-    const first = rowAt(store, 1);
-    if (!first) throw new Error('mock library is too small');
-    await act(async () => store.getState().selectSong(first.song_id));
-    await act(async () => store.getState().prepareSelectedPlayback());
-    await act(async () => store.getState().startPreparedPlayback('proceed'));
+    await startFirstSong(store);
     await waitFor(() => expect(store.getState().playback.state).toBe('playing'));
 
-    const pausing = store.getState().pausePlayback();
-    expect(store.getState().playback.transportOperation).toBe('pausing');
-    await act(async () => store.getState().resumePlayback());
-    expect(resumeCalls).toBe(0);
-    releasePause?.();
-    await act(async () => pausing);
-    expect(store.getState().playback.state).toBe('paused');
-    expect(store.getState().playback.transportOperation).toBeNull();
-
+    await act(async () => store.getState().pausePlayback());
+    const canceledGeneration = store.getState().playback.control.pause_generation;
     const resuming = store.getState().resumePlayback();
-    expect(store.getState().playback.transportOperation).toBe('resuming');
-    const pausingResume = store.getState().pausePlayback();
-    expect(store.getState().playback.transportOperation).toBe('pausing');
-    expect(pauseCalls).toBe(2);
-    releasePause?.();
-    await act(async () => pausingResume);
-    expect(store.getState().playback.transportOperation).toBeNull();
-    releaseResume?.();
+    await started;
+    expect(store.getState().playback.resumeRequest).toEqual({
+      pauseGeneration: canceledGeneration,
+      phase: 'submitting',
+    });
+
+    await act(async () => store.getState().pausePlayback());
+    expect(store.getState().playback.control.pause_generation).toBeGreaterThan(canceledGeneration);
+    expect(store.getState().playback.resumeRequest).toBeNull();
+    releaseResume();
     await act(async () => resuming);
     expect(store.getState().playback.state).toBe('paused');
+    expect(store.getState().playback.resumeRequest).toBeNull();
     expect(store.getState().playback.transportOperation).toBeNull();
+
+    await act(async () => store.getState().resumePlayback());
+    expect(store.getState().playback.state).toBe('playing');
   });
 
   it('retires terminal ownership and does not treat a normal finish message as an error', async () => {
@@ -2466,10 +2448,12 @@ describe('desktop store', () => {
     });
 
     store.getState().applyEvent({
-      v: 1,
+      v: 2,
       name: 'playback.state_changed',
       payload: {
         session_id: sessionId,
+        seq: 1,
+        control: { pause_generation: 0, resume_pending: false },
         song_id: first.song_id,
         state: 'finished',
         physical: false,
@@ -2479,7 +2463,7 @@ describe('desktop store', () => {
     });
     expect(store.getState().playback.error).toBeNull();
     store.getState().applyEvent({
-      v: 1,
+      v: 2,
       name: 'playback.finished',
       payload: {
         session_id: sessionId,
@@ -2495,46 +2479,220 @@ describe('desktop store', () => {
     expect(store.getState().playback.error).toBeNull();
   });
 
-  it('clears a pending Resume when the native worker remains Paused', async () => {
-    const store = createDesktopStore(createMockBridge());
+  it('keeps Resume pending across ordinary Paused events, stale samples and timeout, then cancels cleanly', async () => {
+    const store = createDesktopStore(
+      createMockBridge({ playbackDurationMs: 60_000, startDelayMs: 5, resumePendingCount: 1 }),
+    );
     await act(async () => store.getState().initialize());
-    const song = rowAt(store, 0);
-    if (!song) throw new Error('mock library is empty');
-    const sessionId = 'c'.repeat(32);
-    store.setState({
-      playback: {
-        ...store.getState().playback,
-        sessionId,
-        state: 'paused',
-        currentSong: {
-          songId: song.song_id,
-          title: song.title,
-          liked: song.liked,
-          durationUs: song.duration_us,
-          formatLabel: song.format_label,
-          noteCount: song.note_count,
-          riskLevel: song.risk_level,
-          generation: store.getState().library.generation,
-        },
-        transportOperation: 'resuming',
-      },
+    await startFirstSong(store);
+    await waitFor(() => expect(store.getState().playback.state).toBe('playing'));
+    await act(async () => store.getState().pausePlayback());
+    const pauseGeneration = store.getState().playback.control.pause_generation;
+    await act(async () => store.getState().resumePlayback());
+    const sessionId = store.getState().playback.sessionId;
+    const songId = store.getState().playback.currentSong?.songId;
+    if (!sessionId || !songId) throw new Error('mock playback session is missing');
+    expect(store.getState().playback.resumeRequest).toEqual({
+      pauseGeneration,
+      phase: 'pending',
+    });
+    expect(store.getState().playback.control).toEqual({
+      pause_generation: pauseGeneration,
+      resume_pending: true,
     });
 
+    const sequence = store.getState().playback.lastEventSequence;
     store.getState().applyEvent({
-      v: 1,
+      v: 2,
+      name: 'playback.snapshot',
+      payload: {
+        session_id: sessionId,
+        seq: sequence - 1,
+        control: { pause_generation: pauseGeneration - 1, resume_pending: false },
+        state: 'paused',
+        song_id: songId,
+        title: 'stale snapshot',
+        current_us: 1,
+        total_us: 10_000,
+        pre_roll_remaining_us: 0,
+        focus_state: 'focused',
+        health: 'healthy',
+        input_path_degraded: false,
+        message: null,
+      },
+    });
+    expect(store.getState().playback.resumeRequest?.pauseGeneration).toBe(pauseGeneration);
+
+    store.getState().applyEvent({
+      v: 2,
       name: 'playback.state_changed',
       payload: {
         session_id: sessionId,
-        song_id: song.song_id,
+        seq: sequence + 1,
+        control: { pause_generation: pauseGeneration, resume_pending: false },
+        song_id: songId,
         state: 'paused',
         physical: false,
         message: null,
         outcome: null,
       },
     });
+    store.getState().applyEvent({
+      v: 2,
+      name: 'playback.snapshot',
+      payload: {
+        session_id: sessionId,
+        seq: sequence + 2,
+        control: { pause_generation: pauseGeneration, resume_pending: false },
+        state: 'paused',
+        song_id: songId,
+        title: 'ordinary paused snapshot',
+        current_us: 2,
+        total_us: 10_000,
+        pre_roll_remaining_us: 0,
+        focus_state: 'unfocused',
+        health: 'healthy',
+        input_path_degraded: false,
+        message: null,
+      },
+    });
+    expect(store.getState().playback.resumeRequest?.pauseGeneration).toBe(pauseGeneration);
 
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_001);
+      });
+      expect(store.getState().playback.resumeRequest?.pauseGeneration).toBe(pauseGeneration);
+      expect(store.getState().playback.transportOperation).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    store.setState({
+      playback: {
+        ...store.getState().playback,
+        control: { pause_generation: 0, resume_pending: false },
+        resumeRequest: null,
+      },
+    });
+    await act(async () => store.getState().retryPlaybackStatus());
+    expect(store.getState().playback.resumeRequest).toEqual({
+      pauseGeneration,
+      phase: 'pending',
+    });
+
+    await act(async () => store.getState().pausePlayback());
+    expect(store.getState().playback.control.pause_generation).toBeGreaterThan(pauseGeneration);
+    expect(store.getState().playback.resumeRequest).toBeNull();
+    await act(async () => store.getState().resumePlayback());
+    expect(store.getState().playback.state).toBe('playing');
+    expect(store.getState().playback.resumeRequest).toBeNull();
+  });
+
+  it('does not resurrect Resume when commit and focus loss coalesce before a delayed acknowledgement', async () => {
+    const bridge = createMockBridge({ playbackDurationMs: 60_000, startDelayMs: 5 });
+    const originalResume = bridge.resumePlayback;
+    let releaseAcknowledgement!: () => void;
+    let committed!: () => void;
+    const acknowledgementGate = new Promise<void>((resolve) => {
+      releaseAcknowledgement = resolve;
+    });
+    const resumeCommitted = new Promise<void>((resolve) => {
+      committed = resolve;
+    });
+    bridge.resumePlayback = async (request) => {
+      const acknowledgement = await originalResume(request);
+      committed();
+      await acknowledgementGate;
+      return acknowledgement;
+    };
+    const store = createDesktopStore(bridge);
+    await act(async () => store.getState().initialize());
+    await startFirstSong(store);
+    await waitFor(() => expect(store.getState().playback.state).toBe('playing'));
+    await act(async () => store.getState().pausePlayback());
+
+    const resuming = store.getState().resumePlayback();
+    await resumeCommitted;
+    expect(store.getState().playback.state).toBe('playing');
+    expect(store.getState().playback.resumeRequest).toBeNull();
+    const committedGeneration = store.getState().playback.control.pause_generation;
+    store.getState().applyEvent({
+      v: 2,
+      name: 'playback.state_changed',
+      payload: {
+        session_id: store.getState().playback.sessionId!,
+        seq: store.getState().playback.lastEventSequence + 1,
+        control: {
+          pause_generation: committedGeneration + 1,
+          resume_pending: false,
+        },
+        song_id: store.getState().playback.currentSong!.songId,
+        state: 'paused',
+        physical: false,
+        message: null,
+        outcome: null,
+      },
+    });
     expect(store.getState().playback.state).toBe('paused');
-    expect(store.getState().playback.transportOperation).toBeNull();
+    expect(store.getState().playback.resumeRequest).toBeNull();
+    releaseAcknowledgement();
+    await act(async () => resuming);
+    expect(store.getState().playback.state).toBe('paused');
+    expect(store.getState().playback.resumeRequest).toBeNull();
+  });
+
+  it('restores native pending Resume intent from status after the frontend reloads', async () => {
+    const bridge = createMockBridge({
+      playbackDurationMs: 60_000,
+      startDelayMs: 5,
+      resumePendingCount: 1,
+    });
+    const originalStore = createDesktopStore(bridge);
+    await act(async () => originalStore.getState().initialize());
+    await startFirstSong(originalStore);
+    await waitFor(() => expect(originalStore.getState().playback.state).toBe('playing'));
+    await act(async () => originalStore.getState().pausePlayback());
+    const pauseGeneration = originalStore.getState().playback.control.pause_generation;
+    await act(async () => originalStore.getState().resumePlayback());
+    const sessionId = originalStore.getState().playback.sessionId;
+    if (!sessionId) throw new Error('native mock session is missing');
+
+    const reloadedStore = createDesktopStore(bridge);
+    await act(async () => reloadedStore.getState().initialize());
+    await waitFor(() => {
+      expect(reloadedStore.getState().playback.sessionId).toBe(sessionId);
+      expect(reloadedStore.getState().playback.resumeRequest).toEqual({
+        pauseGeneration,
+        phase: 'pending',
+      });
+    });
+    expect(reloadedStore.getState().playback.state).toBe('paused');
+    expect(reloadedStore.getState().playback.control).toEqual({
+      pause_generation: pauseGeneration,
+      resume_pending: true,
+    });
+    const restored = reloadedStore.getState().playback;
+    reloadedStore.getState().applyEvent({
+      v: 2,
+      name: 'playback.state_changed',
+      payload: {
+        session_id: sessionId,
+        seq: restored.lastEventSequence,
+        control: { pause_generation: pauseGeneration, resume_pending: true },
+        song_id: restored.currentSong!.songId,
+        state: 'playing',
+        physical: false,
+        message: null,
+        outcome: null,
+      },
+    });
+    expect(reloadedStore.getState().playback.state).toBe('paused');
+    expect(reloadedStore.getState().playback.resumeRequest).toEqual({
+      pauseGeneration,
+      phase: 'pending',
+    });
   });
 
   it('naturally finishes at the context end into a replayable idle state', async () => {
@@ -2704,16 +2862,19 @@ describe('desktop store', () => {
     await waitFor(() => expect(store.getState().playback.state).toBe('playing'));
     const oldSession = store.getState().playback.sessionId;
     if (!oldSession) throw new Error('mock session did not start');
+    const supersededEventSequence = store.getState().playback.lastEventSequence + 1;
 
     const nextPromise = store.getState().nextPlayback();
     await skipCalled;
     expect(store.getState().playback.transportOperation).toBe('advancing');
 
     forwardEvent?.({
-      v: 1,
+      v: 2,
       name: 'playback.state_changed',
       payload: {
         session_id: oldSession,
+        seq: supersededEventSequence,
+        control: store.getState().playback.control,
         song_id: first.song_id,
         state: 'playing',
         physical: false,
@@ -2724,11 +2885,12 @@ describe('desktop store', () => {
     expect(store.getState().playback.transportOperation).toBe('advancing');
 
     forwardEvent?.({
-      v: 1,
+      v: 2,
       name: 'playback.snapshot',
       payload: {
         session_id: oldSession,
-        seq: 99,
+        seq: supersededEventSequence + 1,
+        control: store.getState().playback.control,
         state: 'playing',
         song_id: first.song_id,
         title: first.title,
@@ -2765,7 +2927,7 @@ describe('desktop store', () => {
     try {
       act(() => {
         store.getState().applyEvent({
-          v: 1,
+          v: 2,
           name: 'playback.finished',
           payload: {
             session_id: sessionId,
@@ -2848,7 +3010,7 @@ describe('desktop store', () => {
     try {
       act(() => {
         store.getState().applyEvent({
-          v: 1,
+          v: 2,
           name: 'playback.finished',
           payload: {
             session_id: sessionId,
@@ -2890,7 +3052,7 @@ describe('desktop store', () => {
     try {
       act(() => {
         store.getState().applyEvent({
-          v: 1,
+          v: 2,
           name: 'playback.finished',
           payload: {
             session_id: sessionId,
@@ -2929,7 +3091,7 @@ describe('desktop store', () => {
     try {
       act(() => {
         store.getState().applyEvent({
-          v: 1,
+          v: 2,
           name: 'playback.finished',
           payload: {
             session_id: sessionId,
@@ -2985,7 +3147,7 @@ describe('desktop store', () => {
     try {
       act(() => {
         store.getState().applyEvent({
-          v: 1,
+          v: 2,
           name: 'playback.finished',
           payload: {
             session_id: sessionId,
@@ -3139,6 +3301,7 @@ describe('desktop store', () => {
         snapshot: {
           session_id: currentSession,
           seq: 1,
+          control: { pause_generation: 0, resume_pending: false },
           state: 'playing',
           song_id: song.song_id,
           title: song.title,
@@ -3409,6 +3572,7 @@ describe('desktop store', () => {
     const snapshotAt = (sessionId: string, currentUs: number) => ({
       session_id: sessionId,
       seq: 1,
+      control: { pause_generation: 0, resume_pending: false },
       state: 'playing' as const,
       song_id: third.song_id,
       title: third.title,
@@ -3465,6 +3629,7 @@ describe('desktop store', () => {
     const snapshotAt = (sessionId: string, currentUs: number) => ({
       session_id: sessionId,
       seq: 1,
+      control: { pause_generation: 0, resume_pending: false },
       state: 'playing' as const,
       song_id: first.song_id,
       title: first.title,
@@ -3729,6 +3894,7 @@ describe('desktop store', () => {
       session_id: request.sessionId,
       state: 'failed',
       pending_command: null,
+      control: { pause_generation: request.pauseGeneration, resume_pending: false },
       reason: null,
     });
     bridge.getPlaybackStatus = async () => ({
@@ -3827,7 +3993,7 @@ describe('desktop store', () => {
     }
   });
 
-  it('restores Pause and Resume controls when their confirmation events are missing', async () => {
+  it('uses native acknowledgements to restore Pause and Resume controls when events are missing', async () => {
     const bridge = createMockBridge({ playbackDurationMs: 60_000, startDelayMs: 5 });
     let muteStateConfirmations = false;
     const originalSubscribe = bridge.subscribeUiEvents;
@@ -3855,18 +4021,10 @@ describe('desktop store', () => {
     vi.useFakeTimers();
     try {
       await act(async () => store.getState().pausePlayback());
-      expect(store.getState().playback.transportOperation).toBe('pausing');
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(15_001);
-      });
       expect(store.getState().playback.state).toBe('paused');
       expect(store.getState().playback.transportOperation).toBeNull();
 
       await act(async () => store.getState().resumePlayback());
-      expect(store.getState().playback.transportOperation).toBe('resuming');
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(15_001);
-      });
       expect(store.getState().playback.state).toBe('playing');
       expect(store.getState().playback.transportOperation).toBeNull();
       expect(store.getState().playback.sessionId).not.toBeNull();
@@ -3988,10 +4146,12 @@ describe('desktop store', () => {
         plan_fingerprint: 'mock-plan',
       };
       listener?.({
-        v: 1,
+        v: 2,
         name: 'playback.state_changed',
         payload: {
           session_id: sessionId,
+          seq: 1,
+          control: { pause_generation: 0, resume_pending: false },
           song_id: songId,
           state: 'starting',
           physical: false,
@@ -4000,7 +4160,7 @@ describe('desktop store', () => {
         },
       });
       listener?.({
-        v: 1,
+        v: 2,
         name: 'playback.finished',
         payload: {
           session_id: sessionId,
@@ -4042,7 +4202,7 @@ describe('desktop store', () => {
     if (!sessionId) throw new Error('mock session did not start');
 
     store.getState().applyEvent({
-      v: 1,
+      v: 2,
       name: 'playback.finished',
       payload: {
         session_id: sessionId,
@@ -4056,10 +4216,12 @@ describe('desktop store', () => {
     expect(store.getState().playback.currentSong).toBeNull();
 
     store.getState().applyEvent({
-      v: 1,
+      v: 2,
       name: 'playback.state_changed',
       payload: {
         session_id: sessionId,
+        seq: 1,
+        control: { pause_generation: 0, resume_pending: false },
         song_id: songA.song_id,
         state: 'playing',
         physical: false,
@@ -4083,7 +4245,7 @@ describe('desktop store', () => {
 
     for (let index = 0; index < 601; index += 1) {
       store.getState().applyEvent({
-        v: 1,
+        v: 2,
         name: 'diagnostics.snapshot',
         payload: {
           seq: index,
@@ -4156,10 +4318,12 @@ describe('desktop store', () => {
 
     for (let index = 0; index < 501; index += 1) {
       store.getState().applyEvent({
-        v: 1,
+        v: 2,
         name: 'playback.state_changed',
         payload: {
           session_id: `${index.toString(16).padStart(31, '0')}a`,
+          seq: 1,
+          control: { pause_generation: 0, resume_pending: false },
           song_id: 'b'.repeat(32),
           state: 'playing',
           physical: false,
@@ -4186,7 +4350,7 @@ describe('desktop store', () => {
     });
 
     const snapshot = (sessionId: string, seq: number) => ({
-      v: 1 as const,
+      v: 2 as const,
       name: 'diagnostics.snapshot' as const,
       payload: {
         seq,
@@ -4347,7 +4511,7 @@ describe('desktop store', () => {
     const message = '🙂'.repeat(2_000);
 
     store.getState().applyEvent({
-      v: 1,
+      v: 2,
       name: 'core.fatal',
       payload: { code: 'test', message },
     });
@@ -4690,7 +4854,7 @@ describe('desktop update UX and native authority', () => {
 
     act(() => {
       store.getState().applyEvent({
-        v: 1,
+        v: 2,
         name: 'update.changed',
         payload: {
           revision: 2,
@@ -4712,10 +4876,10 @@ describe('desktop update UX and native authority', () => {
     expect(store.getState().update.lastNativeRevision).toBe(2);
     expect(store.getState().update.availableVersion).toBe('4.2.0');
 
-    // Stale event with revision: 1 should be discarded even with v: 1
+    // Stale event with revision: 1 should be discarded even with v: 2
     act(() => {
       store.getState().applyEvent({
-        v: 1,
+        v: 2,
         name: 'update.changed',
         payload: {
           revision: 1,
@@ -4739,13 +4903,13 @@ describe('desktop update UX and native authority', () => {
     expect(store.getState().update.releaseNotes).toBe('New release notes v2');
   });
 
-  it('accepts monotonic revision progression with constant protocol version v=1', () => {
+  it('accepts monotonic revision progression with constant protocol version v=2', () => {
     const bridge = createMockBridge();
     const store = createDesktopStore(bridge);
 
     act(() => {
       store.getState().applyEvent({
-        v: 1,
+        v: 2,
         name: 'update.changed',
         payload: {
           revision: 1,
@@ -4768,7 +4932,7 @@ describe('desktop update UX and native authority', () => {
 
     act(() => {
       store.getState().applyEvent({
-        v: 1,
+        v: 2,
         name: 'update.changed',
         payload: {
           revision: 2,
@@ -4797,7 +4961,7 @@ describe('desktop update UX and native authority', () => {
 
     completed.forEach((value, index) => {
       store.getState().applyEvent({
-        v: 1,
+        v: 2,
         name: 'update.changed',
         payload: {
           revision: index + 1,
@@ -4852,7 +5016,7 @@ describe('desktop update UX and native authority', () => {
 
     act(() => {
       store.getState().applyEvent({
-        v: 1,
+        v: 2,
         name: 'update.changed',
         payload: {
           revision: 5,
@@ -4895,7 +5059,7 @@ describe('desktop update UX and native authority', () => {
     bridge.checkForUpdate = async () => {
       const rev = store.getState().update.lastNativeRevision + 1;
       listener?.({
-        v: 1,
+        v: 2,
         name: 'update.changed',
         payload: {
           revision: rev,
@@ -4950,7 +5114,7 @@ describe('desktop update UX and native authority', () => {
 
     bridge.beginUpdateHandoff = async () => {
       listener?.({
-        v: 1,
+        v: 2,
         name: 'update.changed',
         payload: {
           revision: 3,
@@ -5183,7 +5347,7 @@ describe('desktop update UX and native authority', () => {
     expect(store.getState().update.transportError).toBeNull();
   });
 
-  it('tracks complete install sequence Downloading -> Ready -> Installing with v=1, monotonic revisions, matching operation ID, and candidate metadata', async () => {
+  it('tracks complete install sequence Downloading -> Ready -> Installing with v=2, monotonic revisions, matching operation ID, and candidate metadata', async () => {
     const bridge = createMockBridge();
     const emittedEvents: Array<import('../bridge/DesktopBridge').UiEvent> = [];
     await bridge.subscribeUiEvents((event) => {
@@ -5214,10 +5378,10 @@ describe('desktop update UX and native authority', () => {
       throw new Error('Expected 3 update events');
     }
 
-    // Protocol version v = 1 on all events
-    expect(downloading.v).toBe(1);
-    expect(ready.v).toBe(1);
-    expect(installing.v).toBe(1);
+    // Protocol version v = 2 on all events
+    expect(downloading.v).toBe(2);
+    expect(ready.v).toBe(2);
+    expect(installing.v).toBe(2);
 
     // States in order
     expect(downloading.payload.state).toBe('downloading');

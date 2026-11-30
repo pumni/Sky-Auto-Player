@@ -42,6 +42,8 @@ pub(super) use retirement::{
     terminal_release_evidence_after_startup,
 };
 #[cfg(test)]
+pub(super) use session::active_command_ack_with_checkpoint;
+#[cfg(test)]
 pub(super) use session::clear_pending_if_matches;
 pub(super) use session::{
     cleanup_failed_event_delivery, is_failure_status, opaque_native_id, playback_event_state,
@@ -335,6 +337,7 @@ pub(super) struct NativePlaybackStartRequest {
 #[serde(deny_unknown_fields)]
 pub(super) struct NativePlaybackSessionRequest {
     pub(super) session_id: String,
+    pub(super) pause_generation: u64,
 }
 
 impl NativePlaybackPrepareRequest {

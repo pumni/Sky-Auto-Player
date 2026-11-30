@@ -17,7 +17,7 @@ mod windows_caption;
 #[cfg(windows)]
 mod windows_icon;
 
-pub(crate) const DESKTOP_PROTOCOL_VERSION: u64 = 1;
+pub(crate) const DESKTOP_PROTOCOL_VERSION: u64 = 2;
 
 pub fn startup_process_entry() {
     startup_telemetry::initialize();

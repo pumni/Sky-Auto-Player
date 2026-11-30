@@ -372,6 +372,7 @@ export interface MockBridgeOptions {
   startFailure?: { code: string; message: string };
   emitSnapshots?: boolean;
   dropPlaybackStartConfirmation?: boolean;
+  resumePendingCount?: number;
   playbackDurationsMs?: number[];
   updateCheckResult?: {
     state:
@@ -432,6 +433,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     Math.max(50, duration),
   );
   const startDelayMs = Math.max(0, options.startDelayMs ?? 30);
+  let resumePendingAttempts = Math.max(0, Math.floor(options.resumePendingCount ?? 0));
   let statusQueryFailures = Math.max(0, Math.floor(options.statusQueryFailures ?? 0));
   let generation = 1;
   let settings = { ...initialSettings(), appearance_mode: options.appearanceMode ?? 'system' };
@@ -448,6 +450,9 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     startedAt: number;
     pausedAt: number | null;
     pausedTotalMs: number;
+    pauseGeneration: number;
+    resumePending: boolean;
+    sequence: number;
     state: 'starting' | 'playing' | 'paused' | 'stopping';
   } | null = null;
   let lastTerminal: {
@@ -511,7 +516,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       revision: updateRevision,
     };
     emit({
-      v: 1,
+      v: 2,
       name: 'update.changed',
       payload: currentUpdateSnapshot,
     });
@@ -527,7 +532,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     const frameUs = Math.ceil(1_000_000 / config.fps);
     const frameBaseHoldUs = Math.ceil(config.hold_frames * frameUs);
     emit({
-      v: 1,
+      v: 2,
       name: 'diagnostics.snapshot',
       payload: {
         seq: diagnosticsSeq,
@@ -600,18 +605,24 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     });
   };
   const emitPlaybackState = (
-    session: { sessionId: string; songId: string },
+    session: NonNullable<typeof activeSession>,
     state: 'starting' | 'playing' | 'paused' | 'stopping' | 'finished',
     message: string | null = null,
   ) => {
     if (options.dropPlaybackStartConfirmation && state === 'playing') return;
+    session.sequence += 1;
     emit({
-      v: 1,
+      v: 2,
       name: 'playback.state_changed',
       payload: {
         session_id: session.sessionId,
+        seq: session.sequence,
         song_id: session.songId,
         state,
+        control: {
+          pause_generation: session.pauseGeneration,
+          resume_pending: session.resumePending,
+        },
         physical: false,
         message,
         outcome: state === 'finished' ? 'finished' : null,
@@ -638,11 +649,15 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       Math.floor((elapsedMs / session.playbackDurationMs) * session.totalUs),
     );
     emit({
-      v: 1,
+      v: 2,
       name: 'playback.snapshot',
       payload: {
         session_id: session.sessionId,
-        seq: Math.max(1, Math.floor(elapsedMs / 40) + 1),
+        seq: ++session.sequence,
+        control: {
+          pause_generation: session.pauseGeneration,
+          resume_pending: session.resumePending,
+        },
         state:
           session.state === 'starting'
             ? 'starting'
@@ -657,7 +672,12 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
           session.state === 'starting'
             ? Math.max(0, startDelayMs - (Date.now() - session.startedAt)) * 1_000
             : 0,
-        focus_state: session.state === 'starting' ? 'waiting' : 'focused',
+        focus_state:
+          session.state === 'starting'
+            ? 'waiting'
+            : session.resumePending
+              ? 'unfocused'
+              : 'focused',
         health: 'healthy',
         input_path_degraded: false,
         message: null,
@@ -685,7 +705,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     activeSession = null;
     stopPlaybackTimer();
     emit({
-      v: 1,
+      v: 2,
       name: 'playback.finished',
       payload: {
         session_id: session.sessionId,
@@ -714,7 +734,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     const importedSongIds = [...localRows.keys()].slice(0, kind === 'folder' ? 2 : 1);
     const playlist = updatePlaylist(playlistId, importedSongIds);
     generation += 1;
-    emit({ v: 1, name: 'catalog.changed', payload: { generation, total: catalogRows.length } });
+    emit({ v: 2, name: 'catalog.changed', payload: { generation, total: catalogRows.length } });
     return {
       playlist,
       imported_song_count: importedSongIds.length,
@@ -726,7 +746,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     async bootstrap() {
       return {
         app_version: '3.5.0-mock',
-        protocol_version: 1,
+        protocol_version: 2,
         native_build: MOCK_NATIVE,
         settings: { ...settings },
         playback_defaults: settings.playback_defaults,
@@ -830,7 +850,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     },
     async reloadLibrary() {
       generation += 1;
-      emit({ v: 1, name: 'catalog.changed', payload: { generation, total: catalogRows.length } });
+      emit({ v: 2, name: 'catalog.changed', payload: { generation, total: catalogRows.length } });
       return { generation, total: catalogRows.length };
     },
     async setLibraryViewport(request: ViewportRequest): Promise<ViewportResult> {
@@ -1468,6 +1488,9 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         startedAt: Date.now(),
         pausedAt: null,
         pausedTotalMs: 0,
+        pauseGeneration: 0,
+        resumePending: false,
+        sequence: 0,
         state: 'starting' as 'starting' | 'playing' | 'paused' | 'stopping',
       };
       const controlPredecessor = handoffControl !== undefined && playbackSessionSequence === 1;
@@ -1519,7 +1542,10 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       };
     },
     async getPlaybackStatus() {
-      if (statusQueryFailures > 0) {
+      // Startup restoration must be able to establish an empty-session
+      // baseline without consuming failures reserved for active-session
+      // recovery after a command or dropped event.
+      if (statusQueryFailures > 0 && activeSession) {
         statusQueryFailures -= 1;
         throw new Error('Mock playback status query unavailable.');
       }
@@ -1527,10 +1553,15 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         active: activeSession
           ? {
               session_id: activeSession.sessionId,
+              seq: activeSession.sequence,
               prepared_id: activeSession.preparedId,
               song_id: activeSession.songId,
               title: activeSession.title,
               state: activeSession.state,
+              control: {
+                pause_generation: activeSession.pauseGeneration,
+                resume_pending: activeSession.resumePending,
+              },
             }
           : null,
         last_terminal: lastTerminal,
@@ -1544,6 +1575,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
             session_id: request.sessionId,
             state: lastTerminal.state,
             pending_command: null,
+            control: { pause_generation: request.pauseGeneration, resume_pending: false },
             reason: null,
           };
         }
@@ -1551,6 +1583,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       }
       const session = activeSession;
       if (session.state !== 'stopping') {
+        session.resumePending = false;
         session.state = 'stopping';
         emitPlaybackState(session, 'stopping');
         setTimeout(() => retirePlaybackSession(session, 'quit', 'Playback stopped'), 0);
@@ -1560,30 +1593,50 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         session_id: request.sessionId,
         state: 'stopping',
         pending_command: null,
+        control: {
+          pause_generation: session.pauseGeneration,
+          resume_pending: session.resumePending,
+        },
         reason: null,
       };
     },
     async pausePlayback(request) {
       if (activeSession?.sessionId !== request.sessionId) throw new Error('stale session');
       const session = activeSession;
+      if (request.pauseGeneration !== session.pauseGeneration) {
+        throw new Error('pause generation is stale');
+      }
       if (session.state === 'paused') {
+        session.pauseGeneration += 1;
+        session.resumePending = false;
+        emitPlaybackState(session, 'paused');
         return {
           accepted: true,
           session_id: request.sessionId,
           state: 'paused',
           pending_command: null,
+          control: {
+            pause_generation: session.pauseGeneration,
+            resume_pending: session.resumePending,
+          },
           reason: 'already_paused',
         };
       }
       if (session.state !== 'playing') throw new Error('pause requires a playing session');
       session.state = 'paused';
       session.pausedAt = Date.now();
+      session.pauseGeneration += 1;
+      session.resumePending = false;
       emitPlaybackState(session, 'paused');
       return {
         accepted: true,
         session_id: request.sessionId,
-        state: 'playing',
-        pending_command: 'pause',
+        state: 'paused',
+        pending_command: null,
+        control: {
+          pause_generation: session.pauseGeneration,
+          resume_pending: session.resumePending,
+        },
         reason: null,
       };
     },
@@ -1591,15 +1644,53 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       if (activeSession?.sessionId !== request.sessionId) throw new Error('stale session');
       const session = activeSession;
       if (session.state !== 'paused') throw new Error('resume requires a paused session');
+      if (request.pauseGeneration !== session.pauseGeneration) {
+        throw new Error('resume pause generation is stale');
+      }
+      if (session.resumePending) {
+        return {
+          accepted: true,
+          session_id: request.sessionId,
+          state: 'paused',
+          pending_command: 'resume',
+          control: {
+            pause_generation: session.pauseGeneration,
+            resume_pending: true,
+          },
+          reason: 'already_pending',
+        };
+      }
+      if (resumePendingAttempts > 0) {
+        resumePendingAttempts -= 1;
+        session.resumePending = true;
+        emitPlaybackState(session, 'paused');
+        return {
+          accepted: true,
+          session_id: request.sessionId,
+          state: 'paused',
+          pending_command: 'resume',
+          control: {
+            pause_generation: session.pauseGeneration,
+            resume_pending: true,
+          },
+          reason: null,
+        };
+      }
       session.pausedTotalMs += Date.now() - (session.pausedAt ?? Date.now());
       session.pausedAt = null;
+      session.resumePending = false;
+      session.pauseGeneration += 1;
       session.state = 'playing';
       emitPlaybackState(session, 'playing');
       return {
         accepted: true,
         session_id: request.sessionId,
-        state: 'paused',
-        pending_command: 'resume',
+        state: 'playing',
+        pending_command: null,
+        control: {
+          pause_generation: session.pauseGeneration,
+          resume_pending: session.resumePending,
+        },
         reason: null,
       };
     },
@@ -1607,6 +1698,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       if (activeSession?.sessionId !== request.sessionId) throw new Error('stale session');
       const session = activeSession;
       if (session.state !== 'stopping') {
+        session.resumePending = false;
         session.state = 'stopping';
         emitPlaybackState(session, 'stopping');
         setTimeout(() => retirePlaybackSession(session, 'skipped', 'Playback skipped'), 0);
@@ -1616,6 +1708,10 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         session_id: request.sessionId,
         state: 'stopping',
         pending_command: null,
+        control: {
+          pause_generation: session.pauseGeneration,
+          resume_pending: session.resumePending,
+        },
         reason: null,
       };
     },

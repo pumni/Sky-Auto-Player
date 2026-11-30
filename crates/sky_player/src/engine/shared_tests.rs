@@ -71,6 +71,67 @@ fn a_new_focus_edge_fences_an_older_resume_intent() {
 }
 
 #[test]
+fn delayed_worker_focus_sample_preserves_a_resume_requested_after_its_snapshot() {
+    let pause = PauseControl::default();
+    pause
+        .request_manual_pause_for_generation(pause.snapshot().generation)
+        .expect("manual pause");
+    let worker_snapshot = pause.snapshot();
+    pause
+        .request_resume(worker_snapshot.generation)
+        .expect("Resume arrives after worker sample");
+
+    assert!(
+        !pause
+            .observe_focus_loss_for_snapshot(worker_snapshot)
+            .expect("stale focus sample is conditional")
+    );
+    assert!(pause.resume_intent_matches(worker_snapshot));
+    assert_eq!(pause.snapshot().generation, worker_snapshot.generation);
+}
+
+#[test]
+fn repeated_background_sample_waits_but_confirmed_preflight_loss_supersedes() {
+    let pause = PauseControl::default();
+    pause.observe_focus_loss().expect("initial focus edge");
+    let first = pause.snapshot();
+    pause
+        .request_resume(first.generation)
+        .expect("explicit Resume request");
+
+    assert!(
+        !pause
+            .observe_resume_focus_loss(first, false)
+            .expect("same background observation is not a new edge")
+    );
+    assert!(pause.resume_intent_matches(first));
+    assert_eq!(pause.snapshot().generation, first.generation);
+
+    assert!(
+        pause
+            .observe_resume_focus_loss(first, true)
+            .expect("foreground loss during preflight is a confirmed new edge")
+    );
+    let after_preflight = pause.snapshot();
+    assert!(after_preflight.focus);
+    assert!(after_preflight.generation > first.generation);
+    assert_eq!(
+        pause.resume_disposition(first.generation),
+        ResumeDisposition::Superseded
+    );
+
+    pause
+        .request_resume(after_preflight.generation)
+        .expect("fresh Resume for new focus episode");
+    assert!(
+        !pause
+            .observe_resume_focus_loss(after_preflight, false)
+            .expect("repeated background sample preserves fresh Resume")
+    );
+    assert!(pause.resume_intent_matches(after_preflight));
+}
+
+#[test]
 fn commit_ack_survives_a_new_focus_loss_before_active_publication() {
     let pause = PauseControl::default();
     pause.observe_focus_loss().expect("focus edge");
@@ -98,7 +159,7 @@ fn manual_pause_revokes_a_pending_resume() {
         .expect("explicit Resume request");
 
     pause
-        .request_manual_pause()
+        .request_manual_pause_for_generation(pause.snapshot().generation)
         .expect("manual pause generation");
     let latest = pause.snapshot();
     assert!(latest.manual && latest.focus);
@@ -124,7 +185,9 @@ fn newer_resume_survives_a_delayed_old_resume_commit_after_manual_pause() {
 
     // This ordering used to be lost when the Pause path cleared a second
     // atomic after publishing its generation.
-    pause.request_manual_pause().expect("new manual Pause CAS");
+    pause
+        .request_manual_pause_for_generation(pause.snapshot().generation)
+        .expect("new manual Pause CAS");
     let latest = pause.snapshot();
     pause
         .request_resume(latest.generation)

@@ -87,6 +87,7 @@ pub(crate) enum LogicalInstrumentPhysicalState {
     AllUp,
     Held(u16),
     Inconclusive,
+    FocusLost,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +143,9 @@ pub(crate) fn reconcile_logical_release_observation(
             reconcile_held_release_observation(requested_mask, transport_confirmed_mask, held_mask)
         }
         LogicalInstrumentPhysicalState::Inconclusive => {
+            ReconciledRelease::Inconclusive(requested_mask)
+        }
+        LogicalInstrumentPhysicalState::FocusLost => {
             ReconciledRelease::Inconclusive(requested_mask)
         }
     }
@@ -324,8 +328,11 @@ where
         FnMut(&Context, &MaterializedInstrumentKeyProfile, u16) -> Option<[i32; MAX_KEYS]>,
     KeyStateQuery: FnMut(usize, i32) -> i16,
 {
-    if target_hwnd == 0 || !foreground_matches(target_hwnd) {
+    if target_hwnd == 0 {
         return LogicalInstrumentPhysicalState::Inconclusive;
+    }
+    if !foreground_matches(target_hwnd) {
+        return LogicalInstrumentPhysicalState::FocusLost;
     }
     if requested_mask == 0 {
         return LogicalInstrumentPhysicalState::AllUp;
@@ -348,7 +355,7 @@ where
         key_states[index] = query_key_state(index, virtual_key);
     }
     if !foreground_matches(target_hwnd) {
-        return LogicalInstrumentPhysicalState::Inconclusive;
+        return LogicalInstrumentPhysicalState::FocusLost;
     }
     classify_logical_async_key_states(requested_mask, &key_states)
 }
@@ -493,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn profile_aware_snapshot_focus_race_is_inconclusive() {
+    fn profile_aware_snapshot_reports_focus_loss_during_probe() {
         let profile = MaterializedInstrumentKeyProfile::canonical();
         let mut foreground_checks = 0;
         let mut key_reads = 0;
@@ -520,7 +527,7 @@ mod tests {
             },
         );
 
-        assert_eq!(state, LogicalInstrumentPhysicalState::Inconclusive);
+        assert_eq!(state, LogicalInstrumentPhysicalState::FocusLost);
         assert_eq!(foreground_checks, 2);
         assert_eq!(key_reads, 1);
     }

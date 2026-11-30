@@ -82,7 +82,23 @@ export function createPlaybackTransportActions(
       const operationEpoch = beginOperation('stopping', preemptTransport);
       if (operationEpoch === null) return;
       try {
-        const acknowledgement = await bridge.stopPlayback({ sessionId });
+        const acknowledgement = await bridge.stopPlayback({
+          sessionId,
+          pauseGeneration: playback.control.pause_generation,
+        });
+        const latest = get().playback;
+        if (latest.sessionId === sessionId) {
+          set({
+            playback: {
+              ...latest,
+              control:
+                acknowledgement.control.pause_generation >= latest.control.pause_generation
+                  ? acknowledgement.control
+                  : latest.control,
+              resumeRequest: acknowledgement.accepted ? null : latest.resumeRequest,
+            },
+          });
+        }
         if (['finished', 'failed'].includes(acknowledgement.state)) {
           const token = nextReconciliationToken();
           await reconcilePlaybackAfterTimeout(
@@ -126,8 +142,8 @@ export function createPlaybackTransportActions(
     async pausePlayback() {
       const playback = get().playback;
       const sessionId = playback.sessionId;
-      const cancelResume =
-        playback.state === 'paused' && playback.transportOperation === 'resuming';
+      const cancelResume = playback.state === 'paused' && playback.resumeRequest !== null;
+      const canceledResumeGeneration = playback.resumeRequest?.pauseGeneration;
       if (
         !sessionId ||
         !(playback.state === 'playing' || cancelResume) ||
@@ -137,7 +153,37 @@ export function createPlaybackTransportActions(
       const operationEpoch = beginOperation('pausing', cancelResume);
       if (operationEpoch === null) return;
       try {
-        const acknowledgement = await bridge.pausePlayback({ sessionId });
+        const acknowledgement = await bridge.pausePlayback({
+          sessionId,
+          pauseGeneration: playback.control.pause_generation,
+        });
+        const latest = get().playback;
+        if (latest.sessionId === sessionId) {
+          set({
+            playback: {
+              ...latest,
+              control:
+                acknowledgement.control.pause_generation >= latest.control.pause_generation
+                  ? acknowledgement.control
+                  : latest.control,
+              state:
+                acknowledgement.accepted &&
+                acknowledgement.state === 'paused' &&
+                acknowledgement.pending_command === null
+                  ? 'paused'
+                  : latest.state,
+              resumeRequest:
+                cancelResume &&
+                acknowledgement.accepted &&
+                acknowledgement.state === 'paused' &&
+                acknowledgement.pending_command === null &&
+                canceledResumeGeneration !== undefined &&
+                acknowledgement.control.pause_generation > canceledResumeGeneration
+                  ? null
+                  : latest.resumeRequest,
+            },
+          });
+        }
         if (acknowledgement.state === 'paused' && acknowledgement.pending_command === null)
           finishOperation(operationEpoch);
       } catch (error) {
@@ -148,13 +194,62 @@ export function createPlaybackTransportActions(
     async resumePlayback() {
       const playback = get().playback;
       const sessionId = playback.sessionId;
-      if (!sessionId || playback.state !== 'paused' || playback.transportOperation !== null) return;
+      if (
+        !sessionId ||
+        playback.state !== 'paused' ||
+        playback.transportOperation !== null ||
+        playback.resumeRequest !== null
+      )
+        return;
       const operationEpoch = beginOperation('resuming');
       if (operationEpoch === null) return;
+      const pauseGeneration = playback.control.pause_generation;
+      set({
+        playback: {
+          ...get().playback,
+          resumeRequest: { pauseGeneration, phase: 'submitting' },
+        },
+      });
       try {
-        await bridge.resumePlayback({ sessionId });
+        const acknowledgement = await bridge.resumePlayback({ sessionId, pauseGeneration });
+        const latest = get().playback;
+        if (
+          latest.sessionId !== sessionId ||
+          latest.resumeRequest?.pauseGeneration !== pauseGeneration
+        ) {
+          return;
+        }
+        const control =
+          acknowledgement.control.pause_generation >= latest.control.pause_generation
+            ? acknowledgement.control
+            : latest.control;
+        const resolved =
+          acknowledgement.accepted &&
+          (acknowledgement.state === 'playing' ||
+            acknowledgement.state === 'finished' ||
+            acknowledgement.state === 'failed' ||
+            acknowledgement.state === 'stopping' ||
+            acknowledgement.control.pause_generation > pauseGeneration);
+        set({
+          playback: {
+            ...latest,
+            control,
+            state: acknowledgement.state === 'playing' ? 'playing' : latest.state,
+            resumeRequest: resolved ? null : { pauseGeneration, phase: 'pending' },
+            error: null,
+          },
+        });
+        // A Paused acknowledgement alone does not complete Resume. Keep the
+        // generation-bound request visible until commit, supersession or cancel.
+        finishOperation(operationEpoch);
       } catch (error) {
+        const latest = get().playback;
+        const ownsRequest = latest.resumeRequest?.pauseGeneration === pauseGeneration;
+        if (ownsRequest) {
+          set({ playback: { ...latest, resumeRequest: null } });
+        }
         finishOperation(operationEpoch, error instanceof Error ? error.message : String(error));
+        if (ownsRequest) void get().retryPlaybackStatus();
       }
     },
 

@@ -39,6 +39,7 @@ export type { PlaybackCommandAckDto } from './PlaybackCommandAckDto';
 export type { PlaybackActiveStatusDto } from './PlaybackActiveStatusDto';
 export type { PlaybackStatusDto } from './PlaybackStatusDto';
 export type { PlaybackTerminalStatusDto } from './PlaybackTerminalStatusDto';
+export type { PlaybackControlProjectionDto } from './PlaybackControlProjectionDto';
 export type { PlaybackControl } from './PlaybackControl';
 export type { PlaybackPendingControl } from './PlaybackPendingControl';
 export type { PlaybackDecision } from './PlaybackDecision';

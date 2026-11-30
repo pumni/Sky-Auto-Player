@@ -8,17 +8,17 @@ use super::{
     PlaybackPendingControl, PlaybackPresentationFinalization, PlaybackPresentationMetrics,
     PlaybackTerminalPublication, PlaybackTerminalStatusDto, SENDER_TRACE_CAPTURE_CAPACITY,
     SenderTraceState, TerminalReleaseEvidence, TerminalRetirement, WorkerQuiescenceProof,
-    clear_pending_if_matches, compute_catalog_source_fingerprint,
-    compute_catalog_source_static_fingerprint, decide_playback_handoff, diagnostics_backend_status,
-    opaque_native_id, percentile_ms, physical_startup_failure, plan_fingerprint,
-    population_sigma_ms, publish_diagnostics_snapshot_for_active,
-    publish_final_diagnostics_snapshot_for_active, publish_playback_state,
-    publish_retirement_barrier, publish_terminal_event, publish_terminal_poll_result,
-    recover_quarantined_release_once, recovery_test_raw_sends, recovery_test_send_lock,
-    release_terminal_ownership, remove_oldest_snapshot, reset_recovery_test_raw_sends,
-    resolve_install_root, retain_prepared_capacity, sender_sample_summary,
-    sender_trace_export_json, settings_fingerprint, target_integrity_startup_failure,
-    terminal_publication_after_worker, terminal_release_evidence,
+    active_command_ack_with_checkpoint, clear_pending_if_matches,
+    compute_catalog_source_fingerprint, compute_catalog_source_static_fingerprint,
+    decide_playback_handoff, diagnostics_backend_status, opaque_native_id, percentile_ms,
+    physical_startup_failure, plan_fingerprint, population_sigma_ms,
+    publish_diagnostics_snapshot_for_active, publish_final_diagnostics_snapshot_for_active,
+    publish_playback_state, publish_retirement_barrier, publish_terminal_event,
+    publish_terminal_poll_result, recover_quarantined_release_once, recovery_test_raw_sends,
+    recovery_test_send_lock, release_terminal_ownership, remove_oldest_snapshot,
+    reset_recovery_test_raw_sends, resolve_install_root, retain_prepared_capacity,
+    sender_sample_summary, sender_trace_export_json, settings_fingerprint,
+    target_integrity_startup_failure, terminal_publication_after_worker, terminal_release_evidence,
     terminal_release_evidence_after_startup, terminal_retirement_commit_failure,
     validate_playback_start_request,
 };
@@ -34,7 +34,9 @@ use super::{
     set_recovery_test_probe_hook, set_recovery_test_probe_result,
 };
 use crate::app_state::ActivityCoordinator;
-use crate::commands::{PlaybackConfigDto, PlaybackSessionState, PlaybackStartRequest};
+use crate::commands::{
+    PlaybackConfigDto, PlaybackControlProjectionDto, PlaybackSessionState, PlaybackStartRequest,
+};
 
 fn prepare_test_schedule(
     schedule: &sky_player::adapter_support::OnsetPlan,
@@ -772,6 +774,10 @@ fn snapshot(session_id: &str, seq: u64) -> UiEvent {
             session_id: session_id.into(),
             seq,
             state: PlaybackEventState::Playing,
+            control: PlaybackControlProjectionDto {
+                pause_generation: 0,
+                resume_pending: false,
+            },
             song_id: "0123456789abcdef0123456789abcdef".into(),
             title: "demo".into(),
             current_us: seq,

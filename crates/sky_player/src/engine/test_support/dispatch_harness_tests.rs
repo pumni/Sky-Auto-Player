@@ -608,9 +608,10 @@ fn production_scheduler_lifecycle_matrix_releases_or_quarantines_accepted_downs(
                 continue;
             }
             "pause" => {
+                let expected_generation = harness.pause_control.snapshot().generation;
                 harness
                     .pause_control
-                    .request_manual_pause()
+                    .request_manual_pause_for_generation(expected_generation)
                     .expect("test pause generation");
                 harness
                     .apply_scheduler_resumable_lifecycle_transition_for_test()

@@ -273,11 +273,14 @@ fn generated_tauri_handler_decodes_native_playback_payloads() {
             .expect("playback status command should report the active session");
     let active_status: serde_json::Value = active_status.deserialize().expect("status JSON");
     assert_eq!(active_status["active"]["session_id"], session_id);
+    let pause_generation = active_status["active"]["control"]["pause_generation"]
+        .as_u64()
+        .expect("pause generation");
     tauri::test::get_ipc_response(
         &webview,
         request(
             "stop_playback",
-            json!({"params":{"sessionId":session_id}}),
+            json!({"params":{"sessionId":session_id,"pauseGeneration":pause_generation}}),
             16,
         ),
     )

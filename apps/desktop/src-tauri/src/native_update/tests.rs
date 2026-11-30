@@ -539,7 +539,7 @@ fn check_persistence_failure_produces_state_persistence_failed_and_performed_ack
         .handle_check_persistence_failure(UpdateChannel::Stable, &oversized_error, &|event| {
             event_count.fetch_add(1, Ordering::SeqCst);
             if let UiEvent::UpdateChanged { v, payload } = event {
-                assert_eq!(v, 1);
+                assert_eq!(v, crate::DESKTOP_PROTOCOL_VERSION);
                 assert_eq!(payload.state, UpdateState::Error);
                 assert_eq!(
                     payload.error_code,

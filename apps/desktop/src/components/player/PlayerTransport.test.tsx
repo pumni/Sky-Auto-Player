@@ -140,6 +140,7 @@ describe('PlayerTransport', () => {
         session_id: request.sessionId,
         state: 'paused',
         pending_command: null,
+        control: { pause_generation: request.pauseGeneration + 1, resume_pending: false },
         reason: null,
       };
     };
@@ -149,9 +150,12 @@ describe('PlayerTransport', () => {
         sessionId,
         currentSong,
         transportOperation: 'resuming',
+        control: { pause_generation: 4, resume_pending: true },
+        resumeRequest: { pauseGeneration: 4, phase: 'pending' },
         snapshot: {
           session_id: sessionId,
           seq: 1,
+          control: { pause_generation: 4, resume_pending: true },
           state: 'paused',
           song_id: currentSong.songId,
           title: currentSong.title,
@@ -187,6 +191,7 @@ describe('PlayerTransport', () => {
         session_id: request.sessionId,
         state: 'paused',
         pending_command: null,
+        control: { pause_generation: request.pauseGeneration + 1, resume_pending: false },
         reason: null,
       };
     };
@@ -196,9 +201,12 @@ describe('PlayerTransport', () => {
         sessionId,
         currentSong,
         transportOperation: 'resuming',
+        control: { pause_generation: 4, resume_pending: true },
+        resumeRequest: { pauseGeneration: 4, phase: 'pending' },
         snapshot: {
           session_id: sessionId,
           seq: 2,
+          control: { pause_generation: 4, resume_pending: true },
           state: 'paused',
           song_id: currentSong.songId,
           title: currentSong.title,
@@ -302,6 +310,7 @@ describe('PlayerTransport', () => {
       current_us: currentUs,
       total_us: 10_000_000,
       pre_roll_remaining_us: 0,
+      control: { pause_generation: 0, resume_pending: false },
       focus_state: 'focused' as const,
       health: 'healthy' as const,
       input_path_degraded: false,

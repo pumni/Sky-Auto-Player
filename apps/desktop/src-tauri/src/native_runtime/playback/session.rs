@@ -16,14 +16,23 @@ pub(in crate::native_runtime) fn clear_pending_if_matches(
     }
 }
 
-fn advance_dry_run_pause_generation(active: &NativeActivePlayback) -> Result<u64, String> {
+fn advance_dry_run_pause_generation(
+    active: &NativeActivePlayback,
+    expected_generation: u64,
+) -> Result<u64, String> {
+    let next_generation = expected_generation
+        .checked_add(1)
+        .ok_or_else(|| "dry-run pause generation overflow".to_string())?;
     active
         .dry_run_pause_generation
-        .try_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
-            generation.checked_add(1)
-        })
-        .map(|previous| previous + 1)
-        .map_err(|_| "dry-run pause generation overflow".to_string())
+        .compare_exchange(
+            expected_generation,
+            next_generation,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .map(|_| next_generation)
+        .map_err(|_| "pause generation is stale".to_string())
 }
 
 fn pending_control_is_acknowledged(
@@ -51,6 +60,47 @@ fn pending_control_is_acknowledged(
             )
         }),
     }
+}
+
+fn active_command_ack(
+    active: &NativeActivePlayback,
+    session_id: String,
+    state: Option<PlaybackSessionState>,
+    reason: Option<String>,
+) -> Result<PlaybackCommandAckDto, String> {
+    active_command_ack_with_checkpoint(active, session_id, state, reason, || {})
+}
+
+pub(in crate::native_runtime) fn active_command_ack_with_checkpoint(
+    active: &NativeActivePlayback,
+    session_id: String,
+    state: Option<PlaybackSessionState>,
+    reason: Option<String>,
+    after_state_snapshot: impl FnOnce(),
+) -> Result<PlaybackCommandAckDto, String> {
+    let state = match state {
+        Some(state) => state,
+        None => *active
+            .state
+            .lock()
+            .map_err(|_| "native playback state lock poisoned".to_string())?,
+    };
+    after_state_snapshot();
+    let pending_command = {
+        let pending = active
+            .pending
+            .lock()
+            .map_err(|_| "native playback control lock poisoned".to_string())?;
+        pending.map(|pending| pending.command)
+    };
+    Ok(PlaybackCommandAckDto {
+        accepted: true,
+        session_id,
+        state,
+        pending_command,
+        control: active.control_projection(),
+        reason,
+    })
 }
 
 mod preparation;
@@ -121,6 +171,17 @@ impl SenderTraceState {
 }
 
 impl NativeActivePlayback {
+    pub(in crate::native_runtime) fn control_projection(&self) -> PlaybackControlProjectionDto {
+        let (pause_generation, resume_pending) = self.player.as_ref().map_or_else(
+            || (self.dry_run_pause_generation.load(Ordering::Acquire), false),
+            |player| player.pause_control_projection(),
+        );
+        PlaybackControlProjectionDto {
+            pause_generation,
+            resume_pending,
+        }
+    }
+
     pub(in crate::native_runtime) fn request_dry_run_terminal(
         &self,
         request: DryRunTerminalRequest,
@@ -249,6 +310,7 @@ impl NativePlaybackService {
         let active = active_slot
             .as_ref()
             .map(|active| {
+                let seq = active.sequence.load(Ordering::Acquire);
                 let state = *active
                     .state
                     .lock()
@@ -267,10 +329,12 @@ impl NativePlaybackService {
                 };
                 Ok::<PlaybackActiveStatusDto, String>(PlaybackActiveStatusDto {
                     session_id: active.session_id.clone(),
+                    seq,
                     prepared_id: active.prepared_id.clone(),
                     song_id: active.song_id.clone(),
                     title: active.title.clone(),
                     state,
+                    control: active.control_projection(),
                 })
             })
             .transpose()?;
@@ -1495,6 +1559,7 @@ impl NativePlaybackService {
         &self,
         method: &str,
         session_id: String,
+        pause_generation: u64,
         _events: Arc<Mutex<NativeEventHub>>,
     ) -> Result<PlaybackCommandAckDto, String> {
         let active = self
@@ -1521,6 +1586,10 @@ impl NativePlaybackService {
                     session_id,
                     state: terminal_state,
                     pending_command: None,
+                    control: PlaybackControlProjectionDto {
+                        pause_generation: 0,
+                        resume_pending: false,
+                    },
                     reason: None,
                 });
             }
@@ -1529,13 +1598,6 @@ impl NativePlaybackService {
         if active.session_id != session_id {
             return Err("session_id is stale or foreign".into());
         }
-        // Capture the worker's pause episode before taking desktop locks. If
-        // this command is delayed behind a new focus-loss edge, Resume keeps
-        // the older token and the worker rejects it instead of rebinding it.
-        let command_pause_generation = active.player.as_ref().map_or_else(
-            || active.dry_run_pause_generation.load(Ordering::Acquire),
-            |player| player.pause_control_generation(),
-        );
         let current = *active
             .state
             .lock()
@@ -1548,17 +1610,7 @@ impl NativePlaybackService {
                         | PlaybackSessionState::Playing
                         | PlaybackSessionState::Paused
                 ) {
-                    return Ok(PlaybackCommandAckDto {
-                        accepted: true,
-                        session_id,
-                        state: current,
-                        pending_command: active
-                            .pending
-                            .lock()
-                            .map_err(|_| "native playback control lock poisoned".to_string())?
-                            .map(|pending| pending.command),
-                        reason: None,
-                    });
+                    return active_command_ack(&active, session_id, Some(current), None);
                 }
                 active.request_dry_run_terminal(DryRunTerminalRequest::Quit);
                 active.stop_requested.store(true, Ordering::Release);
@@ -1576,27 +1628,23 @@ impl NativePlaybackService {
                     .pending
                     .lock()
                     .map_err(|_| "native playback control lock poisoned".to_string())?;
-                let current = *active
-                    .state
-                    .lock()
-                    .map_err(|_| "native playback state lock poisoned".to_string())?;
+                if active.stop_requested.load(Ordering::Acquire) {
+                    drop(pending);
+                    return Err("playback is stopping".into());
+                }
+                if active.control_projection().pause_generation != pause_generation {
+                    drop(pending);
+                    return Err("pause generation is stale".into());
+                }
                 if let Some(resume) = *pending
                     && resume.command == PlaybackPendingControl::Resume
                 {
-                    let pause_generation =
-                        if let Some(player) = &active.player {
-                            player.pause_with_control_generation()?
-                        } else {
-                            let generation = advance_dry_run_pause_generation(&active)?;
-                            if current == PlaybackSessionState::Playing {
-                                *active.paused_since.lock().map_err(|_| {
-                                    "native playback pause lock poisoned".to_string()
-                                })? = Some(Instant::now());
-                                set_playback_state(&active, PlaybackSessionState::Paused)?;
-                            }
-                            generation
-                        };
-                    if current == PlaybackSessionState::Playing {
+                    let pause_generation = if let Some(player) = &active.player {
+                        player.pause_for_generation(pause_generation)?
+                    } else {
+                        advance_dry_run_pause_generation(&active, pause_generation)?
+                    };
+                    if current == PlaybackSessionState::Playing && active.player.is_some() {
                         *pending = Some(PendingPlaybackControl {
                             command: PlaybackPendingControl::Pause,
                             generation: pause_generation,
@@ -1604,57 +1652,84 @@ impl NativePlaybackService {
                     } else {
                         *pending = None;
                     }
-                    let _ = active.supervisor_wake.signal();
-                    if current == PlaybackSessionState::Paused {
-                        return Ok(PlaybackCommandAckDto {
-                            accepted: true,
-                            session_id,
-                            state: PlaybackSessionState::Paused,
-                            pending_command: None,
-                            reason: None,
-                        });
+                    drop(pending);
+                    if current == PlaybackSessionState::Playing && active.player.is_none() {
+                        let mut state = active
+                            .state
+                            .lock()
+                            .map_err(|_| "native playback state lock poisoned".to_string())?;
+                        if !active.stop_requested.load(Ordering::Acquire) {
+                            *active
+                                .paused_since
+                                .lock()
+                                .map_err(|_| "native playback pause lock poisoned".to_string())? =
+                                Some(Instant::now());
+                            *state = PlaybackSessionState::Paused;
+                        }
                     }
+                    let _ = active.supervisor_wake.signal();
+                    return active_command_ack(&active, session_id, None, None);
                 }
                 if let Some(existing) = *pending
                     && existing.command == PlaybackPendingControl::Pause
                 {
-                    return Ok(PlaybackCommandAckDto {
-                        accepted: true,
+                    drop(pending);
+                    return active_command_ack(
+                        &active,
                         session_id,
-                        state: current,
-                        pending_command: Some(existing.command),
-                        reason: Some("already_pending".into()),
-                    });
+                        Some(current),
+                        Some("already_pending".into()),
+                    );
                 }
                 if current == PlaybackSessionState::Paused && pending.is_none() {
-                    return Ok(PlaybackCommandAckDto {
-                        accepted: true,
+                    drop(pending);
+                    if let Some(player) = &active.player {
+                        player.pause_for_generation(pause_generation)?;
+                    } else {
+                        advance_dry_run_pause_generation(&active, pause_generation)?;
+                    }
+                    let _ = active.supervisor_wake.signal();
+                    return active_command_ack(
+                        &active,
                         session_id,
-                        state: current,
-                        pending_command: None,
-                        reason: Some("already_paused".into()),
-                    });
+                        Some(current),
+                        Some("already_paused".into()),
+                    );
                 }
                 if current != PlaybackSessionState::Playing {
+                    drop(pending);
                     return Err("pause requires a playing or resuming session".into());
                 }
                 if pending.is_some() {
+                    drop(pending);
                     return Err("another playback control is awaiting acknowledgement".into());
                 }
+                if active.stop_requested.load(Ordering::Acquire) {
+                    drop(pending);
+                    return Err("playback is stopping".into());
+                }
                 if let Some(player) = &active.player {
-                    let generation = player.pause_with_control_generation()?;
+                    let generation = player.pause_for_generation(pause_generation)?;
                     *pending = Some(PendingPlaybackControl {
                         command: PlaybackPendingControl::Pause,
                         generation,
                     });
+                    drop(pending);
                 } else {
-                    advance_dry_run_pause_generation(&active)?;
-                    *active
-                        .paused_since
+                    advance_dry_run_pause_generation(&active, pause_generation)?;
+                    drop(pending);
+                    let mut state = active
+                        .state
                         .lock()
-                        .map_err(|_| "native playback pause lock poisoned".to_string())? =
-                        Some(Instant::now());
-                    set_playback_state(&active, PlaybackSessionState::Paused)?;
+                        .map_err(|_| "native playback state lock poisoned".to_string())?;
+                    if !active.stop_requested.load(Ordering::Acquire) {
+                        *active
+                            .paused_since
+                            .lock()
+                            .map_err(|_| "native playback pause lock poisoned".to_string())? =
+                            Some(Instant::now());
+                        *state = PlaybackSessionState::Paused;
+                    }
                 }
             }
             "playback.resume" => {
@@ -1662,60 +1737,68 @@ impl NativePlaybackService {
                     .pending
                     .lock()
                     .map_err(|_| "native playback control lock poisoned".to_string())?;
-                let current = *active
-                    .state
-                    .lock()
-                    .map_err(|_| "native playback state lock poisoned".to_string())?;
-                if let Some(existing) = *pending
-                    && existing.command == PlaybackPendingControl::Resume
-                {
-                    return Ok(PlaybackCommandAckDto {
-                        accepted: true,
-                        session_id,
-                        state: current,
-                        pending_command: Some(existing.command),
-                        reason: Some("already_pending".into()),
-                    });
+                if active.stop_requested.load(Ordering::Acquire) {
+                    drop(pending);
+                    return Err("playback is stopping".into());
+                }
+                if active.control_projection().pause_generation != pause_generation {
+                    return Err("resume pause generation is stale".into());
                 }
                 if current != PlaybackSessionState::Paused {
                     return Err("resume requires a paused session".into());
+                }
+                if let Some(existing) = *pending
+                    && existing.command == PlaybackPendingControl::Resume
+                {
+                    if existing.generation != pause_generation {
+                        return Err("resume pause generation is stale".into());
+                    }
+                    drop(pending);
+                    return active_command_ack(
+                        &active,
+                        session_id,
+                        Some(current),
+                        Some("already_pending".into()),
+                    );
                 }
                 if pending.is_some() {
                     return Err("another playback control is awaiting acknowledgement".into());
                 }
                 if let Some(player) = &active.player {
-                    let token = player.resume_for_generation(command_pause_generation)?;
+                    let token = player.resume_for_generation(pause_generation)?;
                     *pending = Some(PendingPlaybackControl {
                         command: PlaybackPendingControl::Resume,
                         generation: token,
                     });
+                    drop(pending);
                 } else {
-                    let next_generation = command_pause_generation
+                    let next_generation = pause_generation
                         .checked_add(1)
                         .ok_or_else(|| "dry-run pause generation overflow".to_string())?;
                     active
                         .dry_run_pause_generation
                         .compare_exchange(
-                            command_pause_generation,
+                            pause_generation,
                             next_generation,
                             Ordering::AcqRel,
                             Ordering::Acquire,
                         )
                         .map_err(|_| "resume pause generation is stale".to_string())?;
+                    drop(pending);
                     let now = Instant::now();
-                    let paused_since = active
-                        .paused_since
-                        .lock()
-                        .map_err(|_| "native playback pause lock poisoned".to_string())?
-                        .take();
-                    if let Some(paused_since) = paused_since {
-                        *active
-                            .paused_total
+                    if !active.stop_requested.load(Ordering::Acquire) {
+                        let paused_since = active
+                            .paused_since
                             .lock()
-                            .map_err(|_| "native playback pause lock poisoned".to_string())? +=
-                            now.saturating_duration_since(paused_since);
+                            .map_err(|_| "native playback pause lock poisoned".to_string())?
+                            .take();
+                        if let Some(paused_since) = paused_since {
+                            *active.paused_total.lock().map_err(|_| {
+                                "native playback pause lock poisoned".to_string()
+                            })? += now.saturating_duration_since(paused_since);
+                        }
+                        set_playback_state(&active, PlaybackSessionState::Playing)?;
                     }
-                    set_playback_state(&active, PlaybackSessionState::Playing)?;
                 }
             }
             "playback.skip" => {
@@ -1741,20 +1824,7 @@ impl NativePlaybackService {
             _ => return Err(format!("unsupported native playback command: {method}")),
         }
         let _ = active.supervisor_wake.signal();
-        Ok(PlaybackCommandAckDto {
-            accepted: true,
-            session_id,
-            state: *active
-                .state
-                .lock()
-                .map_err(|_| "native playback state lock poisoned".to_string())?,
-            pending_command: active
-                .pending
-                .lock()
-                .map_err(|_| "native playback control lock poisoned".to_string())?
-                .map(|pending| pending.command),
-            reason: None,
-        })
+        active_command_ack(&active, session_id, None, None)
     }
 
     #[cfg(test)]

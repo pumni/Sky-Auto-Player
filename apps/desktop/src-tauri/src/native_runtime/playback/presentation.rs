@@ -619,8 +619,10 @@ pub(in crate::native_runtime) fn publish_playback_state(
         v: crate::DESKTOP_PROTOCOL_VERSION,
         payload: PlaybackStateChangedPayload {
             session_id: active.session_id.clone(),
+            seq: active.sequence.fetch_add(1, Ordering::Relaxed) + 1,
             song_id: active.song_id.clone(),
             state,
+            control: active.control_projection(),
             physical: active.physical,
             message,
             outcome,
@@ -755,6 +757,7 @@ pub(in crate::native_runtime) fn publish_playback_snapshot_inner(
             session_id: active.session_id.clone(),
             seq: active.sequence.fetch_add(1, Ordering::Relaxed) + 1,
             state: playback_event_state(status),
+            control: active.control_projection(),
             song_id: active.song_id.clone(),
             title: active.title.clone(),
             current_us: elapsed_us,

@@ -212,8 +212,10 @@ Losing Sky's foreground latches Pause. Restoring focus does not restart notes; u
 the same session after the worker verifies the original target and completes any pending cleanup.
 Resume can wait while Sky is in the background, and the transport shows **Waiting for Sky** while
 that request is pending. Pause stays available until Resume is acknowledged and cancels the pending
-request. These states use the existing playback status and command payloads, so the public IPC
-contract stays stable.
+request. Each Resume carries the pause generation visible when the user acted; a stale generation
+is rejected. Status, acknowledgments, and playback events project the generation and pending Resume
+state so an ordinary Paused snapshot cannot clear the request while the worker waits for focus.
+On frontend reload, startup status reconciliation restores an accepted native Resume request.
 
 ## Palette and semantic color roles
 

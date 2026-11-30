@@ -324,6 +324,7 @@ impl ReleaseAllOutcome {
 pub enum PhysicalKeyPreflightError {
     UserHeld(Vec<u16>),
     VerificationInconclusive,
+    FocusLostDuringProbe,
 }
 
 impl fmt::Display for PhysicalKeyPreflightError {
@@ -335,6 +336,9 @@ impl fmt::Display for PhysicalKeyPreflightError {
             ),
             Self::VerificationInconclusive => {
                 f.write_str("instrument key physical-state verification was inconclusive")
+            }
+            Self::FocusLostDuringProbe => {
+                f.write_str("Sky lost foreground focus during instrument key preflight")
             }
         }
     }

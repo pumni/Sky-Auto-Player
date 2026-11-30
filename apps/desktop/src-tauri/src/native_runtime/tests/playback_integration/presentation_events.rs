@@ -637,7 +637,12 @@ fn stop_paths_publish_stopping_finished_then_finished_event() {
         let active = active_for_control_with_physical(initial_state, None, true);
         *service.active.lock().expect("active") = Some(active.clone());
         service
-            .command("playback.stop", active.session_id.clone(), events.clone())
+            .command(
+                "playback.stop",
+                active.session_id.clone(),
+                active.control_projection().pause_generation,
+                events.clone(),
+            )
             .expect("stop");
         publish_playback_state(&events, &active, PlaybackEventState::Stopping, None, None)
             .expect("monitor queues stopping state");

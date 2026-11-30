@@ -24,6 +24,7 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
       context: store.playback.context,
       startRequestId: store.playback.startRequestId,
       transportOperation: store.playback.transportOperation,
+      resumeRequest: store.playback.resumeRequest,
       prepared: store.playback.prepared,
       error: store.playback.error,
       statusRetryPending: store.playback.statusRetryPending,
@@ -55,10 +56,11 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
   const contextCurrent =
     playback.context?.valid && playback.context.generation === libraryGeneration;
   const canNext = contextCurrent && nextPlaybackPosition(playback.context!) !== null;
-  const transportOwnsControls = operationPending || confirmationPending || recoveryPending;
+  const transportOwnsControls =
+    operationPending || playback.resumeRequest !== null || confirmationPending || recoveryPending;
   const currentSnapshot =
     playback.snapshot?.session_id === playback.sessionId ? playback.snapshot : null;
-  const resumePending = playback.transportOperation === 'resuming';
+  const resumePending = playback.resumeRequest !== null;
   const resumeWaitingForFocus =
     resumePending && currentSnapshot !== null && currentSnapshot.focus_state !== 'focused';
   const primaryPending =
@@ -111,6 +113,7 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
       case 'restarting':
         return 'Restarting song';
       default:
+        if (resumePending) return resumeWaitingForFocus ? 'Waiting for Sky' : 'Resuming playback';
         if (playback.prepared?.admission === 'confirmation_required')
           return 'Awaiting confirmation';
         return playback.startRequestId !== null && ['idle', 'starting'].includes(playback.state)

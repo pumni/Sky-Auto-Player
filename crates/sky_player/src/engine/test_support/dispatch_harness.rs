@@ -611,8 +611,9 @@ impl ProductionDispatchTestHarness {
 
     pub fn set_pause_requested_for_test(&self, requested: bool) {
         if requested {
+            let expected_generation = self.pause_control.snapshot().generation;
             self.pause_control
-                .request_manual_pause()
+                .request_manual_pause_for_generation(expected_generation)
                 .expect("test pause generation fits");
         } else {
             let snapshot = self.pause_control.snapshot();

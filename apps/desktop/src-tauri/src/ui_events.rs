@@ -1,3 +1,4 @@
+use crate::commands::PlaybackControlProjectionDto;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -299,8 +300,10 @@ pub enum PlaybackHealthState {
 #[serde(deny_unknown_fields)]
 pub struct PlaybackStateChangedPayload {
     pub session_id: String,
+    pub seq: u64,
     pub song_id: String,
     pub state: PlaybackEventState,
+    pub control: PlaybackControlProjectionDto,
     pub physical: bool,
     pub message: Option<String>,
     pub outcome: Option<String>,
@@ -313,6 +316,7 @@ pub struct PlaybackSnapshotPayload {
     pub session_id: String,
     pub seq: u64,
     pub state: PlaybackEventState,
+    pub control: PlaybackControlProjectionDto,
     pub song_id: String,
     pub title: String,
     pub current_us: u64,
@@ -434,6 +438,9 @@ impl UiEvent {
     ) -> Result<(), String> {
         validate_session_id(&payload.session_id)?;
         validate_song_id(&payload.song_id)?;
+        if payload.seq == 0 {
+            return Err("event playback state sequence must be positive".into());
+        }
         if let Some(message) = &payload.message {
             validate_text("message", message)?;
         }

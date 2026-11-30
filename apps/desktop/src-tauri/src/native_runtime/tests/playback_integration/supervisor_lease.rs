@@ -340,6 +340,7 @@ fn blocked_snapshot_projection_past_lease_keeps_supervisor_live() {
         .command(
             "playback.skip",
             active.session_id.clone(),
+            active.control_projection().pause_generation,
             Arc::clone(&events),
         )
         .expect("skip remains available while snapshot projection is blocked");
@@ -949,7 +950,12 @@ fn native_monitor_intentional_stop_disarms_guard_without_unwind_signal() {
     }
 
     let ack = service
-        .command("playback.stop", session_id, events.clone())
+        .command(
+            "playback.stop",
+            session_id,
+            active.control_projection().pause_generation,
+            events.clone(),
+        )
         .expect("stop command");
     assert!(ack.accepted);
 

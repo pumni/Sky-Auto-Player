@@ -5,6 +5,7 @@ import type {
   LibraryPlaylistSummary,
   LibrarySource,
   PlaybackConfig,
+  PlaybackControlProjectionDto,
   PlaybackDecisionAcceptance,
   PlaybackDecisionId,
   PreparedPlayback,
@@ -65,6 +66,11 @@ export interface PlaybackContext {
   dryRun: boolean;
   membershipRevision: number;
   valid: boolean;
+}
+
+export interface PendingResumeRequest {
+  pauseGeneration: number;
+  phase: 'submitting' | 'pending';
 }
 
 export interface ShuffleTraversal {
@@ -181,6 +187,9 @@ export interface DesktopStore {
     preparedContext: PlaybackContext | null;
     startRequestId: number | null;
     transportOperation: TransportOperation;
+    control: PlaybackControlProjectionDto;
+    resumeRequest: PendingResumeRequest | null;
+    lastEventSequence: number;
     prepared: PreparedPlayback | null;
     snapshot: Extract<UiEvent, { name: 'playback.snapshot' }>['payload'] | null;
     error: string | null;
