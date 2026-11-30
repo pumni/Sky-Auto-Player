@@ -1773,6 +1773,7 @@ if (-not $playbackCoreCaseRunnerSource.Contains('[switch]$PreflightOnly') -or
     -not $playbackCoreCaseRunnerSource.Contains('if ($PreflightOnly -and $OwnerApprovedReceiveOnlyRun)') -or
     -not $playbackCoreCaseRunnerSource.Contains('if ($isPlaybackCoreLifecycle -and -not $OwnerApprovedReceiveOnlyRun -and -not $PreflightOnly)') -or
     -not $playbackCoreCaseRunnerSource.Contains("if (`$isPlaybackCoreLifecycleV4 -and -not `$PreflightOnly)") -or
+    -not $playbackCoreCaseRunnerSource.Contains('$expectedObserverMode = if ($TimingObserverForQualification -or $isPlaybackCoreLifecycleV4) { ''qualification-on'' } else { ''off'' }') -or
     -not $playbackCoreCaseRunnerSource.Contains("`$harnessArgs += '--operator-foreground-only'") -or
     -not $playbackCoreCaseRunnerSource.Contains("if (`$isManualForegroundOnly) { `$sinkArgv += '-ManualFocusOnly' }") -or
     $playbackCoreCaseRunnerSource.Contains("this run\x27s ReceiveOnly") -or

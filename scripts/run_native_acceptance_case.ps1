@@ -831,7 +831,9 @@ try {
         $manifestFeatures = @($harnessManifest.cargo_features)
         $expectedManifestFeatures = if ($QpcReadCountingEvidenceOnly) { @('real-input-acceptance', 'qpc-read-counting') } else { @('real-input-acceptance') }
         $manifestBinaryPath = [System.IO.Path]::GetFullPath([string]$harnessManifest.binary_path)
-        $expectedObserverMode = if ($TimingObserverForQualification) { 'qualification-on' } else { 'off' }
+        # V4 binds the built-in qualification observer as an artifact capability;
+        # per-row timing collection remains opt-in through the runner switch.
+        $expectedObserverMode = if ($TimingObserverForQualification -or $isPlaybackCoreLifecycleV4) { 'qualification-on' } else { 'off' }
         $rustcVersion = (& rustc -Vv) -join [Environment]::NewLine
         if ($LASTEXITCODE -ne 0) { throw 'could not identify active rustc version' }
         $sourceRevisionMatches = $harnessManifest.source_revision -eq $head -and $harnessManifest.source_tree_sha -eq $sourceTree
