@@ -57,9 +57,14 @@ function Get-Wp4bMachineContextHash {
         'session_id', 'desktop', 'power_state', 'active_power_scheme', 'qpc_frequency_hz', 'interactive'
     )
     $lines = foreach ($name in $names) {
-        $property = $Value.PSObject.Properties[$name]
-        if ($null -eq $property) { throw ('WP4B machine context omitted ' + $name) }
-        $item = $property.Value
+        if ($Value -is [System.Collections.IDictionary]) {
+            if (-not $Value.Contains($name)) { throw ('WP4B machine context omitted ' + $name) }
+            $item = $Value[$name]
+        } else {
+            $property = $Value.PSObject.Properties[$name]
+            if ($null -eq $property) { throw ('WP4B machine context omitted ' + $name) }
+            $item = $property.Value
+        }
         if ($name -eq 'boot_time_utc') {
             $item = ([DateTimeOffset]::Parse([string]$item, [Globalization.CultureInfo]::InvariantCulture)).ToUniversalTime().ToString('O')
         } elseif ($item -is [bool]) {
