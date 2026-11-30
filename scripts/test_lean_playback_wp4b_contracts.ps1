@@ -19,6 +19,7 @@ if (-not [System.IO.Path]::GetFullPath($temporaryRoot).StartsWith($expectedTempo
     throw 'WP4B test temporary root is not the unique expected direct child of the system temp directory'
 }
 $previousResumeFixture = $env:SKY_WP4B_RESUME_FIXTURE_PATH
+Import-Module (Join-Path $root 'scripts\dispatch_qualification_profiles.psm1') -Force
 Import-Module (Join-Path $root 'scripts\lib\lean_native_playback_wp4b.psm1') -Force
 . (Join-Path $root 'scripts\lean_playback_wp4b.ps1')
 
