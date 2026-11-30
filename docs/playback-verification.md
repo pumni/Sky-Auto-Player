@@ -389,6 +389,39 @@ and the finite row details in
 
 ## Pinned Stage 1 Prepare capacity comparison
 
+### WP4B: ordered V4 execution integration
+
+WP4A remains the accepted nonphysical preparation revision and its external
+artifacts remain bound to their original source. The WP4B integration package
+adds a separate versioned fixture and an ordered campaign coordinator. It keeps
+the existing V4 lifecycle profile, builds a V4-only qualification entry feature
+into the immutable sender, and does not change production runtime policy.
+
+The 23 safety and lifecycle rows use the existing WinForms
+`SchedulerQueuedV3Compat3` ReceiveOnly observer. They run before the nine
+minimal `lean-receive-only-v1` timing rows, beginning with the canonical-single
+integration checkpoint. Timing widths remain counterbalanced as
+`1,5,15 / 5,15,1 / 15,1,5`. The operator, report, receipt, remote proof,
+artifact, and machine requirements are documented in
+[`docs/evidence/lean-native-playback/wp4b.md`](evidence/lean-native-playback/wp4b.md).
+
+Prepare a fresh external plan and build from the exact clean, pushed branch:
+
+```powershell
+pwsh -NoProfile -File scripts/prepare_lean_playback_wp4b_v1.ps1 `
+  -OutputRoot 'D:\evidence\lean-wp4b-<unique-id>'
+```
+
+This preparation runs all 32 nonphysical preflights and leaves native
+execution unauthorized. Direct case-runner and raw V4 sender entry are gated;
+only the ordered campaign entry accepts the independently supplied exact plan,
+artifact, source, machine, row-order, host, and external-root bindings.
+Physical execution still requires Leader review of the runnable entry gates
+and separate exact owner authorization. No WP1 retry, runtime tuning, WP4C,
+merge, or release is authorized by preparation.
+
+## Pinned Stage 1 Prepare capacity comparison
+
 This comparison records Stage 1 evidence from the pinned pre-Stage 2 candidate.
 Its second Prepare argument described a cleanup delay at that revision. Stage
 2 removes that argument; the current contract requires verified cleanup and

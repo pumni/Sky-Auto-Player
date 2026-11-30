@@ -187,6 +187,13 @@ export function analyzePilotRun({
   physicalProfile = null,
   wp1 = null,
 }) {
+  const minimalReceiver = wp1?.row?.receiver === 'Minimal';
+  const minimalProfile = minimalReceiver
+    ? (wp1?.qualificationProfile ?? 'LeanNativePlaybackWp1V1')
+    : null;
+  if (minimalReceiver && !['LeanNativePlaybackWp1V1', 'PlaybackCoreLifecycleV4'].includes(minimalProfile)) {
+    throw new Error(`unsupported minimal receiver qualification profile '${minimalProfile}'`);
+  }
   const profile =
     physicalProfile ?? CANONICAL_SCAN_CODES.map((scan_code) => ({ scan_code, extended: false }));
 
@@ -275,7 +282,7 @@ export function analyzePilotRun({
     if (wp1 && (details.effective_spin_threshold_us !== 1000 ||
         details.spin_threshold_source !== 'production_fixed_1000us')) {
       fail('pilot_geometry_mismatch',
-        `WP1 fixed-spin evidence mismatch: threshold=${details.effective_spin_threshold_us} source=${details.spin_threshold_source}`);
+        `${wp1?.qualificationProfile === 'PlaybackCoreLifecycleV4' ? 'WP4B fixed production-spin' : 'WP1 fixed-spin'} evidence mismatch: threshold=${details.effective_spin_threshold_us} source=${details.spin_threshold_source}`);
     }
     if ((!wp1 && details.calibration_placement !== 'baseline') ||
         details.timing_observer_for_qualification !== true ||
@@ -323,7 +330,7 @@ export function analyzePilotRun({
     fail('invocation_invalid', 'missing mandatory case invocation.json');
   } else {
     if (invocation.run_id !== runId ||
-        invocation.qualification_profile !== (wp1 ? 'LeanNativePlaybackWp1V1' : 'ChordWidthPilotV1') ||
+        invocation.qualification_profile !== (minimalProfile ?? (wp1 ? 'LeanNativePlaybackWp1V1' : 'ChordWidthPilotV1')) ||
         invocation.workload !== 'chord-width-pilot-v1' ||
         invocation.workload_version !== 'chord-width-pilot-v1' ||
         invocation.scenario !== 'chord-width-pilot-v1' ||
@@ -963,7 +970,7 @@ export function analyzePilotRun({
 
   return {
     schema_version: 3,
-    pilot_identity: wp1 ? 'LeanNativePlaybackWp1V1' : 'ChordWidthPilotV1',
+    pilot_identity: minimalProfile ?? (wp1 ? 'LeanNativePlaybackWp1V1' : 'ChordWidthPilotV1'),
     protocol: wp1Minimal ? 'lean-receive-only-v1' : EXPECTED_RECEIVER_OBSERVER_MODE,
     run_id: runId ?? null,
     expected_width: expectedWidth,

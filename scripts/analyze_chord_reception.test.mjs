@@ -704,6 +704,24 @@ test('WP1 minimal parses raw sender evidence with comparable timing populations'
   }
 });
 
+test('WP4B minimal profile shares the receiver analyzer while preserving fixed production spin evidence', () => {
+  const fixture = wp1Fixture(1);
+  fixture.wp1.qualificationProfile = 'PlaybackCoreLifecycleV4';
+  fixture.invocation.qualification_profile = 'PlaybackCoreLifecycleV4';
+  const result = analyzePilotRun(fixture);
+  assert.equal(result.valid, true, JSON.stringify(result.invalid_reasons));
+  assert.equal(result.pilot_identity, 'PlaybackCoreLifecycleV4');
+
+  fixture.acceptanceReport.details.effective_spin_threshold_us = 500;
+  const spinMismatch = analyzePilotRun(fixture);
+  assert.equal(spinMismatch.valid, false);
+  assert.ok(spinMismatch.invalid_reasons.some((reason) => reason.includes('fixed production-spin evidence mismatch')));
+
+  fixture.acceptanceReport.details.effective_spin_threshold_us = 1000;
+  fixture.wp1.qualificationProfile = 'UnregisteredProfile';
+  assert.throws(() => analyzePilotRun(fixture), /unsupported minimal receiver qualification profile/);
+});
+
 for (const [name, corrupt] of [
   ['missing join', (f) => { delete f.acceptanceReport.details.lifecycle_measurement.worker_joined_qpc_ticks; }],
   ['early completion', (f) => { f.wp1.capture.completion_ticks = String(BigInt(f.wp1.capture.joined_ticks) - 2n); }],

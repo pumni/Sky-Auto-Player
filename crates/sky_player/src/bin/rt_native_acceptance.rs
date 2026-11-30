@@ -22,7 +22,9 @@ mod acceptance {
 #[path = "evidence_report.rs"] mod evidence_report;
 #[cfg(windows)]
 use lifecycle_wait::{
-    wait_for_focus_pause, wait_for_operator_foreground, wait_for_resume, wait_for_startup_armed,
+    OperatorForegroundResult, current_foreground_hwnd, wait_for_focus_pause,
+    background_resume_call_evidence_is_ordered, background_resume_evidence_is_ordered,
+    wait_for_operator_foreground, wait_for_resume, wait_for_startup_armed,
     wait_for_terminal_outcome,
 };
 #[cfg(windows)]
@@ -56,6 +58,24 @@ use generation_stress::SHORT_UP_GAP_STRESS_CYCLES;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+fn background_resume_request_evidence(
+    expected_probe_hwnd: Option<isize>,
+    observed_foreground_hwnd: Option<isize>,
+    resume_requested: bool,
+    request_qpc_ticks: Option<u64>,
+    call_completed_qpc_ticks: Option<u64>,
+    worker_commit_qpc_ticks: Option<u64>,
+) -> Value {
+    json!({
+        "expected_probe_hwnd": expected_probe_hwnd,
+        "observed_foreground_hwnd": observed_foreground_hwnd,
+        "resume_requested": resume_requested,
+        "request_qpc_ticks": request_qpc_ticks,
+        "call_completed_qpc_ticks": call_completed_qpc_ticks,
+        "worker_commit_qpc_ticks": worker_commit_qpc_ticks,
+    })
+}
+
 fn terminal_error_matches_reason(terminal_error: Option<&str>, expected: &str) -> bool {
     terminal_error.is_some_and(|error| {
         error == expected
@@ -690,6 +710,7 @@ fn run_windows(args: RunArgs) -> i32 {
     let mut pause_cleanup_verified_qpc_ticks = None;
     let mut resume_requested_qpc_ticks = None;
     let mut resume_call_completed_qpc_ticks = None;
+    let mut background_resume_request_foreground_hwnd = None;
     let mut pause_cleanup_obligation_mask = None;
     let mut resume_worker_commit_qpc_ticks = None;
     let mut resume_worker_commit_elapsed_ticks = None;
@@ -717,10 +738,32 @@ fn run_windows(args: RunArgs) -> i32 {
         let probe_hwnd = original_probe.expect("focus scenario probe").hwnd as isize;
         if args.scenario.uses_operator_focus() {
             println!("WP4 lifecycle focus case armed. The next transition is limited to this run's ReceiveOnly sink and inert focus probe.");
-            if !wait_for_operator_foreground(probe_hwnd, "inert focus probe", Duration::from_secs(30)) {
-                let _ = session.quit();
-                let _ = session.join(Duration::from_secs(5));
-                inconclusive!("operator did not focus the exact project-owned probe before the bounded deadline", snapshot_json(&session.snapshot()));
+            if args.scenario == Scenario::FocusLossBackgroundResume {
+                println!("After the probe is foreground, this harness will request one explicit background Resume. Do not request a separate Resume from the desktop UI.");
+            }
+            match wait_for_operator_foreground(
+                probe_hwnd,
+                &[sink_hwnd, probe_hwnd],
+                "inert focus probe",
+                Duration::from_secs(30),
+            ) {
+                OperatorForegroundResult::TargetObserved { .. } => {}
+                OperatorForegroundResult::UnexpectedForeground { hwnd } => {
+                    let _ = session.quit();
+                    let _ = session.join(Duration::from_secs(5));
+                    inconclusive!(
+                        &format!("unexpected third-party foreground HWND observed during controlled focus transition: 0x{hwnd:X}"),
+                        json!({"operator_focus_transition": {"target_hwnd": probe_hwnd, "allowed_hwnds": [sink_hwnd, probe_hwnd], "unexpected_foreground_hwnd": hwnd, "poll_interval_ms": 20, "transient_edges_may_be_unobserved": true}})
+                    );
+                }
+                OperatorForegroundResult::TimedOut { last_hwnd } => {
+                    let _ = session.quit();
+                    let _ = session.join(Duration::from_secs(5));
+                    inconclusive!(
+                        &format!("operator did not focus the exact project-owned probe before the bounded deadline; last sampled HWND 0x{last_hwnd:X}"),
+                        json!({"operator_focus_transition": {"target_hwnd": probe_hwnd, "allowed_hwnds": [sink_hwnd, probe_hwnd], "last_sampled_foreground_hwnd": last_hwnd, "poll_interval_ms": 20, "transient_edges_may_be_unobserved": true}})
+                    );
+                }
             }
         } else {
             if !focus_window_and_verify(probe_hwnd, Duration::from_millis(250)) {
@@ -750,10 +793,29 @@ fn run_windows(args: RunArgs) -> i32 {
         }
         pause_observed = observed;
         if args.scenario == Scenario::FocusReturnNoResume {
-            if !wait_for_operator_foreground(sink_hwnd, "ReceiveOnly sink", Duration::from_secs(30)) {
-                let _ = session.quit();
-                let _ = session.join(Duration::from_secs(5));
-                inconclusive!("operator did not return foreground to the exact ReceiveOnly sink before the bounded deadline", snapshot_json(&session.snapshot()));
+            match wait_for_operator_foreground(
+                sink_hwnd,
+                &[sink_hwnd, probe_hwnd],
+                "ReceiveOnly sink",
+                Duration::from_secs(30),
+            ) {
+                OperatorForegroundResult::TargetObserved { .. } => {}
+                OperatorForegroundResult::UnexpectedForeground { hwnd } => {
+                    let _ = session.quit();
+                    let _ = session.join(Duration::from_secs(5));
+                    inconclusive!(
+                        &format!("unexpected third-party foreground HWND observed during controlled focus return: 0x{hwnd:X}"),
+                        json!({"operator_focus_transition": {"target_hwnd": sink_hwnd, "allowed_hwnds": [sink_hwnd, probe_hwnd], "unexpected_foreground_hwnd": hwnd, "poll_interval_ms": 20, "transient_edges_may_be_unobserved": true}})
+                    );
+                }
+                OperatorForegroundResult::TimedOut { last_hwnd } => {
+                    let _ = session.quit();
+                    let _ = session.join(Duration::from_secs(5));
+                    inconclusive!(
+                        &format!("operator did not return foreground to the exact ReceiveOnly sink before the bounded deadline; last sampled HWND 0x{last_hwnd:X}"),
+                        json!({"operator_focus_transition": {"target_hwnd": sink_hwnd, "allowed_hwnds": [sink_hwnd, probe_hwnd], "last_sampled_foreground_hwnd": last_hwnd, "poll_interval_ms": 20, "transient_edges_may_be_unobserved": true}})
+                    );
+                }
             }
             if !publish_foreground_focus_hint(&session, sink_hwnd) {
                 let _ = session.quit();
@@ -776,6 +838,15 @@ fn run_windows(args: RunArgs) -> i32 {
             }
             stop_requested = true;
         } else if args.scenario == Scenario::FocusLossBackgroundResume {
+            background_resume_request_foreground_hwnd = Some(current_foreground_hwnd());
+            if background_resume_request_foreground_hwnd != Some(probe_hwnd) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!(
+                    &format!("background Resume was not requested while the exact inert probe was foreground; observed HWND 0x{:X}", background_resume_request_foreground_hwnd.unwrap_or_default()),
+                    json!({"background_resume_request": {"expected_probe_hwnd": probe_hwnd, "observed_foreground_hwnd": background_resume_request_foreground_hwnd, "resume_requested": false}})
+                );
+            }
             resume_requested_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
                 .ok()
                 .map(|ticks| ticks.as_u64());
@@ -787,6 +858,11 @@ fn run_windows(args: RunArgs) -> i32 {
             resume_call_completed_qpc_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
                 .ok()
                 .map(|ticks| ticks.as_u64());
+            if !background_resume_call_evidence_is_ordered(resume_requested_qpc_ticks, resume_call_completed_qpc_ticks) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("background Resume request/completion QPC evidence is missing or out of order", snapshot_json(&session.snapshot()));
+            }
             resume_requested = true;
             let (_, pending) = session.pause_control_projection();
             if !pending || !session.poll_state().is_paused {
@@ -794,10 +870,29 @@ fn run_windows(args: RunArgs) -> i32 {
                 let _ = session.join(Duration::from_secs(5));
                 return write_report(&args, Verdict::Fail, "background Resume did not remain pending while the target was unfocused", snapshot_json(&session.snapshot()));
             }
-            if !wait_for_operator_foreground(sink_hwnd, "ReceiveOnly sink", Duration::from_secs(30)) {
-                let _ = session.quit();
-                let _ = session.join(Duration::from_secs(5));
-                inconclusive!("operator did not return foreground to the exact ReceiveOnly sink before the bounded deadline", snapshot_json(&session.snapshot()));
+            match wait_for_operator_foreground(
+                sink_hwnd,
+                &[sink_hwnd, probe_hwnd],
+                "ReceiveOnly sink",
+                Duration::from_secs(30),
+            ) {
+                OperatorForegroundResult::TargetObserved { .. } => {}
+                OperatorForegroundResult::UnexpectedForeground { hwnd } => {
+                    let _ = session.quit();
+                    let _ = session.join(Duration::from_secs(5));
+                    inconclusive!(
+                        &format!("unexpected third-party foreground HWND observed during controlled focus return: 0x{hwnd:X}"),
+                        json!({"operator_focus_transition": {"target_hwnd": sink_hwnd, "allowed_hwnds": [sink_hwnd, probe_hwnd], "unexpected_foreground_hwnd": hwnd, "poll_interval_ms": 20, "transient_edges_may_be_unobserved": true}})
+                    );
+                }
+                OperatorForegroundResult::TimedOut { last_hwnd } => {
+                    let _ = session.quit();
+                    let _ = session.join(Duration::from_secs(5));
+                    inconclusive!(
+                        &format!("operator did not return foreground to the exact ReceiveOnly sink before the bounded deadline; last sampled HWND 0x{last_hwnd:X}"),
+                        json!({"operator_focus_transition": {"target_hwnd": sink_hwnd, "allowed_hwnds": [sink_hwnd, probe_hwnd], "last_sampled_foreground_hwnd": last_hwnd, "poll_interval_ms": 20, "transient_edges_may_be_unobserved": true}})
+                    );
+                }
             }
             if !publish_foreground_focus_hint(&session, sink_hwnd) {
                 let _ = session.quit();
@@ -817,6 +912,11 @@ fn run_windows(args: RunArgs) -> i32 {
                     inconclusive!("worker did not publish the committed background Resume QPC", snapshot_json(&session.snapshot()));
                 }
                 thread::yield_now();
+            }
+            if !background_resume_evidence_is_ordered(resume_requested_qpc_ticks, resume_call_completed_qpc_ticks, resume_worker_commit_qpc_ticks) {
+                let _ = session.quit();
+                let _ = session.join(Duration::from_secs(5));
+                inconclusive!("background Resume request, call completion and worker commit QPC evidence is missing or out of order", snapshot_json(&session.snapshot()));
             }
             if !wait_for_resume(&session) {
                 let _ = session.quit();
@@ -1244,6 +1344,21 @@ fn run_windows(args: RunArgs) -> i32 {
             "focus_gate_observed".to_string(),
             json!(focus_gate_observed),
         );
+        object.insert(
+            "background_resume_request".to_string(),
+            background_resume_request_evidence(
+                if args.scenario == Scenario::FocusLossBackgroundResume {
+                    args.focus_probe_hwnd
+                } else {
+                    None
+                },
+                background_resume_request_foreground_hwnd,
+                resume_requested,
+                resume_requested_qpc_ticks,
+                resume_call_completed_qpc_ticks,
+                resume_worker_commit_qpc_ticks,
+            ),
+        );
         object.insert("sink_drain_deadline_ms".to_string(), json!(DRAIN_DEADLINE_MS));
         object.insert("sink_drain_quiet_ms".to_string(), json!(DRAIN_QUIET_MS));
         object.insert("probe_zero_event_full_deadline".to_string(), json!(args.scenario.needs_focus_probe()));
@@ -1257,7 +1372,7 @@ fn run_windows(args: RunArgs) -> i32 {
         evidence_report::attach_pilot_geometry(object, &args);
         object.insert("observed_telemetry_mixed_packet_count".to_string(), json!(observed_telemetry_mixed_packet_count));
         object.insert("physical_packet_attempt_count".to_string(), json!(snapshot.precision_packet_attempts));
-        object.insert("expected_down_key_count".to_string(), json!(sink_expected_down.len())); object.insert("expected_up_key_count".to_string(), json!(sink_expected_up.len())); object.insert("control_actions".to_string(), json!({"first_physical_commit_observed": first_physical_commit_observed, "pause_observed": pause_observed, "pause_cleanup_verified": pause_cleanup_verified, "pause_cleanup_obligation_mask": pause_cleanup_obligation_mask, "pause_requested_qpc_ticks": pause_requested_qpc_ticks, "pause_cleanup_verified_qpc_ticks": pause_cleanup_verified_qpc_ticks, "resume_requested_qpc_ticks": resume_requested_qpc_ticks, "resume_call_completed_qpc_ticks": resume_call_completed_qpc_ticks, "resume_worker_commit_qpc_ticks": resume_worker_commit_qpc_ticks, "resume_worker_commit_elapsed_ticks": resume_worker_commit_elapsed_ticks, "resume_down_sender_pre_call_qpc_ticks": resume_down_sender_pre_call_qpc_ticks, "resume_requested": resume_requested, "system_suspend_terminal_observed": system_suspend_terminal_observed, "owner_process_terminated_at_first_down_checkpoint": owner_process_terminated_at_first_down_checkpoint, "target_changed": target_changed, "stop_requested": stop_requested, "skip_requested": skip_requested}));
+        object.insert("expected_down_key_count".to_string(), json!(sink_expected_down.len())); object.insert("expected_up_key_count".to_string(), json!(sink_expected_up.len())); object.insert("control_actions".to_string(), json!({"first_physical_commit_observed": first_physical_commit_observed, "pause_observed": pause_observed, "pause_cleanup_verified": pause_cleanup_verified, "pause_cleanup_obligation_mask": pause_cleanup_obligation_mask, "pause_requested_qpc_ticks": pause_requested_qpc_ticks, "pause_cleanup_verified_qpc_ticks": pause_cleanup_verified_qpc_ticks, "resume_requested_qpc_ticks": resume_requested_qpc_ticks, "resume_call_completed_qpc_ticks": resume_call_completed_qpc_ticks, "resume_worker_commit_qpc_ticks": resume_worker_commit_qpc_ticks, "resume_worker_commit_elapsed_ticks": resume_worker_commit_elapsed_ticks, "resume_down_sender_pre_call_qpc_ticks": resume_down_sender_pre_call_qpc_ticks, "background_resume_request_foreground_hwnd": background_resume_request_foreground_hwnd, "resume_requested": resume_requested, "system_suspend_terminal_observed": system_suspend_terminal_observed, "owner_process_terminated_at_first_down_checkpoint": owner_process_terminated_at_first_down_checkpoint, "target_changed": target_changed, "stop_requested": stop_requested, "skip_requested": skip_requested}));
         object.insert("expected_authored_up_slots".to_string(), json!(plan.expected_authored_up_slots)); object.insert("expected_safety_up_slots".to_string(), json!(plan.expected_safety_up_slots)); object.insert("ambiguous_packet_outcome_injection_requested".to_string(), json!(args.scenario == Scenario::AmbiguousPacket)); object.insert("preflight_user_held_injection_requested".to_string(), json!(args.scenario == Scenario::PreflightUserHeld));
         if args.scenario == Scenario::SuspendResume {
             object.insert("system_suspend_fixture".to_string(), json!({"injection_method": "NativeDispatchSession::notify_system_power(true)", "physical_os_suspend_performed": false, "resume_notified": false, "physical_session_terminal": system_suspend_terminal_observed}));

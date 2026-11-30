@@ -29,7 +29,11 @@ $playbackCoreProfile = if ($isPlaybackCoreLifecycle) { Get-PlaybackCoreLifecycle
 $sourceRootPath = if ($SourceRoot) { [System.IO.Path]::GetFullPath($SourceRoot) } else { $root }
 $rustRoot = if ($isPlaybackCoreLifecycleV4) { $sourceRootPath } else { Join-Path $sourceRootPath 'rust' }
 $features = [System.Collections.Generic.List[string]]::new()
-$features.Add('real-input-acceptance')
+if ($isPlaybackCoreLifecycle) {
+    foreach ($feature in $playbackCoreProfile.RequiredFeatures) { $features.Add([string]$feature) }
+} else {
+    $features.Add('real-input-acceptance')
+}
 if ($QpcReadCounting) { $features.Add('qpc-read-counting') }
 $featureArgument = $features -join ','
 $qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')

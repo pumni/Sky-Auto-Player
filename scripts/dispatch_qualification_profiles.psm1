@@ -113,7 +113,7 @@ function Get-PlaybackCoreLifecycleProfile {
         CandidateLineageBranch = if ($Version -eq 1) { 'refactor/playback-core-lifecycle' } elseif ($Version -eq 4) { 'refactor/lean-native-playback-core' } else { 'refactor/playback-remove-release-gap' }
         Target = 'x86_64-pc-windows-msvc'
         CargoProfile = 'dist'
-        RequiredFeatures = @('real-input-acceptance')
+        RequiredFeatures = if ($Version -eq 4) { @('real-input-acceptance', 'playback-core-lifecycle-v4-entry') } else { @('real-input-acceptance') }
         RustVersion = '1.99.1'
         CargoVersion = '1.99.1'
         ObserverMode = 'SchedulerQueuedV3Compat3'
@@ -568,37 +568,148 @@ function Get-PlaybackCoreLifecycleRunnerIdentity {
     }
 }
 
+function Get-PlaybackCoreLifecycleLocalRunnerIdentity {
+    param(
+        [Parameter(Mandatory)] [string]$RunnerRoot,
+        [Parameter(Mandatory)] [ValidateSet(4)] [int]$ProfileVersion,
+        [Parameter(Mandatory)] [ValidatePattern('^[0-9a-f]{40}$')] [string]$ExpectedRemoteTip
+    )
+    $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
+    $identity = Get-DispatchM3GitCheckoutIdentity $RunnerRoot
+    if (-not $identity.clean -or $identity.checkout.top_level -ne $identity.root -or
+        $identity.branch -ne $profile.CandidateLineageBranch -or
+        $identity.revision -ne $ExpectedRemoteTip) {
+        throw 'PlaybackCoreLifecycleV4 local runner identity differs from the independently admitted remote tip or clean branch'
+    }
+    & git -C $identity.root merge-base --is-ancestor $profile.BaselineRevision $ExpectedRemoteTip
+    if ($LASTEXITCODE -ne 0) { throw 'PlaybackCoreLifecycleV4 local runner is not descended from the pinned accepted WP3 baseline' }
+    [pscustomobject]@{
+        root = $identity.root
+        revision = $identity.revision
+        tree = $identity.tree
+        branch = $identity.branch
+        clean = $identity.clean
+        checkout = $identity.checkout
+        baseline_revision = $profile.BaselineRevision
+        baseline_tree = $profile.BaselineTree
+        candidate_lineage_branch = $profile.CandidateLineageBranch
+        candidate_lineage_tip_revision = $ExpectedRemoteTip
+        candidate_lineage_verified = $true
+        lineage_anchor_revision = $null
+        baseline_successor_revision = $null
+        baseline_successor_tree_sha = $null
+        baseline_successor_parent_revision = $null
+        baseline_successor_ref = $null
+        baseline_successor_lock_sha256 = $null
+    }
+}
+
 function Invoke-PlaybackCoreLifecycleV4RemoteTip {
     param([Parameter(Mandatory)] [string]$RepositoryRoot, [Parameter(Mandatory)] [string]$Branch)
+    $proof = Get-PlaybackCoreLifecycleV4RemoteTipProof -RepositoryRoot $RepositoryRoot -Branch $Branch
+    if ($proof.status -ne 'VERIFIED') {
+        throw ('PlaybackCoreLifecycleV4 bounded remote proof failed: ' + ($proof | ConvertTo-Json -Compress -Depth 4))
+    }
+    @($proof.observed_tip + ' refs/heads/' + $Branch)
+}
+
+function Get-PlaybackCoreLifecycleV4RemoteTipProof {
+    param(
+        [Parameter(Mandatory)] [string]$RepositoryRoot,
+        [Parameter(Mandatory)] [string]$Branch,
+        [string]$ExpectedTip
+    )
     $gitPath = (Get-Command git.exe -ErrorAction Stop).Source
     $start = [System.Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $gitPath
-    $start.Arguments = 'ls-remote --exit-code origin "refs/heads/' + $Branch + '"'
+    $start.ArgumentList.Add('-C')
+    $start.ArgumentList.Add([System.IO.Path]::GetFullPath($RepositoryRoot))
+    foreach ($argument in @('-c', 'core.askpass=', '-c', 'credential.helper=', '-c', 'credential.interactive=never',
+            '-c', 'core.sshCommand=ssh -o BatchMode=yes', 'ls-remote', '--exit-code', 'origin', ('refs/heads/' + $Branch))) {
+        $start.ArgumentList.Add($argument)
+    }
     $start.WorkingDirectory = [System.IO.Path]::GetFullPath($RepositoryRoot)
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.Environment['GIT_TERMINAL_PROMPT'] = '0'
+    $start.Environment['GCM_INTERACTIVE'] = 'Never'
+    $start.Environment['SSH_ASKPASS_REQUIRE'] = 'never'
+    $start.Environment['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
+    $start.Environment.Remove('GIT_ASKPASS')
+    $start.Environment.Remove('SSH_ASKPASS')
     $process = [System.Diagnostics.Process]::new()
     $process.StartInfo = $start
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $startedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+    $remoteStartedUtc = $startedUtc
+    $remoteCompletedUtc = $null
+    $observedTip = $null
+    $failure = $null
+    $stdoutTask = $null
+    $stderrTask = $null
     try {
-        if (-not $process.Start()) { throw 'git ls-remote did not start' }
+        if (-not $process.Start()) { throw 'git_start_failed' }
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
         $stderrTask = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit(30000)) {
-            try { $process.Kill() } catch { }
-            $process.WaitForExit()
-            throw 'PlaybackCoreLifecycleV4 bounded remote proof timed out after 30000 ms'
+        $remaining = [Math]::Max(0, 30000 - [int]$clock.ElapsedMilliseconds)
+        if (-not $process.WaitForExit($remaining)) {
+            $failure = 'git_timeout'
+            try { $process.Kill() } catch { $failure = 'git_kill_failed' }
+            try { $process.StandardOutput.Close() } catch { }
+            try { $process.StandardError.Close() } catch { }
+        } else {
+            $remoteCompletedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+            $remaining = [Math]::Max(0, 30000 - [int]$clock.ElapsedMilliseconds)
+            $drainTasks = [System.Threading.Tasks.Task[]]::new(2)
+            $drainTasks[0] = $stdoutTask
+            $drainTasks[1] = $stderrTask
+            $drained = $false
+            if ($remaining -gt 0) {
+                try { $drained = [System.Threading.Tasks.Task]::WaitAll($drainTasks, $remaining) }
+                catch { $failure = 'git_pipe_drain_failed' }
+            }
+            if (-not $drained) {
+                if (-not $failure) { $failure = 'git_pipe_drain_timeout' }
+                try { $process.StandardOutput.Close() } catch { }
+                try { $process.StandardError.Close() } catch { }
+            } else {
+                $stdout = $stdoutTask.GetAwaiter().GetResult()
+                $stderr = $stderrTask.GetAwaiter().GetResult()
+                if ($process.ExitCode -ne 0) {
+                    $failure = 'git_exit_nonzero'
+                } else {
+                    $rows = @($stdout -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                    $expectedPattern = '^([0-9a-f]{40})\s+refs/heads/' + [regex]::Escape($Branch) + '$'
+                    if ($rows.Count -ne 1 -or $rows[0] -notmatch $expectedPattern) {
+                        $failure = 'git_response_invalid'
+                    } else {
+                        $observedTip = $Matches[1]
+                    }
+                }
+                [void]$stderr
+            }
         }
-        $stdout = $stdoutTask.GetAwaiter().GetResult()
-        $stderr = $stderrTask.GetAwaiter().GetResult()
-        if ($process.ExitCode -ne 0) {
-            throw ('PlaybackCoreLifecycleV4 bounded remote proof failed (exit ' + $process.ExitCode + '): ' + $stderr.Trim())
-        }
-        return @($stdout -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    } catch {
+        if (-not $failure) { $failure = 'git_start_or_read_failed' }
     } finally {
         $process.Dispose()
+    }
+    if (-not $failure -and -not $observedTip) { $failure = 'git_response_invalid' }
+    if (-not $failure -and $ExpectedTip -and $observedTip -cne $ExpectedTip) { $failure = 'remote_tip_mismatch' }
+    [ordered]@{
+        contract = 'playback-core-lifecycle-v4-remote-tip-proof-v1'
+        expected_tip = $ExpectedTip
+        observed_tip = $observedTip
+        branch = $Branch
+        started_utc = $startedUtc
+        remote_query_started_utc = $remoteStartedUtc
+        remote_query_completed_utc = $remoteCompletedUtc
+        completed_utc = [DateTimeOffset]::UtcNow.ToString('O')
+        timeout_ms = 30000
+        status = if ($failure) { 'INCOMPLETE' } else { 'VERIFIED' }
+        failure = $failure
     }
 }
 
@@ -607,6 +718,7 @@ function Assert-PlaybackCoreLifecycleSourceCheckout {
         [Parameter(Mandatory)] [string]$SourceRoot,
         [Parameter(Mandatory)] [ValidateSet('Baseline', 'Candidate')] [string]$SourceRole,
         [Parameter(Mandatory)] [string]$RunnerRoot,
+        [AllowNull()] [object]$RunnerIdentity = $null,
         [ValidateSet(1, 2, 3, 4)] [int]$ProfileVersion = 1
     )
     $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
@@ -614,7 +726,9 @@ function Assert-PlaybackCoreLifecycleSourceCheckout {
         Assert-PlaybackCoreLifecycleV3LockfileBytes -RepositoryRoot $SourceRoot -SourceRole $SourceRole | Out-Null
     }
     $identity = Get-DispatchM3GitCheckoutIdentity $SourceRoot
-    $runnerIdentity = Get-PlaybackCoreLifecycleRunnerIdentity -RunnerRoot $RunnerRoot -ProfileVersion $ProfileVersion
+    $runnerIdentity = if ($null -ne $RunnerIdentity) { $RunnerIdentity } else {
+        Get-PlaybackCoreLifecycleRunnerIdentity -RunnerRoot $RunnerRoot -ProfileVersion $ProfileVersion
+    }
     $expectedRevision = if ($SourceRole -eq 'Baseline') { $profile.BaselineRevision } else { $runnerIdentity.revision }
     $expectedTree = if ($SourceRole -eq 'Baseline') { $profile.BaselineTree } else { $runnerIdentity.tree }
     $expectedBranch = if ($SourceRole -eq 'Baseline') { '' } else { $profile.CandidateLineageBranch }
@@ -1153,4 +1267,4 @@ function New-CompletionAnchoredPulseV1NonphysicalPlan {
     }
 }
 
-Export-ModuleMember -Function Get-DispatchSessionRedesignM3Profile, Get-DispatchCleanupM3Profile, Get-PlaybackCoreLifecycleProfile, Get-PlaybackCoreLifecycleProfileForName, Test-DispatchGitAncestor, Assert-PlaybackCoreLifecycleV3BaselineSuccessor, Assert-PlaybackCoreLifecycleV3CandidateLineage, Assert-PlaybackCoreLifecyclePairLineage, Assert-PlaybackCoreLifecycleV3LockfileBytes, Get-DispatchM3PathIdentity, Test-DispatchM3PathOutside, Get-DispatchM3GitCheckoutIdentity, Assert-DispatchCleanupM3SourceCheckout, Get-DispatchCleanupM3RunnerIdentity, Get-DispatchSessionRedesignM3RunnerIdentity, Assert-DispatchSessionRedesignM3SourceCheckout, Get-PlaybackCoreLifecycleRunnerIdentity, Assert-PlaybackCoreLifecycleSourceCheckout, Get-CompletionAnchoredPulseV1Profile, Assert-CompletionAnchoredPulseV1LockfileBytes, Assert-CompletionAnchoredPulseV1Lineage, New-CompletionAnchoredPulseV1NonphysicalPlan
+Export-ModuleMember -Function Get-DispatchSessionRedesignM3Profile, Get-DispatchCleanupM3Profile, Get-PlaybackCoreLifecycleProfile, Get-PlaybackCoreLifecycleProfileForName, Test-DispatchGitAncestor, Assert-PlaybackCoreLifecycleV3BaselineSuccessor, Assert-PlaybackCoreLifecycleV3CandidateLineage, Assert-PlaybackCoreLifecyclePairLineage, Assert-PlaybackCoreLifecycleV3LockfileBytes, Get-DispatchM3PathIdentity, Test-DispatchM3PathOutside, Get-DispatchM3GitCheckoutIdentity, Assert-DispatchCleanupM3SourceCheckout, Get-DispatchCleanupM3RunnerIdentity, Get-DispatchSessionRedesignM3RunnerIdentity, Assert-DispatchSessionRedesignM3SourceCheckout, Get-PlaybackCoreLifecycleRunnerIdentity, Get-PlaybackCoreLifecycleLocalRunnerIdentity, Get-PlaybackCoreLifecycleV4RemoteTipProof, Assert-PlaybackCoreLifecycleSourceCheckout, Get-CompletionAnchoredPulseV1Profile, Assert-CompletionAnchoredPulseV1LockfileBytes, Assert-CompletionAnchoredPulseV1Lineage, New-CompletionAnchoredPulseV1NonphysicalPlan

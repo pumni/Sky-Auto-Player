@@ -384,8 +384,7 @@ function Assert-PlaybackCoreLifecycleManifestIdentity {
         -not [bool](Get-ManifestProperty $Manifest 'candidate_lineage_verified') -or
         -not [bool](Get-ManifestProperty $Manifest 'runner_source_clean') -or
         (Get-ManifestProperty $Manifest 'cargo_profile') -ne $profile.CargoProfile -or
-        @((Get-ManifestProperty $Manifest 'cargo_features')).Count -ne 1 -or
-        @((Get-ManifestProperty $Manifest 'cargo_features'))[0] -ne $profile.RequiredFeatures[0] -or
+        (@((Get-ManifestProperty $Manifest 'cargo_features')) -join ',') -ne (@($profile.RequiredFeatures) -join ',') -or
         [bool](Get-ManifestProperty $Manifest 'qpc_read_counting') -or
         (Get-ManifestProperty $Manifest 'observer_mode') -ne 'qualification-on' -or
         (Get-ManifestProperty $Manifest 'receiveonly_observer_mode') -ne $profile.ObserverMode -or

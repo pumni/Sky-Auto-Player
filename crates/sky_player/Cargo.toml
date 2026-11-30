@@ -8,6 +8,7 @@ rust-version.workspace = true
 default = []
 test-support = ["sky_dispatch_core/test-support", "sky_dispatch_win32/test-support"]
 real-input-acceptance = ["test-support"]
+playback-core-lifecycle-v4-entry = []
 qpc-read-counting = ["sky_dispatch_win32/qpc-read-counting"]
 
 [dependencies]
