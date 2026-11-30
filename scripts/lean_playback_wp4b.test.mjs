@@ -96,9 +96,9 @@ function syntheticWinFormsEvidence(directory, row, producer, plan, manifest) {
   };
   if (isUserHeld) details.preflight_user_held_injection_requested = true;
   if (isAmbiguous) details.ambiguous_packet_outcome_injection_requested = true;
+  if (isFocusReturn || isBackgroundResume) details.focus_gate_observed = true;
   if (isBackgroundResume) {
     const probeHwnd = producer.focus_probe.hwnd;
-    details.focus_gate_observed = true;
     details.background_resume_request = { expected_probe_hwnd: probeHwnd, observed_foreground_hwnd: probeHwnd,
       resume_requested: true, request_qpc_ticks: 1000, call_completed_qpc_ticks: 1001, worker_commit_qpc_ticks: 1010 };
     Object.assign(details.control_actions, {
