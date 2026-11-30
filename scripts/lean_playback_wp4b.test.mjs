@@ -57,7 +57,7 @@ function syntheticWinFormsEvidence(directory, row, producer, plan, manifest) {
     target_name: 'Sky Auto Player — Native Acceptance Sink', title: 'Sky Auto Player — Native Acceptance Sink',
     game_target: false, process: 'native_acceptance_sink.ps1',
     input_policy: 'receives_only; benchmark must use SendInput', pid, hwnd,
-    process_start_time_filetime: startFiletime, event_log_id: eventLogId,
+    process_start_time_filetime: 0, event_log_id: eventLogId,
     observer_mode: 'SchedulerQueuedV3Compat3', observer_version: 'scheduler-receiveonly-queue-v3-compat3',
     observer_queue_capacity: 32768,
   };
@@ -136,7 +136,12 @@ function syntheticWinFormsEvidence(directory, row, producer, plan, manifest) {
   writeJson(path.join(directory, 'attempt.json'), producer.attempt);
   fs.mkdirSync(directory, { recursive: true });
   fs.writeFileSync(path.join(directory, 'invocation.json'), `${producer.invocation_json}\n`, 'utf8');
-  writeJson(path.join(directory, 'sink-ready.json'), ready);
+  const readyJson = JSON.stringify(ready, null, 2).replace(
+    /"process_start_time_filetime": 0\b/,
+    `"process_start_time_filetime": ${startFiletime}`,
+  );
+  assert.notEqual(readyJson, JSON.stringify(ready, null, 2), 'synthetic WinForms FILETIME marker was not serialized');
+  fs.writeFileSync(path.join(directory, 'sink-ready.json'), `${readyJson}\n`, 'utf8');
   writeJsonLines(path.join(directory, 'sink-events.jsonl'), events);
   writeJson(path.join(directory, 'receiver-admission.json'), producer.admission);
   writeJsonLines(path.join(directory, 'rt-native-acceptance.jsonl'), [report]);
