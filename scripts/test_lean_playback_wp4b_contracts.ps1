@@ -131,14 +131,14 @@ for ($index = 0; $index -lt 32; $index++) {
     $admission = New-Wp4bReceiverAdmissionReceipt -Receiver $receiver -RunId $runId -Identity $identity `
         -OperatorWait (& $makePhase 'operator_wait') -BeforeSenderLaunch (& $makePhase 'before_sender_launch') `
         -ImeState 'non-composition'
-    $admission.synthetic_test_only = $true
+    $admission['synthetic_test_only'] = $true
     $attempt = New-Wp4bAttemptRecord -Row $row -RowIndex $index -RunId $runId `
         -PlanSha256 $syntheticPlanHash -ManifestSha256 $syntheticManifestHash `
         -SourceRevision ([string]$syntheticPlan.source.revision) -SourceTree ([string]$syntheticPlan.source.tree) `
         -RemoteProof $syntheticRemoteProof -CampaignToken ('synthetic-token-' + $runId) `
         -CaseProcessId (60000 + $index) -CaseProcessStartFiletime $startFiletime `
         -ObserverStartedUtc '2026-11-30T00:00:00.040Z'
-    $attempt.synthetic_test_only = $true
+    $attempt['synthetic_test_only'] = $true
     $targetIdentity = if ($isWinForms) {
         [ordered]@{ role = 'ReceiveOnly'; sink_kind = 'SkyAutoPlayer.NativeAcceptanceSink'
             target_class = 'project-owned-non-game-receive-only'; game_target = $false
@@ -181,7 +181,7 @@ for ($index = 0; $index -lt 32; $index++) {
     $invocation = New-Wp4bInvocationRecord -Base $base -Context $context -ReceiverSha256 $receiverSha `
         -Hkl '04090409' -ImeState 'non-composition' `
         -OperatorFocusScenario:($row.scenario -in @('focus-return-no-resume', 'focus-loss-background-resume'))
-    $invocation.synthetic_test_only = $true
+    $invocation['synthetic_test_only'] = $true
     $invocationJson = $invocation | ConvertTo-Json -Depth 20 -Compress
     $producerFixtures.Add([ordered]@{
         row_id = [string]$row.row_id; run_id = $runId; pid = $syntheticPid; hwnd = $hwnd
