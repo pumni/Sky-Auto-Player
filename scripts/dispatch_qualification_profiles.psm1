@@ -757,10 +757,10 @@ function Assert-PlaybackCoreLifecycleV4RemoteTipProof {
                 throw ($label + ' contains an invalid ' + $name + ' timestamp')
             }
             $parsedTimes[$name] = $parsed
-        } elseif ($timestamp -is [DateTime] -and $timestamp.Kind -eq [DateTimeKind]::Utc) {
-            # ConvertFrom-Json materializes ISO-8601 Z strings as UTC DateTime
-            # values on supported PowerShell versions. Preserve that known UTC
-            # meaning while rejecting Local and Unspecified values.
+        } elseif ($timestamp -is [DateTime] -and $timestamp.Kind -in @([DateTimeKind]::Utc, [DateTimeKind]::Local)) {
+            # ConvertFrom-Json materializes offset-bearing ISO-8601 strings as
+            # UTC or Local DateTime values, depending on the original offset.
+            # Zone-less strings become Unspecified and are rejected below.
             $parsedTimes[$name] = [DateTimeOffset]$timestamp
         } elseif ($timestamp -is [DateTimeOffset]) {
             $parsedTimes[$name] = $timestamp
