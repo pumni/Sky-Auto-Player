@@ -302,6 +302,7 @@ test('invocation and observed completion receipts reject row, artifact, exit, an
     runner_provenance_sha256: 'd'.repeat(64), machine_context_sha256: 'e'.repeat(64),
     operator_foreground_only: true, foreground_activation_policy: 'operator-only-fail-closed' },
     run_id: '3'.repeat(32), qualification_profile: 'PlaybackCoreLifecycleV4', owner_approved_receive_only_run: true,
+    plan_sha256: '1'.repeat(64), manifest_sha256: '2'.repeat(64),
     row_id: row.row_id, receiver: 'WinForms', receiver_sha256: plan.build.artifacts.winforms_sink_script_sha256,
     hkl: '04090409', ime_state: 'non-composition', operator_foreground_only: true,
     foreground_activation_policy: 'operator-only-fail-closed', receiver_admission_path: 'receiver-admission.json',

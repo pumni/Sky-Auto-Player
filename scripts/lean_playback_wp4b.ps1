@@ -284,6 +284,8 @@ function New-Wp4bInvocationRecord {
     $row = $Context.row
     $base['row_id'] = [string]$row.row_id
     $base['receiver'] = if ([string]$row.receiver -ceq 'WinForms') { 'WinForms' } else { 'Minimal' }
+    $base['plan_sha256'] = [string]$Context.bindings.plan_sha256
+    $base['manifest_sha256'] = [string]$Context.bindings.manifest_sha256
     $base['receiver_sha256'] = $ReceiverSha256
     $base['hkl'] = $Hkl
     $base['ime_state'] = $ImeState

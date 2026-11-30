@@ -276,6 +276,7 @@ export function validateInvocationBinding(invocation, row, index, plan, manifest
   'WP4B invocation row or exact artifact bindings mismatch');
   assert(invocation.run_id === expectedRunId && invocation.qualification_profile === 'PlaybackCoreLifecycleV4' &&
     invocation.row_id === row.row_id && invocation.receiver === (row.receiver === 'WinForms' ? 'WinForms' : 'Minimal') &&
+    invocation.plan_sha256 === planSha && invocation.manifest_sha256 === manifestSha &&
     invocation.receiver_sha256 === (row.receiver === 'WinForms' ? plan.build.artifacts.winforms_sink_script_sha256 : manifest.minimal_receiver_sha256) &&
     invocation.hkl === '04090409' && invocation.ime_state === 'non-composition' &&
     invocation.operator_foreground_only === true &&
