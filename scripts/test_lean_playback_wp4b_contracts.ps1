@@ -67,7 +67,7 @@ $syntheticPlan = $plan | ConvertTo-Json -Depth 40 | ConvertFrom-Json
 $syntheticPlan.execution_root = [System.IO.Path]::GetFullPath($syntheticExecutionRoot)
 $syntheticPlan.build.manifest_path = [System.IO.Path]::GetFullPath($syntheticManifestPath)
 $syntheticPlan.build.manifest_sha256 = $syntheticManifestHash
-$syntheticPlan.synthetic_test_only = $true
+$syntheticPlan | Add-Member -MemberType NoteProperty -Name synthetic_test_only -Value $true -Force
 $syntheticPlanJson = $syntheticPlan | ConvertTo-Json -Depth 40
 [System.IO.File]::WriteAllText($syntheticPlanPath, $syntheticPlanJson + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
 $syntheticPlanHash = Get-TestHash $syntheticPlanPath
