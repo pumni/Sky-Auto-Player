@@ -60,8 +60,8 @@ if ($fixture.schema_version -ne 1 -or $fixture.profile -cne $profileName -or
     throw 'WP4A fixture schema, authorization boundary or finite scenario counts are invalid'
 }
 
-Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_profiles.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'dispatch_harness_manifest.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_profiles.psm1') -Force
 $profile = Get-PlaybackCoreLifecycleProfile -Version 4
 $fixtureSafetyIds = @($fixture.native_lifecycle_scenarios | ForEach-Object { [string]$_.scenario })
 if ((@($fixtureSafetyIds | Select-Object -Unique)).Count -ne $fixtureSafetyIds.Count -or
