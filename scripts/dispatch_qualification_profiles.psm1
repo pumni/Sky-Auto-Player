@@ -743,23 +743,35 @@ function Assert-PlaybackCoreLifecycleV4RemoteTipProof {
         [long]$Proof.timeout_ms -ne 30000) {
         throw ($label + ' contract, expected/observed source, branch, timeout or VERIFIED status mismatched')
     }
+    $parsedTimes = [ordered]@{}
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $styles = [Globalization.DateTimeStyles]::None
     foreach ($name in @('started_utc', 'remote_query_started_utc', 'remote_query_completed_utc', 'completed_utc')) {
-        if ($Proof.$name -isnot [string] -or $Proof.$name -notmatch '(?:Z|[+-][0-9]{2}:[0-9]{2})$') {
+        $timestamp = $Proof.$name
+        if ($timestamp -is [string]) {
+            if ($timestamp -notmatch '(?:Z|[+-][0-9]{2}:[0-9]{2})$') {
+                throw ($label + ' has a missing or non-offset ' + $name + ' timestamp')
+            }
+            $parsed = [DateTimeOffset]::MinValue
+            if (-not [DateTimeOffset]::TryParse($timestamp, $culture, $styles, [ref]$parsed)) {
+                throw ($label + ' contains an invalid ' + $name + ' timestamp')
+            }
+            $parsedTimes[$name] = $parsed
+        } elseif ($timestamp -is [DateTime] -and $timestamp.Kind -eq [DateTimeKind]::Utc) {
+            # ConvertFrom-Json materializes ISO-8601 Z strings as UTC DateTime
+            # values on supported PowerShell versions. Preserve that known UTC
+            # meaning while rejecting Local and Unspecified values.
+            $parsedTimes[$name] = [DateTimeOffset]$timestamp
+        } elseif ($timestamp -is [DateTimeOffset]) {
+            $parsedTimes[$name] = $timestamp
+        } else {
             throw ($label + ' has a missing or non-offset ' + $name + ' timestamp')
         }
     }
-    $startedUtc = [DateTimeOffset]::MinValue
-    $remoteStartedUtc = [DateTimeOffset]::MinValue
-    $remoteCompletedUtc = [DateTimeOffset]::MinValue
-    $completedUtc = [DateTimeOffset]::MinValue
-    $culture = [Globalization.CultureInfo]::InvariantCulture
-    $styles = [Globalization.DateTimeStyles]::None
-    if (-not [DateTimeOffset]::TryParse([string]$Proof.started_utc, $culture, $styles, [ref]$startedUtc) -or
-        -not [DateTimeOffset]::TryParse([string]$Proof.remote_query_started_utc, $culture, $styles, [ref]$remoteStartedUtc) -or
-        -not [DateTimeOffset]::TryParse([string]$Proof.remote_query_completed_utc, $culture, $styles, [ref]$remoteCompletedUtc) -or
-        -not [DateTimeOffset]::TryParse([string]$Proof.completed_utc, $culture, $styles, [ref]$completedUtc)) {
-        throw ($label + ' contains an invalid timestamp')
-    }
+    $startedUtc = $parsedTimes.started_utc
+    $remoteStartedUtc = $parsedTimes.remote_query_started_utc
+    $remoteCompletedUtc = $parsedTimes.remote_query_completed_utc
+    $completedUtc = $parsedTimes.completed_utc
     if ($startedUtc -gt $remoteStartedUtc -or $remoteStartedUtc -gt $remoteCompletedUtc -or
         $remoteCompletedUtc -gt $completedUtc -or ($completedUtc - $startedUtc).TotalMilliseconds -gt 30000) {
         throw ($label + ' timestamps are out of order or exceed the existing 30000 ms bound')
