@@ -494,7 +494,7 @@ html[data-color-mode='light'] {
 [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']::before {
   content: '';
   position: absolute;
-  inset: 4px 2px 5px;
+  inset: 3px 2px;
   z-index: -1;
   border-radius: var(--radius-control);
   background-color: transparent;
@@ -510,6 +510,15 @@ html[data-color-mode='light'] {
   [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']::before {
     transition: none;
   }
+}
+
+/* Connected tab seams use the Inspector's actual frame role in either presentation. */
+[data-pane='inspector'] {
+  --connected-tab-border: var(--border);
+}
+
+[data-pane='inspector'][data-presentation-mode='overlay'] {
+  --connected-tab-border: var(--overlay-border);
 }
 
 /* Top-flush connected tabs with convex corners and matching concave shoulders. */
@@ -536,8 +545,8 @@ html[data-color-mode='light'] {
   background: radial-gradient(
     circle at 0 0,
     transparent calc(var(--connected-tab-radius) - 0.5px),
-    var(--border) calc(var(--connected-tab-radius) - 0.5px),
-    var(--border) calc(var(--connected-tab-radius) + 0.5px),
+    var(--connected-tab-border, var(--border)) calc(var(--connected-tab-radius) - 0.5px),
+    var(--connected-tab-border, var(--border)) calc(var(--connected-tab-radius) + 0.5px),
     var(--card) calc(var(--connected-tab-radius) + 0.5px)
   );
 }
@@ -548,8 +557,8 @@ html[data-color-mode='light'] {
   background: radial-gradient(
     circle at 100% 0,
     transparent calc(var(--connected-tab-radius) - 0.5px),
-    var(--border) calc(var(--connected-tab-radius) - 0.5px),
-    var(--border) calc(var(--connected-tab-radius) + 0.5px),
+    var(--connected-tab-border, var(--border)) calc(var(--connected-tab-radius) - 0.5px),
+    var(--connected-tab-border, var(--border)) calc(var(--connected-tab-radius) + 0.5px),
     var(--card) calc(var(--connected-tab-radius) + 0.5px)
   );
 }
@@ -625,6 +634,14 @@ html[data-color-mode='light'] {
     box-shadow: none !important;
   }
 
+  [data-slot='tabs-list'][data-variant='connected']
+    [data-slot='tabs-trigger']:not([aria-selected='true']):hover {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background-color: Highlight;
+    border-color: CanvasText;
+  }
+
   [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover {
     forced-color-adjust: none;
     color: HighlightText;
@@ -638,7 +655,8 @@ html[data-color-mode='light'] {
     outline-offset: -2px !important;
   }
 
-  [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover:focus-visible {
+  [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover:focus-visible,
+  [data-slot='tabs-list'][data-variant='connected'] [data-slot='tabs-trigger']:hover:focus-visible {
     outline-color: CanvasText !important;
   }
 

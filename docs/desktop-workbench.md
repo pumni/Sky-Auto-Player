@@ -57,9 +57,13 @@ purpose. The Track Browser heading stays fixed at 36 px tall with 14/20 px title
 across all pane widths, and track rows remain 40 px tall via the shared `trackTableGeometry.ts` contract.
 The Inspector uses a single 36 px top-flush connected-tab header (`Details` and `Runtime`) with whole-area
 neutral hover feedback, 10 px convex top corners and concave shoulders, and an open bottom seam.
+Connected tabs reserve a 1 px top and side border in all states, transparent at rest and matching the
+Inspector frame on hover and selection (normal or overlay border role according to presentation).
 Secondary Runtime views (`Performance`, `Timing`, `Events`) use a compact 32 px `line` tab strip with
-an inset 6 px rounded neutral hover surface above the independent selection underline; the full tab
-remains the hit target. Both hover treatments respect reduced motion and forced colors. Library and collapsed Inspector rails share
+an inset 6 px rounded neutral hover surface above the independent selection underline. Symmetric 3 px
+vertical insets and a fixed 16 px line height center the label within the hover surface; the full tab
+remains the hit target. Both hover treatments respect reduced motion and forced colors.
+Library and collapsed Inspector rails share
 the 48 px rail geometry with 40 px targets, 24 px glyphs centered at 24 px, a stable leading Library
 toggle anchor and persistent primary-item Tooltip DOM identity, and a close-fitting neutral 1 px selected
 outline. All shared layout dimensions project from `workbenchGeometry.ts` via CSS custom properties.

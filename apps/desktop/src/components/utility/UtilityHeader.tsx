@@ -21,7 +21,7 @@ export function UtilityHeader({
   return (
     <header
       data-slot="utility-header"
-      className="flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full min-w-0 flex-none items-center justify-between gap-2 border-b border-border bg-surface pl-0 pr-1"
+      className="flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full min-w-0 flex-none items-center justify-between gap-2 border-b border-[color:var(--connected-tab-border,var(--border))] bg-surface pl-0 pr-1"
     >
       <TabsList aria-label="Utility views" variant="connected" activateOnFocus>
         <TabsTrigger value="details">

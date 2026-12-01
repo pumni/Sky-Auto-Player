@@ -21,6 +21,8 @@ type InspectorHeaderElementGeometry = {
   backgroundColor: string;
   color: string;
   borderRadius: string;
+  borderTopWidth: string;
+  borderTopColor: string;
   borderBottomWidth: string;
   borderBottomStyle: string;
   borderBottomColor: string;
@@ -123,6 +125,8 @@ async function readInspectorHeaderGeometry(page: Page) {
             backgroundColor: style.backgroundColor,
             color: style.color,
             borderRadius: style.borderRadius,
+            borderTopWidth: style.borderTopWidth,
+            borderTopColor: style.borderTopColor,
             borderBottomWidth: style.borderBottomWidth,
             borderBottomStyle: style.borderBottomStyle,
             borderBottomColor: style.borderBottomColor,
@@ -498,10 +502,11 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       expect(header.height).toBe(36);
       expect(header.borderBottomWidth).toBe('1px');
       expect(header.borderBottomStyle).toBe('solid');
-      expect(header.borderBottomColor).toBe('rgb(42, 43, 44)');
+      const frame = geometryFor(state, '[data-pane="inspector"]');
+      expect(header.borderBottomColor).toBe(frame.borderTopColor);
       expect(
-        Math.abs(details.x - tabs.x),
-        `${state} first tab starts flush at the tablist left edge`,
+        Math.abs(details.x - tabs.x - 10),
+        `${state} first tab reserves room for its 10px connected shoulder`,
       ).toBeLessThanOrEqual(1);
       expect(
         Math.abs(details.y - header.y),
@@ -522,6 +527,8 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       const inactiveTab = state === 'runtime' ? details : runtime;
       expect(selectedTab.color).toBe('rgb(226, 228, 232)');
       expect(inactiveTab.color).toBe('rgb(179, 181, 184)');
+      expect(selectedTab.borderTopWidth).toBe(frame.borderTopWidth);
+      expect(selectedTab.borderTopColor).toBe(frame.borderTopColor);
       expect(selectedTab.borderBottomWidth).toBe('0px');
       const textAlignment = tabTextAlignment[state];
       expect(textAlignment).toHaveLength(2);

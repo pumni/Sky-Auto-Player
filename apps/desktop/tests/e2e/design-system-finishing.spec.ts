@@ -162,6 +162,10 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
           activeWeight: Number.parseInt(getComputedStyle(active).fontWeight, 10),
           activeTop: activeRect.top,
           activeBorderTopWidth: getComputedStyle(active).borderTopWidth,
+          activeBorderTop: getComputedStyle(active).borderTopColor,
+          frameBorder: list.closest('[data-pane="inspector"]')
+            ? getComputedStyle(list.closest('[data-pane="inspector"]')!).borderTopColor
+            : null,
           activeBorderRight: getComputedStyle(active).borderRightColor,
           activeBorderBottomWidth: getComputedStyle(active).borderBottomWidth,
           activeTopLeftRadius: getComputedStyle(active).borderTopLeftRadius,
@@ -198,15 +202,16 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
     expect(result.connected.activeBackground).toBe(result.connected.card);
     expect(result.connected.activeText).toBe(result.connected.foreground);
     expect(result.connected.activeWeight).toBeGreaterThanOrEqual(600);
-    expect(result.connected.activeBorderTopWidth).toBe('0px');
-    expect(result.connected.activeBorderRight).toBe(result.connected.border);
+    expect(result.connected.activeBorderTopWidth).toBe('1px');
+    expect(result.connected.activeBorderTop).toBe(result.connected.frameBorder);
+    expect(result.connected.activeBorderRight).toBe(result.connected.frameBorder);
     expect(result.connected.activeBorderBottomWidth).toBe('0px');
     expect(result.connected.activeTopLeftRadius).toBe('10px');
     expect(result.connected.activeTopRightRadius).toBe('10px');
     expect(result.connected.leftShoulder).toBe('10px');
     expect(result.connected.rightShoulder).toBe('10px');
 
-    // Whole-area hover feedback on inactive primary connected tab and secondary line tab
+    // Connected hover uses the pane frame; line hover stays inside the full hit target.
     const detailsTab = page
       .getByRole('tablist', { name: 'Utility views' })
       .getByRole('tab', { name: 'Details' });
@@ -215,6 +220,15 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
     await expect
       .poll(() => detailsTab.evaluate((el) => getComputedStyle(el).backgroundColor))
       .toBe(result.connected.controlHover);
+    await expect
+      .poll(() => detailsTab.evaluate((el) => getComputedStyle(el).borderTopColor))
+      .toBe(result.connected.frameBorder);
+    expect(
+      await detailsTab.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return [style.borderTopWidth, style.borderLeftColor, style.borderRightColor];
+      }),
+    ).toEqual(['1px', result.connected.frameBorder, result.connected.frameBorder]);
     expect(await detailsTab.getAttribute('aria-selected')).toBe('false');
     expect(await detailsTab.boundingBox()).toEqual(detailsBefore);
 
@@ -222,6 +236,19 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
       .getByRole('tablist', { name: 'Diagnostics views' })
       .getByRole('tab', { name: 'Timing' });
     const timingBefore = await timingTab.boundingBox();
+    const readLabelOffset = () =>
+      timingTab.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const label = range.getBoundingClientRect();
+        const tab = el.getBoundingClientRect();
+        const hover = getComputedStyle(el, '::before');
+        const hoverCenter =
+          (tab.top + Number.parseFloat(hover.top) + tab.bottom - Number.parseFloat(hover.bottom)) /
+          2;
+        return (label.top + label.bottom) / 2 - hoverCenter;
+      });
+    const labelOffsetBefore = await readLabelOffset();
     await timingTab.hover();
     await expect
       .poll(() => timingTab.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
@@ -238,8 +265,11 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
     ).toEqual({
       background: 'rgba(0, 0, 0, 0)',
       radius: '6px',
-      inset: ['4px', '2px', '5px', '2px'],
+      inset: ['3px', '2px', '3px', '2px'],
     });
+    const labelOffsetAfter = await readLabelOffset();
+    expect(Math.abs(labelOffsetAfter)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(labelOffsetAfter - labelOffsetBefore)).toBeLessThanOrEqual(0.5);
     expect(await timingTab.getAttribute('aria-selected')).toBe('false');
     expect(await timingTab.boundingBox()).toEqual(timingBefore);
     await page.mouse.move(0, 0);
