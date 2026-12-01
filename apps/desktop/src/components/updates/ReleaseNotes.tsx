@@ -57,9 +57,7 @@ function renderToken(token: MarkedToken, depth: number): ReactNode {
       const List = token.ordered ? 'ol' : 'ul';
       return (
         <List
-          className={
-            token.ordered ? 'list-decimal space-y-1 pl-5' : 'list-disc space-y-1 pl-5'
-          }
+          className={token.ordered ? 'list-decimal space-y-1 pl-5' : 'list-disc space-y-1 pl-5'}
           start={typeof token.start === 'number' ? token.start : undefined}
         >
           {sequence(token.items, (item) => (

@@ -135,6 +135,7 @@ test('update modal adapts to release-note length and viewport geometry', async (
                 maxScroll: Math.max(0, notesRegion.scrollHeight - notesRegion.clientHeight),
               }
             : null,
+          // biome-ignore lint/performance/useDomNodeTextContent: Verify rendered block and line-break whitespace.
           notesText: notes?.innerText ?? '',
           activeScrollports: [...element.querySelectorAll<HTMLElement>('*')]
             .filter((node) => {
@@ -495,7 +496,9 @@ test('update notes and actions remain visible with forced colors and reduced mot
   await expect(dialog.getByRole('button', { name: 'Skip this version' })).toBeVisible();
 });
 
-test('release notes render Markdown with distinct lines and inert remote content', async ({ page }) => {
+test('release notes render Markdown with distinct lines and inert remote content', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 800, height: 560 });
   await page.goto('/?mockReleaseNotes=markdown');
   await page.getByRole('button', { name: /Open update 4\.0\.0-alpha\.2-mock/ }).click();
