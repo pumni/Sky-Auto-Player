@@ -6,9 +6,16 @@ import {
   MIN_UTILITY_WIDTH,
 } from '../../state/workbenchPreferences';
 
+export const TITLE_BAR_HEIGHT_PX = 40;
+export const PANE_HEADER_HEIGHT_PX = 36;
 export const MIN_TRACK_BROWSER_WIDTH = 420;
 export const WORKBENCH_GUTTER = 4;
 export const OUTER_INLINE_PADDING = WORKBENCH_GUTTER * 2;
+export const PLAYER_DOCK_HEIGHT_PX = 76;
+export const PLAYER_DOCK_ROW_HEIGHT_PX = PLAYER_DOCK_HEIGHT_PX + WORKBENCH_GUTTER;
+export const RAIL_ITEM_SIZE_PX = 40;
+export const RAIL_ICON_SIZE_PX = 24;
+export const RAIL_TOGGLE_CLASS = 'mx-1 h-7 w-8 flex-none p-0';
 export const MIN_UTILITY_OVERLAY_WIDTH = 288;
 export const MAX_UTILITY_OVERLAY_WIDTH = 352;
 export const UTILITY_OVERLAY_WIDTH_FRACTION = 0.45;

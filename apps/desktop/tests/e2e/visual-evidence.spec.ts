@@ -197,7 +197,7 @@ async function readWorkspaceGeometry(page: Page) {
       const { x, y, width, height, right, bottom } = element.getBoundingClientRect();
       return { x, y, width, height, right, bottom };
     };
-    const trackTable = document.querySelector<HTMLElement>('[role="grid"]');
+    const trackTable = document.querySelector<HTMLElement>('[data-track-table-viewport]');
     const trackFrame = document.querySelector<HTMLElement>('[data-slot="track-table-frame"]');
     const scrollArea = trackTable?.closest<HTMLElement>('[data-slot="scroll-area"]');
     const verticalScrollbar = scrollArea?.querySelector<HTMLElement>(
@@ -480,6 +480,13 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   await widePlayer.getByRole('button', { name: 'Resume', exact: true }).click();
   await expect(widePlayer.locator('[data-slot="player-track-status"]')).toHaveText('Playing');
   await page.getByRole('row', { name: /Aurora Landing/ }).hover();
+  await expect
+    .poll(() =>
+      page
+        .locator('[data-pane="browser"] [data-slot="scroll-area-scrollbar"]')
+        .evaluate((element) => getComputedStyle(element).opacity),
+    )
+    .toBe('1');
   const wideGeometry = await readWorkspaceGeometry(page);
   expect(wideGeometry.trackCanvas.scrollportMetrics?.hasVerticalOverflow).toBe(true);
   expect(wideGeometry.trackCanvas.scrollbar?.visible).toBe(true);
@@ -489,8 +496,8 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   expect(wideGeometry.trackCanvas.scrollbar?.thumbHeight).toBeLessThan(
     wideGeometry.trackCanvas.scrollbar?.height ?? 0,
   );
-  expect(wideGeometry.trackCanvas.scrollbar?.opacity).toBe('0');
-  expect(wideGeometry.trackCanvas.scrollbar?.pointerEvents).toBe('none');
+  expect(wideGeometry.trackCanvas.scrollbar?.opacity).toBe('1');
+  expect(wideGeometry.trackCanvas.scrollbar?.pointerEvents).toBe('auto');
   for (const row of Object.values(wideGeometry.trackCanvas.rows)) {
     if (!row) continue;
     for (const cell of row.cells) {
@@ -501,12 +508,14 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   measurements['1366x768'] = wideGeometry;
   if (shouldCapture('inspector-details'))
     await capture(page, 'candidate-inspector-details-1366x768.png');
-  const tableViewport = page.getByRole('grid');
+  const tableViewport = page.locator('[data-track-table-viewport]');
+  const tableGrid = page.getByRole('grid');
   const tableScrollbar = page
     .locator('[data-slot="scroll-area"]:has([role="grid"])')
     .locator('[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]');
-  await tableViewport.focus();
-  await expect(tableViewport).toBeFocused();
+  await page.mouse.move(0, 0);
+  await tableGrid.focus();
+  await expect(tableGrid).toBeFocused();
   await expect
     .poll(() => tableScrollbar.evaluate((element) => getComputedStyle(element).opacity))
     .toBe('0');
@@ -562,6 +571,10 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     await capture(page, 'candidate-scrollbar-dragging-workbench.png', false);
   await page.mouse.up();
   await expect.poll(() => tableScrollbar.getAttribute('data-dragging')).toBeNull();
+  await expect
+    .poll(() => tableScrollbar.evaluate((element) => getComputedStyle(element).opacity))
+    .toBe('1');
+  await page.mouse.move(0, 0);
   await expect
     .poll(() => tableScrollbar.evaluate((element) => getComputedStyle(element).opacity))
     .toBe('0');
@@ -967,10 +980,10 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
         '[data-slot="track-row"][data-playing="true"]',
       );
       const indicator = document.querySelector<HTMLElement>(
-        '[data-variant="segmented"] [data-slot="tabs-indicator"]',
+        '[data-variant="line"] [data-slot="tabs-indicator"]',
       );
       const activeTab = document.querySelector<HTMLElement>(
-        '[data-variant="segmented"] [data-slot="tabs-trigger"][aria-selected="true"]',
+        '[data-variant="line"] [data-slot="tabs-trigger"][aria-selected="true"]',
       );
       const createBtn = document.querySelector<HTMLElement>(
         '[data-slot="library-empty-playlists-create"]',
@@ -979,9 +992,8 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
         idleHoverBg: idle ? getComputedStyle(idle).backgroundColor : null,
         selectedBg: selected ? getComputedStyle(selected).backgroundColor : null,
         playingBg: playing ? getComputedStyle(playing).backgroundColor : null,
-        segmentedIndicatorBg: indicator ? getComputedStyle(indicator).backgroundColor : null,
-        segmentedIndicatorBorder: indicator ? getComputedStyle(indicator).borderColor : null,
-        segmentedActiveText: activeTab ? getComputedStyle(activeTab).color : null,
+        diagnosticsIndicatorBg: indicator ? getComputedStyle(indicator).backgroundColor : null,
+        diagnosticsActiveText: activeTab ? getComputedStyle(activeTab).color : null,
         createButtonBg: createBtn ? getComputedStyle(createBtn).backgroundColor : null,
         createButtonBorder: createBtn ? getComputedStyle(createBtn).borderColor : null,
       };

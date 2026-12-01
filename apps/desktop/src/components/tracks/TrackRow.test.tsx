@@ -147,7 +147,7 @@ describe('Track Browser primitives', () => {
           row={failed}
           index={1}
           selected={false}
-          start={46}
+          start={40}
           onFocus={vi.fn()}
           onSelect={vi.fn()}
         />
@@ -179,7 +179,7 @@ describe('Track Browser primitives', () => {
           row={{ ...row, song_id: 'e'.repeat(32), metadata_state: 'physical_risk' }}
           index={1}
           selected={false}
-          start={46}
+          start={40}
           onSelect={vi.fn()}
         />
       </>,
@@ -416,7 +416,7 @@ describe('Track Browser primitives', () => {
     render(
       [0, 1, 2].map((index) => (
         <Profiler key={index} id={String(index)} onRender={onRender}>
-          <VirtualTrackRow index={index} start={index * 46} useStore={store} />
+          <VirtualTrackRow index={index} start={index * 40} useStore={store} />
         </Profiler>
       )),
     );

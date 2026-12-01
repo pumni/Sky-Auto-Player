@@ -360,6 +360,8 @@ export interface MockBridgeOptions {
   diagnosticsBackendStatus?: DiagnosticsBackend;
   readyPlanAdvisoryStatus?: GenerationTimingAdvisoryDto['status'];
   playbackDurationMs?: number;
+  playbackTotalUs?: number;
+  playbackStartOffsetUs?: number;
   startDelayMs?: number;
   startResponseDelayMs?: number;
   autoPlayHandoffControl?: {
@@ -644,10 +646,17 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
     );
   const emitPlaybackSnapshot = (session: NonNullable<typeof activeSession>) => {
     const elapsedMs = Math.min(session.playbackDurationMs, playbackElapsedMs(session));
-    const currentUs = Math.min(
-      session.totalUs,
-      Math.floor((elapsedMs / session.playbackDurationMs) * session.totalUs),
-    );
+    const startOffsetUs =
+      options.playbackStartOffsetUs !== undefined
+        ? Math.min(session.totalUs, Math.max(0, options.playbackStartOffsetUs))
+        : null;
+    const currentUs =
+      startOffsetUs !== null
+        ? Math.min(session.totalUs, startOffsetUs + Math.floor(elapsedMs * 1_000))
+        : Math.min(
+            session.totalUs,
+            Math.floor((elapsedMs / session.playbackDurationMs) * session.totalUs),
+          );
     emit({
       v: 2,
       name: 'playback.snapshot',
@@ -1483,7 +1492,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         songId,
         title: song.title,
         config,
-        totalUs: song.duration_us ?? 1_000_000,
+        totalUs: options.playbackTotalUs ?? song.duration_us ?? 1_000_000,
         playbackDurationMs: sessionDurationMs,
         startedAt: Date.now(),
         pausedAt: null,

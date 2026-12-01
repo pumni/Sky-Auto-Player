@@ -124,15 +124,11 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
           : 'Import failed. Try again with supported Sky sheet files or a folder that contains them.'
     : null;
 
-  return (
-    <section
-      className="@container/track-browser flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface"
-      aria-labelledby="track-browser-title"
-      data-slot="track-browser"
-    >
+  const browserHeader = (
+    <>
       <header
         data-slot="track-browser-header"
-        className="relative flex h-8 min-h-8 flex-none items-center gap-1.5 bg-surface px-2 @min-[680px]/track-browser:h-10 @min-[680px]/track-browser:min-h-10 @min-[680px]/track-browser:gap-2 @min-[680px]/track-browser:px-3"
+        className="relative flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] flex-none items-center gap-2 bg-surface px-3 @max-[440px]/track-browser:px-2"
       >
         <div
           data-slot="track-browser-heading-content"
@@ -141,7 +137,7 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
           {isPlaylistAddMode && (
             <Button
               variant="outline"
-              className="h-8 flex-none self-center whitespace-nowrap"
+              className="h-7 flex-none self-center whitespace-nowrap px-2 text-xs"
               onClick={() => void exitPlaylistAdd()}
             >
               <ArrowLeft size={14} aria-hidden="true" />
@@ -150,7 +146,7 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
           )}
           <div className="inline-flex min-w-0 max-w-full flex-[0_1_auto] items-center rounded-control pl-1.5">
             <h1
-              className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-base font-semibold leading-[22px] tracking-tight text-foreground @min-[680px]/track-browser:text-xl @min-[680px]/track-browser:leading-7"
+              className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold leading-5 tracking-tight text-foreground"
               id="track-browser-title"
               title={heading}
             >
@@ -159,7 +155,7 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
           </div>
           <span
             data-slot="track-browser-count"
-            className="flex-none whitespace-nowrap text-[11px] tabular-nums text-text-tertiary before:mr-1.5 before:content-['·'] @min-[680px]/track-browser:text-xs"
+            className="flex-none whitespace-nowrap text-xs leading-4 tabular-nums text-text-tertiary before:mr-1.5 before:content-['·']"
           >
             {loading
               ? 'Updating…'
@@ -239,6 +235,16 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
           )}
         </div>
       )}
+    </>
+  );
+
+  return (
+    <section
+      className="@container/track-browser flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface"
+      aria-labelledby="track-browser-title"
+      data-slot="track-browser"
+    >
+      {resultTotal === 0 && browserHeader}
       {loading && resultTotal === 0 ? (
         <div
           data-slot="library-empty-state"
@@ -316,7 +322,11 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
         </div>
       ) : (
         <>
-          <TrackTable useStore={useStore} locateSelectedRef={trackTableRef} />
+          <TrackTable
+            useStore={useStore}
+            locateSelectedRef={trackTableRef}
+            header={browserHeader}
+          />
           {isBuiltinSearch && (
             <BuiltinPager
               useStore={useStore}

@@ -1,6 +1,8 @@
 import type { CSSProperties, ReactNode, TransitionEventHandler } from 'react';
 import { cn } from '../../lib/utils';
 
+export const PANEL_SURFACE_CLASS = 'rounded-pane border border-border bg-card';
+
 interface WorkbenchPaneProps {
   children: ReactNode;
   className?: string;
@@ -40,7 +42,8 @@ export function WorkbenchPane({
       onTransitionEnd={onTransitionEnd}
       onTransitionCancel={onTransitionCancel}
       className={cn(
-        'flex min-h-0 min-w-0 overflow-hidden rounded-pane border border-border bg-card [contain:layout_style_paint]',
+        'flex min-h-0 min-w-0 overflow-hidden [contain:layout_style_paint]',
+        PANEL_SURFACE_CLASS,
         className,
       )}
       style={style}

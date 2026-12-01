@@ -14,13 +14,12 @@ function Tabs({ className, orientation = 'horizontal', ...props }: TabsPrimitive
 }
 
 const tabsListVariants = cva(
-  'group/tabs-list relative h-9 w-full min-w-0 items-center justify-center text-muted-foreground group-data-vertical/tabs:h-fit',
+  'group/tabs-list relative min-w-0 items-center text-muted-foreground group-data-vertical/tabs:h-fit',
   {
     variants: {
       variant: {
-        line: 'grid grid-flow-col auto-cols-fr justify-start gap-0 rounded-none border-b border-border bg-transparent p-0',
-        segmented:
-          'flex h-[34px] gap-0.5 rounded-control bg-secondary p-[3px] group-data-vertical/tabs:flex-col',
+        line: 'grid h-8 w-full grid-flow-col auto-cols-fr justify-start gap-0 rounded-none border-b border-border bg-transparent p-0',
+        connected: 'flex h-full w-auto items-stretch justify-start gap-0 bg-transparent',
       },
     },
   },
@@ -32,7 +31,7 @@ function TabsList({
   ...props
 }: TabsPrimitive.List.Props &
   VariantProps<typeof tabsListVariants> & {
-    variant: 'line' | 'segmented';
+    variant: 'line' | 'connected';
   }) {
   return (
     <TabsPrimitive.List
@@ -51,7 +50,6 @@ function TabsIndicator({ className, ...props }: TabsPrimitive.Indicator.Props) {
       className={cn(
         'pointer-events-none absolute left-[var(--active-tab-left)] z-0 w-[var(--active-tab-width)] transition-[left,width,top,bottom,height] duration-tab ease-standard motion-reduce:transition-none',
         'group-data-[variant=line]/tabs-list:bottom-0 group-data-[variant=line]/tabs-list:h-0.5 group-data-[variant=line]/tabs-list:bg-accent-ink',
-        'group-data-[variant=segmented]/tabs-list:top-[var(--active-tab-top)] group-data-[variant=segmented]/tabs-list:h-[var(--active-tab-height)] group-data-[variant=segmented]/tabs-list:rounded-[4px] group-data-[variant=segmented]/tabs-list:border group-data-[variant=segmented]/tabs-list:border-input dark:group-data-[variant=segmented]/tabs-list:border-border group-data-[variant=segmented]/tabs-list:bg-control-active group-data-[variant=segmented]/tabs-list:shadow-sm',
         className,
       )}
       {...props}
@@ -64,11 +62,9 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
     <TabsPrimitive.Tab
       data-slot="tabs-trigger"
       className={cn(
-        "relative z-[1] inline-flex min-h-8 min-w-0 flex-none items-center justify-center gap-1.5 rounded-control border border-transparent bg-transparent px-2 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors duration-tab hover:bg-transparent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 motion-reduce:transition-none",
-        'group-data-[variant=line]/tabs-list:h-full group-data-[variant=line]/tabs-list:rounded-none group-data-[variant=line]/tabs-list:px-3 group-data-[variant=line]/tabs-list:text-sm',
-        'group-data-[variant=segmented]/tabs-list:min-h-7 group-data-[variant=segmented]/tabs-list:flex-1 group-data-[variant=segmented]/tabs-list:rounded-[4px] group-data-[variant=segmented]/tabs-list:px-1.5',
-        'aria-selected:font-semibold aria-selected:bg-transparent aria-selected:shadow-none',
-        'group-data-[variant=line]/tabs-list:aria-selected:text-accent-ink group-data-[variant=segmented]/tabs-list:aria-selected:text-foreground group-data-[variant=segmented]/tabs-list:aria-selected:forced-colors:text-[HighlightText]',
+        "relative z-[1] inline-flex min-w-0 flex-none items-center justify-center gap-1.5 border border-transparent bg-transparent font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color] duration-fast ease-standard hover:text-foreground focus-visible:z-20 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 motion-reduce:transition-none",
+        'group-data-[variant=line]/tabs-list:h-full group-data-[variant=line]/tabs-list:rounded-none group-data-[variant=line]/tabs-list:border-0 group-data-[variant=line]/tabs-list:px-2.5 group-data-[variant=line]/tabs-list:text-xs group-data-[variant=line]/tabs-list:leading-4 group-data-[variant=line]/tabs-list:aria-selected:font-semibold group-data-[variant=line]/tabs-list:aria-selected:text-accent-ink group-data-[variant=line]/tabs-list:aria-selected:hover:text-accent-ink',
+        'group-data-[variant=connected]/tabs-list:h-full group-data-[variant=connected]/tabs-list:rounded-t-[var(--connected-tab-radius)] group-data-[variant=connected]/tabs-list:rounded-b-none group-data-[variant=connected]/tabs-list:border-x group-data-[variant=connected]/tabs-list:border-t group-data-[variant=connected]/tabs-list:border-b-0 group-data-[variant=connected]/tabs-list:px-3.5 group-data-[variant=connected]/tabs-list:text-[13px] group-data-[variant=connected]/tabs-list:leading-4 group-data-[variant=connected]/tabs-list:font-semibold group-data-[variant=connected]/tabs-list:text-text-secondary group-data-[variant=connected]/tabs-list:aria-selected:z-10 group-data-[variant=connected]/tabs-list:aria-selected:-mb-px group-data-[variant=connected]/tabs-list:aria-selected:h-[calc(100%+1px)] group-data-[variant=connected]/tabs-list:aria-selected:border-[color:var(--connected-tab-border,var(--border))] group-data-[variant=connected]/tabs-list:aria-selected:bg-card group-data-[variant=connected]/tabs-list:aria-selected:text-foreground group-data-[variant=connected]/tabs-list:aria-selected:transition-none group-data-[variant=connected]/tabs-list:aria-selected:forced-colors:border-[Highlight] group-data-[variant=connected]/tabs-list:aria-selected:forced-colors:bg-[Highlight] group-data-[variant=connected]/tabs-list:aria-selected:forced-colors:text-[HighlightText] group-data-[variant=connected]/tabs-list:aria-selected:hover:forced-colors:bg-[Highlight] group-data-[variant=connected]/tabs-list:aria-selected:hover:forced-colors:text-[HighlightText]',
         className,
       )}
       {...props}

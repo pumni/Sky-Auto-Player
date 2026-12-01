@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { TRACK_ROW_HEIGHT_PX } from '../../src/components/tracks/trackTableGeometry';
 
 test('Built-in pager count has a readable left inset and no duplicate dock locator', async ({
   page,
@@ -53,9 +54,9 @@ test('Locate selected in the pager footer centers an off-screen row on demand', 
   await expect(locate).toBeEnabled();
   await expect(page.locator('[data-slot="track-browser-locate-button"]')).toHaveCount(0);
 
-  await grid.evaluate((element) => {
-    element.scrollTop = 70 * 46;
-  });
+  await page.locator('[data-track-table-viewport]').evaluate((element, rowPitch) => {
+    element.scrollTop = 70 * rowPitch;
+  }, TRACK_ROW_HEIGHT_PX);
   await expect(selected).toHaveCount(0);
   await expect(locate).toBeEnabled();
   await locate.click();

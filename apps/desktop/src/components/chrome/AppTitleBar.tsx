@@ -37,7 +37,7 @@ export function AppTitleBar({
 
   return (
     <header
-      className="relative z-10 grid h-10 min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,min(480px,42vw))_minmax(0,1fr)] items-center border-b border-border bg-card max-[1023px]:grid-cols-[minmax(0,1fr)_minmax(260px,min(480px,42vw))_auto]"
+      className="relative z-10 grid h-[var(--titlebar-height)] min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,min(480px,42vw))_minmax(0,1fr)] items-center border-b border-border bg-card max-[1023px]:grid-cols-[minmax(0,1fr)_minmax(260px,min(480px,42vw))_auto]"
       aria-label="Sky Auto Player"
       data-tauri-drag-region="deep"
       data-slot="titlebar"
@@ -96,7 +96,7 @@ export function AppTitleBar({
           data-slot="titlebar-drag-space-trailing"
         />
         <div
-          className="flex h-10 flex-none items-stretch pl-2"
+          className="flex h-full flex-none items-stretch pl-2"
           data-tauri-drag-region="false"
           data-slot="titlebar-controls"
         >

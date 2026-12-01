@@ -254,4 +254,42 @@ describe('LibraryNavigator built-in source', () => {
     const tile = screen.getByRole('button', { name: 'Playlist 1' });
     expect(tile.querySelector('.lucide-list-music')).toBeInTheDocument();
   });
+
+  it('preserves primary item DOM node identity and focus across explicit collapse and expand', async () => {
+    const store = createDesktopStore(createMockBridge());
+    await act(async () => store.getState().initialize());
+
+    const { rerender } = render(
+      <LibraryNavigator collapsed={false} onToggleCollapsed={() => undefined} useStore={store} />,
+    );
+    const builtinBefore = screen.getByRole('button', { name: /Built-in Songs/ });
+    const likedBefore = screen.getByRole('button', { name: /Liked Songs/ });
+    const toggleBefore = screen.getByRole('button', { name: 'Collapse library navigator' });
+    builtinBefore.focus();
+    expect(builtinBefore).toHaveFocus();
+
+    rerender(<LibraryNavigator collapsed onToggleCollapsed={() => undefined} useStore={store} />);
+    const builtinCollapsed = screen.getByRole('button', { name: 'Built-in Songs' });
+    const likedCollapsed = screen.getByRole('button', { name: 'Liked Songs' });
+    const toggleCollapsed = screen.getByRole('button', { name: 'Expand library navigator' });
+    expect(builtinCollapsed).toBe(builtinBefore);
+    expect(likedCollapsed).toBe(likedBefore);
+    expect(toggleCollapsed).toBe(toggleBefore);
+    expect(builtinCollapsed).toHaveFocus();
+
+    // When focus is on an expanded-only Create playlist button, collapsing transfers focus cleanly
+    rerender(
+      <LibraryNavigator collapsed={false} onToggleCollapsed={() => undefined} useStore={store} />,
+    );
+    const expandedAdd = screen
+      .getAllByRole('button', { name: 'Create playlist' })
+      .find((button) => button.getAttribute('data-slot') === 'library-add-button');
+    expect(expandedAdd).toBeDefined();
+    expandedAdd!.focus();
+    expect(expandedAdd).toHaveFocus();
+
+    rerender(<LibraryNavigator collapsed onToggleCollapsed={() => undefined} useStore={store} />);
+    const collapsedAdd = screen.getByRole('button', { name: 'Create playlist' });
+    expect(collapsedAdd).toHaveFocus();
+  });
 });

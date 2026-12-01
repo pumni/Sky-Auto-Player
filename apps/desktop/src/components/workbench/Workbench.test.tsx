@@ -1,28 +1,30 @@
 import { StrictMode } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ResizableSeparator } from './ResizableSeparator';
 import {
-  AUTO_COLLAPSE_NAVIGATOR_MAX_WIDTH,
-  DEFAULT_NAVIGATOR_WIDTH,
   COMPACT_NAVIGATOR_WIDTH,
-  WORKBENCH_GUTTER,
-  OUTER_INLINE_PADDING,
-  getNavigatorWidthMax,
-  LEGACY_WORKBENCH_STORAGE_KEY,
-  LEGACY_WORKBENCH_V4_STORAGE_KEY,
-  LEGACY_WORKBENCH_V3_STORAGE_KEY,
+  DEFAULT_NAVIGATOR_WIDTH,
   LEGACY_WORKBENCH_V1_STORAGE_KEY,
-  loadWorkbenchLayout,
+  LEGACY_WORKBENCH_V2_STORAGE_KEY,
+  LEGACY_WORKBENCH_V3_STORAGE_KEY,
+  LEGACY_WORKBENCH_V4_STORAGE_KEY,
+  loadWorkbenchPreferences,
   MIN_NAVIGATOR_WIDTH,
-  getUtilityWidthMax,
-  getUtilityOverlayWidth,
-  getUtilityPresentationMode,
-  solveWorkbenchGeometry,
   updateWorkbenchPreferences,
   WORKBENCH_STORAGE_KEY,
-  useWorkbenchLayout,
-} from './useWorkbenchLayout';
+} from '../../state/workbenchPreferences';
+import { ResizableSeparator } from './ResizableSeparator';
+import { useWorkbenchLayout } from './useWorkbenchLayout';
+import {
+  AUTO_COLLAPSE_NAVIGATOR_MAX_WIDTH,
+  getNavigatorWidthMax,
+  getUtilityOverlayWidth,
+  getUtilityPresentationMode,
+  getUtilityWidthMax,
+  OUTER_INLINE_PADDING,
+  solveWorkbenchGeometry,
+  WORKBENCH_GUTTER,
+} from './workbenchGeometry';
 
 function LayoutUpdateHarness() {
   const layout = useWorkbenchLayout(1200, true);
@@ -174,7 +176,7 @@ describe('workbench layout persistence', () => {
         utilityOpen: true,
       }),
     );
-    expect(loadWorkbenchLayout()).toEqual({
+    expect(loadWorkbenchPreferences()).toEqual({
       version: 5,
       navigatorPreference: 'collapsed',
       expandedNavigatorWidth: 340,
@@ -194,7 +196,7 @@ describe('workbench layout persistence', () => {
         utilityWidth: 340,
       }),
     );
-    expect(loadWorkbenchLayout()).toEqual({
+    expect(loadWorkbenchPreferences()).toEqual({
       version: 5,
       navigatorPreference: 'expanded',
       expandedNavigatorWidth: 340,
@@ -214,7 +216,7 @@ describe('workbench layout persistence', () => {
         utilityWidth: 340,
       }),
     );
-    expect(loadWorkbenchLayout()).toEqual({
+    expect(loadWorkbenchPreferences()).toEqual({
       version: 5,
       navigatorPreference: 'expanded',
       expandedNavigatorWidth: 340,
@@ -226,10 +228,10 @@ describe('workbench layout persistence', () => {
 
   it('soft-migrates valid v2 geometry and defaults utility open to false', () => {
     window.localStorage.setItem(
-      LEGACY_WORKBENCH_STORAGE_KEY,
+      LEGACY_WORKBENCH_V2_STORAGE_KEY,
       JSON.stringify({ version: 2, navigatorWidth: 280, utilityWidth: 490 }),
     );
-    expect(loadWorkbenchLayout()).toEqual({
+    expect(loadWorkbenchPreferences()).toEqual({
       version: 5,
       navigatorPreference: 'expanded',
       expandedNavigatorWidth: 280,
@@ -244,7 +246,7 @@ describe('workbench layout persistence', () => {
       LEGACY_WORKBENCH_V1_STORAGE_KEY,
       JSON.stringify({ version: 1, libraryWidth: 280, utilityWidth: 490, utilityOpen: true }),
     );
-    expect(loadWorkbenchLayout()).toEqual({
+    expect(loadWorkbenchPreferences()).toEqual({
       version: 5,
       navigatorPreference: 'expanded',
       expandedNavigatorWidth: 280,
@@ -256,13 +258,13 @@ describe('workbench layout persistence', () => {
 
   it('falls back to defaults for malformed or wrong-version values', () => {
     window.localStorage.setItem(WORKBENCH_STORAGE_KEY, '{not json');
-    expect(loadWorkbenchLayout().expandedNavigatorWidth).toBe(DEFAULT_NAVIGATOR_WIDTH);
+    expect(loadWorkbenchPreferences().expandedNavigatorWidth).toBe(DEFAULT_NAVIGATOR_WIDTH);
     window.localStorage.clear();
     window.localStorage.setItem(WORKBENCH_STORAGE_KEY, JSON.stringify({ version: 3 }));
-    expect(loadWorkbenchLayout().expandedNavigatorWidth).toBe(DEFAULT_NAVIGATOR_WIDTH);
-    expect(loadWorkbenchLayout().utilityPreference).toBe('expanded');
-    expect(loadWorkbenchLayout().utilityWidth).toBe(320);
-    expect(loadWorkbenchLayout().utilityOpen).toBe(false);
+    expect(loadWorkbenchPreferences().expandedNavigatorWidth).toBe(DEFAULT_NAVIGATOR_WIDTH);
+    expect(loadWorkbenchPreferences().utilityPreference).toBe('expanded');
+    expect(loadWorkbenchPreferences().utilityWidth).toBe(320);
+    expect(loadWorkbenchPreferences().utilityOpen).toBe(false);
   });
 
   it('preserves an already persisted utility-open preference during a width update', () => {
@@ -364,7 +366,7 @@ describe('workbench layout persistence', () => {
     rerender(<ResponsiveNavigatorHarness viewportWidth={640} viewportRevision={2} />);
     expect(screen.getByTestId('responsive-navigator')).toHaveTextContent('true:48:expanded:286');
     expect(write).not.toHaveBeenCalled();
-    expect(loadWorkbenchLayout().navigatorPreference).toBe('expanded');
+    expect(loadWorkbenchPreferences().navigatorPreference).toBe('expanded');
     expect(AUTO_COLLAPSE_NAVIGATOR_MAX_WIDTH).toBe(640);
   });
 

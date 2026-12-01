@@ -58,6 +58,7 @@
   --radius-dialog: 12px;
   --duration-micro: 80ms;
   --duration-fast: 120ms;
+  --duration-pane-label-enter: 110ms;
   --duration-standard: 180ms;
   --duration-panel: 240ms;
   --duration-tab: 150ms;
@@ -490,6 +491,139 @@ html[data-color-mode='light'] {
   }
 }
 
+/* Every shared scroll region reveals its overflowing scrollbar on hover.
+   Workbench panes extend the activation region to include their fixed headings.
+   Base UI still owns overflow, scrolling and drag state. */
+@media (hover: hover) {
+  [data-slot='scroll-area']:hover > [data-slot='scroll-area-scrollbar'],
+  [data-workbench-pane]:hover [data-slot='scroll-area-scrollbar'] {
+    opacity: 1;
+    pointer-events: auto;
+    transition-duration: var(--duration-scrollbar-enter);
+  }
+}
+
+/* Select and menu popups retain native scrolling and keyboard navigation.
+   Change only scrollbar paint, not its width or reserved space. Keep platform
+   defaults for touch and forced-colors. */
+@media (hover: hover) and (forced-colors: none) {
+  :is([data-slot='select-content'], [data-slot='dropdown-menu-content']) {
+    scrollbar-color: transparent transparent;
+  }
+
+  :is([data-slot='select-content'], [data-slot='dropdown-menu-content']):is(
+    :hover,
+    :focus-visible,
+    :has(:focus-visible)
+  ) {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+}
+
+/* The keyboard-focus owner is the grid, while the visible outline belongs to its viewport. */
+[data-track-table-viewport]:has([data-slot='track-table-frame']:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* Inset hover surfaces preserve tab hit targets and keep selection geometry independent. */
+[data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']::before,
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger']:not([aria-selected='true'])::before {
+  content: '';
+  position: absolute;
+  inset: 3px 2px;
+  z-index: -1;
+  border-radius: var(--radius-control);
+  background-color: transparent;
+  pointer-events: none;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger']:not([aria-selected='true'])::before {
+  inset: 4px 3px;
+  border-radius: var(--connected-tab-radius);
+}
+
+[data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover::before,
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger']:not([aria-selected='true']):hover::before {
+  background-color: var(--control-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']::before,
+  [data-slot='tabs-list'][data-variant='connected']
+    [data-slot='tabs-trigger']:not([aria-selected='true'])::before {
+    transition: none;
+  }
+}
+
+/* Connected tab seams use the Inspector's actual frame role in either presentation. */
+[data-pane='inspector'] {
+  --connected-tab-border: var(--border);
+}
+
+[data-pane='inspector'][data-presentation-mode='overlay'] {
+  --connected-tab-border: var(--overlay-border);
+}
+
+/* Top-flush connected tabs: the first tab joins the outer frame, internal edges keep shoulders. */
+[data-slot='tabs-list'][data-variant='connected'] {
+  --connected-tab-radius: 10px;
+  padding-inline-end: var(--connected-tab-radius);
+}
+
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger'][aria-selected='true']::before,
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger'][aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: var(--connected-tab-radius);
+  height: var(--connected-tab-radius);
+  pointer-events: none;
+}
+
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger'][aria-selected='true']::before {
+  left: calc(-1 * var(--connected-tab-radius));
+  background: radial-gradient(
+    circle at 0 0,
+    transparent calc(var(--connected-tab-radius) - 0.5px),
+    var(--connected-tab-border, var(--border)) calc(var(--connected-tab-radius) - 0.5px),
+    var(--connected-tab-border, var(--border)) calc(var(--connected-tab-radius) + 0.5px),
+    var(--card) calc(var(--connected-tab-radius) + 0.5px)
+  );
+}
+
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger'][aria-selected='true']::after {
+  right: calc(-1 * var(--connected-tab-radius));
+  background: radial-gradient(
+    circle at 100% 0,
+    transparent calc(var(--connected-tab-radius) - 0.5px),
+    var(--connected-tab-border, var(--border)) calc(var(--connected-tab-radius) - 0.5px),
+    var(--connected-tab-border, var(--border)) calc(var(--connected-tab-radius) + 0.5px),
+    var(--card) calc(var(--connected-tab-radius) + 0.5px)
+  );
+}
+
+/* At the outer left edge, the pane already draws the frame. Do not draw an extra shoulder or
+   parallel border there. Keep the reserved border width so selection never shifts the label. */
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger']:first-of-type[aria-selected='true'] {
+  border-left-color: transparent;
+  border-top-left-radius: 0;
+}
+
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger']:first-of-type[aria-selected='true']::before {
+  content: none;
+}
+
 /* Keep the browser cancel affordance from duplicating GlobalSearch's accessible Clear button. */
 [data-slot='global-search'] input[type='search']::-webkit-search-cancel-button {
   -webkit-appearance: none;
@@ -559,6 +693,28 @@ html[data-color-mode='light'] {
     outline: 2px solid Highlight !important;
     outline-offset: 2px !important;
     box-shadow: none !important;
+  }
+
+  [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover,
+  [data-slot='tabs-list'][data-variant='connected']
+    [data-slot='tabs-trigger']:not([aria-selected='true']):hover {
+    forced-color-adjust: none;
+    color: HighlightText;
+  }
+
+  [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover::before,
+  [data-slot='tabs-list'][data-variant='connected']
+    [data-slot='tabs-trigger']:not([aria-selected='true']):hover::before {
+    background-color: Highlight;
+  }
+
+  [data-slot='tabs-trigger']:focus-visible {
+    outline-offset: -2px !important;
+  }
+
+  [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover:focus-visible,
+  [data-slot='tabs-list'][data-variant='connected'] [data-slot='tabs-trigger']:hover:focus-visible {
+    outline-color: CanvasText !important;
   }
 
   [data-slot='track-row'][data-state='idle'] {

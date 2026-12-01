@@ -6,6 +6,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -13,6 +14,8 @@ import type { DesktopStoreHook, UtilityView } from '../../state/store';
 import { Button } from '../ui/button';
 import { Tabs, TabsContent } from '../ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import { RAIL_TOGGLE_CLASS } from '../workbench/workbenchGeometry';
+import type { DiagnosticsTab } from './DiagnosticsView';
 import { SongDetailsView } from './SongDetailsView';
 import { UtilityHeader } from './UtilityHeader';
 
@@ -35,10 +38,11 @@ function UtilityRailItem({ label, active, icon, onSelect }: UtilityRailItemProps
           <Button
             variant="ghost"
             size="icon"
-            className="relative size-10 rounded-control p-0 text-text-secondary after:absolute after:inset-y-2.5 after:right-0.5 after:w-[3px] after:rounded-full after:bg-accent-ink after:opacity-0 hover:bg-control-hover hover:text-foreground aria-pressed:bg-selection aria-pressed:text-accent-ink aria-pressed:after:opacity-100"
+            className="relative size-[var(--rail-item-size)] rounded-control border border-transparent bg-transparent p-0 text-text-secondary hover:bg-control-hover hover:text-foreground focus-visible:ring-offset-1 focus-visible:ring-offset-card aria-pressed:border-overlay-border aria-pressed:bg-selection aria-pressed:text-foreground aria-pressed:hover:bg-selection aria-pressed:forced-colors:border-[Highlight] aria-pressed:forced-colors:bg-[Highlight] aria-pressed:forced-colors:text-[HighlightText]"
             type="button"
             aria-label={label}
             aria-pressed={active}
+            data-slot="utility-rail-item"
             onClick={onSelect}
           />
         }
@@ -78,16 +82,60 @@ export function UtilityPane({
   const expandButtonRef = useRef<HTMLButtonElement>(null);
   const collapseButtonRef = useRef<HTMLButtonElement>(null);
   const pendingFocusTransition = useRef<'toCollapsed' | 'toExpanded' | null>(null);
+  const hadFocusInsideRef = useRef(false);
+  const previousCollapsedRef = useRef(collapsed);
+  const detailsScrollTopRef = useRef(0);
+  const diagnosticsScrollTopRef = useRef<Record<DiagnosticsTab, number>>({
+    performance: 0,
+    timing: 0,
+    events: 0,
+  });
+  const [diagnosticsTab, setDiagnosticsTab] = useState<DiagnosticsTab>('performance');
 
   useLayoutEffect(() => {
+    if (!collapsed) {
+      const detailsViewport = paneRef.current?.querySelector<HTMLElement>('[data-song-details]');
+      if (detailsViewport && detailsScrollTopRef.current > 0) {
+        detailsViewport.scrollTop = detailsScrollTopRef.current;
+      }
+      const diagnosticsViewport = paneRef.current?.querySelector<HTMLElement>(
+        '[data-slot="diagnostics-view"] [data-slot="scroll-area-viewport"]',
+      );
+      const savedDiagScroll = diagnosticsScrollTopRef.current[diagnosticsTab];
+      if (diagnosticsViewport && savedDiagScroll > 0) {
+        diagnosticsViewport.scrollTop = savedDiagScroll;
+      }
+    }
+
+    const collapsedChanged = previousCollapsedRef.current !== collapsed;
+    previousCollapsedRef.current = collapsed;
+
     if (pendingFocusTransition.current === 'toCollapsed') {
       pendingFocusTransition.current = null;
+      hadFocusInsideRef.current = false;
       expandButtonRef.current?.focus();
-    } else if (pendingFocusTransition.current === 'toExpanded') {
-      pendingFocusTransition.current = null;
-      collapseButtonRef.current?.focus();
+      return;
     }
-  }, [collapsed]);
+    if (pendingFocusTransition.current === 'toExpanded') {
+      pendingFocusTransition.current = null;
+      hadFocusInsideRef.current = false;
+      collapseButtonRef.current?.focus();
+      return;
+    }
+
+    if (
+      collapsedChanged &&
+      hadFocusInsideRef.current &&
+      (document.activeElement === document.body || !document.activeElement?.isConnected)
+    ) {
+      hadFocusInsideRef.current = false;
+      if (collapsed) {
+        expandButtonRef.current?.focus();
+      } else {
+        collapseButtonRef.current?.focus();
+      }
+    }
+  }, [collapsed, diagnosticsTab]);
 
   const handleToggleCollapsed = useCallback(() => {
     if (paneRef.current?.contains(document.activeElement)) {
@@ -151,12 +199,21 @@ export function UtilityPane({
       <section
         ref={paneRef}
         id="utility-inspector"
-        className="flex min-h-0 min-w-0 flex-1 flex-col items-center bg-card px-[3px] py-2"
+        className="flex min-h-0 min-w-0 flex-1 flex-col items-end bg-card px-[3px] pb-2"
         role="region"
         tabIndex={-1}
         aria-label={`Utility: ${utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details'}`}
         data-presentation-mode={presentationMode}
         data-collapsed="true"
+        onFocusCapture={() => {
+          hadFocusInsideRef.current = true;
+        }}
+        onBlurCapture={(event) => {
+          const next = event.relatedTarget;
+          if (next instanceof Node && !paneRef.current?.contains(next)) {
+            hadFocusInsideRef.current = false;
+          }
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && !event.defaultPrevented) {
             event.preventDefault();
@@ -164,31 +221,35 @@ export function UtilityPane({
           }
         }}
       >
-        <div className="mb-1 flex min-h-10 w-full items-center justify-center">
+        <div className="mb-1 flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full items-center justify-end">
           <Button
             variant="ghost"
-            size="icon-lg"
+            size="icon-sm"
             ref={expandButtonRef}
-            className="size-10 p-0 hover:bg-control-hover"
+            className={`${RAIL_TOGGLE_CLASS} text-text-secondary hover:bg-control-hover hover:text-foreground`}
             type="button"
             aria-label="Expand Inspector"
             title="Expand Inspector"
             onClick={handleToggleCollapsed}
           >
-            <ChevronLeft size={17} aria-hidden="true" />
+            <ChevronLeft className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
           </Button>
         </div>
-        <div className="grid justify-items-center gap-1" role="group" aria-label="Utility views">
+        <div
+          className="grid w-[var(--rail-item-size)] justify-items-center gap-1"
+          role="group"
+          aria-label="Utility views"
+        >
           <UtilityRailItem
             label="Song Details"
             active={utility.activeView === 'details'}
-            icon={<FileMusic size={18} />}
+            icon={<FileMusic className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />}
             onSelect={() => handleRailExpand('details')}
           />
           <UtilityRailItem
             label="Runtime"
             active={utility.activeView === 'diagnostics'}
-            icon={<Activity size={18} />}
+            icon={<Activity className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />}
             onSelect={() => handleRailExpand('diagnostics')}
           />
         </div>
@@ -205,6 +266,23 @@ export function UtilityPane({
       tabIndex={-1}
       aria-label={`Utility: ${utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details'}`}
       data-presentation-mode={presentationMode}
+      onFocusCapture={() => {
+        hadFocusInsideRef.current = true;
+      }}
+      onBlurCapture={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && !paneRef.current?.contains(next)) {
+          hadFocusInsideRef.current = false;
+        }
+      }}
+      onScrollCapture={(event) => {
+        if (!(event.target instanceof HTMLElement)) return;
+        if (event.target.hasAttribute('data-song-details')) {
+          detailsScrollTopRef.current = event.target.scrollTop;
+        } else if (event.target.closest('[data-slot="diagnostics-view"]')) {
+          diagnosticsScrollTopRef.current[diagnosticsTab] = event.target.scrollTop;
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !event.defaultPrevented) {
           event.preventDefault();
@@ -213,14 +291,13 @@ export function UtilityPane({
       }}
     >
       <Tabs
-        className="flex min-h-0 min-w-0 flex-1 flex-col gap-0"
+        className={`flex min-h-0 flex-1 flex-col gap-0 ${presentationMode === 'docked' ? 'min-w-[280px]' : 'min-w-0'}`}
         value={utility.activeView}
         onValueChange={(value) => {
           if (value === 'details' || value === 'diagnostics') setUtilityView(value);
         }}
       >
         <UtilityHeader
-          activeView={utility.activeView}
           presentationMode={presentationMode}
           collapseButtonRef={collapseButtonRef}
           {...(onToggleCollapsed ? { onCollapse: handleToggleCollapsed } : {})}
@@ -242,7 +319,11 @@ export function UtilityPane({
                   </div>
                 }
               >
-                <DiagnosticsView useStore={useStore} />
+                <DiagnosticsView
+                  useStore={useStore}
+                  activeTab={diagnosticsTab}
+                  onActiveTabChange={setDiagnosticsTab}
+                />
               </Suspense>
             )}
           </TabsContent>

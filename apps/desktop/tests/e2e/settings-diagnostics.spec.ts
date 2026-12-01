@@ -443,6 +443,43 @@ test('Playback Behavior stays usable in a compact Settings viewport', async ({ p
   }
 });
 
+test('overflowing Settings content reveals its scrollbar before scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 440, height: 360 });
+  await page.getByRole('button', { name: 'Open settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  const region = dialog.locator('[data-slot="settings-content-scroll-region"]');
+  const viewport = region.locator('[data-settings-content]');
+  const scrollbar = region.locator('[data-slot="scroll-area-scrollbar"]');
+  await expect
+    .poll(() => viewport.evaluate((element) => element.scrollHeight > element.clientHeight))
+    .toBe(true);
+  await page.mouse.move(0, 0);
+  await expect(scrollbar).toHaveCSS('opacity', '0');
+  await expect(scrollbar).toHaveCSS('pointer-events', 'none');
+
+  const before = await viewport.evaluate((element) => ({
+    top: element.scrollTop,
+    width: element.clientWidth,
+  }));
+  await viewport.hover();
+  await expect(scrollbar).toHaveCSS('opacity', '1');
+  await expect(scrollbar).toHaveCSS('pointer-events', 'auto');
+  expect(
+    await viewport.evaluate((element) => ({
+      top: element.scrollTop,
+      width: element.clientWidth,
+    })),
+  ).toEqual(before);
+
+  await page.mouse.move(0, 0);
+  await expect(scrollbar).toHaveCSS('opacity', '0');
+  await expect(scrollbar).toHaveCSS('pointer-events', 'none');
+
+  await page.emulateMedia({ forcedColors: 'active' });
+  await expect(scrollbar).toHaveCSS('opacity', '1');
+  await expect(scrollbar).toHaveCSS('pointer-events', 'auto');
+});
+
 test('Settings backdrop stays within the viewport without outer scrollbars', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 560 });
   await page.goto('/');

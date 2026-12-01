@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Disc3, Heart, ListMusic, RefreshCw } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { DesktopStore, DesktopStoreHook } from '../../state/store';
 import { Button } from '../ui/button';
 import {
@@ -10,6 +10,7 @@ import {
   ScrollAreaViewport,
 } from '../ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import { RAIL_TOGGLE_CLASS } from '../workbench/workbenchGeometry';
 import { LibraryAddMenu } from './LibraryAddMenu';
 import { LibraryConfirmDialog } from './LibraryConfirmDialog';
 import { LibraryNavItem } from './LibraryNavItem';
@@ -53,7 +54,7 @@ function CollapsedPlaylistTile({
           <Button
             variant="ghost"
             size="icon"
-            className="relative size-10 rounded-control border-0 bg-transparent p-0 after:absolute after:inset-y-2 after:left-0 after:w-[3px] after:rounded-r-full after:bg-accent-ink after:opacity-0 hover:bg-control-hover data-[active=true]:bg-selection data-[active=true]:hover:bg-selection data-[active=true]:after:opacity-100"
+            className="relative size-[var(--rail-item-size)] rounded-control border border-transparent bg-transparent p-0 hover:bg-control-hover focus-visible:ring-offset-1 focus-visible:ring-offset-card data-[active=true]:border-overlay-border data-[active=true]:bg-selection data-[active=true]:hover:bg-selection data-[active=true]:forced-colors:border-[Highlight] data-[active=true]:forced-colors:bg-[Highlight] data-[active=true]:forced-colors:text-[HighlightText]"
             type="button"
             aria-label={accessibleName}
             {...(active ? { 'aria-current': 'page' as const } : {})}
@@ -65,10 +66,10 @@ function CollapsedPlaylistTile({
         }
       >
         <span
-          className="grid size-[30px] place-items-center rounded-control bg-surface text-sm font-semibold uppercase text-text-secondary"
+          className="grid size-[28px] place-items-center rounded-control bg-surface text-xs font-semibold uppercase text-text-secondary"
           aria-hidden="true"
         >
-          {monogram ? <span>{monogram}</span> : <ListMusic size={18} />}
+          {monogram ? <span>{monogram}</span> : <ListMusic className="size-5" strokeWidth={1.6} />}
         </span>
       </TooltipTrigger>
       <TooltipContent side="right">{displayName}</TooltipContent>
@@ -107,7 +108,39 @@ export function LibraryNavigator({
   const [createOpen, setCreateOpen] = useState(false);
   const [renameId, setRenameId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const toggleButtonRef = useRef<HTMLButtonElement>(null);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
+  const expandedPlaylistViewportRef = useRef<HTMLDivElement>(null);
+  const collapsedPlaylistViewportRef = useRef<HTMLDivElement>(null);
+  const expandedPlaylistScrollTopRef = useRef(0);
+  const collapsedPlaylistScrollTopRef = useRef(0);
+  const focusedTargetBeforeCollapseRef = useRef<'add' | 'other' | null>(null);
+  const previousCollapsedRef = useRef(collapsed);
+
+  useLayoutEffect(() => {
+    if (collapsed) {
+      if (collapsedPlaylistViewportRef.current) {
+        collapsedPlaylistViewportRef.current.scrollTop = collapsedPlaylistScrollTopRef.current;
+      }
+    } else if (expandedPlaylistViewportRef.current) {
+      expandedPlaylistViewportRef.current.scrollTop = expandedPlaylistScrollTopRef.current;
+    }
+
+    if (previousCollapsedRef.current === collapsed) return;
+    previousCollapsedRef.current = collapsed;
+    const lostFocus =
+      focusedTargetBeforeCollapseRef.current !== null &&
+      (document.activeElement === document.body || !document.activeElement?.isConnected);
+    const previousTarget = focusedTargetBeforeCollapseRef.current;
+    focusedTargetBeforeCollapseRef.current = null;
+    if (!lostFocus) return;
+    if (previousTarget === 'add' && addTriggerRef.current?.isConnected) {
+      addTriggerRef.current.focus();
+    } else {
+      toggleButtonRef.current?.focus();
+    }
+  }, [collapsed]);
 
   const renameTarget = renameId ? navigation.playlistsById.get(renameId) : undefined;
   const deleteTarget = deleteId ? navigation.playlistsById.get(deleteId) : undefined;
@@ -127,42 +160,58 @@ export function LibraryNavigator({
 
   return (
     <nav
+      ref={navRef}
       data-slot="library-navigator"
-      className={`flex min-h-0 min-w-0 flex-1 flex-col ${collapsed ? 'items-center px-[3px] py-2' : 'px-2 pb-3'}`}
+      className="flex min-h-0 min-w-0 flex-1 flex-col items-start px-[3px] pb-2"
       aria-label="Library"
+      onFocusCapture={(event) => {
+        const target = event.target;
+        if (target === addTriggerRef.current) {
+          focusedTargetBeforeCollapseRef.current = 'add';
+        } else if (target instanceof HTMLElement && navRef.current?.contains(target)) {
+          focusedTargetBeforeCollapseRef.current = 'other';
+        }
+      }}
+      onBlurCapture={(event) => {
+        const next = event.relatedTarget;
+        if (!(next instanceof Node) || !navRef.current?.contains(next)) {
+          if (next instanceof Node) focusedTargetBeforeCollapseRef.current = null;
+        }
+      }}
     >
       <div
         data-slot="library-navigator-heading"
-        className={`flex min-h-10 min-w-0 items-center justify-between ${collapsed ? 'mb-1 justify-center' : 'mb-1.5 pl-2'}`}
+        className={`mb-1 flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full min-w-0 items-center gap-1 ${collapsed ? '' : 'pr-1'}`}
       >
+        <Button
+          ref={toggleButtonRef}
+          variant="ghost"
+          size="icon-sm"
+          className={`${RAIL_TOGGLE_CLASS} border-0 bg-transparent !text-text-secondary hover:bg-control-hover hover:!text-foreground`}
+          type="button"
+          aria-label={collapsed ? 'Expand library navigator' : 'Collapse library navigator'}
+          title={collapsed ? 'Expand library navigator' : 'Collapse library navigator'}
+          onClick={onToggleCollapsed}
+        >
+          {collapsed ? (
+            <ChevronRight className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <ChevronLeft className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
+          )}
+        </Button>
         {!collapsed && (
-          <h2 className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold leading-5 text-foreground">
+          <h2 className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold leading-5 text-foreground">
             Your Library
           </h2>
         )}
-        <div data-slot="library-heading-actions" className="flex flex-none items-center gap-1">
-          {!collapsed && (
+        {!collapsed && (
+          <div data-slot="library-heading-actions" className="flex flex-none items-center gap-0.5">
             <LibraryAddMenu triggerRef={addTriggerRef} onNewPlaylist={() => setCreateOpen(true)} />
-          )}
-          <Button
-            variant="ghost"
-            size={collapsed ? 'icon-lg' : 'icon-sm'}
-            className={`${collapsed ? '' : 'size-[30px]'} border-0 bg-transparent p-0 !text-text-secondary hover:bg-control-hover hover:!text-foreground`}
-            type="button"
-            aria-label={collapsed ? 'Expand library navigator' : 'Collapse library navigator'}
-            title={collapsed ? 'Expand library navigator' : 'Collapse library navigator'}
-            onClick={onToggleCollapsed}
-          >
-            {collapsed ? (
-              <ChevronRight size={17} aria-hidden="true" />
-            ) : (
-              <ChevronLeft size={17} aria-hidden="true" />
-            )}
-          </Button>
-        </div>
+          </div>
+        )}
       </div>
 
-      <div data-slot="library-primary-items" className="grid min-w-0 gap-1">
+      <div data-slot="library-primary-items" className="grid w-full min-w-0 gap-1">
         <LibraryNavItem
           collapsed={collapsed}
           label={builtinLabel}
@@ -171,7 +220,7 @@ export function LibraryNavigator({
             ? { count: navigation.builtinSongCount }
             : {})}
           disabled={!navigationReady || !navigation.builtinAvailable}
-          icon={<Disc3 size={18} />}
+          icon={<Disc3 className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />}
           onSelect={() => void selectLibrarySource({ kind: 'smart', id: 'builtin' })}
         >
           {builtinChecking ? 'Checking Built-in Songs…' : 'Built-in Songs'}
@@ -181,8 +230,7 @@ export function LibraryNavigator({
           label="Liked Songs"
           active={source.kind === 'smart' && source.id === 'liked'}
           count={likedTotal}
-          icon={<Heart size={18} />}
-          iconTone="liked"
+          icon={<Heart className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />}
           onSelect={() => void selectLibrarySource({ kind: 'smart', id: 'liked' })}
         >
           Liked Songs
@@ -221,14 +269,18 @@ export function LibraryNavigator({
       {collapsed ? (
         <div
           data-slot="library-collapsed-playlists"
-          className="mt-2 flex min-h-0 w-11 flex-1 flex-col border-t border-border pt-[6px]"
+          className="mt-2 flex min-h-0 w-[var(--rail-item-size)] flex-1 flex-col border-t border-border pt-[6px]"
         >
           <ScrollAreaRoot className="min-h-0 w-full flex-1">
             <ScrollAreaViewport
+              ref={collapsedPlaylistViewportRef}
               data-slot="library-collapsed-playlist-scroller"
               className="size-full"
               role="group"
               aria-label="Playlists"
+              onScroll={(event) => {
+                collapsedPlaylistScrollTopRef.current = event.currentTarget.scrollTop;
+              }}
             >
               <ScrollAreaContent className="flex min-h-full w-full flex-col items-center gap-1">
                 {collapsedPlaylists.map((playlist, index) => {
@@ -290,7 +342,13 @@ export function LibraryNavigator({
           data-slot="library-secondary-sections"
           className="mt-3 min-h-0 min-w-0 flex-1 border-t border-border pt-2"
         >
-          <ScrollAreaViewport className="size-full">
+          <ScrollAreaViewport
+            ref={expandedPlaylistViewportRef}
+            className="size-full"
+            onScroll={(event) => {
+              expandedPlaylistScrollTopRef.current = event.currentTarget.scrollTop;
+            }}
+          >
             <ScrollAreaContent className="grid min-w-0 content-start gap-3">
               <LibrarySection label="Playlists" showWhenEmpty>
                 {navigation.playlistOrder.map((id) => {
@@ -353,7 +411,7 @@ export function LibraryNavigator({
 
       <div
         data-slot="library-navigator-footer"
-        className="mt-auto flex min-w-0 items-center justify-center pt-2"
+        className={`mt-auto flex min-w-0 items-center pt-2 ${collapsed ? 'w-[var(--rail-item-size)] justify-center' : 'w-full justify-center'}`}
       >
         {collapsed && (
           <LibraryAddMenu

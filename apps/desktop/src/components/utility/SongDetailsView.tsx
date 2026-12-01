@@ -192,34 +192,34 @@ export function SongDetailsView({ useStore }: SongDetailsViewProps) {
         tabIndex={0}
         role={detail.state === 'fatal' ? 'alert' : 'region'}
       >
-        <ScrollAreaContent className="grid min-w-0 gap-3 px-4 pb-4 pt-3">
-          <div className="grid min-w-0 gap-1 border-b border-border pb-3">
-            <span className="text-xs font-semibold leading-4 text-text-tertiary">
+        <ScrollAreaContent className="grid min-w-0 gap-2.5 px-3 pb-3 pt-2.5">
+          <div className="grid min-w-0 gap-0.5 border-b border-border pb-2.5">
+            <span className="text-[11px] font-medium leading-4 text-text-tertiary">
               Selected song
             </span>
             <h3
-              className="m-0 mt-1 overflow-hidden text-ellipsis whitespace-nowrap text-lg font-semibold leading-6 text-foreground"
+              className="m-0 overflow-hidden text-ellipsis whitespace-nowrap text-base font-semibold leading-[22px] text-foreground"
               id="song-details-title"
               title={song?.title ?? selectedRow.title}
             >
               {selectedRow.title}
             </h3>
-            <p className="m-0 mt-1 text-xs text-text-secondary">{summary}</p>
+            <p className="m-0 text-xs leading-4 text-text-secondary">{summary}</p>
           </div>
 
           <section
             data-slot="inspector-readiness"
             data-readiness={readiness.state}
-            className="grid min-w-0 gap-1.5 border-b border-border pb-3"
+            className="grid min-w-0 gap-1.5 border-b border-border pb-2.5"
             aria-labelledby="inspector-readiness-title"
             aria-busy={readiness.state === 'pending'}
             aria-live="polite"
             aria-atomic="true"
           >
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
               <h4
                 id="inspector-readiness-title"
-                className="m-0 text-sm font-semibold leading-5 text-foreground"
+                className="m-0 text-xs font-medium leading-4 text-text-tertiary"
               >
                 Readiness
               </h4>
@@ -242,19 +242,24 @@ export function SongDetailsView({ useStore }: SongDetailsViewProps) {
           </section>
 
           {sheet && (
-            <section className="grid min-w-0 gap-2" aria-labelledby="sheet-analysis-title">
-              <h4
-                className="mb-0 text-sm font-semibold leading-5 text-text-secondary"
-                id="sheet-analysis-title"
-              >
-                Sheet compatibility
-              </h4>
-              <p className="m-0 font-semibold capitalize text-foreground">
-                {sheet.format_label}
-                {sheet.schema_version === null ? '' : ` · schema ${sheet.schema_version}`}
-                {' · '}
-                {sheet.readiness.replaceAll('_', ' ')}
-              </p>
+            <section
+              className="grid min-w-0 gap-2 border-b border-border pb-2.5"
+              aria-labelledby="sheet-analysis-title"
+            >
+              <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                <h4
+                  className="m-0 text-xs font-medium leading-4 text-text-tertiary"
+                  id="sheet-analysis-title"
+                >
+                  Sheet compatibility
+                </h4>
+                <p className="m-0 text-right text-xs font-medium capitalize text-foreground">
+                  {sheet.format_label}
+                  {sheet.schema_version === null ? '' : ` · schema ${sheet.schema_version}`}
+                  {' · '}
+                  {sheet.readiness.replaceAll('_', ' ')}
+                </p>
+              </div>
               {sheet.error_message && (
                 <p
                   className="m-0 rounded-control border border-danger-border bg-danger-surface px-2 py-1.5 text-xs text-danger"
@@ -519,17 +524,13 @@ export function SongDetailsView({ useStore }: SongDetailsViewProps) {
           )}
 
           <section
-            className="mt-0 flex min-w-0 items-center justify-between gap-3 border-b border-border py-2 data-[risk=low]:text-success data-[risk=medium]:text-warning data-[risk=high]:text-danger data-[risk=unknown]:text-muted-foreground"
+            className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-b border-border pb-2.5 data-[risk=low]:text-success data-[risk=medium]:text-warning data-[risk=high]:text-danger data-[risk=unknown]:text-muted-foreground"
             data-risk={song?.risk.level ?? 'unknown'}
           >
-            <div className="min-w-0">
-              <span className="text-xs font-semibold leading-4 text-text-tertiary">
-                Timing risk
-              </span>
-              <strong className="mt-1 block text-[13px] font-semibold">
-                {song?.risk.headline ?? (detailError ? 'Unavailable' : '…')}
-              </strong>
-            </div>
+            <span className="text-xs font-medium leading-4 text-text-tertiary">Timing risk</span>
+            <strong className="min-w-0 break-words text-right text-xs font-semibold leading-4">
+              {song?.risk.headline ?? (detailError ? 'Unavailable' : '…')}
+            </strong>
           </section>
 
           {showRiskGuidance ? (

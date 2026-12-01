@@ -33,6 +33,40 @@ bundle target. The valid WP2 browser profiles remain revision-bound evidence at 
 source and are linked from [HISTORY.md](HISTORY.md); re-use them for this polish checkpoint rather
 than repeating unchanged performance runs. Browser profiles do not establish native timing.
 
+## Receipt-bound native catalog profiling
+
+Native library measurements must use a fresh artifact tied to the clean committed checkout.
+Close any running Sky Auto Player instance normally; the profiler refuses to run alongside
+an existing shell and never terminates an unrelated process. Use the repository-pinned Bun
+and Rust toolchains. The receipt builder installs frozen dependencies, recreates the ignored
+frontend distribution, verifies its digest across the Cargo build, reads the actual Cargo
+artifact, and checks embedded commit/compiler metadata with `--selftest-build-info`.
+The asset digest is not a substitute for the release source-fingerprint contract.
+The receipt and benchmark output paths must be new, ignored files.
+
+From the repository root in PowerShell (with the pinned Bun on PATH):
+
+```powershell
+bun scripts/verify-bun-pin.mjs
+$evidence = Join-Path (Get-Location) "apps/desktop/test-results/native-profile"
+$receipt = Join-Path $evidence "build-receipt.json"
+$report = Join-Path $evidence "library.json"
+node apps/desktop/scripts/build-profile-receipt.mjs "--output=$receipt" --profile=debug
+if ($LASTEXITCODE -ne 0) { throw "Receipt build failed" }
+$artifact = Get-Content -Raw $receipt | ConvertFrom-Json
+node apps/desktop/scripts/profile-builtin-library.mjs "--exe=$($artifact.executable)" "--build-receipt=$receipt" "--output=$report"
+if ($LASTEXITCODE -ne 0) { throw "Library profile failed" }
+```
+
+Use a different evidence directory for every revision or repeated run. The profiler rejects
+missing receipts, changed source identities and executable digest mismatches. Record raw evidence
+and host/build details with the reviewed source; do not compare different profiles or fixtures
+as equivalent. For startup use the existing packaged startup benchmark with an explicitly
+identified packaged executable and installation resource root, not an assumed debug binary.
+No physical playback, gameplay input or Windows `SendInput` is part of this profiling path.
+Browser captures and hosted build success alone do not establish local native latency or DPI
+qualification.
+
 ## Website setup and checks
 
 The static site has its own frozen install and runs without the Rust workspace:

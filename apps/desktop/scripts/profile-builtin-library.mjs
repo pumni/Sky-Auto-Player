@@ -1,5 +1,4 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, release, tmpdir } from 'node:os';
@@ -7,6 +6,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { readRustPin, verifyInstalledRust } from '../../../scripts/rust-pin.mjs';
+import { verifyProfileProvenance } from './profile-provenance.mjs';
 
 /* global window, document, location, HTMLElement, requestAnimationFrame */
 
@@ -25,31 +25,18 @@ const options = Object.fromEntries(
 );
 const exe = resolve(options.exe ?? join(root, 'target/debug/sky_desktop_shell.exe'));
 const output = resolve(options.output ?? join(tmpdir(), 'sky-builtin-library-profile.json'));
-if (!existsSync(exe)) throw new Error(`Tauri shell is missing: ${exe}`);
 if (existsSync(output)) throw new Error(`Refusing to overwrite existing evidence: ${output}`);
-mkdirSync(dirname(output), { recursive: true });
-
-const sourceHead = spawnSync('git', ['rev-parse', 'HEAD'], {
-  cwd: root,
-  encoding: 'utf8',
-}).stdout.trim();
-const sourceBranch = spawnSync('git', ['branch', '--show-current'], {
-  cwd: root,
-  encoding: 'utf8',
-}).stdout.trim();
-const sourceStatus = spawnSync('git', ['status', '--porcelain=v1'], {
-  cwd: root,
-  encoding: 'utf8',
+const provenance = verifyProfileProvenance({
+  root,
+  exe,
+  expectedSourceSha: options['expected-source-sha'],
+  buildReceiptPath: options['build-receipt'],
+  rustPin,
 });
-if (sourceStatus.status !== 0) {
-  throw new Error(`Cannot verify source worktree status: ${sourceStatus.stderr.trim()}`);
-}
-if (sourceBranch !== 'feat/builtin-library-paging' || sourceStatus.stdout.trim()) {
-  throw new Error(
-    `Profile requires a clean committed feat/builtin-library-paging worktree; branch=${sourceBranch} status=${sourceStatus.stdout.trim()}`,
-  );
-}
-const exeSha256 = createHash('sha256').update(readFileSync(exe)).digest('hex');
+mkdirSync(dirname(output), { recursive: true });
+const sourceHead = provenance.source_head;
+const sourceBranch = provenance.source_branch;
+const exeSha256 = provenance.executable_sha256;
 if (process.platform === 'win32') {
   const activeShells = spawnSync(
     'pwsh',
@@ -172,13 +159,16 @@ async function pageMetrics(page, cdp, shellPid) {
   const [heap, performanceMetrics, dom, shell] = await Promise.all([
     cdp.send('Runtime.getHeapUsage').catch(() => null),
     cdp.send('Performance.getMetrics').catch(() => null),
-    page.evaluate(() => ({
-      nodes: document.querySelectorAll('*').length,
-      rows: document.querySelectorAll('.track-table-row').length,
-      scrollHeight: document.querySelector('.track-table')?.scrollHeight ?? 0,
-      clientHeight: document.querySelector('.track-table')?.clientHeight ?? 0,
-      scrollTop: document.querySelector('.track-table')?.scrollTop ?? 0,
-    })),
+    page.evaluate(() => {
+      const table = document.querySelector('[data-track-table-viewport]');
+      return {
+        nodes: document.querySelectorAll('*').length,
+        rows: document.querySelectorAll('[data-slot="track-row"]').length,
+        scrollHeight: table?.scrollHeight ?? 0,
+        clientHeight: table?.clientHeight ?? 0,
+        scrollTop: table?.scrollTop ?? 0,
+      };
+    }),
     processMemory(shellPid),
   ]);
   const metricMap = Object.fromEntries(
@@ -220,10 +210,15 @@ function ensureOwnedTempPath(path) {
 
 const report = {
   source_head: sourceHead,
+  desktop_tree: provenance.desktop_tree,
   source_branch: sourceBranch,
-  source_worktree_clean: true,
-  build_command:
-    'cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell',
+  source_worktree_clean: provenance.source_worktree_clean,
+  expected_source_sha: provenance.expected_source_sha,
+  rust_pin: provenance.rust_pin,
+  bun_pin: provenance.bun_pin,
+  build_receipt: provenance.build_receipt,
+  build_command: provenance.build_receipt.build_command,
+  build_profile: provenance.build_receipt.build_profile,
   executable: exe,
   executable_sha256: exeSha256,
   captured_at_utc: new Date().toISOString(),
@@ -234,8 +229,7 @@ const report = {
     cpu: cpus()[0]?.model ?? 'unknown',
     logical_processors: cpus().length,
   },
-  harness:
-    'Windows Tauri debug shell with packaged-assets and WebView2; 21 sequential exact-warm samples plus 21 alternating accepted base→shift+1→base pairs per available window; explicit ordered song IDs; no playback or gameplay input',
+  harness: `Windows Tauri ${provenance.build_receipt.build_profile} shell with packaged-assets and WebView2; 21 sequential exact-warm samples plus 21 alternating accepted base→shift+1→base pairs per available window; explicit ordered song IDs; no playback or gameplay input`,
   fixture:
     'Package D fixture v1: one deterministic one-note JSON user song per row; 96/1000/10000 user rows; built-in resource remains the verified 96-song catalog',
   sizes: [],
@@ -318,7 +312,7 @@ for (const size of widths) {
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
     try {
-      await page.locator('.workbench').waitFor({ timeout: 15_000 });
+      await page.locator('[data-slot="workbench"]').waitFor({ timeout: 15_000 });
     } catch (error) {
       const state = await page
         .evaluate(() => ({
@@ -335,7 +329,7 @@ for (const size of widths) {
     if (!(await page.evaluate(() => !!window.__TAURI_INTERNALS__))) {
       throw new Error('Connected page is not the Tauri application');
     }
-    await page.locator('.track-table').waitFor({ timeout: 60_000 });
+    await page.locator('[role="grid"]').waitFor({ timeout: 60_000 });
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Performance.enable');
 
@@ -532,22 +526,29 @@ for (const size of widths) {
       }
     }
 
-    const searchbox = page.getByLabel('Search All Songs');
+    const searchbox = page.getByLabel(/Search (All Songs|Built-in Songs|current source)/i);
     await searchbox.fill('Package D fixture');
     await page.waitForFunction(
       (expected) =>
-        document.querySelector('.track-browser-count')?.textContent?.includes(`${expected} songs`),
+        document
+          .querySelector('[data-slot="track-browser-count"]')
+          ?.textContent?.includes(`${expected} songs`),
       size,
       { timeout: 60_000 },
     );
+    await page.locator('[data-slot="track-row"]').first().waitFor({ timeout: 15_000 });
     sizeReport.memory.before_frontend_scroll_sweep = await pageMetrics(page, cdp, native.pid);
     sizeReport.frontend_scroll_sweep = await page.evaluate(async (count) => {
-      const table = document.querySelector('.track-table');
+      const table = document.querySelector('[data-track-table-viewport]');
       if (!(table instanceof HTMLElement)) throw new Error('TrackTable viewport was not found');
+      const row = table.querySelector('[data-slot="track-row"]');
+      if (!(row instanceof HTMLElement)) throw new Error('Rendered track row was not found');
+      const rowPitch = row.getBoundingClientRect().height;
+      if (!Number.isFinite(rowPitch) || rowPitch <= 0) throw new Error('Invalid track row pitch');
       const targets = [];
       const maximum = Math.max(0, table.scrollHeight - table.clientHeight);
       for (let index = 0; index < count; index += 100) {
-        const top = Math.min(maximum, index * 46);
+        const top = Math.min(maximum, index * rowPitch);
         table.scrollTop = top;
         table.dispatchEvent(new Event('scroll', { bubbles: true }));
         targets.push(top);
@@ -558,6 +559,7 @@ for (const size of widths) {
       await new Promise(requestAnimationFrame);
       return {
         jumps: targets.length,
+        row_pitch_px: rowPitch,
         maximum_scroll_top_px: maximum,
         returned_to_start: table.scrollTop === 0,
       };

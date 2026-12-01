@@ -3,7 +3,7 @@
 The app shell presents the Library Navigator, Track Browser, Inspector, and fixed Player Dock.
 `apps/desktop/src/app/App.tsx` renders `<Workbench />` and `<PlayerBar />` as siblings inside the
 `data-app-shell` root. `Workbench.tsx` contains the Library Navigator, Track Browser, Inspector, and
-their separators only. `PlayerBar.tsx` owns the fixed 92 px Player Dock outside the Workbench subtree.
+their separators only. `PlayerBar.tsx` owns the framed 76 px Player Dock (80 px shell row including the 4 px bottom gutter) outside the Workbench subtree.
 The Inspector presents Song Details and Runtime Diagnostics in both docked and compact layouts.
 
 ## Frontend ownership
@@ -11,13 +11,21 @@ The Inspector presents Song Details and Runtime Diagnostics in both docked and c
 `apps/desktop/src/app/App.tsx` owns the app-shell composition: it renders `AppTitleBar`, `<Workbench />`,
 and `<PlayerBar />` as sibling children inside `[data-app-shell]`.
 `apps/desktop/src/components/workbench/Workbench.tsx` composes the Library Navigator, Track Browser,
-Inspector, and their separators only. `apps/desktop/src/components/player/PlayerBar.tsx` owns the fixed
-92 px Player Dock and is outside the Workbench subtree.
+Inspector, and their separators only. `apps/desktop/src/components/player/PlayerBar.tsx` owns the framed
+76 px Player Dock (80 px shell row with 4 px inset and bottom gutter) and is outside the Workbench subtree.
 `apps/desktop/src/components/workbench/workbenchGeometry.ts` is the pure geometry owner;
 `MIN_TRACK_BROWSER_WIDTH` is the single 420 px source passed to the workbench as
 `--min-track-browser-width`. The separator is 4 px wide and is measured from its rendered element.
 `apps/desktop/src/components/workbench/useWorkbenchLayout.ts` connects
 measured viewport changes and separator input to the geometry policy.
+`apps/desktop/src/components/workbench/useWorkbenchMotion.ts` owns the explicit pane collapse/expand
+transition lifecycle (`190 ms` `cubic-bezier(0.2, 0, 0, 1)` Web Animations API on `flexBasis`,
+`80 ms` label exit, `110 ms` delayed label entry), validating start/target geometry against
+`solveWorkbenchGeometry`, reversing cleanly from current rendered widths, anchoring compact rails
+to their outer edges, handing off pointer drag from live rendered width, preserving Details and
+Runtime secondary tab/scroll context, and cancelling synchronously on pointer drag, keyboard
+resize, viewport/revision changes, reduced motion, theme application, or unmount without per-frame
+React state or preference writes.
 `apps/desktop/src/components/workbench/workbenchDragPolicy.ts` keeps resize rebasing and in-session
 topology decisions transient. `apps/desktop/src/components/workbench/useWorkbenchPreferences.ts`
 loads and updates the UI layout, while `apps/desktop/src/state/workbenchPreferences.ts` validates and
@@ -36,8 +44,9 @@ attributes provide stable UI ownership and browser-test anchors; CSS classes are
 Production action controls use the shared `Button` variants: `default` for primary actions,
 `outline` or `secondary` for supporting actions, `ghost` for quiet icon/navigation actions, and
 `destructive` for irreversible confirmations. Native window-caption buttons remain platform
-controls with their existing hit targets. The Player Dock uses a 92 px grid with equal flexible
-side columns around a centered transport column capped at 600 px or 45 vw. At compact widths it
+controls with their existing hit targets. The Player Dock uses a framed 76 px surface (4 px shell
+inset and bottom gutter) with equal flexible side columns around a centered transport column capped
+at 600 px or 45 vw, an inline elapsed/progress/total timeline row, and inline status/risk badges. At compact widths it
 keeps song title, playback status, test-mode label, timeline, and centered transport visible while
 removing the decorative note glyph. The test-mode label uses “Test mode” in both wide and compact layouts; confirmed active sessions
 announce “Test mode: no keyboard input is sent.” while prepared dry-run intent announces
@@ -52,9 +61,25 @@ instantly (`0ms`) via a transient `data-theme-applying` attribute in `applyAppea
 
 The Library's empty Playlists action uses an outline while Built-in Songs are available and a filled
 primary style when that source is unavailable. Its help text stays short and explains the playlist's
-purpose. The Track Browser heading responds to its measured center-pane width: at 680 px and above
-it uses 20/28 px type in a 40 px header; below 680 px it uses 16/22 px type in a 32 px header.
-The result count shares the title baseline, and track rows remain 46 px tall.
+purpose. The Track Browser heading stays fixed at 36 px tall with 14/20 px title typography and 12 px count
+across all pane widths, and track rows remain 40 px tall via the shared `trackTableGeometry.ts` contract.
+The Inspector uses a single 36 px top-flush connected-tab header (`Details` and `Runtime`) with 10 px
+inner convex corners and concave shoulders, and an open bottom seam. The first tab starts at the
+outer frame without a leading inset; when selected, the pane owns its outer left edge and corner,
+so there is no redundant left shoulder or parallel left border. Connected tabs reserve a 1 px top
+and side border, transparent when unselected and matching the Inspector frame when selected
+(normal or overlay border role according to presentation). Unselected tabs use a neutral rounded
+10 px inset hover surface (4 px vertical, 3 px horizontal), without drawing a connected frame
+or changing selection or hit geometry. Connected labels use the same semibold weight in both
+states; frame and foreground express selection without changing intrinsic label width.
+Secondary Runtime views (`Performance`, `Timing`, `Events`) use a compact 32 px `line` tab strip with
+an inset 6 px rounded neutral hover surface above the independent selection underline. Symmetric 3 px
+vertical insets and a fixed 16 px line height center the label within the hover surface; the full tab
+remains the hit target. Both hover treatments respect reduced motion and forced colors.
+Library and collapsed Inspector rails share
+the 48 px rail geometry with 40 px targets, 24 px glyphs centered at 24 px, a stable leading Library
+toggle anchor and persistent primary-item Tooltip DOM identity, and a close-fitting neutral 1 px selected
+outline. All shared layout dimensions project from `workbenchGeometry.ts` via CSS custom properties.
 Selected rows keep the selection surface and accent rail; playing rows keep a distinct playing
 surface, music glyph, and accent title. When one row is both selected and playing, the selected
 surface/rail and the playing glyph remain visible together, and hover preserves each row's state.
@@ -150,8 +175,8 @@ Responsive presentation and temporary geometry are computed from measured CSS wi
 changing DPI does not write those preferences. Docked separators remain available to pointer and
 keyboard users; the overlay has no resize separator.
 
-The geometry contract keeps the Track Browser at least 420 px, track rows at 46 px, and the Player
-Dock at 92 px. The active Workbench layout and CSS variable values are measured by unit and browser
+The geometry contract keeps the Track Browser at least 420 px, track rows at 40 px, and the framed
+Player Dock at 76 px (80 px shell row with 4 px gutter). The active Workbench layout and CSS variable values are measured by unit and browser
 E2E tests; pane geometry must remain within the viewport, including when a separator reaches its
 clamped bounds.
 The registered Navigator and Inspector width properties use `inherits: false`; live resizing writes
@@ -161,15 +186,23 @@ Ordinary overflowing panels use the source-owned `components/ui/scroll-area.tsx`
 Base UI's native scroll viewport and custom scrollbar parts. Each active content panel has one
 scroll viewport; the Details and Runtime tabs own independent viewports, and Runtime's
 Performance, Timing, and Events tabs each own one viewport beneath their fixed tab list. The
-library and Settings navigation/content panes use the same component. Ordinary scrollbars stay
-transparent and non-interactive until Base UI reports actual scrolling or the thumb is being
-dragged; hover and focus alone do not reveal them. They fade in over 80 ms and fade out over 180 ms
-after scrolling settles, with transitions removed for reduced motion. Forced-colors mode keeps an
-overflow scrollbar visible so the scroll position remains discoverable. Thumb colors use neutral
-theme-derived roles, not foreground text colors. There is no app-wide native scrollbar override or
-per-region scroll timer. The Track Browser gives TanStack Virtual the actual Base UI viewport
-element as its scroll element, preserving row height, keyboard navigation, page reset, and
-scroll-to-index behavior. Select and menu popups keep their own library-managed scrolling.
+library, Settings navigation/content panes, playback popovers and update dialogs use the same
+component. Hovering an overflowing scroll region reveals its scrollbar before scrolling; Workbench
+panes extend that activation area to their fixed headings. The scrollbar remains visible during
+actual scrolling or thumb drag and hides after the pointer leaves and scrolling/dragging settles.
+Shared scrollbars fade in over 80 ms and fade out over 180 ms, with transitions removed for reduced
+motion. Forced-colors mode keeps an overflow scrollbar visible so the scroll position remains
+discoverable. Thumb colors use neutral theme-derived roles, not foreground text colors. There is
+no per-region scroll timer or app-wide native scrollbar override. The Songs heading, count and heading actions scroll in the same Base UI
+viewport as the virtualized rows. The 32 px column header sticks to its top edge; pagination stays
+outside the viewport. The semantic grid owns keyboard focus and row indices, while the viewport
+owns scrolling and its visible focus outline. TanStack Virtual uses the viewport and measured
+heading height plus column height as its scroll margin, subtracting that margin from row-frame
+offsets and reserving sticky-header scroll padding. Empty states retain the heading. Both rail
+toggle controls use a centered 32 × 28 px target in the existing 36 px heading; 40 px navigation
+tiles and the 24 px icon anchors stay unchanged. Select and menu popups keep their native
+library-managed scrolling, revealing the native thumb on hover or visible keyboard focus without
+changing scrollbar width. Touch and forced-colors keep platform defaults for native scrollbars.
 
 Runtime metrics, timing plots, events, and trace export remain available in either presentation.
 The Inspector ends above the Player Dock, which keeps its own independent geometry and controls.
@@ -340,8 +373,9 @@ pixel or prove Windows High Contrast or packaged WebView2 behavior.
 - `apps/desktop/src/components/utility/UtilityPane.test.tsx` covers utility tab selection, keyboard tab
   movement, the lazy Diagnostics mount, and close focus restoration.
 - `apps/desktop/src/components/workbench` unit tests plus `apps/desktop/tests/e2e/workbench-layout.spec.ts`,
-  `apps/desktop/tests/e2e/workbench-resize.spec.ts`, and
-  `apps/desktop/tests/e2e/workbench-state-regression.spec.ts` cover pane geometry, pointer/keyboard
+  `apps/desktop/tests/e2e/workbench-resize.spec.ts`, `apps/desktop/tests/e2e/workbench-motion.spec.ts`,
+  and `apps/desktop/tests/e2e/workbench-state-regression.spec.ts` cover pane geometry, explicit
+  reversible pane transitions, interruption handling, focus/scroll preservation, pointer/keyboard
   resize, focus/ARIA state, responsive topology, and preference v5 persistence.
 - `apps/desktop/tests/e2e/settings-diagnostics.spec.ts`,
   `apps/desktop/tests/e2e/theme-accessibility.spec.ts`,

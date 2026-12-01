@@ -74,6 +74,31 @@ async function readReleaseNotesScrollState(notesRegion: Locator) {
   }, finalNoteLine);
 }
 
+test('release notes reveal their scrollbar on hover before scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 448 });
+  await page.goto('/?mockReleaseNotes=maximum');
+  await page.getByRole('button', { name: /Open update 4\.0\.0-alpha\.2-mock/ }).click();
+  const dialog = page.getByRole('dialog');
+  const notes = dialog.getByRole('region', { name: 'What’s new' });
+  const scrollbar = dialog
+    .locator('[data-slot="scroll-area"]:has([data-slot="update-notes-region"])')
+    .locator('[data-slot="scroll-area-scrollbar"]');
+  await expect
+    .poll(() => notes.evaluate((element) => element.scrollHeight > element.clientHeight))
+    .toBe(true);
+  await page.mouse.move(0, 0);
+  await expect(scrollbar).toHaveCSS('opacity', '0');
+  const top = await notes.evaluate((element) => element.scrollTop);
+  await notes.hover();
+  await expect(scrollbar).toHaveCSS('opacity', '1');
+  await expect(scrollbar).toHaveCSS('pointer-events', 'auto');
+  expect(await notes.evaluate((element) => element.scrollTop)).toBe(top);
+
+  await page.mouse.move(0, 0);
+  await expect(scrollbar).toHaveCSS('opacity', '0');
+  await expect(scrollbar).toHaveCSS('pointer-events', 'none');
+});
+
 test('update modal adapts to release-note length and viewport geometry', async ({
   page,
 }, testInfo) => {

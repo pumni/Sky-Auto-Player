@@ -467,13 +467,13 @@ test('Auto Play advances while Built-in browsing keeps selection and page separa
 }) => {
   await page.setViewportSize({ width: 1200, height: 760 });
   await page.goto('/?mockPlaybackDurationMs=120000&mockStartDelayMs=10');
-  const list = page.locator('[role="grid"]');
+  const list = page.locator('[data-track-table-viewport]');
   await page.getByRole('button', { name: 'Next page' }).click();
   await expect(page.getByRole('grid', { name: 'Built-in Songs, page 2' })).toBeVisible();
   await page.getByRole('button', { name: 'Next page' }).click();
   await expect(page.getByRole('grid', { name: 'Built-in Songs, page 3' })).toBeVisible();
   await list.evaluate((element) => {
-    element.scrollTop = 48 * 46;
+    element.scrollTop = 48 * 40;
     element.dispatchEvent(new Event('scroll'));
   });
   const selectedRow = page.getByRole('row', { name: /Song 249/ });
@@ -506,7 +506,7 @@ test('Auto Play advances while Built-in browsing keeps selection and page separa
   await expect(nowPlayingRow).toHaveCount(0);
   await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(0);
   await list.evaluate((element) => {
-    element.scrollTop = 48 * 46;
+    element.scrollTop = 48 * 40;
     element.dispatchEvent(new Event('scroll'));
   });
   await expect(nowPlayingRow).toHaveAttribute('aria-current', 'true');
@@ -521,13 +521,13 @@ test('natural Auto Play preserves the Built-in page and selection while advancin
   await page.setViewportSize({ width: 1200, height: 760 });
   await openControlledAutoPlay(page);
   try {
-    const list = page.locator('[role="grid"]');
+    const list = page.locator('[data-track-table-viewport]');
     await page.getByRole('button', { name: 'Next page' }).click();
     await expect(page.getByRole('grid', { name: 'Built-in Songs, page 2' })).toBeVisible();
     await page.getByRole('button', { name: 'Next page' }).click();
     await expect(page.getByRole('grid', { name: 'Built-in Songs, page 3' })).toBeVisible();
     await list.evaluate((element) => {
-      element.scrollTop = 48 * 46;
+      element.scrollTop = 48 * 40;
       element.dispatchEvent(new Event('scroll'));
     });
     const selectedRow = page.getByRole('row', { name: /Song 249/ });
@@ -560,7 +560,7 @@ test('natural Auto Play preserves the Built-in page and selection while advancin
     await expect(nowPlayingRow).toHaveCount(0);
     await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(0);
     await list.evaluate((element) => {
-      element.scrollTop = 48 * 46;
+      element.scrollTop = 48 * 40;
       element.dispatchEvent(new Event('scroll'));
     });
     await expect(nowPlayingRow).toHaveAttribute('aria-current', 'true');
@@ -582,7 +582,7 @@ test('Now Playing does not pull a browsed search context back to the playback co
   await expect(player.getByText('Playing', { exact: true })).toBeVisible();
 
   await page.getByLabel('Search Built-in Songs').fill('Song');
-  const list = page.locator('[role="grid"]');
+  const list = page.locator('[data-track-table-viewport]');
   await expect(page.locator('[data-slot="track-browser-count"]')).toHaveText('485 songs');
   await list.evaluate((element) => {
     element.scrollTop = 2800;

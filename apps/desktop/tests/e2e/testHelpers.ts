@@ -765,10 +765,10 @@ export function expectPlayerBarGeometry(
       ),
     ).toBeLessThanOrEqual(0.75);
   }
-  expect(geometry.player.height).toBe(92);
+  expect(geometry.player.height).toBe(76);
   expect(
     geometry.timeline.y - (geometry.primary.y + geometry.primary.height),
-  ).toBeGreaterThanOrEqual(6);
+  ).toBeGreaterThanOrEqual(2);
   expect(geometry.documentWidth).toBeLessThanOrEqual(geometry.viewportWidth);
   expect(geometry.documentHeight).toBeLessThanOrEqual(geometry.viewportHeight);
   expect(Object.keys(geometry.visibleControls)).toHaveLength(5);

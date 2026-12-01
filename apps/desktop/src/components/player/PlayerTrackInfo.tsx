@@ -112,7 +112,7 @@ export function PlayerTrackInfo({ useStore }: PlayerTrackInfoProps) {
             <Button
               variant="ghost"
               size="icon-sm"
-              className={`size-[30px] max-[700px]:size-[28px] flex-none rounded-full p-0 text-text-tertiary hover:bg-control-hover hover:text-accent-ink focus-visible:text-accent-ink ${liked ? 'text-accent-ink' : ''}`}
+              className={`size-7 flex-none rounded-full p-0 text-text-tertiary hover:bg-control-hover hover:text-accent-ink focus-visible:text-accent-ink ${liked ? 'text-accent-ink' : ''}`}
               type="button"
               aria-label={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
               aria-pressed={liked}
@@ -146,17 +146,17 @@ export function PlayerTrackInfo({ useStore }: PlayerTrackInfoProps) {
               {TEST_MODE_LABEL}
             </StatusBadge>
           )}
+          {preparedRisk && ['medium', 'high'].includes(preparedRisk.level) && (
+            <StatusBadge
+              className="shrink-0"
+              tone={preparedRisk.level === 'high' ? 'danger' : 'warning'}
+              aria-label={preparedRisk.headline}
+              title={preparedRisk.headline}
+            >
+              {preparedRisk.level === 'high' ? 'High risk' : 'Medium risk'}
+            </StatusBadge>
+          )}
         </div>
-        {preparedRisk && ['medium', 'high'].includes(preparedRisk.level) && (
-          <StatusBadge
-            className="w-fit shrink-0"
-            tone={preparedRisk.level === 'high' ? 'danger' : 'warning'}
-            aria-label={preparedRisk.headline}
-            title={preparedRisk.headline}
-          >
-            {preparedRisk.level === 'high' ? 'High risk' : 'Medium risk'}
-          </StatusBadge>
-        )}
       </div>
     </div>
   );

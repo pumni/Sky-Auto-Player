@@ -7,8 +7,11 @@ import { StatusBadge, type StatusBadgeTone } from '../ui/StatusBadge';
 import { Button } from '../ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { TrackActionsMenu } from './TrackActionsMenu';
-
-export const TRACK_ROW_HEIGHT_PX = 46;
+import {
+  TRACK_ROW_HEIGHT_PX,
+  TRACK_TABLE_GRID_CLASS,
+  TRACK_TABLE_ROW_INSET_CLASS,
+} from './trackTableGeometry';
 
 interface TrackRowProps {
   index: number;
@@ -85,7 +88,7 @@ export const TrackRow = memo(function TrackRow({
   return (
     <div
       id={`song-row-${row.song_id}`}
-      className={`group absolute inset-x-1.5 grid min-w-0 grid-cols-[36px_minmax(0,1fr)_32px_72px_76px] items-center gap-2 rounded-control border-l-2 px-[10px] pr-3 text-sm font-normal leading-5 text-foreground outline-none transition-colors duration-fast hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring @max-[520px]/track-browser:right-1 @max-[520px]/track-browser:grid-cols-[30px_minmax(0,1fr)_32px_76px] @max-[520px]/track-browser:px-1 @max-[520px]/track-browser:pr-2 @max-[520px]/track-browser:text-[13px] @max-[520px]/track-browser:font-medium @max-[440px]/track-browser:left-1 @max-[440px]/track-browser:right-1 @max-[440px]/track-browser:grid-cols-[26px_minmax(0,1fr)_32px_70px] @max-[440px]/track-browser:gap-[5px] @max-[440px]/track-browser:pl-0.5 @max-[440px]/track-browser:pr-1 motion-reduce:transition-none ${selected ? 'border-l-accent-ink bg-selection' : playing ? 'border-l-transparent bg-playing' : 'border-l-transparent'} data-[state=selected]:hover:bg-selection data-[state=selected]:focus-visible:bg-selection data-[state=playing]:hover:bg-playing data-[state=playing]:focus-visible:bg-playing data-[state=selected-playing]:hover:bg-selection data-[state=selected-playing]:focus-visible:bg-selection`}
+      className={`group absolute ${TRACK_TABLE_GRID_CLASS} ${TRACK_TABLE_ROW_INSET_CLASS} rounded-control border-l-2 text-sm font-normal leading-5 text-foreground outline-none transition-colors duration-fast hover:bg-row-hover focus-visible:ring-2 focus-visible:ring-ring @max-[520px]/track-browser:text-[13px] @max-[520px]/track-browser:font-medium motion-reduce:transition-none ${selected ? 'border-l-accent-ink bg-selection' : playing ? 'border-l-transparent bg-playing' : 'border-l-transparent'} data-[state=selected]:hover:bg-selection data-[state=selected]:focus-visible:bg-selection data-[state=playing]:hover:bg-playing data-[state=playing]:focus-visible:bg-playing data-[state=selected-playing]:hover:bg-selection data-[state=selected-playing]:focus-visible:bg-selection`}
       data-selected={selected}
       data-playing={playing}
       data-state={
@@ -234,7 +237,7 @@ export const VirtualTrackRow = memo(function VirtualTrackRow({
   if (!row) {
     return (
       <div
-        className="absolute inset-x-1.5 grid min-w-0 grid-cols-[36px_minmax(0,1fr)_32px_72px_76px] items-center gap-2 px-[10px] pr-3 text-sm leading-5 text-text-tertiary opacity-70 @max-[520px]/track-browser:grid-cols-[30px_minmax(0,1fr)_32px_76px] @max-[520px]/track-browser:px-1 @max-[520px]/track-browser:pr-2 @max-[520px]/track-browser:text-[13px] @max-[440px]/track-browser:grid-cols-[26px_minmax(0,1fr)_32px_70px] @max-[440px]/track-browser:gap-[5px] @max-[440px]/track-browser:px-0.5 @max-[440px]/track-browser:pr-1"
+        className={`absolute ${TRACK_TABLE_GRID_CLASS} ${TRACK_TABLE_ROW_INSET_CLASS} border-l-2 border-l-transparent text-sm leading-5 text-text-tertiary opacity-70 @max-[520px]/track-browser:text-[13px]`}
         role="row"
         aria-busy="true"
         aria-rowindex={index + 2}

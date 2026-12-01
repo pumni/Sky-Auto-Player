@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type KeyboardEvent,
+  type ReactNode,
   type Ref,
   useCallback,
   useEffect,
@@ -18,7 +19,8 @@ import {
   selectNowPlayingSongId,
   selectRowAtIndex,
 } from '../../state/store';
-import { TRACK_ROW_HEIGHT_PX, VirtualTrackRow } from './TrackRow';
+import { VirtualTrackRow } from './TrackRow';
+import { TRACK_ROW_HEIGHT_PX, TRACK_TABLE_HEADER_HEIGHT_PX } from './trackTableGeometry';
 import { TrackTableHeader } from './TrackTableHeader';
 import {
   ScrollAreaContent,
@@ -35,6 +37,7 @@ export interface TrackTableHandle {
 interface TrackTableProps {
   useStore: DesktopStoreHook;
   locateSelectedRef?: Ref<TrackTableHandle>;
+  header?: ReactNode;
 }
 
 function libraryScopeKey(library: DesktopStore['library']): string {
@@ -118,8 +121,22 @@ function observeDimensions(
   return () => observer.disconnect();
 }
 
-export function TrackTable({ useStore, locateSelectedRef }: TrackTableProps) {
+export function TrackTable({ useStore, locateSelectedRef, header }: TrackTableProps) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const observeHeader = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    const measure = () => setHeaderHeight(element.getBoundingClientRect().height);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  // The heading scrolls away; the column row remains sticky. Item offsets are
+  // measured from the viewport, but rendered rows are positioned in their own frame.
+  const scrollMargin = headerHeight + TRACK_TABLE_HEADER_HEIGHT_PX;
   const setScrollElement = useCallback((element: HTMLDivElement | null) => {
     parentRef.current = element;
   }, []);
@@ -152,6 +169,8 @@ export function TrackTable({ useStore, locateSelectedRef }: TrackTableProps) {
     getScrollElement: () => parentRef.current,
     estimateSize: () => TRACK_ROW_HEIGHT_PX,
     overscan: 10,
+    scrollMargin,
+    scrollPaddingStart: TRACK_TABLE_HEADER_HEIGHT_PX,
     observeElementRect: observeDimensions,
   });
   useImperativeHandle(
@@ -184,7 +203,7 @@ export function TrackTable({ useStore, locateSelectedRef }: TrackTableProps) {
           return;
         }
         virtualizer.scrollToIndex(index - pageOffset, { align: 'center' });
-        parentRef.current?.focus({ preventScroll: true });
+        gridRef.current?.focus({ preventScroll: true });
       },
     }),
     [isBuiltin, pageOffset, useStore, virtualizer],
@@ -199,14 +218,14 @@ export function TrackTable({ useStore, locateSelectedRef }: TrackTableProps) {
       return;
     }
     virtualizer.scrollToIndex(pending.index - pageOffset, { align: 'center' });
-    parentRef.current?.focus({ preventScroll: true });
+    gridRef.current?.focus({ preventScroll: true });
   }, [committedPage, isBuiltin, pageOffset, useStore, virtualizer]);
 
   const virtualItems = virtualizer.getVirtualItems();
   const renderedItems = useMemo(
     () =>
       virtualItems.length > 0
-        ? virtualItems
+        ? virtualItems.map(({ index, start }) => ({ index, start: start - scrollMargin }))
         : [
             ...Array.from({ length: Math.min(rowCount, 20) }, (_, index) => ({
               index,
@@ -216,7 +235,7 @@ export function TrackTable({ useStore, locateSelectedRef }: TrackTableProps) {
               ? [{ index: keyboardIndex, start: keyboardIndex * TRACK_ROW_HEIGHT_PX }]
               : []),
           ],
-    [keyboardIndex, rowCount, virtualItems],
+    [keyboardIndex, rowCount, scrollMargin, virtualItems],
   );
   const first = renderedItems[0]?.index ?? 0;
   const last = renderedItems.at(-1)?.index ?? -1;
@@ -319,7 +338,11 @@ export function TrackTable({ useStore, locateSelectedRef }: TrackTableProps) {
       scopeKey: libraryScopeKey(library),
     };
     setKeyboardIndex(nextLocal);
-    virtualizer.scrollToIndex(nextLocal, { align: 'auto' });
+    if (nextLocal === 0) {
+      virtualizer.scrollToOffset(0);
+    } else {
+      virtualizer.scrollToIndex(nextLocal, { align: 'auto' });
+    }
     const row = selectRowAtIndex(library, next);
     if (row) {
       pendingKeyboardNavigation.current = null;
@@ -397,34 +420,41 @@ export function TrackTable({ useStore, locateSelectedRef }: TrackTableProps) {
     <ScrollAreaRoot className="min-h-0 min-w-0 flex-1 bg-surface">
       <ScrollAreaViewport
         ref={setScrollElement}
-        className="size-full focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
-        role="grid"
-        aria-label={isBuiltin ? `Built-in Songs, page ${committedPage}` : 'Songs'}
-        aria-activedescendant={activeDescendantId}
-        aria-rowcount={rowCount + 1}
-        aria-busy={pendingPage !== null || undefined}
-        aria-multiselectable="false"
-        tabIndex={0}
-        onKeyDown={onTableKeyDown}
+        data-track-table-viewport=""
+        className="size-full"
+        style={{ scrollPaddingTop: TRACK_TABLE_HEADER_HEIGHT_PX }}
+        tabIndex={-1}
       >
-        <ScrollAreaContent className="relative min-h-full w-full bg-surface">
-          <div data-slot="track-table-frame" className="relative min-h-full min-w-0">
+        <ScrollAreaContent className="relative flex min-h-full w-full flex-col bg-surface">
+          {header && (
+            <div ref={observeHeader} className="flex-none">
+              {header}
+            </div>
+          )}
+          <div
+            ref={gridRef}
+            data-slot="track-table-frame"
+            className="relative min-w-0 flex-1 bg-surface outline-none"
+            role="grid"
+            aria-label={isBuiltin ? `Built-in Songs, page ${committedPage}` : 'Songs'}
+            aria-activedescendant={activeDescendantId}
+            aria-rowcount={rowCount + 1}
+            aria-busy={pendingPage !== null || undefined}
+            aria-multiselectable="false"
+            tabIndex={0}
+            onKeyDown={onTableKeyDown}
+          >
             <TrackTableHeader />
-            <div
-              className="relative min-h-full w-full"
-              style={{ height: virtualizer.getTotalSize() }}
-            >
-              {renderedItems.map((virtualRow) => {
-                return (
-                  <VirtualTrackRow
-                    key={virtualRow.index}
-                    index={virtualRow.index}
-                    sourceIndex={pageOffset + virtualRow.index}
-                    start={virtualRow.start}
-                    useStore={useStore}
-                  />
-                );
-              })}
+            <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+              {renderedItems.map((virtualRow) => (
+                <VirtualTrackRow
+                  key={virtualRow.index}
+                  index={virtualRow.index}
+                  sourceIndex={pageOffset + virtualRow.index}
+                  start={virtualRow.start}
+                  useStore={useStore}
+                />
+              ))}
             </div>
           </div>
         </ScrollAreaContent>

@@ -1,4 +1,13 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { applyAppearance } from '../appearance/applyAppearance';
 import { resolveAppearance } from '../appearance/resolveAppearance';
 import { useSystemAppearance } from '../appearance/useSystemAppearance';
@@ -8,6 +17,14 @@ import { AppTitleBar } from '../components/chrome/AppTitleBar';
 import { PlayerBar } from '../components/player/PlayerBar';
 import { TooltipProvider } from '../components/ui/tooltip';
 import { Workbench } from '../components/workbench/Workbench';
+import {
+  PANE_HEADER_HEIGHT_PX,
+  PLAYER_DOCK_HEIGHT_PX,
+  PLAYER_DOCK_ROW_HEIGHT_PX,
+  RAIL_ICON_SIZE_PX,
+  RAIL_ITEM_SIZE_PX,
+  TITLE_BAR_HEIGHT_PX,
+} from '../components/workbench/workbenchGeometry';
 import {
   revealStartupWindow,
   scheduleStartupWindowRevealFallback,
@@ -136,7 +153,17 @@ export function App({ bridge }: AppProps) {
         {bootstrap && (
           <div
             data-app-shell
-            className="grid h-dvh min-h-0 w-full min-w-0 grid-rows-[40px_minmax(0,1fr)_92px] overflow-hidden bg-background"
+            className="grid h-dvh min-h-0 w-full min-w-0 grid-rows-[var(--titlebar-height)_minmax(0,1fr)_var(--player-dock-row-height)] overflow-hidden bg-background"
+            style={
+              {
+                '--titlebar-height': `${TITLE_BAR_HEIGHT_PX}px`,
+                '--pane-header-height': `${PANE_HEADER_HEIGHT_PX}px`,
+                '--player-dock-height': `${PLAYER_DOCK_HEIGHT_PX}px`,
+                '--player-dock-row-height': `${PLAYER_DOCK_ROW_HEIGHT_PX}px`,
+                '--rail-item-size': `${RAIL_ITEM_SIZE_PX}px`,
+                '--rail-icon-size': `${RAIL_ICON_SIZE_PX}px`,
+              } as CSSProperties
+            }
           >
             <AppTitleBar
               bootstrap={bootstrap}

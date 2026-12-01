@@ -30,12 +30,12 @@ name = "sky_desktop_shell_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]
-tauri-build = "=2.7.3"
+tauri-build = { version = "=2.7.3", features = [] }
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
-tauri = { version = "=2.12.4", default-features = false }
+tauri = { version = "=2.12.4", default-features = false, features = [] }
 tauri-plugin-dialog = "=2.8.3"
 tauri-plugin-opener = "=2.5.5"
 tauri-plugin-process = "=2.4.0"

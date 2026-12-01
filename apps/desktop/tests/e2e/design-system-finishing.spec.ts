@@ -91,7 +91,7 @@ test('contrast rejects unsupported or malformed sRGB serialization', () => {
   }
 });
 
-test('Runtime tabs fill the available width and use one raised segmented indicator', async ({
+test('Inspector uses connected tabs and Runtime uses a compact line indicator', async ({
   page,
 }) => {
   await page.goto('/');
@@ -99,7 +99,7 @@ test('Runtime tabs fill the available width and use one raised segmented indicat
   const songDetails = page.getByRole('region', { name: 'Utility: Song Details' });
   await songDetails.getByRole('tab', { name: 'Runtime' }).click();
 
-  const assertColorsAndGeometry = async (mode: 'dark' | 'light') => {
+  const assertColorsAndGeometry = async () => {
     await expect
       .poll(() =>
         page.evaluate(() => {
@@ -108,7 +108,7 @@ test('Runtime tabs fill the available width and use one raised segmented indicat
           );
           const probe = document.createElement('span');
           document.body.append(probe);
-          probe.style.color = 'var(--foreground)';
+          probe.style.color = 'var(--accent-ink)';
           const expected = getComputedStyle(probe).color;
           probe.remove();
           return active ? getComputedStyle(active).color === expected : false;
@@ -116,27 +116,34 @@ test('Runtime tabs fill the available width and use one raised segmented indicat
       )
       .toBe(true);
     const result = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      const color = (role: string) => {
+        probe.style.color = `var(${role})`;
+        return getComputedStyle(probe).color;
+      };
       const measure = (label: string) => {
         const list = document.querySelector<HTMLElement>(
           `[data-slot="tabs-list"][aria-label="${label}"]`,
         );
         const indicator = list?.querySelector<HTMLElement>('[data-slot="tabs-indicator"]');
-        const active = list?.querySelector<HTMLElement>('[role="tab"][data-active]');
+        const active = list?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
         const triggers = Array.from(list?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []);
-        if (!list || !indicator || !active) return null;
+        if (!list || !active) return null;
         const listRect = list.getBoundingClientRect();
-        const indicatorRect = indicator.getBoundingClientRect();
+        const indicatorRect = indicator?.getBoundingClientRect() ?? null;
         const activeRect = active.getBoundingClientRect();
-        const probe = document.createElement('span');
-        document.body.append(probe);
-        const color = (role: string) => {
-          probe.style.color = `var(${role})`;
-          return getComputedStyle(probe).color;
-        };
-        const result = {
+        return {
           variant: list.dataset.variant,
           indicatorCount: list.querySelectorAll('[data-slot="tabs-indicator"]').length,
           listWidth: listRect.width,
+          listHeight: listRect.height,
+          listTop: listRect.top,
+          listPaddingTop: getComputedStyle(list).paddingTop,
+          headerTop: list.parentElement?.getBoundingClientRect().top ?? 0,
+          headerPaddingTop: list.parentElement
+            ? getComputedStyle(list.parentElement).paddingTop
+            : '',
           parentWidth: (() => {
             const parent = list.parentElement;
             if (!parent) return 0;
@@ -148,95 +155,221 @@ test('Runtime tabs fill the available width and use one raised segmented indicat
             );
           })(),
           track: getComputedStyle(list).backgroundColor,
-          indicator: getComputedStyle(indicator).backgroundColor,
-          indicatorBorder: getComputedStyle(indicator).borderTopColor,
-          indicatorHeight: indicatorRect.height,
-          indicatorTopDelta: indicatorRect.top - activeRect.top,
-          indicatorBottomDelta: activeRect.bottom - indicatorRect.bottom,
-          indicatorLeftDelta: indicatorRect.left - activeRect.left,
-          indicatorWidthDelta: indicatorRect.width - activeRect.width,
-          indicatorZ: Number.parseInt(getComputedStyle(indicator).zIndex, 10),
-          activeZ: Number.parseInt(getComputedStyle(active).zIndex, 10),
+          indicator: indicator ? getComputedStyle(indicator).backgroundColor : null,
+          indicatorHeight: indicatorRect?.height ?? null,
+          indicatorLeftDelta: indicatorRect ? indicatorRect.left - activeRect.left : null,
+          indicatorWidthDelta: indicatorRect ? indicatorRect.width - activeRect.width : null,
           activeBackground: getComputedStyle(active).backgroundColor,
           activeText: getComputedStyle(active).color,
           activeWeight: Number.parseInt(getComputedStyle(active).fontWeight, 10),
+          activeTop: activeRect.top,
+          activeBorderTopWidth: getComputedStyle(active).borderTopWidth,
+          activeBorderTop: getComputedStyle(active).borderTopColor,
+          frameBorder: list.closest('[data-pane="inspector"]')
+            ? getComputedStyle(list.closest('[data-pane="inspector"]')!).borderTopColor
+            : null,
+          activeBorderRight: getComputedStyle(active).borderRightColor,
+          activeBorderBottomWidth: getComputedStyle(active).borderBottomWidth,
+          activeTopLeftRadius: getComputedStyle(active).borderTopLeftRadius,
+          activeTopRightRadius: getComputedStyle(active).borderTopRightRadius,
+          leftShoulder: getComputedStyle(active, '::before').width,
+          rightShoulder: getComputedStyle(active, '::after').width,
           triggerWidths: triggers.map((trigger) => trigger.getBoundingClientRect().width),
-          secondary: color('--secondary'),
-          controlActive: color('--control-active'),
+          triggerTops: triggers.map((trigger) => trigger.getBoundingClientRect().top),
+          card: color('--card'),
+          controlHover: color('--control-hover'),
           foreground: color('--foreground'),
           border: color('--border'),
-          input: color('--input'),
           accentInk: color('--accent-ink'),
         };
-        probe.remove();
-        return result;
       };
-      return { line: measure('Utility views'), segmented: measure('Diagnostics views') };
+      const measured = {
+        connected: measure('Utility views'),
+        line: measure('Diagnostics views'),
+      };
+      probe.remove();
+      return measured;
     });
+    expect(result.connected).not.toBeNull();
     expect(result.line).not.toBeNull();
-    expect(result.segmented).not.toBeNull();
-    if (!result.line || !result.segmented) return;
+    if (!result.connected || !result.line) return;
+
+    expect(result.connected.variant).toBe('connected');
+    expect(result.connected.indicatorCount).toBe(0);
+    expect(result.connected.listPaddingTop).toBe('0px');
+    expect(result.connected.headerPaddingTop).toBe('0px');
+    for (const top of result.connected.triggerTops) {
+      expect(Math.abs(top - result.connected.headerTop)).toBeLessThanOrEqual(1);
+    }
+    expect(result.connected.activeBackground).toBe(result.connected.card);
+    expect(result.connected.activeText).toBe(result.connected.foreground);
+    expect(result.connected.activeWeight).toBeGreaterThanOrEqual(600);
+    expect(result.connected.activeBorderTopWidth).toBe('1px');
+    expect(result.connected.activeBorderTop).toBe(result.connected.frameBorder);
+    expect(result.connected.activeBorderRight).toBe(result.connected.frameBorder);
+    expect(result.connected.activeBorderBottomWidth).toBe('0px');
+    expect(result.connected.activeTopLeftRadius).toBe('10px');
+    expect(result.connected.activeTopRightRadius).toBe('10px');
+    expect(result.connected.leftShoulder).toBe('10px');
+    expect(result.connected.rightShoulder).toBe('10px');
+
+    // Both hover surfaces stay inside the full hit target and leave selection unchanged.
+    const detailsTab = page
+      .getByRole('tablist', { name: 'Utility views' })
+      .getByRole('tab', { name: 'Details' });
+    const detailsBefore = await detailsTab.boundingBox();
+    await detailsTab.hover();
+    await expect
+      .poll(() => detailsTab.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
+      .toBe(result.connected.controlHover);
+    expect(
+      await detailsTab.evaluate((el) => {
+        const style = getComputedStyle(el);
+        const hover = getComputedStyle(el, '::before');
+        return {
+          background: style.backgroundColor,
+          borders: [style.borderTopColor, style.borderLeftColor, style.borderRightColor],
+          radius: hover.borderTopLeftRadius,
+          inset: [hover.top, hover.right, hover.bottom, hover.left],
+        };
+      }),
+    ).toEqual({
+      background: 'rgba(0, 0, 0, 0)',
+      borders: Array(3).fill('rgba(0, 0, 0, 0)'),
+      radius: '10px',
+      inset: ['4px', '3px', '4px', '3px'],
+    });
+    expect(await detailsTab.getAttribute('aria-selected')).toBe('false');
+    expect(await detailsTab.boundingBox()).toEqual(detailsBefore);
+
+    const timingTab = page
+      .getByRole('tablist', { name: 'Diagnostics views' })
+      .getByRole('tab', { name: 'Timing' });
+    const timingBefore = await timingTab.boundingBox();
+    const readLabelOffset = () =>
+      timingTab.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const label = range.getBoundingClientRect();
+        const tab = el.getBoundingClientRect();
+        const hover = getComputedStyle(el, '::before');
+        const hoverCenter =
+          (tab.top + Number.parseFloat(hover.top) + tab.bottom - Number.parseFloat(hover.bottom)) /
+          2;
+        return (label.top + label.bottom) / 2 - hoverCenter;
+      });
+    const labelOffsetBefore = await readLabelOffset();
+    await timingTab.hover();
+    await expect
+      .poll(() => timingTab.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
+      .toBe(result.line.controlHover);
+    expect(
+      await timingTab.evaluate((el) => {
+        const hover = getComputedStyle(el, '::before');
+        return {
+          background: getComputedStyle(el).backgroundColor,
+          radius: hover.borderTopLeftRadius,
+          inset: [hover.top, hover.right, hover.bottom, hover.left],
+        };
+      }),
+    ).toEqual({
+      background: 'rgba(0, 0, 0, 0)',
+      radius: '6px',
+      inset: ['3px', '2px', '3px', '2px'],
+    });
+    const labelOffsetAfter = await readLabelOffset();
+    expect(Math.abs(labelOffsetAfter)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(labelOffsetAfter - labelOffsetBefore)).toBeLessThanOrEqual(0.5);
+    expect(await timingTab.getAttribute('aria-selected')).toBe('false');
+    expect(await timingTab.boundingBox()).toEqual(timingBefore);
+    await page.mouse.move(0, 0);
+    await expect
+      .poll(() => timingTab.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
+      .toBe('rgba(0, 0, 0, 0)');
 
     expect(result.line.variant).toBe('line');
     expect(result.line.indicatorCount).toBe(1);
+    expect(result.line.listHeight).toBe(32);
     expect(result.line.listWidth).toBeCloseTo(result.line.parentWidth, 0);
     expect(result.line.track).toBe('rgba(0, 0, 0, 0)');
     expect(result.line.triggerWidths[0]).toBeCloseTo(result.line.triggerWidths[1] ?? 0, 0);
+    expect(result.line.triggerWidths[1]).toBeCloseTo(result.line.triggerWidths[2] ?? 0, 0);
     expect(result.line.indicator).toBe(result.line.accentInk);
     expect(result.line.indicatorHeight).toBeCloseTo(2, 0);
-    expect(Math.abs(result.line.indicatorLeftDelta)).toBeLessThanOrEqual(1);
+    expect(Math.abs(result.line.indicatorLeftDelta ?? 99)).toBeLessThanOrEqual(1);
     expect(result.line.indicatorWidthDelta).toBeCloseTo(0, 0);
-
-    expect(result.segmented.variant).toBe('segmented');
-    expect(result.segmented.indicatorCount).toBe(1);
-    expect(result.segmented.listWidth).toBeCloseTo(result.segmented.parentWidth, 0);
-    expect(result.segmented.triggerWidths[0]).toBeCloseTo(
-      result.segmented.triggerWidths[1] ?? 0,
-      0,
-    );
-    expect(result.segmented.triggerWidths[1]).toBeCloseTo(
-      result.segmented.triggerWidths[2] ?? 0,
-      0,
-    );
-    expect(result.segmented.track).toBe(result.segmented.secondary);
-    expect(result.segmented.indicator).toBe(result.segmented.controlActive);
-    expect(result.segmented.indicatorBorder).toBe(
-      mode === 'light' ? result.segmented.input : result.segmented.border,
-    );
-    expect(result.segmented.activeBackground).toBe('rgba(0, 0, 0, 0)');
-    expect(result.segmented.activeText).toBe(result.segmented.foreground);
-    expect(result.segmented.activeWeight).toBeGreaterThanOrEqual(600);
-    expect(result.segmented.indicatorZ).toBeLessThan(result.segmented.activeZ);
-    expect(Math.abs(result.segmented.indicatorLeftDelta)).toBeLessThanOrEqual(1);
-    expect(result.segmented.indicatorWidthDelta).toBeCloseTo(0, 0);
-    expect(Math.abs(result.segmented.indicatorTopDelta)).toBeLessThanOrEqual(1);
-    expect(Math.abs(result.segmented.indicatorBottomDelta)).toBeLessThanOrEqual(1);
+    expect(result.line.activeText).toBe(result.line.accentInk);
+    expect(result.line.activeWeight).toBeGreaterThanOrEqual(600);
   };
 
   for (const palette of palettes) {
     await selectPalette(page, palette);
-    await assertColorsAndGeometry('dark');
+    await assertColorsAndGeometry();
   }
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
-  await assertColorsAndGeometry('light');
+  await assertColorsAndGeometry();
+  const primaryList = page.getByRole('tablist', { name: 'Utility views' });
+  const details = primaryList.getByRole('tab', { name: 'Details' });
+  await details.click();
+  expect(
+    await details.evaluate((el) => ({
+      outerRadius: getComputedStyle(el).borderTopLeftRadius,
+      innerRadius: getComputedStyle(el).borderTopRightRadius,
+      outerShoulder: getComputedStyle(el, '::before').content,
+      innerShoulder: getComputedStyle(el, '::after').width,
+      outerBorder: getComputedStyle(el).borderLeftColor,
+    })),
+  ).toEqual({
+    outerRadius: '0px',
+    innerRadius: '10px',
+    outerShoulder: 'none',
+    innerShoulder: '10px',
+    outerBorder: 'rgba(0, 0, 0, 0)',
+  });
+  expect(
+    await details.evaluate((el) =>
+      Math.abs(
+        el.getBoundingClientRect().top - (el.parentElement?.getBoundingClientRect().top ?? 0),
+      ),
+    ),
+  ).toBeLessThanOrEqual(1);
+  expect(
+    await details.evaluate((el) =>
+      Math.abs(
+        el.getBoundingClientRect().left - (el.parentElement?.getBoundingClientRect().left ?? 0),
+      ),
+    ),
+  ).toBeLessThanOrEqual(1);
+  const runtime = primaryList.getByRole('tab', { name: 'Runtime' });
+  const runtimeBefore = await runtime.boundingBox();
+  await runtime.hover();
+  await expect
+    .poll(() =>
+      runtime.evaluate((el) => {
+        const hover = getComputedStyle(el, '::before');
+        return hover.backgroundColor !== 'rgba(0, 0, 0, 0)' && hover.borderTopLeftRadius === '10px';
+      }),
+    )
+    .toBe(true);
+  await expect(details).toHaveAttribute('aria-selected', 'true');
+  await expect(runtime).toHaveAttribute('aria-selected', 'false');
+  expect(await runtime.boundingBox()).toEqual(runtimeBefore);
+  await runtime.click();
   await page.emulateMedia({ forcedColors: 'active' });
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const indicator = document.querySelector<HTMLElement>(
-          '[data-slot="tabs-list"][aria-label="Diagnostics views"] [data-slot="tabs-indicator"]',
-        );
         const active = document.querySelector<HTMLElement>(
-          '[data-slot="tabs-list"][aria-label="Diagnostics views"] [role="tab"][aria-selected="true"]',
+          '[data-slot="tabs-list"][aria-label="Utility views"] [role="tab"][aria-selected="true"]',
         );
-        if (!indicator || !active) return false;
-        const indicatorBg = getComputedStyle(indicator).backgroundColor;
+        if (!active) return false;
+        const activeBg = getComputedStyle(active).backgroundColor;
         const activeColor = getComputedStyle(active).color;
         return (
-          indicatorBg !== 'rgba(0, 0, 0, 0)' &&
+          activeBg !== 'rgba(0, 0, 0, 0)' &&
           activeColor !== 'rgba(0, 0, 0, 0)' &&
-          activeColor !== indicatorBg
+          activeColor !== activeBg
         );
       }),
     )
@@ -250,6 +383,7 @@ async function verifyScrollbarPalette(
 ) {
   await page.goto('/');
   const grid = page.getByRole('grid');
+  const viewport = page.locator('[data-track-table-viewport]');
   const scrollArea = page.locator('[data-slot="scroll-area"]:has([role="grid"])');
   const scrollbar = scrollArea.locator(
     '[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]',
@@ -264,6 +398,14 @@ async function verifyScrollbarPalette(
     await expect
       .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).pointerEvents))
       .toBe('none');
+  };
+  const expectHoverVisible = async () => {
+    await expect
+      .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).opacity))
+      .toBe('1');
+    await expect
+      .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).pointerEvents))
+      .toBe('auto');
   };
   const expectActive = async () => {
     await expect
@@ -368,18 +510,20 @@ async function verifyScrollbarPalette(
     await test.step('preserve contrast and visibility in light mode', async () => {
       await page.emulateMedia({ colorScheme: 'light' });
       await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
-      await grid.evaluate((element) => {
+      await viewport.evaluate((element) => {
         element.scrollTop = 0;
       });
       await page.mouse.move(0, 0);
       await expectHidden();
-      const previousTop = await grid.evaluate((element) => element.scrollTop);
-      await grid.hover();
+      const previousTop = await viewport.evaluate((element) => element.scrollTop);
+      await viewport.hover();
       await expectScrollRevealObserved(async () => {
         await page.mouse.wheel(0, 320);
         await page.mouse.wheel(0, 320);
         await expect
-          .poll(() => grid.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
+          .poll(() => viewport.evaluate((element) => element.scrollTop), {
+            intervals: [10, 20, 40],
+          })
           .toBeGreaterThan(previousTop);
       });
       const colors = await readContrastColors();
@@ -408,13 +552,18 @@ async function verifyScrollbarPalette(
     return;
   }
 
-  await test.step('keep the scrollbar hidden while idle and hovered', async () => {
-    await grid.evaluate((element) => {
+  await test.step('reveal the scrollbar on pane hover before scrolling', async () => {
+    await viewport.evaluate((element) => {
       element.scrollTop = 0;
     });
     await page.mouse.move(0, 0);
     await expectHidden();
+    await page.locator('[data-slot="track-browser-header"]').hover();
+    await expectHoverVisible();
+    expect(await viewport.evaluate((element) => element.scrollTop)).toBe(0);
     await page.getByRole('row', { name: /Aurora Landing/ }).hover();
+    await expectHoverVisible();
+    await page.mouse.move(0, 0);
     await expectHidden();
   });
 
@@ -423,12 +572,14 @@ async function verifyScrollbarPalette(
       await grid.focus();
       await expect(grid).toBeFocused();
       await expectHidden();
-      const previousTop = await grid.evaluate((element) => element.scrollTop);
+      const previousTop = await viewport.evaluate((element) => element.scrollTop);
       await expectScrollRevealObserved(async () => {
         await page.keyboard.press('PageDown');
         await page.keyboard.press('PageDown');
         await expect
-          .poll(() => grid.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
+          .poll(() => viewport.evaluate((element) => element.scrollTop), {
+            intervals: [10, 20, 40],
+          })
           .toBeGreaterThan(previousTop);
       });
       await waitForScrollToSettle();
@@ -437,13 +588,15 @@ async function verifyScrollbarPalette(
   }
 
   await test.step('reveal the scrollbar during wheel scrolling and retain contrast', async () => {
-    const previousTop = await grid.evaluate((element) => element.scrollTop);
-    await grid.hover();
+    const previousTop = await viewport.evaluate((element) => element.scrollTop);
+    await viewport.hover();
     await expectScrollRevealObserved(async () => {
       await page.mouse.wheel(0, 320);
       await page.mouse.wheel(0, 320);
       await expect
-        .poll(() => grid.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
+        .poll(() => viewport.evaluate((element) => element.scrollTop), {
+          intervals: [10, 20, 40],
+        })
         .toBeGreaterThan(previousTop);
     });
 
@@ -483,6 +636,8 @@ async function verifyScrollbarPalette(
       await page.mouse.up();
       await expect.poll(() => scrollbar.getAttribute('data-dragging')).toBeNull();
       await waitForScrollToSettle();
+      await expectHoverVisible();
+      await page.mouse.move(0, 0);
       await expectHidden();
 
       const cancelThumbBox = await thumb.boundingBox();
@@ -505,11 +660,15 @@ async function verifyScrollbarPalette(
       await expect.poll(() => scrollbar.getAttribute('data-dragging')).toBeNull();
       await page.mouse.up();
       await waitForScrollToSettle();
+      await expectHoverVisible();
+      await page.mouse.move(0, 0);
       await expectHidden();
     });
   } else {
-    await test.step('hide the scrollbar after scrolling settles', async () => {
+    await test.step('retain the scrollbar while hovered and hide after leaving', async () => {
       await waitForScrollToSettle();
+      await expectHoverVisible();
+      await page.mouse.move(0, 0);
       await expectHidden();
     });
   }

@@ -20,12 +20,16 @@ export function LibraryAddMenu({
       ref={triggerRef}
       variant="ghost"
       size="icon-sm"
-      className={`border-0 bg-transparent p-0 text-text-secondary hover:bg-control-hover hover:text-foreground ${collapsed ? 'size-10' : 'size-[30px]'}`}
+      className={`border-0 bg-transparent p-0 text-text-secondary hover:bg-control-hover hover:text-foreground ${collapsed ? 'size-[var(--rail-item-size)]' : 'size-7'}`}
       type="button"
       aria-label="Create playlist"
       onClick={onNewPlaylist}
     >
-      <Plus size={18} aria-hidden="true" />
+      <Plus
+        className={collapsed ? 'size-[var(--rail-icon-size)]' : 'size-4'}
+        strokeWidth={collapsed ? 1.6 : 1.75}
+        aria-hidden="true"
+      />
     </Button>
   );
 }

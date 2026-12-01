@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { TRACK_ROW_HEIGHT_PX } from '../../src/components/tracks/trackTableGeometry';
 import {
   installControlledMockSearch,
   resolveControlledMockSearch,
@@ -70,7 +71,7 @@ async function readBuiltinPagerGeometry(page: Page) {
       wrap: rect(required('[data-slot="builtin-pager"]')),
       range: rect(required('[data-slot="builtin-pager-range"]')),
       locate: rect(required('[data-slot="builtin-pager-locate"]')),
-      table: rect(required('[role="grid"]')),
+      table: rect(required('[data-track-table-viewport]')),
       player: rect(required('[data-slot="player-dock"]')),
     };
   });
@@ -1463,11 +1464,11 @@ test('Locate selected follows the selected row without replacing Now Playing', a
   await jumpToBuiltinPage(page, 2);
 
   const player = page.getByRole('contentinfo', { name: 'Player controls' });
-  const table = page.locator('[role="grid"]');
+  const table = page.locator('[data-track-table-viewport]');
   const song175 = page.getByRole('row', { name: /Song 175/ });
-  await table.evaluate((element) => {
-    element.scrollTop = 74 * 46;
-  });
+  await table.evaluate((element, rowPitch) => {
+    element.scrollTop = 74 * rowPitch;
+  }, TRACK_ROW_HEIGHT_PX);
   await expect(song175).toBeInViewport();
   await song175.locator('[data-track-title]').click();
   await player.getByRole('button', { name: 'Play', exact: true }).click();
@@ -1479,9 +1480,9 @@ test('Locate selected follows the selected row without replacing Now Playing', a
   );
 
   const song180 = page.getByRole('row', { name: /Song 180/ });
-  await table.evaluate((element) => {
-    element.scrollTop = 79 * 46;
-  });
+  await table.evaluate((element, rowPitch) => {
+    element.scrollTop = 79 * rowPitch;
+  }, TRACK_ROW_HEIGHT_PX);
   await expect(song180).toBeInViewport();
   await song180.locator('[data-track-title]').click();
   await expect(song180).toHaveAttribute('aria-selected', 'true');
@@ -1532,12 +1533,12 @@ test('Built-in playback crosses page boundaries without replacing selection', as
   const pageOne = page.getByRole('grid', { name: 'Built-in Songs, page 1' });
   const song100 = page.getByRole('row', { name: /Song 100/ });
   const player = page.getByRole('contentinfo', { name: 'Player controls' });
-  const table = page.locator('[role="grid"]');
+  const table = page.locator('[data-track-table-viewport]');
   await expect(pageOne).toBeVisible();
-  await table.evaluate((element) => {
-    element.scrollTop = 99 * 46;
+  await table.evaluate((element, rowPitch) => {
+    element.scrollTop = 99 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
-  });
+  }, TRACK_ROW_HEIGHT_PX);
   await expect(song100).toBeInViewport();
   await song100.locator('[data-track-title]').click();
   await expect(song100).toHaveAttribute('aria-selected', 'true');
@@ -1574,10 +1575,10 @@ test('Built-in playback crosses page boundaries without replacing selection', as
 
   await page.getByRole('button', { name: 'Previous page' }).click();
   await expect(pageOne).toBeVisible();
-  await table.evaluate((element) => {
-    element.scrollTop = 99 * 46;
+  await table.evaluate((element, rowPitch) => {
+    element.scrollTop = 99 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
-  });
+  }, TRACK_ROW_HEIGHT_PX);
   await expect(song100).toBeInViewport();
   await expect(song100).toHaveAttribute('aria-selected', 'true');
   await expect(player.locator('[role="group"][aria-label^="Playback for"] strong')).toHaveText(
@@ -1894,7 +1895,7 @@ test('compact playlist source keeps Add, Import, Back, long-name access, and hit
   });
   expect(headerLayout).not.toBeNull();
   if (headerLayout) {
-    expect(headerLayout.header.height).toBe(32);
+    expect(headerLayout.header.height).toBe(36);
     expect(headerLayout.label.right).toBeLessThanOrEqual(headerLayout.add.x);
     expect(headerLayout.count.right).toBeLessThanOrEqual(headerLayout.add.x);
     expect(headerLayout.label.y).toBeGreaterThanOrEqual(headerLayout.header.y);
@@ -2013,7 +2014,7 @@ test('compact playlist source keeps Add, Import, Back, long-name access, and hit
       count: box('[data-slot="track-browser-count"]'),
     };
   });
-  expect(addModeHeader.header?.height).toBe(32);
+  expect(addModeHeader.header?.height).toBe(36);
   expect(addModeHeader.back).not.toBeNull();
   expect(addModeHeader.source).not.toBeNull();
   expect(addModeHeader.count).not.toBeNull();
@@ -2183,7 +2184,7 @@ test('virtualized grid navigation keeps its active descendant mounted across pag
 }) => {
   await page.goto('/?mockPlaybackDurationMs=120000');
   const grid = page.getByRole('grid', { name: 'Built-in Songs, page 1' });
-  const list = page.locator('[role="grid"]');
+  const list = page.locator('[data-track-table-viewport]');
 
   await grid.focus();
   await page.keyboard.press('End');
@@ -2559,11 +2560,11 @@ test('long sheet titles remain contained in the Track Browser, Utility, and Play
       page.getByRole('grid', { name: `Built-in Songs, page ${pageNumber}` }),
     ).toBeVisible();
   }
-  const list = page.locator('[role="grid"]');
-  await list.evaluate((element) => {
-    element.scrollTop = 95 * 46;
+  const list = page.locator('[data-track-table-viewport]');
+  await list.evaluate((element, rowPitch) => {
+    element.scrollTop = 95 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
-  });
+  }, TRACK_ROW_HEIGHT_PX);
   const longTitle = /A sheet with an intentionally long title/;
   await expect(page.getByRole('row', { name: longTitle })).toBeVisible();
   await page.getByRole('row', { name: longTitle }).click();
@@ -2600,7 +2601,7 @@ test('F3.2 custom scrollbar and grid geometry stays stable across Built-in page 
   await page.goto('/?mockCatalogCount=106');
   await expect(page.getByRole('grid', { name: 'Built-in Songs, page 1' })).toBeVisible();
   const readColumns = async () =>
-    page.locator('[role="grid"]').evaluate((table) => {
+    page.locator('[data-track-table-viewport]').evaluate((table) => {
       const element = table as HTMLElement;
       const root = element.closest<HTMLElement>('[data-slot="scroll-area"]');
       const scrollbar = root?.querySelector<HTMLElement>(
@@ -2713,7 +2714,7 @@ test('F3.2 stable track gutter covers 106, 500, 10000 songs and a one-row search
 }) => {
   await page.setViewportSize({ width: 800, height: 560 });
   const readScrollport = async () =>
-    page.locator('[role="grid"]').evaluate((table) => {
+    page.locator('[data-track-table-viewport]').evaluate((table) => {
       const element = table as HTMLElement;
       const scrollArea = element.closest<HTMLElement>('[data-slot="scroll-area"]');
       const verticalScrollbar = scrollArea?.querySelector<HTMLElement>(
@@ -2859,6 +2860,14 @@ test('F3.3 collapsed rail directly lists playlists and scrolls only its playlist
   });
   expect(beforeScroll.scrollHeight).toBeGreaterThan(beforeScroll.clientHeight);
   expect(beforeScroll.overflowY).toBe('scroll');
+  const railScrollbar = navigator.locator('[data-slot="scroll-area-scrollbar"]');
+  await page.mouse.move(0, 0);
+  await expect(railScrollbar).toHaveCSS('opacity', '0');
+  await navigator.getByRole('button', { name: 'Expand library navigator' }).hover();
+  await expect(railScrollbar).toHaveCSS('opacity', '1');
+  await expect(railScrollbar).toHaveCSS('pointer-events', 'auto');
+  await page.mouse.move(0, 0);
+  await expect(railScrollbar).toHaveCSS('opacity', '0');
   expect(beforeScroll.firstTile.width).toBe(40);
   expect(beforeScroll.firstTile.height).toBe(40);
   expect(beforeScroll.documentWidth).toBeLessThanOrEqual(995);
