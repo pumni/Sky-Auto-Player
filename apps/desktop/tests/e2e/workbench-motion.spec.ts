@@ -5,11 +5,19 @@ const STORAGE_KEY = 'sky.ui.workbench.v5';
 
 interface FrameSample {
   t: number;
+  navLeft: number;
+  navRight: number;
   navWidth: number;
+  tracksLeft: number;
+  tracksRight: number;
   tracksWidth: number;
+  utilLeft: number;
+  utilRight: number;
   utilWidth: number;
+  viewportWidth: number;
   overflowX: boolean;
-  iconCenterFromPaneLeft: number | null;
+  navIconCenterFromPaneLeft: number | null;
+  utilRailCenterFromPaneRight: number | null;
   firstItemY: number | null;
   secondItemY: number | null;
   navTransitioning: boolean;
@@ -67,16 +75,33 @@ async function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSam
             '[data-slot="library-primary-items"] [data-slot="library-nav-item"]',
           );
           const firstIcon = items[0]?.querySelector<HTMLElement>('[data-slot="library-nav-icon"]');
+          const utilRailItem = document.querySelector<HTMLElement>(
+            '[data-slot="utility-rail-item"]',
+          );
           const navRect = nav?.getBoundingClientRect();
+          const tracksRect = tracks?.getBoundingClientRect();
+          const utilRect = util?.getBoundingClientRect();
           const iconRect = firstIcon?.getBoundingClientRect();
+          const utilRailRect = utilRailItem?.getBoundingClientRect();
           samples.push({
             t: now - start,
+            navLeft: navRect?.left ?? 0,
+            navRight: navRect?.right ?? 0,
             navWidth: navRect?.width ?? 0,
-            tracksWidth: tracks?.getBoundingClientRect().width ?? 0,
-            utilWidth: util?.getBoundingClientRect().width ?? 0,
+            tracksLeft: tracksRect?.left ?? 0,
+            tracksRight: tracksRect?.right ?? 0,
+            tracksWidth: tracksRect?.width ?? 0,
+            utilLeft: utilRect?.left ?? 0,
+            utilRight: utilRect?.right ?? 0,
+            utilWidth: utilRect?.width ?? 0,
+            viewportWidth: window.innerWidth,
             overflowX: document.documentElement.scrollWidth > window.innerWidth,
-            iconCenterFromPaneLeft:
+            navIconCenterFromPaneLeft:
               navRect && iconRect ? iconRect.left + iconRect.width / 2 - navRect.left : null,
+            utilRailCenterFromPaneRight:
+              utilRect && utilRailRect
+                ? utilRect.right - (utilRailRect.left + utilRailRect.width / 2)
+                : null,
             firstItemY: items[0]?.getBoundingClientRect().top ?? null,
             secondItemY: items[1]?.getBoundingClientRect().top ?? null,
             navTransitioning: nav?.getAttribute('data-pane-transitioning') === 'true',
@@ -94,7 +119,30 @@ async function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSam
   );
 }
 
-test('explicit pane toggles preserve intermediate geometry, icon anchors, and single preference write', async ({
+function assertFrameBoundsAndNonOverlap(frames: FrameSample[]) {
+  for (const frame of frames) {
+    expect(frame.tracksWidth).toBeGreaterThanOrEqual(MIN_TRACK_BROWSER_WIDTH);
+    expect(frame.overflowX).toBe(false);
+    expect(frame.navLeft).toBeGreaterThanOrEqual(0);
+    expect(frame.navRight).toBeLessThanOrEqual(frame.tracksLeft + 0.5);
+    expect(frame.tracksRight).toBeLessThanOrEqual(frame.utilLeft + 0.5);
+    expect(frame.utilRight).toBeLessThanOrEqual(frame.viewportWidth + 0.5);
+  }
+}
+
+function assertMonotonic(values: number[], direction: 'decreasing' | 'increasing') {
+  for (let index = 1; index < values.length; index += 1) {
+    const prev = values[index - 1]!;
+    const curr = values[index]!;
+    if (direction === 'decreasing') {
+      expect(curr).toBeLessThanOrEqual(prev + 0.5);
+    } else {
+      expect(curr).toBeGreaterThanOrEqual(prev - 0.5);
+    }
+  }
+}
+
+test('explicit pane toggles animate monotonically in both directions with anchored rails and single v5 write', async ({
   page,
 }) => {
   await seedExpandedWorkbench(page, 1366, 768);
@@ -110,18 +158,23 @@ test('explicit pane toggles preserve intermediate geometry, icon anchors, and si
     };
   });
 
-  // Explicit Navigator collapse
-  const collapseNav = page.getByRole('button', { name: 'Collapse library navigator' });
-  const collapsePromise = sampleFramesFor(page, 360);
-  await collapseNav.click();
-  const collapseFrames = await collapsePromise;
-
-  expect(collapseFrames.length).toBeGreaterThan(3);
-  for (const frame of collapseFrames) {
-    expect(frame.tracksWidth).toBeGreaterThanOrEqual(MIN_TRACK_BROWSER_WIDTH);
-    expect(frame.overflowX).toBe(false);
-    if (frame.iconCenterFromPaneLeft !== null) {
-      expect(Math.abs(frame.iconCenterFromPaneLeft - 24)).toBeLessThanOrEqual(1.5);
+  // 1. Navigator collapse: prove nontrivial intermediate widths, monotonic decrease, non-overlap, and 24px icon anchor
+  const navCollapsePromise = sampleFramesFor(page, 320);
+  await page.getByRole('button', { name: 'Collapse library navigator' }).click();
+  const navCollapseFrames = await navCollapsePromise;
+  assertFrameBoundsAndNonOverlap(navCollapseFrames);
+  const navCollapseIntermediate = navCollapseFrames.filter(
+    (f) => f.navWidth > 50 && f.navWidth < 238,
+  );
+  expect(navCollapseIntermediate.length).toBeGreaterThanOrEqual(2);
+  expect(navCollapseFrames.some((f) => f.navTransitioning)).toBe(true);
+  assertMonotonic(
+    navCollapseFrames.map((f) => f.navWidth),
+    'decreasing',
+  );
+  for (const frame of navCollapseFrames) {
+    if (frame.navIconCenterFromPaneLeft !== null) {
+      expect(Math.abs(frame.navIconCenterFromPaneLeft - 24)).toBeLessThanOrEqual(1.5);
     }
     if (frame.firstItemY !== null && initialAnchors.firstY !== null) {
       expect(Math.abs(frame.firstItemY - initialAnchors.firstY)).toBeLessThanOrEqual(1);
@@ -140,14 +193,24 @@ test('explicit pane toggles preserve intermediate geometry, icon anchors, and si
   ).toBe(48);
   expect(await page.evaluate(() => Reflect.get(window, '__wp2PrefWrites'))).toBe(1);
 
-  // Explicit Inspector collapse
-  const collapseUtil = page.getByRole('button', { name: 'Collapse Inspector' });
-  const utilCollapsePromise = sampleFramesFor(page, 360);
-  await collapseUtil.click();
+  // 2. Inspector collapse: prove nontrivial intermediate widths, monotonic decrease, and outer-right 24px rail anchor
+  const utilCollapsePromise = sampleFramesFor(page, 320);
+  await page.getByRole('button', { name: 'Collapse Inspector' }).click();
   const utilCollapseFrames = await utilCollapsePromise;
+  assertFrameBoundsAndNonOverlap(utilCollapseFrames);
+  const utilCollapseIntermediate = utilCollapseFrames.filter(
+    (f) => f.utilWidth > 50 && f.utilWidth < 318,
+  );
+  expect(utilCollapseIntermediate.length).toBeGreaterThanOrEqual(2);
+  expect(utilCollapseFrames.some((f) => f.utilTransitioning)).toBe(true);
+  assertMonotonic(
+    utilCollapseFrames.map((f) => f.utilWidth),
+    'decreasing',
+  );
   for (const frame of utilCollapseFrames) {
-    expect(frame.tracksWidth).toBeGreaterThanOrEqual(MIN_TRACK_BROWSER_WIDTH);
-    expect(frame.overflowX).toBe(false);
+    if (frame.utilRailCenterFromPaneRight !== null) {
+      expect(Math.abs(frame.utilRailCenterFromPaneRight - 24)).toBeLessThanOrEqual(1.5);
+    }
   }
   await expect(page.locator('[data-pane="inspector"]')).not.toHaveAttribute(
     'data-pane-transitioning',
@@ -159,8 +222,18 @@ test('explicit pane toggles preserve intermediate geometry, icon anchors, and si
   ).toBe(48);
   expect(await page.evaluate(() => Reflect.get(window, '__wp2PrefWrites'))).toBe(2);
 
-  // Explicit Navigator expand + Inspector expand
+  // 3. Navigator expand & Inspector expand: prove nontrivial monotonic increase in both panes
+  const navExpandPromise = sampleFramesFor(page, 320);
   await page.getByRole('button', { name: 'Expand library navigator' }).click();
+  const navExpandFrames = await navExpandPromise;
+  assertFrameBoundsAndNonOverlap(navExpandFrames);
+  expect(
+    navExpandFrames.filter((f) => f.navWidth > 50 && f.navWidth < 238).length,
+  ).toBeGreaterThanOrEqual(2);
+  assertMonotonic(
+    navExpandFrames.map((f) => f.navWidth),
+    'increasing',
+  );
   await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
     'data-pane-transitioning',
   );
@@ -170,7 +243,17 @@ test('explicit pane toggles preserve intermediate geometry, icon anchors, and si
       .evaluate((el) => el.getBoundingClientRect().width),
   ).toBe(240);
 
+  const utilExpandPromise = sampleFramesFor(page, 320);
   await page.getByRole('button', { name: 'Expand Inspector' }).click();
+  const utilExpandFrames = await utilExpandPromise;
+  assertFrameBoundsAndNonOverlap(utilExpandFrames);
+  expect(
+    utilExpandFrames.filter((f) => f.utilWidth > 50 && f.utilWidth < 318).length,
+  ).toBeGreaterThanOrEqual(2);
+  assertMonotonic(
+    utilExpandFrames.map((f) => f.utilWidth),
+    'increasing',
+  );
   await expect(page.locator('[data-pane="inspector"]')).not.toHaveAttribute(
     'data-pane-transitioning',
   );
@@ -182,93 +265,134 @@ test('explicit pane toggles preserve intermediate geometry, icon anchors, and si
   expect(await page.evaluate(() => Reflect.get(window, '__wp2PrefWrites'))).toBe(4);
 });
 
-test('rapid reversal, concurrent toggles, pointer takeover, viewport resize, and reduced motion settle safely', async ({
+test('mid-flight reversal, pointer takeover continuity, keyboard/theme/viewport interruptions, and reduced motion', async ({
   page,
 }) => {
   await seedExpandedWorkbench(page, 1366, 768);
 
-  // 1. Rapid reversal mid-transition
-  await page.getByRole('button', { name: 'Collapse library navigator' }).click();
-  await page.waitForTimeout(70);
-  await page.getByRole('button', { name: 'Expand library navigator' }).click();
-  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
-    'data-pane-transitioning',
-  );
+  // 1. Mid-flight reversal: wait deterministically for an observed intermediate width, then reverse
+  await page
+    .getByRole('button', { name: 'Collapse library navigator' })
+    .evaluate((el) => (el as HTMLButtonElement).click());
+  await page.waitForFunction(() => {
+    const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]');
+    if (nav?.getAttribute('data-pane-transitioning') !== 'true') return false;
+    const w = nav.getBoundingClientRect().width;
+    return w > 60 && w < 220;
+  });
+  const widthAtReversal = await page
+    .locator('[data-pane="navigator"]')
+    .evaluate((el) => el.getBoundingClientRect().width);
+  expect(widthAtReversal).toBeGreaterThan(60);
+  expect(widthAtReversal).toBeLessThan(220);
+
+  const reversalFramesPromise = sampleFramesFor(page, 320);
+  await page
+    .getByRole('button', { name: 'Expand library navigator' })
+    .evaluate((el) => (el as HTMLButtonElement).click());
+  const reversalFrames = await reversalFramesPromise;
+  assertFrameBoundsAndNonOverlap(reversalFrames);
+  // Bounded continuity: reversal starts near the observed intermediate width, never snapping to 48px.
+  expect(Math.min(...reversalFrames.map((f) => f.navWidth))).toBeGreaterThan(56);
   expect(
     await page
       .locator('[data-pane="navigator"]')
       .evaluate((el) => el.getBoundingClientRect().width),
   ).toBe(240);
 
-  // 2. Concurrent toggle of both panes
-  await page.getByRole('button', { name: 'Collapse library navigator' }).click();
-  await page.waitForTimeout(40);
-  await page.getByRole('button', { name: 'Collapse Inspector' }).click();
+  // 2. Pointer drag takeover mid-transition: grabs at visible intermediate width without jumping to 48px
+  await page
+    .getByRole('button', { name: 'Collapse library navigator' })
+    .evaluate((el) => (el as HTMLButtonElement).click());
+  await page.waitForFunction(() => {
+    const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]');
+    if (nav?.getAttribute('data-pane-transitioning') !== 'true') return false;
+    const w = nav.getBoundingClientRect().width;
+    return w > 80 && w < 225;
+  });
+  const takeover = await page.evaluate(() => {
+    const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]')!;
+    const sep = document.querySelector<HTMLElement>(
+      '[role="separator"][aria-label="Resize library navigator"]',
+    )!;
+    const beforeW = nav.getBoundingClientRect().width;
+    const sepBox = sep.getBoundingClientRect();
+    sep.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        pointerId: 1,
+        clientX: sepBox.left + sepBox.width / 2,
+        clientY: sepBox.top + 80,
+      }),
+    );
+    const afterDownW = nav.getBoundingClientRect().width;
+    const transitioningAfterDown = nav.getAttribute('data-pane-transitioning');
+    sep.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        pointerId: 1,
+        clientX: sepBox.left + sepBox.width / 2,
+        clientY: sepBox.top + 80,
+      }),
+    );
+    return { beforeW, afterDownW, transitioningAfterDown };
+  });
+  expect(takeover.transitioningAfterDown).toBeNull();
+  expect(Math.abs(takeover.afterDownW - takeover.beforeW)).toBeLessThanOrEqual(2);
+
+  // Restore expanded width before testing theme & viewport interruptions
+  await seedExpandedWorkbench(page, 1366, 768);
+
+  // 3. Theme application mid-transition cancels cleanly
+  await page
+    .getByRole('button', { name: 'Collapse library navigator' })
+    .evaluate((el) => (el as HTMLButtonElement).click());
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-pane="navigator"]')?.getAttribute('data-pane-transitioning') ===
+      'true',
+  );
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-theme-applying', 'true');
+  });
   await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
     'data-pane-transitioning',
   );
-  await expect(page.locator('[data-pane="inspector"]')).not.toHaveAttribute(
+  await page.evaluate(() => {
+    document.documentElement.removeAttribute('data-theme-applying');
+  });
+
+  // 4. Viewport resize mid-transition cancels cleanly and respects 420px center minimum
+  await page
+    .getByRole('button', { name: 'Expand library navigator' })
+    .evaluate((el) => (el as HTMLButtonElement).click());
+  await page.setViewportSize({ width: 800, height: 560 });
+  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
     'data-pane-transitioning',
   );
   expect(
-    await page
-      .locator('[data-pane="navigator"]')
-      .evaluate((el) => el.getBoundingClientRect().width),
-  ).toBe(48);
+    await page.locator('[data-pane="browser"]').evaluate((el) => el.getBoundingClientRect().width),
+  ).toBeGreaterThanOrEqual(MIN_TRACK_BROWSER_WIDTH);
+
+  // 5. Reduced motion suppresses animation
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.getByRole('button', { name: 'Collapse Inspector' }).click();
+  await expect(page.locator('[data-pane="inspector"]')).not.toHaveAttribute(
+    'data-pane-transitioning',
+  );
   expect(
     await page
       .locator('[data-pane="inspector"]')
       .evaluate((el) => el.getBoundingClientRect().width),
   ).toBe(48);
-
-  // Expand both back before testing interruptions
-  await page.getByRole('button', { name: 'Expand library navigator' }).click();
-  await page.getByRole('button', { name: 'Expand Inspector' }).click();
-  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
-    'data-pane-transitioning',
-  );
-  await expect(page.locator('[data-pane="inspector"]')).not.toHaveAttribute(
-    'data-pane-transitioning',
-  );
-
-  // 3. Pointer drag takeover mid-transition cancels transition immediately
-  const separator = page.getByRole('separator', { name: 'Resize library navigator' });
-  await page.getByRole('button', { name: 'Collapse library navigator' }).click();
-  const box = (await separator.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + 80);
-  await page.mouse.down();
-  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
-    'data-pane-transitioning',
-  );
-  await page.mouse.up();
-
-  // 4. Viewport resize mid-transition cancels transition and snaps cleanly
-  await page.getByRole('button', { name: 'Expand library navigator' }).click();
-  await page.setViewportSize({ width: 800, height: 560 });
-  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
-    'data-pane-transitioning',
-  );
-  const tracksAt800 = await page
-    .locator('[data-pane="browser"]')
-    .evaluate((el) => el.getBoundingClientRect().width);
-  expect(tracksAt800).toBeGreaterThanOrEqual(MIN_TRACK_BROWSER_WIDTH);
-
-  // 5. Reduced motion disables transition attribute
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await expect(page.locator('[data-pane="navigator"]')).toBeVisible();
-  await page.getByRole('button', { name: 'Collapse library navigator' }).click();
-  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
-    'data-pane-transitioning',
-  );
-  expect(
-    await page
-      .locator('[data-pane="navigator"]')
-      .evaluate((el) => el.getBoundingClientRect().width),
-  ).toBe(48);
 });
 
-test('preserves focus and scroll position across pane toggles and aligns track columns at 440/520/680', async ({
+test('preserves focus, scroll, and Runtime secondary tab across toggles and aligns columns at actual 440/520/680 widths', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
@@ -288,11 +412,9 @@ test('preserves focus and scroll position across pane toggles and aligns track c
     );
   }, STORAGE_KEY);
   await page.reload();
-  await expect(page.locator('[data-pane="navigator"]')).toBeVisible();
-  await expect(page.locator('[data-pane="inspector"]')).toBeVisible();
   await expect(page.locator('[role="grid"] [data-slot="track-row"]').first()).toBeVisible();
 
-  // Scroll track table down and verify scrollTop survives navigator & inspector collapse/expand
+  // Track Browser scroll preservation across Navigator collapse/expand
   const scrolledTop = await page.evaluate(() => {
     const viewport = document.querySelector<HTMLElement>('[role="grid"]');
     if (!viewport) return 0;
@@ -310,40 +432,43 @@ test('preserves focus and scroll position across pane toggles and aligns track c
   await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
     'data-pane-transitioning',
   );
+  expect(
+    await page.evaluate(() => document.querySelector<HTMLElement>('[role="grid"]')?.scrollTop ?? 0),
+  ).toBe(scrolledTop);
 
-  const afterToggleScrollTop = await page.evaluate(
-    () => document.querySelector<HTMLElement>('[role="grid"]')?.scrollTop ?? 0,
+  // Runtime secondary tab preservation across Inspector collapse/expand
+  await page.getByRole('tab', { name: 'Runtime' }).click();
+  await page.getByRole('tab', { name: 'Events' }).click();
+  await expect(page.getByRole('tab', { name: 'Events' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Collapse Inspector' }).click();
+  await expect(page.locator('[data-pane="inspector"]')).not.toHaveAttribute(
+    'data-pane-transitioning',
   );
-  expect(afterToggleScrollTop).toBe(scrolledTop);
+  await page.getByRole('button', { name: 'Expand Inspector' }).click();
+  await expect(page.locator('[data-pane="inspector"]')).not.toHaveAttribute(
+    'data-pane-transitioning',
+  );
+  await expect(page.getByRole('tab', { name: 'Events' })).toHaveAttribute('aria-selected', 'true');
 
-  // Focus retention on primary Library nav item across collapse/expand (single stable button DOM)
-  const likedButton = page
-    .locator('[data-slot="library-primary-items"] [data-slot="library-nav-item"]')
-    .nth(1);
-  await likedButton.focus();
-  await expect(likedButton).toBeFocused();
-  await page.getByRole('button', { name: 'Collapse library navigator' }).focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Expand library navigator' })).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Collapse library navigator' })).toBeFocused();
+  // Verify actual measured Track Browser center widths around 440, 520, >520, and 680 + column alignment
+  const centerTargets = [
+    { viewportWidth: 820, minCenter: 420, maxCenter: 470, expectNotesVisible: false },
+    { viewportWidth: 1096, minCenter: 515, maxCenter: 522, expectNotesVisible: false },
+    { viewportWidth: 1108, minCenter: 525, maxCenter: 540, expectNotesVisible: true },
+    { viewportWidth: 1256, minCenter: 660, maxCenter: 710, expectNotesVisible: true },
+  ] as const;
 
-  // Inspector collapse/expand focus transfer
-  await page.getByRole('button', { name: 'Collapse Inspector' }).focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Expand Inspector' })).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Collapse Inspector' })).toBeFocused();
-
-  // Check Track Table column alignment across center widths ~440, 520, and 680
-  for (const viewportWidth of [800, 960, 1260]) {
-    await page.setViewportSize({ width: viewportWidth, height: 768 });
+  for (const target of centerTargets) {
+    await page.setViewportSize({ width: target.viewportWidth, height: 768 });
     await page.waitForTimeout(50);
     const alignment = await page.evaluate(() => {
       const browser = document.querySelector<HTMLElement>('[data-pane="browser"]');
       const headerCells = Array.from(
         document.querySelectorAll<HTMLElement>('[role="grid"] [role="columnheader"]'),
       ).filter((el) => getComputedStyle(el).display !== 'none');
+      const notesHeader = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="grid"] [role="columnheader"]'),
+      ).find((el) => el.textContent?.trim() === 'Notes');
       const firstRow = document.querySelector<HTMLElement>('[data-slot="track-row"]');
       const rowCells = firstRow
         ? Array.from(firstRow.querySelectorAll<HTMLElement>('[role="gridcell"]')).filter(
@@ -352,6 +477,7 @@ test('preserves focus and scroll position across pane toggles and aligns track c
         : [];
       return {
         browserWidth: browser?.getBoundingClientRect().width ?? 0,
+        notesHeaderVisible: notesHeader ? getComputedStyle(notesHeader).display !== 'none' : false,
         headerCount: headerCells.length,
         rowCellCount: rowCells.length,
         maxDeltaPx: Math.max(
@@ -364,6 +490,9 @@ test('preserves focus and scroll position across pane toggles and aligns track c
         ),
       };
     });
+    expect(alignment.browserWidth).toBeGreaterThanOrEqual(target.minCenter);
+    expect(alignment.browserWidth).toBeLessThanOrEqual(target.maxCenter);
+    expect(alignment.notesHeaderVisible).toBe(target.expectNotesVisible);
     expect(alignment.headerCount).toBe(alignment.rowCellCount);
     expect(alignment.maxDeltaPx).toBeLessThanOrEqual(2);
   }

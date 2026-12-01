@@ -12,7 +12,7 @@ function defaultRunGit(root, args) {
   return spawnSync('git', args, { cwd: root, encoding: 'utf8' });
 }
 
-function requireGitSuccess(runGit, root, args, label) {
+export function requireGitSuccess(runGit, root, args, label) {
   const result = runGit(root, args);
   if (result.error) {
     throw new Error(`Cannot verify ${label} (git ${args.join(' ')}): ${result.error.message}`);
@@ -23,6 +23,41 @@ function requireGitSuccess(runGit, root, args, label) {
     );
   }
   return (result.stdout ?? '').trim();
+}
+
+export function assertCleanCommittedWorktree(root, runGit = defaultRunGit) {
+  const sourceHead = requireGitSuccess(runGit, root, ['rev-parse', 'HEAD'], 'source HEAD');
+  if (!SHA_40_PATTERN.test(sourceHead)) {
+    throw new Error(`Invalid committed HEAD SHA: ${sourceHead}`);
+  }
+  const desktopTree = requireGitSuccess(
+    runGit,
+    root,
+    ['rev-parse', 'HEAD:apps/desktop'],
+    'desktop tree SHA',
+  );
+  if (!SHA_40_PATTERN.test(desktopTree)) {
+    throw new Error(`Invalid desktop tree SHA: ${desktopTree}`);
+  }
+  const rawBranch = requireGitSuccess(
+    runGit,
+    root,
+    ['branch', '--show-current'],
+    'source branch metadata',
+  );
+  const sourceBranch = rawBranch || 'DETACHED';
+  const statusOutput = requireGitSuccess(
+    runGit,
+    root,
+    ['status', '--porcelain=v1'],
+    'source worktree status',
+  );
+  if (statusOutput !== '') {
+    throw new Error(
+      `Profile requires a clean committed worktree with no tracked or untracked changes; branch=${sourceBranch} status=${statusOutput}`,
+    );
+  }
+  return { sourceHead, desktopTree, sourceBranch };
 }
 
 function readAndValidateBuildReceipt(receiptPath, actual) {
@@ -56,6 +91,17 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
       throw new Error(`Build receipt is missing required field '${field}': ${resolved}`);
     }
   }
+  if (!SHA_40_PATTERN.test(parsed.source_head)) {
+    throw new Error(`Build receipt source_head is not a valid 40-hex SHA: ${parsed.source_head}`);
+  }
+  if (!SHA_40_PATTERN.test(parsed.desktop_tree)) {
+    throw new Error(`Build receipt desktop_tree is not a valid 40-hex SHA: ${parsed.desktop_tree}`);
+  }
+  if (!SHA_256_PATTERN.test(parsed.executable_sha256)) {
+    throw new Error(
+      `Build receipt executable_sha256 is not a valid 64-hex digest: ${parsed.executable_sha256}`,
+    );
+  }
   if (parsed.source_head.toLowerCase() !== actual.sourceHead.toLowerCase()) {
     throw new Error(
       `Build receipt source_head (${parsed.source_head}) does not match committed HEAD (${actual.sourceHead})`,
@@ -88,15 +134,16 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
 }
 
 /**
- * Fail-closed provenance verification for desktop profiling runs.
- * Verifies git exit codes, clean committed worktree, explicit expected source SHA or build receipt,
- * executable SHA-256 digest, and tool pins. Records branch as metadata only.
+ * Fail-closed provenance verification for qualifying desktop profiling runs.
+ * Requires a build receipt binding the exact executable digest to committed source HEAD,
+ * desktop tree, build command/profile, and tool pins. Optional expectedSourceSha acts only
+ * as an additional assertion, never as a substitute for a build receipt.
  */
 export function verifyProfileProvenance({
   root,
   exe,
-  expectedSourceSha,
   buildReceiptPath,
+  expectedSourceSha,
   runGit = defaultRunGit,
   computeExeSha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex'),
   rustPin = readRustPin(root).channel,
@@ -106,55 +153,32 @@ export function verifyProfileProvenance({
     throw new Error(`Tauri shell is missing: ${exe}`);
   }
 
-  const sourceHead = requireGitSuccess(runGit, root, ['rev-parse', 'HEAD'], 'source HEAD');
-  if (!SHA_40_PATTERN.test(sourceHead)) {
-    throw new Error(`Invalid committed HEAD SHA: ${sourceHead}`);
-  }
-  const desktopTree = requireGitSuccess(
-    runGit,
-    root,
-    ['rev-parse', 'HEAD:apps/desktop'],
-    'desktop tree SHA',
-  );
-  if (!SHA_40_PATTERN.test(desktopTree)) {
-    throw new Error(`Invalid desktop tree SHA: ${desktopTree}`);
-  }
-  const rawBranch = requireGitSuccess(
-    runGit,
-    root,
-    ['branch', '--show-current'],
-    'source branch metadata',
-  );
-  const sourceBranch = rawBranch || 'DETACHED';
-  const statusOutput = requireGitSuccess(
-    runGit,
-    root,
-    ['status', '--porcelain=v1'],
-    'source worktree status',
-  );
-  if (statusOutput !== '') {
-    throw new Error(
-      `Profile requires a clean committed worktree; branch=${sourceBranch} status=${statusOutput}`,
-    );
-  }
+  const { sourceHead, desktopTree, sourceBranch } = assertCleanCommittedWorktree(root, runGit);
 
   const exeSha256 = computeExeSha256(exe);
   if (!SHA_256_PATTERN.test(exeSha256)) {
     throw new Error(`Invalid executable SHA-256 digest: ${exeSha256}`);
   }
 
+  const hasReceipt = typeof buildReceiptPath === 'string' && buildReceiptPath.trim() !== '';
+  if (!hasReceipt) {
+    throw new Error(
+      'Qualifying profile runs require --build-receipt=<path> binding the executable digest to committed source; --expected-source-sha alone is not a substitute.',
+    );
+  }
+
+  const buildReceipt = readAndValidateBuildReceipt(buildReceiptPath, {
+    sourceHead,
+    desktopTree,
+    exeSha256,
+    rustPin,
+    bunPin,
+  });
+
   const trimmedExpectedSha =
     typeof expectedSourceSha === 'string' && expectedSourceSha.trim() !== ''
       ? expectedSourceSha.trim()
       : null;
-  const hasReceipt = typeof buildReceiptPath === 'string' && buildReceiptPath.trim() !== '';
-
-  if (!trimmedExpectedSha && !hasReceipt) {
-    throw new Error(
-      'Explicit --expected-source-sha=<40-hex-sha> or --build-receipt=<path> is required; refusing to equate an arbitrary executable hash with source proof.',
-    );
-  }
-
   if (trimmedExpectedSha) {
     if (!SHA_40_PATTERN.test(trimmedExpectedSha)) {
       throw new Error(
@@ -167,16 +191,6 @@ export function verifyProfileProvenance({
       );
     }
   }
-
-  const buildReceipt = hasReceipt
-    ? readAndValidateBuildReceipt(buildReceiptPath, {
-        sourceHead,
-        desktopTree,
-        exeSha256,
-        rustPin,
-        bunPin,
-      })
-    : null;
 
   return {
     source_head: sourceHead,

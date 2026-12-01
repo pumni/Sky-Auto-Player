@@ -7,7 +7,15 @@ import { DiagnosticsPerformancePanel } from './DiagnosticsPerformancePanel';
 import { DiagnosticsPlaybackSummary } from './DiagnosticsPlaybackSummary';
 import { DiagnosticsTimingPanel } from './DiagnosticsTimingPlot';
 
-export function DiagnosticsView({ useStore }: { useStore: DesktopStoreHook }) {
+export type DiagnosticsTab = 'performance' | 'timing' | 'events';
+
+interface DiagnosticsViewProps {
+  useStore: DesktopStoreHook;
+  activeTab?: DiagnosticsTab;
+  onActiveTabChange?: (tab: DiagnosticsTab) => void;
+}
+
+export function DiagnosticsView({ useStore, activeTab, onActiveTabChange }: DiagnosticsViewProps) {
   const diagnostics = useStore((store) => store.diagnostics);
   const sessionId = useStore((store) => store.playback.sessionId);
   const exportSenderTrace = useStore((store) => store.exportSenderTrace);
@@ -91,7 +99,19 @@ export function DiagnosticsView({ useStore }: { useStore: DesktopStoreHook }) {
           {traceExportError}
         </p>
       )}
-      <Tabs className="flex min-h-0 flex-1 flex-col gap-0" defaultValue="performance">
+      <Tabs
+        className="flex min-h-0 flex-1 flex-col gap-0"
+        {...(activeTab !== undefined
+          ? {
+              value: activeTab,
+              onValueChange: (value: unknown) => {
+                if (value === 'performance' || value === 'timing' || value === 'events') {
+                  onActiveTabChange?.(value);
+                }
+              },
+            }
+          : { defaultValue: 'performance' })}
+      >
         <TabsList aria-label="Diagnostics views" variant="line" activateOnFocus>
           <TabsTrigger value="performance">Performance</TabsTrigger>
           <TabsTrigger value="timing">Timing</TabsTrigger>

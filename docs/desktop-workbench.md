@@ -19,11 +19,13 @@ Inspector, and their separators only. `apps/desktop/src/components/player/Player
 `apps/desktop/src/components/workbench/useWorkbenchLayout.ts` connects
 measured viewport changes and separator input to the geometry policy.
 `apps/desktop/src/components/workbench/useWorkbenchMotion.ts` owns the explicit pane collapse/expand
-transition lifecycle (`190 ms` `--ease-standard` on registered `--navigator-pane-width` /
-`--utility-pane-width` properties, `80 ms` label exit, `110 ms` delayed label entry), validating
-start/target geometry against `solveWorkbenchGeometry`, reversing cleanly from current rendered
-widths, and cancelling immediately on pointer drag, keyboard resize, viewport/topology changes,
-reduced motion, theme application, or unmount without per-frame React state or preference writes.
+transition lifecycle (`190 ms` `cubic-bezier(0.2, 0, 0, 1)` Web Animations API on `flexBasis`,
+`80 ms` label exit, `110 ms` delayed label entry), validating start/target geometry against
+`solveWorkbenchGeometry`, reversing cleanly from current rendered widths, anchoring compact rails
+to their outer edges, handing off pointer drag from live rendered width, preserving Details and
+Runtime secondary tab/scroll context, and cancelling synchronously on pointer drag, keyboard
+resize, viewport/revision changes, reduced motion, theme application, or unmount without per-frame
+React state or preference writes.
 `apps/desktop/src/components/workbench/workbenchDragPolicy.ts` keeps resize rebasing and in-session
 topology decisions transient. `apps/desktop/src/components/workbench/useWorkbenchPreferences.ts`
 loads and updates the UI layout, while `apps/desktop/src/state/workbenchPreferences.ts` validates and

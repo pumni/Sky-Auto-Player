@@ -21,6 +21,7 @@ interface ActivePaneMotion {
 interface UseWorkbenchMotionInput {
   workbenchRef: RefObject<HTMLElement | null>;
   viewportWidth: number;
+  viewportRevision: number;
   utilityDocked: boolean;
   navigatorWidth: number;
   utilityWidth: number;
@@ -50,6 +51,7 @@ function measurePaneWidth(element: HTMLElement | null, fallback: number): number
 export function useWorkbenchMotion({
   workbenchRef,
   viewportWidth,
+  viewportRevision,
   utilityDocked,
   navigatorWidth,
   utilityWidth,
@@ -62,12 +64,14 @@ export function useWorkbenchMotion({
   const isDraggingRef = useRef(isDragging);
   const latestTargetsRef = useRef({
     viewportWidth,
+    viewportRevision,
     utilityDocked,
     navigatorWidth,
     utilityWidth,
   });
   const lastCommittedRef = useRef({
     viewportWidth,
+    viewportRevision,
     utilityDocked,
     navigatorWidth,
     utilityWidth,
@@ -148,6 +152,7 @@ export function useWorkbenchMotion({
     isDraggingRef.current = isDragging;
     latestTargetsRef.current = {
       viewportWidth,
+      viewportRevision,
       utilityDocked,
       navigatorWidth,
       utilityWidth,
@@ -155,6 +160,7 @@ export function useWorkbenchMotion({
     const previous = lastCommittedRef.current;
     lastCommittedRef.current = {
       viewportWidth,
+      viewportRevision,
       utilityDocked,
       navigatorWidth,
       utilityWidth,
@@ -171,6 +177,7 @@ export function useWorkbenchMotion({
     if (!pending) {
       const geometryChanged =
         previous.viewportWidth !== viewportWidth ||
+        previous.viewportRevision !== viewportRevision ||
         previous.utilityDocked !== utilityDocked ||
         previous.navigatorWidth !== navigatorWidth ||
         previous.utilityWidth !== utilityWidth;
@@ -283,6 +290,7 @@ export function useWorkbenchMotion({
     navigatorWidth,
     utilityDocked,
     utilityWidth,
+    viewportRevision,
     viewportWidth,
     workbenchRef,
   ]);

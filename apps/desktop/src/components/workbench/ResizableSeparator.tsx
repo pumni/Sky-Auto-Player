@@ -29,6 +29,8 @@ interface ResizableSeparatorProps {
   onDragStart?: () => void;
   onDragEnd?: () => void;
   onDragChange?: (value: number) => void;
+  /** Optional rendered-width reader used when taking over mid-transition. */
+  getDragStartValue?: () => number;
   /** Optional raw-width drag handler supporting snap/collapse hysteresis. */
   onDragRaw?: (rawValue: number) => ResizableSeparatorDragResult;
   onDoubleClick?: () => void;
@@ -58,6 +60,7 @@ export function ResizableSeparator({
   onDragStart,
   onDragEnd,
   onDragChange,
+  getDragStartValue,
   onDragRaw,
   onDoubleClick,
 }: ResizableSeparatorProps) {
@@ -147,13 +150,14 @@ export function ResizableSeparator({
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (disabled || event.button !== 0 || dragRef.current) return;
     event.preventDefault();
+    const startValue = getDragStartValue ? getDragStartValue() : value;
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
-      startValue: value,
+      startValue,
       lastX: event.clientX,
     };
-    dragValueRef.current = value;
+    dragValueRef.current = startValue;
     setDraggingClass(true);
     onDragStart?.();
     event.currentTarget.setPointerCapture(event.pointerId);

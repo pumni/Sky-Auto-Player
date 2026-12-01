@@ -5,6 +5,7 @@ import { PANE_TOGGLE_FALLBACK_MS, useWorkbenchMotion } from './useWorkbenchMotio
 
 interface MotionHarnessProps {
   viewportWidth: number;
+  viewportRevision?: number;
   utilityDocked: boolean;
   navigatorWidth: number;
   utilityWidth: number;
@@ -16,6 +17,7 @@ interface MotionHarnessProps {
 
 function MotionHarness({
   viewportWidth,
+  viewportRevision = 0,
   utilityDocked,
   navigatorWidth,
   utilityWidth,
@@ -28,6 +30,7 @@ function MotionHarness({
   const motion = useWorkbenchMotion({
     workbenchRef,
     viewportWidth,
+    viewportRevision,
     utilityDocked,
     navigatorWidth,
     utilityWidth,

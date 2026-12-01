@@ -161,7 +161,7 @@ export function LibraryNavigator({
     <nav
       ref={navRef}
       data-slot="library-navigator"
-      className={`flex min-h-0 min-w-0 flex-1 flex-col px-[3px] pb-2 ${collapsed ? 'items-center' : ''}`}
+      className="flex min-h-0 min-w-0 flex-1 flex-col items-start px-[3px] pb-2"
       aria-label="Library"
       onFocusCapture={(event) => {
         const target = event.target;
@@ -268,7 +268,7 @@ export function LibraryNavigator({
       {collapsed ? (
         <div
           data-slot="library-collapsed-playlists"
-          className="mt-2 flex min-h-0 w-11 flex-1 flex-col border-t border-border pt-[6px]"
+          className="mt-2 flex min-h-0 w-[var(--rail-item-size)] flex-1 flex-col border-t border-border pt-[6px]"
         >
           <ScrollAreaRoot className="min-h-0 w-full flex-1">
             <ScrollAreaViewport
@@ -410,7 +410,7 @@ export function LibraryNavigator({
 
       <div
         data-slot="library-navigator-footer"
-        className="mt-auto flex min-w-0 items-center justify-center pt-2"
+        className={`mt-auto flex min-w-0 items-center pt-2 ${collapsed ? 'w-[var(--rail-item-size)] justify-center' : 'w-full justify-center'}`}
       >
         {collapsed && (
           <LibraryAddMenu

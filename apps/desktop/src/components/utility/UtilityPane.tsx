@@ -6,6 +6,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -13,6 +14,7 @@ import type { DesktopStoreHook, UtilityView } from '../../state/store';
 import { Button } from '../ui/button';
 import { Tabs, TabsContent } from '../ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import type { DiagnosticsTab } from './DiagnosticsView';
 import { SongDetailsView } from './SongDetailsView';
 import { UtilityHeader } from './UtilityHeader';
 
@@ -82,12 +84,25 @@ export function UtilityPane({
   const hadFocusInsideRef = useRef(false);
   const previousCollapsedRef = useRef(collapsed);
   const detailsScrollTopRef = useRef(0);
+  const diagnosticsScrollTopRef = useRef<Record<DiagnosticsTab, number>>({
+    performance: 0,
+    timing: 0,
+    events: 0,
+  });
+  const [diagnosticsTab, setDiagnosticsTab] = useState<DiagnosticsTab>('performance');
 
   useLayoutEffect(() => {
     if (!collapsed) {
       const detailsViewport = paneRef.current?.querySelector<HTMLElement>('[data-song-details]');
       if (detailsViewport && detailsScrollTopRef.current > 0) {
         detailsViewport.scrollTop = detailsScrollTopRef.current;
+      }
+      const diagnosticsViewport = paneRef.current?.querySelector<HTMLElement>(
+        '[data-slot="diagnostics-view"] [data-slot="scroll-area-viewport"]',
+      );
+      const savedDiagScroll = diagnosticsScrollTopRef.current[diagnosticsTab];
+      if (diagnosticsViewport && savedDiagScroll > 0) {
+        diagnosticsViewport.scrollTop = savedDiagScroll;
       }
     }
 
@@ -119,7 +134,7 @@ export function UtilityPane({
         collapseButtonRef.current?.focus();
       }
     }
-  }, [collapsed]);
+  }, [collapsed, diagnosticsTab]);
 
   const handleToggleCollapsed = useCallback(() => {
     if (paneRef.current?.contains(document.activeElement)) {
@@ -183,7 +198,7 @@ export function UtilityPane({
       <section
         ref={paneRef}
         id="utility-inspector"
-        className="flex min-h-0 min-w-0 flex-1 flex-col items-center bg-card px-[3px] pb-2"
+        className="flex min-h-0 min-w-0 flex-1 flex-col items-end bg-card px-[3px] pb-2"
         role="region"
         tabIndex={-1}
         aria-label={`Utility: ${utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details'}`}
@@ -205,12 +220,12 @@ export function UtilityPane({
           }
         }}
       >
-        <div className="mb-1 flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full items-center justify-center">
+        <div className="mb-1 flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full items-center justify-end">
           <Button
             variant="ghost"
             size="icon-sm"
             ref={expandButtonRef}
-            className="h-[var(--pane-header-height)] w-[var(--rail-item-size)] p-0 text-text-secondary hover:bg-control-hover hover:text-foreground"
+            className="h-[var(--pane-header-height)] w-[var(--rail-item-size)] flex-none p-0 text-text-secondary hover:bg-control-hover hover:text-foreground"
             type="button"
             aria-label="Expand Inspector"
             title="Expand Inspector"
@@ -219,7 +234,11 @@ export function UtilityPane({
             <ChevronLeft className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
           </Button>
         </div>
-        <div className="grid justify-items-center gap-1" role="group" aria-label="Utility views">
+        <div
+          className="grid w-[var(--rail-item-size)] justify-items-center gap-1"
+          role="group"
+          aria-label="Utility views"
+        >
           <UtilityRailItem
             label="Song Details"
             active={utility.activeView === 'details'}
@@ -256,8 +275,11 @@ export function UtilityPane({
         }
       }}
       onScrollCapture={(event) => {
-        if (event.target instanceof HTMLElement && event.target.hasAttribute('data-song-details')) {
+        if (!(event.target instanceof HTMLElement)) return;
+        if (event.target.hasAttribute('data-song-details')) {
           detailsScrollTopRef.current = event.target.scrollTop;
+        } else if (event.target.closest('[data-slot="diagnostics-view"]')) {
+          diagnosticsScrollTopRef.current[diagnosticsTab] = event.target.scrollTop;
         }
       }}
       onKeyDown={(event) => {
@@ -268,7 +290,7 @@ export function UtilityPane({
       }}
     >
       <Tabs
-        className="flex min-h-0 min-w-0 flex-1 flex-col gap-0"
+        className={`flex min-h-0 flex-1 flex-col gap-0 ${presentationMode === 'docked' ? 'min-w-[280px]' : 'min-w-0'}`}
         value={utility.activeView}
         onValueChange={(value) => {
           if (value === 'details' || value === 'diagnostics') setUtilityView(value);
@@ -296,7 +318,11 @@ export function UtilityPane({
                   </div>
                 }
               >
-                <DiagnosticsView useStore={useStore} />
+                <DiagnosticsView
+                  useStore={useStore}
+                  activeTab={diagnosticsTab}
+                  onActiveTabChange={setDiagnosticsTab}
+                />
               </Suspense>
             )}
           </TabsContent>

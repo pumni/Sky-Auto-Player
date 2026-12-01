@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { buildAndWriteProfileReceipt } from './build-profile-receipt.mjs';
 import { verifyProfileProvenance } from './profile-provenance.mjs';
 
 const HEAD_SHA = '4ecbf4d56ea50995bbab3aa00a9f040adfa291a8';
@@ -13,7 +14,19 @@ function makeTempFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'sky-provenance-test-'));
   const exe = join(dir, 'sky_desktop_shell.exe');
   writeFileSync(exe, 'mock-exe-bytes');
-  return { dir, exe };
+  const receiptPath = join(dir, 'receipt.json');
+  const validReceipt = {
+    source_head: HEAD_SHA,
+    desktop_tree: TREE_SHA,
+    executable_sha256: EXE_DIGEST,
+    build_command:
+      'cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell',
+    build_profile: 'debug',
+    rust_pin: '1.99.1',
+    bun_pin: '1.4.4',
+  };
+  writeFileSync(receiptPath, JSON.stringify(validReceipt));
+  return { dir, exe, receiptPath, validReceipt };
 }
 
 function makeGitStub({
@@ -37,12 +50,34 @@ function makeGitStub({
   };
 }
 
-test('accepts any clean committed branch with explicit expected source SHA and records branch as metadata only', () => {
+test('rejects stale or arbitrary binary with current clean HEAD and expectedSourceSha when build receipt is absent', () => {
   const { dir, exe } = makeTempFixture();
+  try {
+    assert.throws(
+      () =>
+        verifyProfileProvenance({
+          root: dir,
+          exe,
+          expectedSourceSha: HEAD_SHA,
+          runGit: makeGitStub({ branch: 'ui/modern-workbench' }),
+          computeExeSha256: () => EXE_DIGEST,
+          rustPin: '1.99.1',
+          bunPin: '1.4.4',
+        }),
+      /require --build-receipt/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('accepts any clean committed branch or detached HEAD with matching build receipt and records branch as metadata only', () => {
+  const { dir, exe, receiptPath } = makeTempFixture();
   try {
     const result = verifyProfileProvenance({
       root: dir,
       exe,
+      buildReceiptPath: receiptPath,
       expectedSourceSha: HEAD_SHA,
       runGit: makeGitStub({ branch: 'ui/modern-workbench' }),
       computeExeSha256: () => EXE_DIGEST,
@@ -58,7 +93,7 @@ test('accepts any clean committed branch with explicit expected source SHA and r
     const detached = verifyProfileProvenance({
       root: dir,
       exe,
-      expectedSourceSha: HEAD_SHA,
+      buildReceiptPath: receiptPath,
       runGit: makeGitStub({ branch: '' }),
       computeExeSha256: () => EXE_DIGEST,
       rustPin: '1.99.1',
@@ -70,8 +105,8 @@ test('accepts any clean committed branch with explicit expected source SHA and r
   }
 });
 
-test('fails closed on non-zero git exit codes', () => {
-  const { dir, exe } = makeTempFixture();
+test('fails closed on non-zero git exit codes and dirty or untracked worktree', () => {
+  const { dir, exe, receiptPath } = makeTempFixture();
   try {
     for (const cmd of [
       'rev-parse HEAD',
@@ -84,7 +119,7 @@ test('fails closed on non-zero git exit codes', () => {
           verifyProfileProvenance({
             root: dir,
             exe,
-            expectedSourceSha: HEAD_SHA,
+            buildReceiptPath: receiptPath,
             runGit: makeGitStub({ failCommand: cmd }),
             computeExeSha256: () => EXE_DIGEST,
             rustPin: '1.99.1',
@@ -93,46 +128,66 @@ test('fails closed on non-zero git exit codes', () => {
         /Cannot verify/,
       );
     }
+
+    for (const dirtyStatus of [
+      ' M apps/desktop/src/app/App.tsx\n',
+      '?? apps/desktop/untracked.tmp\n',
+    ]) {
+      assert.throws(
+        () =>
+          verifyProfileProvenance({
+            root: dir,
+            exe,
+            buildReceiptPath: receiptPath,
+            runGit: makeGitStub({ status: dirtyStatus }),
+            computeExeSha256: () => EXE_DIGEST,
+            rustPin: '1.99.1',
+            bunPin: '1.4.4',
+          }),
+        /clean committed worktree/,
+      );
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('fails closed on dirty worktree, missing expected SHA/receipt, or mismatched source SHA', () => {
-  const { dir, exe } = makeTempFixture();
+test('rejects mismatched receipt source, tree, digest, pins, missing command/profile, or mismatched expectedSourceSha', () => {
+  const { dir, exe, receiptPath, validReceipt } = makeTempFixture();
   try {
-    assert.throws(
-      () =>
-        verifyProfileProvenance({
-          root: dir,
-          exe,
-          expectedSourceSha: HEAD_SHA,
-          runGit: makeGitStub({ status: ' M apps/desktop/src/app/App.tsx\n' }),
-          computeExeSha256: () => EXE_DIGEST,
-          rustPin: '1.99.1',
-          bunPin: '1.4.4',
-        }),
-      /clean committed worktree/,
-    );
+    const invalidCases = [
+      [{ ...validReceipt, source_head: '0'.repeat(40) }, /source_head/],
+      [{ ...validReceipt, desktop_tree: 'c'.repeat(40) }, /desktop_tree/],
+      [{ ...validReceipt, executable_sha256: 'b'.repeat(64) }, /executable_sha256/],
+      [{ ...validReceipt, rust_pin: '1.98.0' }, /rust_pin/],
+      [{ ...validReceipt, bun_pin: '1.4.5' }, /bun_pin/],
+      [{ ...validReceipt, build_command: '' }, /build_command/],
+      [{ ...validReceipt, build_profile: '' }, /build_profile/],
+    ];
+    for (const [badReceipt, pattern] of invalidCases) {
+      writeFileSync(receiptPath, JSON.stringify(badReceipt));
+      assert.throws(
+        () =>
+          verifyProfileProvenance({
+            root: dir,
+            exe,
+            buildReceiptPath: receiptPath,
+            runGit: makeGitStub(),
+            computeExeSha256: () => EXE_DIGEST,
+            rustPin: '1.99.1',
+            bunPin: '1.4.4',
+          }),
+        pattern,
+      );
+    }
 
+    writeFileSync(receiptPath, JSON.stringify(validReceipt));
     assert.throws(
       () =>
         verifyProfileProvenance({
           root: dir,
           exe,
-          runGit: makeGitStub(),
-          computeExeSha256: () => EXE_DIGEST,
-          rustPin: '1.99.1',
-          bunPin: '1.4.4',
-        }),
-      /Explicit --expected-source-sha/,
-    );
-
-    assert.throws(
-      () =>
-        verifyProfileProvenance({
-          root: dir,
-          exe,
+          buildReceiptPath: receiptPath,
           expectedSourceSha: '0'.repeat(40),
           runGit: makeGitStub(),
           computeExeSha256: () => EXE_DIGEST,
@@ -146,66 +201,79 @@ test('fails closed on dirty worktree, missing expected SHA/receipt, or mismatche
   }
 });
 
-test('validates build receipt bindings and rejects mismatched exe digest, tree, or pins', () => {
-  const { dir, exe } = makeTempFixture();
+test('buildAndWriteProfileReceipt enforces clean worktree before and after build and writes non-overwriting receipt', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sky-receipt-build-test-'));
   try {
-    const receiptPath = join(dir, 'receipt.json');
-    const validReceipt = {
-      source_head: HEAD_SHA,
-      desktop_tree: TREE_SHA,
-      executable_sha256: EXE_DIGEST,
-      build_command:
-        'cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell',
-      build_profile: 'debug',
-      rust_pin: '1.99.1',
-      bun_pin: '1.4.4',
-    };
-    writeFileSync(receiptPath, JSON.stringify(validReceipt));
+    const targetDebug = join(dir, 'target', 'debug');
+    mkdirSync(targetDebug, { recursive: true });
+    const exe = join(targetDebug, 'sky_desktop_shell.exe');
+    const receiptOut = join(dir, 'out', 'receipt.json');
 
-    const verified = verifyProfileProvenance({
+    // Dirty after build must fail closed without writing receipt
+    let statusCalls = 0;
+    const dirtyAfterBuildGit = (_root, args) => {
+      const key = args.join(' ');
+      if (key === 'status --porcelain=v1') {
+        statusCalls += 1;
+        return {
+          status: 0,
+          stdout: statusCalls === 1 ? '' : ' M apps/desktop/src-tauri/Cargo.toml\n',
+          stderr: '',
+        };
+      }
+      return makeGitStub()(_root, args);
+    };
+    assert.throws(
+      () =>
+        buildAndWriteProfileReceipt({
+          root: dir,
+          outputPath: receiptOut,
+          profile: 'debug',
+          runGit: dirtyAfterBuildGit,
+          runCommand: () => {
+            writeFileSync(exe, 'fresh-exe');
+            return { status: 0 };
+          },
+          computeExeSha256: () => EXE_DIGEST,
+          rustPin: '1.99.1',
+          bunPin: '1.4.4',
+          skipRustCheck: true,
+        }),
+      /clean committed worktree/,
+    );
+
+    // Clean before and after writes receipt and refuses overwrite
+    const receipt = buildAndWriteProfileReceipt({
       root: dir,
-      exe,
-      buildReceiptPath: receiptPath,
+      outputPath: receiptOut,
+      profile: 'debug',
       runGit: makeGitStub(),
+      runCommand: () => {
+        writeFileSync(exe, 'fresh-exe');
+        return { status: 0 };
+      },
       computeExeSha256: () => EXE_DIGEST,
       rustPin: '1.99.1',
       bunPin: '1.4.4',
+      skipRustCheck: true,
     });
-    assert.equal(verified.build_receipt.executable_sha256, EXE_DIGEST);
+    assert.equal(receipt.source_head, HEAD_SHA);
+    assert.equal(receipt.executable_sha256, EXE_DIGEST);
 
-    // Mismatched executable digest must fail closed
-    writeFileSync(
-      receiptPath,
-      JSON.stringify({ ...validReceipt, executable_sha256: 'b'.repeat(64) }),
-    );
     assert.throws(
       () =>
-        verifyProfileProvenance({
+        buildAndWriteProfileReceipt({
           root: dir,
-          exe,
-          buildReceiptPath: receiptPath,
+          outputPath: receiptOut,
+          profile: 'debug',
           runGit: makeGitStub(),
+          runCommand: () => ({ status: 0 }),
           computeExeSha256: () => EXE_DIGEST,
           rustPin: '1.99.1',
           bunPin: '1.4.4',
+          skipRustCheck: true,
         }),
-      /executable_sha256/,
-    );
-
-    // Mismatched desktop tree must fail closed
-    writeFileSync(receiptPath, JSON.stringify({ ...validReceipt, desktop_tree: 'c'.repeat(40) }));
-    assert.throws(
-      () =>
-        verifyProfileProvenance({
-          root: dir,
-          exe,
-          buildReceiptPath: receiptPath,
-          runGit: makeGitStub(),
-          computeExeSha256: () => EXE_DIGEST,
-          rustPin: '1.99.1',
-          bunPin: '1.4.4',
-        }),
-      /desktop_tree/,
+      /Refusing to overwrite/,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
