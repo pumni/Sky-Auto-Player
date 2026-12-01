@@ -522,8 +522,8 @@ async function verifyScrollbarPalette(
         await page.mouse.wheel(0, 320);
         await expect
           .poll(() => viewport.evaluate((element) => element.scrollTop), {
-          intervals: [10, 20, 40],
-        })
+            intervals: [10, 20, 40],
+          })
           .toBeGreaterThan(previousTop);
       });
       const colors = await readContrastColors();
@@ -595,8 +595,8 @@ async function verifyScrollbarPalette(
       await page.mouse.wheel(0, 320);
       await expect
         .poll(() => viewport.evaluate((element) => element.scrollTop), {
-            intervals: [10, 20, 40],
-          })
+          intervals: [10, 20, 40],
+        })
         .toBeGreaterThan(previousTop);
     });
 
