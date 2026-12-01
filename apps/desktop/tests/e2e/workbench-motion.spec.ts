@@ -22,6 +22,12 @@ interface FrameSample {
   secondItemY: number | null;
   navTransitioning: boolean;
   utilTransitioning: boolean;
+  primaryText: {
+    collapsed: boolean;
+    accessibleLabel: string | null;
+    label: { visibility: string; opacity: string; ariaHidden: string | null } | null;
+    count: { visibility: string; opacity: string; ariaHidden: string | null } | null;
+  }[];
 }
 
 async function seedExpandedWorkbench(page: Page, width = 1366, height = 768) {
@@ -83,6 +89,15 @@ async function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSam
           const utilRect = util?.getBoundingClientRect();
           const iconRect = firstIcon?.getBoundingClientRect();
           const utilRailRect = utilRailItem?.getBoundingClientRect();
+          const textState = (element: HTMLElement | null) => {
+            if (!element) return null;
+            const style = getComputedStyle(element);
+            return {
+              visibility: style.visibility,
+              opacity: style.opacity,
+              ariaHidden: element.getAttribute('aria-hidden'),
+            };
+          };
           samples.push({
             t: now - start,
             navLeft: navRect?.left ?? 0,
@@ -106,6 +121,12 @@ async function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSam
             secondItemY: items[1]?.getBoundingClientRect().top ?? null,
             navTransitioning: nav?.getAttribute('data-pane-transitioning') === 'true',
             utilTransitioning: util?.getAttribute('data-pane-transitioning') === 'true',
+            primaryText: Array.from(items, (item) => ({
+              collapsed: item.getAttribute('data-collapsed') === 'true',
+              accessibleLabel: item.getAttribute('aria-label'),
+              label: textState(item.querySelector<HTMLElement>('[data-slot="library-nav-label"]')),
+              count: textState(item.querySelector<HTMLElement>('[data-slot="library-nav-count"]')),
+            })),
           });
           if (now - start < ms) {
             requestAnimationFrame(step);
@@ -127,6 +148,24 @@ function assertFrameBoundsAndNonOverlap(frames: FrameSample[]) {
     expect(frame.navRight).toBeLessThanOrEqual(frame.tracksLeft + 0.5);
     expect(frame.tracksRight).toBeLessThanOrEqual(frame.utilLeft + 0.5);
     expect(frame.utilRight).toBeLessThanOrEqual(frame.viewportWidth + 0.5);
+  }
+}
+
+function assertPrimaryTextVisibility(frames: FrameSample[]) {
+  for (const frame of frames) {
+    expect(frame.primaryText).toHaveLength(2);
+    for (const [index, item] of frame.primaryText.entries()) {
+      const expected = {
+        visibility: item.collapsed ? 'hidden' : 'visible',
+        opacity: '1',
+        ariaHidden: item.collapsed ? 'true' : null,
+      };
+      expect(item.label).toEqual(expected);
+      expect(item.count).toEqual(expected);
+      expect(item.accessibleLabel).toBe(
+        item.collapsed ? ['Built-in Songs', 'Liked Songs'][index] : null,
+      );
+    }
   }
 }
 
@@ -163,6 +202,7 @@ test('explicit pane toggles animate monotonically in both directions with anchor
   await page.getByRole('button', { name: 'Collapse library navigator' }).click();
   const navCollapseFrames = await navCollapsePromise;
   assertFrameBoundsAndNonOverlap(navCollapseFrames);
+  assertPrimaryTextVisibility(navCollapseFrames);
   const navCollapseIntermediate = navCollapseFrames.filter(
     (f) => f.navWidth > 50 && f.navWidth < 238,
   );
@@ -227,6 +267,7 @@ test('explicit pane toggles animate monotonically in both directions with anchor
   await page.getByRole('button', { name: 'Expand library navigator' }).click();
   const navExpandFrames = await navExpandPromise;
   assertFrameBoundsAndNonOverlap(navExpandFrames);
+  assertPrimaryTextVisibility(navExpandFrames);
   expect(
     navExpandFrames.filter((f) => f.navWidth > 50 && f.navWidth < 238).length,
   ).toBeGreaterThanOrEqual(2);
@@ -292,6 +333,7 @@ test('mid-flight reversal, pointer takeover continuity, keyboard/theme/viewport 
     .evaluate((el) => (el as HTMLButtonElement).click());
   const reversalFrames = await reversalFramesPromise;
   assertFrameBoundsAndNonOverlap(reversalFrames);
+  assertPrimaryTextVisibility(reversalFrames);
   // Bounded continuity: reversal starts near the observed intermediate width, never snapping to 48px.
   expect(Math.min(...reversalFrames.map((f) => f.navWidth))).toBeGreaterThan(56);
   expect(

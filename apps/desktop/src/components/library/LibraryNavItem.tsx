@@ -61,21 +61,18 @@ export function LibraryNavItem({
         <span
           data-slot="library-nav-label"
           aria-hidden={collapsed || undefined}
-          className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap pl-1 transition-[opacity,translate] motion-reduce:translate-x-0 motion-reduce:transition-none motion-reduce:delay-0 ${
-            collapsed
-              ? 'pointer-events-none -translate-x-1 opacity-0 duration-micro ease-exit'
-              : 'translate-x-0 pr-1 opacity-100 duration-pane-label-enter delay-[80ms] ease-enter'
+          className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap pl-1 ${
+            collapsed ? 'invisible pointer-events-none' : 'visible pr-1'
           }`}
         >
           {children}
         </span>
         {count !== undefined && (
           <span
+            data-slot="library-nav-count"
             aria-hidden={collapsed || undefined}
-            className={`tabular-nums text-xs text-text-tertiary transition-[opacity,translate] motion-reduce:translate-x-0 motion-reduce:transition-none motion-reduce:delay-0 ${
-              collapsed
-                ? 'pointer-events-none -translate-x-1 opacity-0 duration-micro ease-exit'
-                : 'translate-x-0 opacity-100 duration-pane-label-enter delay-[80ms] ease-enter'
+            className={`tabular-nums text-xs text-text-tertiary ${
+              collapsed ? 'invisible pointer-events-none' : 'visible'
             }`}
           >
             {count}
