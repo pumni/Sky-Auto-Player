@@ -1466,7 +1466,10 @@ test('Locate selected follows the selected row without replacing Now Playing', a
   const table = page.locator('[role="grid"]');
   const song175 = page.getByRole('row', { name: /Song 175/ });
   await table.evaluate((element) => {
-    element.scrollTop = 74 * 46;
+    const rowPitch =
+      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
+        .height || 40;
+    element.scrollTop = 74 * rowPitch;
   });
   await expect(song175).toBeInViewport();
   await song175.locator('[data-track-title]').click();
@@ -1480,7 +1483,10 @@ test('Locate selected follows the selected row without replacing Now Playing', a
 
   const song180 = page.getByRole('row', { name: /Song 180/ });
   await table.evaluate((element) => {
-    element.scrollTop = 79 * 46;
+    const rowPitch =
+      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
+        .height || 40;
+    element.scrollTop = 79 * rowPitch;
   });
   await expect(song180).toBeInViewport();
   await song180.locator('[data-track-title]').click();
@@ -1535,7 +1541,10 @@ test('Built-in playback crosses page boundaries without replacing selection', as
   const table = page.locator('[role="grid"]');
   await expect(pageOne).toBeVisible();
   await table.evaluate((element) => {
-    element.scrollTop = 99 * 46;
+    const rowPitch =
+      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
+        .height || 40;
+    element.scrollTop = 99 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
   });
   await expect(song100).toBeInViewport();
@@ -1575,7 +1584,10 @@ test('Built-in playback crosses page boundaries without replacing selection', as
   await page.getByRole('button', { name: 'Previous page' }).click();
   await expect(pageOne).toBeVisible();
   await table.evaluate((element) => {
-    element.scrollTop = 99 * 46;
+    const rowPitch =
+      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
+        .height || 40;
+    element.scrollTop = 99 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
   });
   await expect(song100).toBeInViewport();
@@ -1894,7 +1906,7 @@ test('compact playlist source keeps Add, Import, Back, long-name access, and hit
   });
   expect(headerLayout).not.toBeNull();
   if (headerLayout) {
-    expect(headerLayout.header.height).toBe(32);
+    expect(headerLayout.header.height).toBe(36);
     expect(headerLayout.label.right).toBeLessThanOrEqual(headerLayout.add.x);
     expect(headerLayout.count.right).toBeLessThanOrEqual(headerLayout.add.x);
     expect(headerLayout.label.y).toBeGreaterThanOrEqual(headerLayout.header.y);
@@ -2013,7 +2025,7 @@ test('compact playlist source keeps Add, Import, Back, long-name access, and hit
       count: box('[data-slot="track-browser-count"]'),
     };
   });
-  expect(addModeHeader.header?.height).toBe(32);
+  expect(addModeHeader.header?.height).toBe(36);
   expect(addModeHeader.back).not.toBeNull();
   expect(addModeHeader.source).not.toBeNull();
   expect(addModeHeader.count).not.toBeNull();
@@ -2561,7 +2573,10 @@ test('long sheet titles remain contained in the Track Browser, Utility, and Play
   }
   const list = page.locator('[role="grid"]');
   await list.evaluate((element) => {
-    element.scrollTop = 95 * 46;
+    const rowPitch =
+      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
+        .height || 40;
+    element.scrollTop = 95 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
   });
   const longTitle = /A sheet with an intentionally long title/;

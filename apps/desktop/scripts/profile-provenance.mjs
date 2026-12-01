@@ -113,11 +113,13 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
   const requiredFields = [
     'source_head',
     'desktop_tree',
-    'frontend_dist_sha256',
+    'frontend_install_command',
     'frontend_build_command',
+    'frontend_dist_sha256',
     'executable_sha256',
     'build_command',
     'build_profile',
+    'actual_bun_version',
     'rust_pin',
     'bun_pin',
   ];
@@ -125,6 +127,16 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
     if (typeof parsed[field] !== 'string' || parsed[field].trim() === '') {
       throw new Error(`Build receipt is missing required field '${field}': ${resolved}`);
     }
+  }
+  if (parsed.source_worktree_clean !== true) {
+    throw new Error(`Build receipt source_worktree_clean must be true: ${resolved}`);
+  }
+  if (
+    typeof parsed.frontend_dist_file_count !== 'number' ||
+    !Number.isInteger(parsed.frontend_dist_file_count) ||
+    parsed.frontend_dist_file_count <= 0
+  ) {
+    throw new Error(`Build receipt frontend_dist_file_count must be a positive integer: ${resolved}`);
   }
   if (!SHA_40_PATTERN.test(parsed.source_head)) {
     throw new Error(`Build receipt source_head is not a valid 40-hex SHA: ${parsed.source_head}`);
@@ -165,6 +177,11 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
   if (parsed.bun_pin !== actual.bunPin) {
     throw new Error(
       `Build receipt bun_pin (${parsed.bun_pin}) does not match repository pin (${actual.bunPin})`,
+    );
+  }
+  if (parsed.actual_bun_version !== actual.bunPin) {
+    throw new Error(
+      `Build receipt actual_bun_version (${parsed.actual_bun_version}) does not match repository pin (${actual.bunPin})`,
     );
   }
   return {

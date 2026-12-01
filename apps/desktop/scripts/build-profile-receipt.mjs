@@ -1,13 +1,37 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertBunVersion, readBunPin } from '../../../scripts/bun-pin.mjs';
 import { readRustPin, verifyInstalledRust } from '../../../scripts/rust-pin.mjs';
 import { assertCleanCommittedWorktree, computeDirectoryDigest } from './profile-provenance.mjs';
 
 const VALID_PROFILES = new Set(['debug', 'release', 'dist']);
+const FORBIDDEN_ENV_OVERRIDES = [
+  'CARGO_TARGET_DIR',
+  'TAURI_CONFIG',
+  'SKY_CI_SOURCE_SHA',
+  'GITHUB_SHA',
+  'SKY_NATIVE_BUILD_COMMIT',
+  'SKY_NATIVE_DIRTY_WORKTREE',
+  'SKY_NATIVE_SOURCE_FINGERPRINT',
+  'RUSTC',
+  'RUSTC_WRAPPER',
+  'RUSTUP_TOOLCHAIN',
+];
+
+function buildControlledEnv(baseEnv, bunExe) {
+  const nextEnv = { ...baseEnv };
+  if (bunExe.includes('/') || bunExe.includes('\\')) {
+    const bunDir = dirname(resolve(bunExe));
+    const currentPath = nextEnv.PATH ?? nextEnv.Path ?? '';
+    const mergedPath = currentPath ? `${bunDir}${delimiter}${currentPath}` : bunDir;
+    nextEnv.PATH = mergedPath;
+    if ('Path' in nextEnv) nextEnv.Path = mergedPath;
+  }
+  return nextEnv;
+}
 
 function extractCargoExecutable(stdout) {
   let executable = null;
@@ -38,10 +62,10 @@ export function buildAndWriteProfileReceipt({
   bunExe = 'bun',
   env = process.env,
   runGit,
-  runCommand = (cmd, args, cwd, capture = false) =>
+  runCommand = (cmd, args, cwd, capture = false, commandEnv = env) =>
     spawnSync(cmd, args, {
       cwd,
-      env,
+      env: commandEnv,
       encoding: 'utf8',
       stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     }),
@@ -53,9 +77,12 @@ export function buildAndWriteProfileReceipt({
   if (!VALID_PROFILES.has(profile)) {
     throw new Error(`Unsupported build profile '${profile}'; expected debug, release, or dist.`);
   }
-  if (env.CARGO_TARGET_DIR || env.TAURI_CONFIG) {
+  const presentOverrides = FORBIDDEN_ENV_OVERRIDES.filter(
+    (key) => typeof env[key] === 'string' && env[key].trim() !== '',
+  );
+  if (presentOverrides.length > 0) {
     throw new Error(
-      'Refusing receipt build with inherited CARGO_TARGET_DIR or TAURI_CONFIG environment override.',
+      `Refusing receipt build with inherited environment override(s): ${presentOverrides.join(', ')}`,
     );
   }
   const output = resolve(outputPath);
@@ -63,8 +90,10 @@ export function buildAndWriteProfileReceipt({
     throw new Error(`Refusing to overwrite existing build receipt: ${output}`);
   }
 
+  const childEnv = buildControlledEnv(env, bunExe);
+
   // Verify actual invoked Bun binary version against repository pin.
-  const bunVersionResult = runCommand(bunExe, ['--version'], root, true);
+  const bunVersionResult = runCommand(bunExe, ['--version'], root, true, childEnv);
   if (bunVersionResult.error || bunVersionResult.status !== 0) {
     throw new Error(
       `Failed to verify invoked Bun binary (${bunExe}): ${bunVersionResult.error?.message ?? bunVersionResult.stderr ?? ''}`,
@@ -74,27 +103,43 @@ export function buildAndWriteProfileReceipt({
   assertBunVersion(actualBunVersion, bunPin);
 
   if (!skipRustCheck) {
-    verifyInstalledRust(rustPin, env, root);
+    verifyInstalledRust(rustPin, childEnv, root);
   }
 
   const before = assertCleanCommittedWorktree(root, runGit);
 
-  // Clean any stale ignored dist/ assets before rebuilding frontend from exact checkout.
+  // Install frozen frontend dependencies with pinned Bun before building web assets.
   const desktopDir = join(root, 'apps', 'desktop');
+  const frontendInstallCommand = `${bunExe} install --frozen-lockfile`;
+  const installResult = runCommand(
+    bunExe,
+    ['install', '--frozen-lockfile'],
+    desktopDir,
+    false,
+    childEnv,
+  );
+  if (installResult.error) {
+    throw new Error(`Frontend frozen install failed to start: ${installResult.error.message}`);
+  }
+  if (installResult.status !== 0) {
+    throw new Error(`Frontend frozen install failed with exit code ${installResult.status}`);
+  }
+
+  // Clean any stale ignored dist/ assets before rebuilding frontend from exact checkout.
   const distDir = join(desktopDir, 'dist');
   if (existsSync(distDir)) {
     rmSync(distDir, { recursive: true, force: true });
   }
 
   const frontendBuildCommand = `${bunExe} run build`;
-  const frontendResult = runCommand(bunExe, ['run', 'build'], desktopDir, false);
+  const frontendResult = runCommand(bunExe, ['run', 'build'], desktopDir, false, childEnv);
   if (frontendResult.error) {
     throw new Error(`Frontend build failed to start: ${frontendResult.error.message}`);
   }
   if (frontendResult.status !== 0) {
     throw new Error(`Frontend build failed with exit code ${frontendResult.status}`);
   }
-  const distDigest = computeDirectoryDigest(distDir);
+  const distDigestBeforeNative = computeDirectoryDigest(distDir);
   const afterFrontend = assertCleanCommittedWorktree(root, runGit);
   if (
     afterFrontend.sourceHead !== before.sourceHead ||
@@ -116,7 +161,13 @@ export function buildAndWriteProfileReceipt({
     ...(profile === 'debug' ? [] : ['--profile', profile]),
   ];
   const buildCommand = `cargo ${cargoArgs.join(' ')}`;
-  const buildResult = runCommand('cargo', cargoArgs, root, true);
+  const nativeEnv = {
+    ...childEnv,
+    SKY_NATIVE_BUILD_COMMIT: before.sourceHead,
+    SKY_NATIVE_DIRTY_WORKTREE: 'false',
+    SKY_NATIVE_SOURCE_FINGERPRINT: distDigestBeforeNative.sha256,
+  };
+  const buildResult = runCommand('cargo', cargoArgs, root, true, nativeEnv);
   if (buildResult.error) {
     throw new Error(`Native build failed to start: ${buildResult.error.message}`);
   }
@@ -130,6 +181,17 @@ export function buildAndWriteProfileReceipt({
   if (!reportedExe) {
     throw new Error(
       'Cargo JSON output did not report a built sky_desktop_shell executable artifact; refusing to guess an executable path.',
+    );
+  }
+
+  // Re-verify dist/ digest after native build so post-build asset mutation cannot qualify.
+  const distDigestAfterNative = computeDirectoryDigest(distDir);
+  if (
+    distDigestAfterNative.sha256 !== distDigestBeforeNative.sha256 ||
+    distDigestAfterNative.fileCount !== distDigestBeforeNative.fileCount
+  ) {
+    throw new Error(
+      `Frontend dist/ assets mutated during native build (before=${distDigestBeforeNative.sha256}, after=${distDigestAfterNative.sha256}).`,
     );
   }
 
@@ -150,9 +212,11 @@ export function buildAndWriteProfileReceipt({
     desktop_tree: after.desktopTree,
     source_branch: after.sourceBranch,
     source_worktree_clean: true,
+    frontend_install_command: frontendInstallCommand,
     frontend_build_command: frontendBuildCommand,
-    frontend_dist_sha256: distDigest.sha256,
-    frontend_dist_file_count: distDigest.fileCount,
+    frontend_dist_sha256: distDigestAfterNative.sha256,
+    frontend_dist_file_count: distDigestAfterNative.fileCount,
+    source_fingerprint: distDigestAfterNative.sha256,
     build_command: buildCommand,
     build_profile: profile,
     executable: exe,

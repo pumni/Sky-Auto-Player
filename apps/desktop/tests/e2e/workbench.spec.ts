@@ -961,7 +961,10 @@ test('long Song Details content scrolls independently in the compact overlay', a
   }
   const trackTable = page.locator('[role="grid"]');
   await trackTable.evaluate((element) => {
-    element.scrollTop = 95 * 46;
+    const rowPitch =
+      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
+        .height || 40;
+    element.scrollTop = 95 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
   });
   const longTitle = /A sheet with an intentionally long title/;

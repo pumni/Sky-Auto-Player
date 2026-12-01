@@ -160,10 +160,10 @@ async function pageMetrics(page, cdp, shellPid) {
     cdp.send('Runtime.getHeapUsage').catch(() => null),
     cdp.send('Performance.getMetrics').catch(() => null),
     page.evaluate(() => {
-      const table = document.querySelector('[role="grid"], .track-table');
+      const table = document.querySelector('[role="grid"]');
       return {
         nodes: document.querySelectorAll('*').length,
-        rows: document.querySelectorAll('[data-slot="track-row"], .track-table-row').length,
+        rows: document.querySelectorAll('[data-slot="track-row"]').length,
         scrollHeight: table?.scrollHeight ?? 0,
         clientHeight: table?.clientHeight ?? 0,
         scrollTop: table?.scrollTop ?? 0,
@@ -314,7 +314,7 @@ for (const size of widths) {
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
     try {
-      await page.locator('[data-slot="workbench"], .workbench').waitFor({ timeout: 15_000 });
+      await page.locator('[data-slot="workbench"]').waitFor({ timeout: 15_000 });
     } catch (error) {
       const state = await page
         .evaluate(() => ({
@@ -331,7 +331,7 @@ for (const size of widths) {
     if (!(await page.evaluate(() => !!window.__TAURI_INTERNALS__))) {
       throw new Error('Connected page is not the Tauri application');
     }
-    await page.locator('[role="grid"], .track-table').waitFor({ timeout: 60_000 });
+    await page.locator('[role="grid"]').waitFor({ timeout: 60_000 });
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Performance.enable');
 
@@ -540,7 +540,7 @@ for (const size of widths) {
     );
     sizeReport.memory.before_frontend_scroll_sweep = await pageMetrics(page, cdp, native.pid);
     sizeReport.frontend_scroll_sweep = await page.evaluate(async (count) => {
-      const table = document.querySelector('[role="grid"], .track-table');
+      const table = document.querySelector('[role="grid"]');
       if (!(table instanceof HTMLElement)) throw new Error('TrackTable viewport was not found');
       const targets = [];
       const maximum = Math.max(0, table.scrollHeight - table.clientHeight);
