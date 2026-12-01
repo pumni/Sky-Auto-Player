@@ -59,7 +59,7 @@ export function DiagnosticsPlaybackSummary({ useStore }: { useStore: DesktopStor
   return (
     <section
       data-slot="diagnostics-playback-summary"
-      className="mb-3 grid min-w-0 gap-1 border-b border-border pb-2.5"
+      className="grid min-w-0 gap-1 border-b border-border pb-2"
       aria-label="Playback identity and status"
     >
       <strong className="text-[13px] font-semibold text-foreground">

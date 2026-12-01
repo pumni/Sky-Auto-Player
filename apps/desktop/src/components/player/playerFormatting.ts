@@ -10,8 +10,14 @@ export const TEST_MODE_PREPARED_DIAGNOSTICS_LABEL =
 export const TEST_MODE_TIMING_UNMEASURED_TITLE = 'Test mode (dry run) · sender timing not measured';
 
 export function formatPlayerDuration(value: number): string {
-  const seconds = Math.max(0, Math.round(value / 1_000_000));
-  return `${Math.floor(seconds / 60)}:${(seconds % 60).toString().padStart(2, '0')}`;
+  const totalSeconds = Math.max(0, Math.round(value / 1_000_000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+  }
+  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
 export function playerStateLabel(state: string): string {

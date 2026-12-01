@@ -53,7 +53,7 @@ function CollapsedPlaylistTile({
           <Button
             variant="ghost"
             size="icon"
-            className="relative size-10 rounded-control border-0 bg-transparent p-0 after:absolute after:inset-y-2 after:left-0 after:w-[3px] after:rounded-r-full after:bg-accent-ink after:opacity-0 hover:bg-control-hover data-[active=true]:bg-selection data-[active=true]:hover:bg-selection data-[active=true]:after:opacity-100"
+            className="relative size-10 rounded-control border border-transparent bg-transparent p-0 hover:bg-control-hover focus-visible:ring-offset-1 focus-visible:ring-offset-card data-[active=true]:border-overlay-border data-[active=true]:bg-selection data-[active=true]:hover:bg-selection data-[active=true]:forced-colors:border-[Highlight] data-[active=true]:forced-colors:bg-[Highlight] data-[active=true]:forced-colors:text-[HighlightText]"
             type="button"
             aria-label={accessibleName}
             {...(active ? { 'aria-current': 'page' as const } : {})}
@@ -65,10 +65,10 @@ function CollapsedPlaylistTile({
         }
       >
         <span
-          className="grid size-[30px] place-items-center rounded-control bg-surface text-sm font-semibold uppercase text-text-secondary"
+          className="grid size-[28px] place-items-center rounded-control bg-surface text-xs font-semibold uppercase text-text-secondary"
           aria-hidden="true"
         >
-          {monogram ? <span>{monogram}</span> : <ListMusic size={18} />}
+          {monogram ? <span>{monogram}</span> : <ListMusic className="size-5" strokeWidth={1.6} />}
         </span>
       </TooltipTrigger>
       <TooltipContent side="right">{displayName}</TooltipContent>
@@ -128,41 +128,41 @@ export function LibraryNavigator({
   return (
     <nav
       data-slot="library-navigator"
-      className={`flex min-h-0 min-w-0 flex-1 flex-col ${collapsed ? 'items-center px-[3px] py-2' : 'px-2 pb-3'}`}
+      className={`flex min-h-0 min-w-0 flex-1 flex-col px-[3px] pb-2 ${collapsed ? 'items-center' : ''}`}
       aria-label="Library"
     >
       <div
         data-slot="library-navigator-heading"
-        className={`flex min-h-10 min-w-0 items-center justify-between ${collapsed ? 'mb-1 justify-center' : 'mb-1.5 pl-2'}`}
+        className={`mb-1 flex h-9 min-h-9 w-full min-w-0 items-center ${collapsed ? 'justify-center' : 'justify-between pl-2.5 pr-1'}`}
       >
         {!collapsed && (
           <h2 className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold leading-5 text-foreground">
             Your Library
           </h2>
         )}
-        <div data-slot="library-heading-actions" className="flex flex-none items-center gap-1">
+        <div data-slot="library-heading-actions" className="flex flex-none items-center gap-0.5">
           {!collapsed && (
             <LibraryAddMenu triggerRef={addTriggerRef} onNewPlaylist={() => setCreateOpen(true)} />
           )}
           <Button
             variant="ghost"
-            size={collapsed ? 'icon-lg' : 'icon-sm'}
-            className={`${collapsed ? '' : 'size-[30px]'} border-0 bg-transparent p-0 !text-text-secondary hover:bg-control-hover hover:!text-foreground`}
+            size="icon-sm"
+            className={`${collapsed ? 'h-9 w-10' : 'size-7'} border-0 bg-transparent p-0 !text-text-secondary hover:bg-control-hover hover:!text-foreground`}
             type="button"
             aria-label={collapsed ? 'Expand library navigator' : 'Collapse library navigator'}
             title={collapsed ? 'Expand library navigator' : 'Collapse library navigator'}
             onClick={onToggleCollapsed}
           >
             {collapsed ? (
-              <ChevronRight size={17} aria-hidden="true" />
+              <ChevronRight className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
             ) : (
-              <ChevronLeft size={17} aria-hidden="true" />
+              <ChevronLeft className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
             )}
           </Button>
         </div>
       </div>
 
-      <div data-slot="library-primary-items" className="grid min-w-0 gap-1">
+      <div data-slot="library-primary-items" className="grid w-full min-w-0 gap-1">
         <LibraryNavItem
           collapsed={collapsed}
           label={builtinLabel}
@@ -171,7 +171,7 @@ export function LibraryNavigator({
             ? { count: navigation.builtinSongCount }
             : {})}
           disabled={!navigationReady || !navigation.builtinAvailable}
-          icon={<Disc3 size={18} />}
+          icon={<Disc3 className="size-6" strokeWidth={1.6} />}
           onSelect={() => void selectLibrarySource({ kind: 'smart', id: 'builtin' })}
         >
           {builtinChecking ? 'Checking Built-in Songs…' : 'Built-in Songs'}
@@ -181,8 +181,7 @@ export function LibraryNavigator({
           label="Liked Songs"
           active={source.kind === 'smart' && source.id === 'liked'}
           count={likedTotal}
-          icon={<Heart size={18} />}
-          iconTone="liked"
+          icon={<Heart className="size-6" strokeWidth={1.6} />}
           onSelect={() => void selectLibrarySource({ kind: 'smart', id: 'liked' })}
         >
           Liked Songs

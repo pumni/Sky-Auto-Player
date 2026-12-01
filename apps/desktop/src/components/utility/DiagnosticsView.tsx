@@ -49,7 +49,7 @@ export function DiagnosticsView({ useStore }: { useStore: DesktopStoreHook }) {
 
   return (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pb-4 pt-3"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 px-3 pb-3 pt-2.5"
       aria-labelledby="diagnostics-title"
       data-slot="diagnostics-view"
     >
@@ -92,7 +92,7 @@ export function DiagnosticsView({ useStore }: { useStore: DesktopStoreHook }) {
         </p>
       )}
       <Tabs className="flex min-h-0 flex-1 flex-col gap-0" defaultValue="performance">
-        <TabsList aria-label="Diagnostics views" variant="segmented" activateOnFocus>
+        <TabsList aria-label="Diagnostics views" variant="line" activateOnFocus>
           <TabsTrigger value="performance">Performance</TabsTrigger>
           <TabsTrigger value="timing">Timing</TabsTrigger>
           <TabsTrigger value="events">Events</TabsTrigger>

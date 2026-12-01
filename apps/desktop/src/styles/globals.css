@@ -490,6 +490,43 @@ html[data-color-mode='light'] {
   }
 }
 
+/* Connected panel tabs: active tab shares panel surface with open bottom and 6px concave shoulders. */
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger'][aria-selected='true']::before,
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger'][aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 6px;
+  height: 6px;
+  pointer-events: none;
+}
+
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger'][aria-selected='true']::before {
+  left: -6px;
+  background: radial-gradient(
+    circle at 0 0,
+    transparent 5.5px,
+    var(--border) 5.5px,
+    var(--border) 6.5px,
+    var(--card) 6.5px
+  );
+}
+
+[data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger'][aria-selected='true']::after {
+  right: -6px;
+  background: radial-gradient(
+    circle at 100% 0,
+    transparent 5.5px,
+    var(--border) 5.5px,
+    var(--border) 6.5px,
+    var(--card) 6.5px
+  );
+}
+
 /* Keep the browser cancel affordance from duplicating GlobalSearch's accessible Clear button. */
 [data-slot='global-search'] input[type='search']::-webkit-search-cancel-button {
   -webkit-appearance: none;

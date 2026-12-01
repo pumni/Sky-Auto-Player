@@ -121,9 +121,9 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
   return (
     <div
       data-slot="player-transport"
-      className="relative col-start-2 row-start-1 grid min-h-[70px] min-w-0 grid-rows-[44px_20px] content-center gap-1.5 [--player-primary-half:21px] [--player-control-gap:8px] [--player-secondary-target:34px] [--player-stop-gap:4px]"
+      className="relative col-start-2 row-start-1 grid min-h-[62px] min-w-0 grid-rows-[42px_16px] content-center gap-1 [--player-primary-half:21px] [--player-control-gap:8px] [--player-secondary-target:34px] [--player-stop-gap:4px]"
     >
-      <div className="relative h-11 min-w-0" data-testid="player-controls-row">
+      <div className="relative h-[42px] min-w-0" data-testid="player-controls-row">
         <div className="absolute inset-0" data-testid="player-core-controls">
           <Button
             variant="ghost"
@@ -288,35 +288,38 @@ function PlayerTransportTimeline({
 
   return (
     <div
-      className={`grid min-h-6 min-w-0 grid-rows-[16px_6px] gap-[3px] ${timelineSongExists ? '' : 'text-text-tertiary'}`}
+      className={`relative grid h-4 min-h-4 min-w-0 grid-cols-[minmax(36px,auto)_minmax(0,1fr)_minmax(36px,auto)] items-center gap-2 ${timelineSongExists ? '' : 'text-text-tertiary'}`}
       aria-label={progressLabel}
       data-slot="player-timeline"
     >
-      <div className="relative grid h-4 min-w-0 items-center">
-        <div
-          className="col-start-1 row-start-1 flex h-4 justify-between text-[11px] leading-4 tabular-nums text-text-tertiary aria-hidden:invisible"
-          aria-hidden={!timelineSongExists || transportStatus !== null}
-          data-slot="player-timeline-labels"
-        >
-          <span>{timelineSongExists ? formatPlayerDuration(currentUs) : ''}</span>
-          <span>{timelineSongExists ? formatPlayerDuration(totalUs) : ''}</span>
-        </div>
-        {transportStatus && (
-          <span
-            className="col-start-1 row-start-1 overflow-hidden text-center text-xs leading-4 text-text-tertiary"
-            role="status"
-          >
-            {transportStatus}
-          </span>
-        )}
+      <div
+        className="pointer-events-none col-span-3 col-start-1 row-start-1 grid h-4 min-w-0 grid-cols-[minmax(36px,auto)_minmax(0,1fr)_minmax(36px,auto)] items-center gap-2 text-[11px] leading-4 tabular-nums text-text-tertiary aria-hidden:invisible"
+        aria-hidden={!timelineSongExists || transportStatus !== null}
+        data-slot="player-timeline-labels"
+      >
+        <span className="col-start-1 text-right">
+          {timelineSongExists ? formatPlayerDuration(currentUs) : ''}
+        </span>
+        <span className="col-start-3 text-left">
+          {timelineSongExists ? formatPlayerDuration(totalUs) : ''}
+        </span>
       </div>
       <progress
-        className="block h-1 w-full self-center appearance-none overflow-hidden rounded-full border-0 bg-control-hover accent-primary aria-disabled:bg-control-hover"
+        className={`col-start-2 row-start-1 block h-1 w-full self-center appearance-none overflow-hidden rounded-full border-0 bg-control-hover accent-primary aria-disabled:bg-control-hover ${transportStatus !== null ? 'opacity-0' : ''}`}
         value={timelineSongExists ? currentUs : 0}
         max={timelineSongExists ? totalUs || 1 : 1}
         aria-label={progressLabel}
         aria-disabled={!timelineSongExists}
       />
+      {transportStatus && (
+        <span
+          className="col-span-3 col-start-1 row-start-1 overflow-hidden text-ellipsis whitespace-nowrap text-center text-xs leading-4 text-text-tertiary"
+          role="status"
+          data-slot="player-transport-status"
+        >
+          {transportStatus}
+        </span>
+      )}
     </div>
   );
 }

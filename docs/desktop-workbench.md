@@ -3,7 +3,7 @@
 The app shell presents the Library Navigator, Track Browser, Inspector, and fixed Player Dock.
 `apps/desktop/src/app/App.tsx` renders `<Workbench />` and `<PlayerBar />` as siblings inside the
 `data-app-shell` root. `Workbench.tsx` contains the Library Navigator, Track Browser, Inspector, and
-their separators only. `PlayerBar.tsx` owns the fixed 92 px Player Dock outside the Workbench subtree.
+their separators only. `PlayerBar.tsx` owns the framed 76 px Player Dock (80 px shell row including the 4 px bottom gutter) outside the Workbench subtree.
 The Inspector presents Song Details and Runtime Diagnostics in both docked and compact layouts.
 
 ## Frontend ownership
@@ -11,8 +11,8 @@ The Inspector presents Song Details and Runtime Diagnostics in both docked and c
 `apps/desktop/src/app/App.tsx` owns the app-shell composition: it renders `AppTitleBar`, `<Workbench />`,
 and `<PlayerBar />` as sibling children inside `[data-app-shell]`.
 `apps/desktop/src/components/workbench/Workbench.tsx` composes the Library Navigator, Track Browser,
-Inspector, and their separators only. `apps/desktop/src/components/player/PlayerBar.tsx` owns the fixed
-92 px Player Dock and is outside the Workbench subtree.
+Inspector, and their separators only. `apps/desktop/src/components/player/PlayerBar.tsx` owns the framed
+76 px Player Dock (80 px shell row with 4 px inset and bottom gutter) and is outside the Workbench subtree.
 `apps/desktop/src/components/workbench/workbenchGeometry.ts` is the pure geometry owner;
 `MIN_TRACK_BROWSER_WIDTH` is the single 420 px source passed to the workbench as
 `--min-track-browser-width`. The separator is 4 px wide and is measured from its rendered element.
@@ -36,8 +36,9 @@ attributes provide stable UI ownership and browser-test anchors; CSS classes are
 Production action controls use the shared `Button` variants: `default` for primary actions,
 `outline` or `secondary` for supporting actions, `ghost` for quiet icon/navigation actions, and
 `destructive` for irreversible confirmations. Native window-caption buttons remain platform
-controls with their existing hit targets. The Player Dock uses a 92 px grid with equal flexible
-side columns around a centered transport column capped at 600 px or 45 vw. At compact widths it
+controls with their existing hit targets. The Player Dock uses a framed 76 px surface (4 px shell
+inset and bottom gutter) with equal flexible side columns around a centered transport column capped
+at 600 px or 45 vw, an inline elapsed/progress/total timeline row, and inline status/risk badges. At compact widths it
 keeps song title, playback status, test-mode label, timeline, and centered transport visible while
 removing the decorative note glyph. The test-mode label uses “Test mode” in both wide and compact layouts; confirmed active sessions
 announce “Test mode: no keyboard input is sent.” while prepared dry-run intent announces
@@ -52,9 +53,12 @@ instantly (`0ms`) via a transient `data-theme-applying` attribute in `applyAppea
 
 The Library's empty Playlists action uses an outline while Built-in Songs are available and a filled
 primary style when that source is unavailable. Its help text stays short and explains the playlist's
-purpose. The Track Browser heading responds to its measured center-pane width: at 680 px and above
-it uses 20/28 px type in a 40 px header; below 680 px it uses 16/22 px type in a 32 px header.
-The result count shares the title baseline, and track rows remain 46 px tall.
+purpose. The Track Browser heading stays fixed at 36 px tall with 14/20 px title typography and 12 px count
+across all pane widths, and track rows remain 40 px tall via the shared `trackTableGeometry.ts` contract.
+The Inspector uses a single 36 px connected-tab header (`Details` and `Runtime`) with a compact line
+tab strip for secondary Runtime views (`Performance`, `Timing`, `Events`). Library and collapsed
+Inspector rails share the 48 px rail geometry with 40 px targets, 24 px glyphs centered at 24 px,
+and a close-fitting neutral 1 px selected outline.
 Selected rows keep the selection surface and accent rail; playing rows keep a distinct playing
 surface, music glyph, and accent title. When one row is both selected and playing, the selected
 surface/rail and the playing glyph remain visible together, and hover preserves each row's state.
@@ -150,8 +154,8 @@ Responsive presentation and temporary geometry are computed from measured CSS wi
 changing DPI does not write those preferences. Docked separators remain available to pointer and
 keyboard users; the overlay has no resize separator.
 
-The geometry contract keeps the Track Browser at least 420 px, track rows at 46 px, and the Player
-Dock at 92 px. The active Workbench layout and CSS variable values are measured by unit and browser
+The geometry contract keeps the Track Browser at least 420 px, track rows at 40 px, and the framed
+Player Dock at 76 px (80 px shell row with 4 px gutter). The active Workbench layout and CSS variable values are measured by unit and browser
 E2E tests; pane geometry must remain within the viewport, including when a separator reaches its
 clamped bounds.
 The registered Navigator and Inspector width properties use `inherits: false`; live resizing writes

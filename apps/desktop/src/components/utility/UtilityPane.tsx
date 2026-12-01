@@ -35,10 +35,11 @@ function UtilityRailItem({ label, active, icon, onSelect }: UtilityRailItemProps
           <Button
             variant="ghost"
             size="icon"
-            className="relative size-10 rounded-control p-0 text-text-secondary after:absolute after:inset-y-2.5 after:right-0.5 after:w-[3px] after:rounded-full after:bg-accent-ink after:opacity-0 hover:bg-control-hover hover:text-foreground aria-pressed:bg-selection aria-pressed:text-accent-ink aria-pressed:after:opacity-100"
+            className="relative size-10 rounded-control border border-transparent bg-transparent p-0 text-text-secondary hover:bg-control-hover hover:text-foreground focus-visible:ring-offset-1 focus-visible:ring-offset-card aria-pressed:border-overlay-border aria-pressed:bg-selection aria-pressed:text-foreground aria-pressed:hover:bg-selection aria-pressed:forced-colors:border-[Highlight] aria-pressed:forced-colors:bg-[Highlight] aria-pressed:forced-colors:text-[HighlightText]"
             type="button"
             aria-label={label}
             aria-pressed={active}
+            data-slot="utility-rail-item"
             onClick={onSelect}
           />
         }
@@ -151,7 +152,7 @@ export function UtilityPane({
       <section
         ref={paneRef}
         id="utility-inspector"
-        className="flex min-h-0 min-w-0 flex-1 flex-col items-center bg-card px-[3px] py-2"
+        className="flex min-h-0 min-w-0 flex-1 flex-col items-center bg-card px-[3px] pb-2"
         role="region"
         tabIndex={-1}
         aria-label={`Utility: ${utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details'}`}
@@ -164,31 +165,31 @@ export function UtilityPane({
           }
         }}
       >
-        <div className="mb-1 flex min-h-10 w-full items-center justify-center">
+        <div className="mb-1 flex h-9 min-h-9 w-full items-center justify-center">
           <Button
             variant="ghost"
-            size="icon-lg"
+            size="icon-sm"
             ref={expandButtonRef}
-            className="size-10 p-0 hover:bg-control-hover"
+            className="h-9 w-10 p-0 text-text-secondary hover:bg-control-hover hover:text-foreground"
             type="button"
             aria-label="Expand Inspector"
             title="Expand Inspector"
             onClick={handleToggleCollapsed}
           >
-            <ChevronLeft size={17} aria-hidden="true" />
+            <ChevronLeft className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
           </Button>
         </div>
         <div className="grid justify-items-center gap-1" role="group" aria-label="Utility views">
           <UtilityRailItem
             label="Song Details"
             active={utility.activeView === 'details'}
-            icon={<FileMusic size={18} />}
+            icon={<FileMusic className="size-6" strokeWidth={1.6} />}
             onSelect={() => handleRailExpand('details')}
           />
           <UtilityRailItem
             label="Runtime"
             active={utility.activeView === 'diagnostics'}
-            icon={<Activity size={18} />}
+            icon={<Activity className="size-6" strokeWidth={1.6} />}
             onSelect={() => handleRailExpand('diagnostics')}
           />
         </div>
