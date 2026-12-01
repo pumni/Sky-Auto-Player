@@ -1,0 +1,193 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { readBunPin } from '../../../scripts/bun-pin.mjs';
+import { readRustPin } from '../../../scripts/rust-pin.mjs';
+
+const SHA_40_PATTERN = /^[0-9a-f]{40}$/i;
+const SHA_256_PATTERN = /^[0-9a-f]{64}$/i;
+
+function defaultRunGit(root, args) {
+  return spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+}
+
+function requireGitSuccess(runGit, root, args, label) {
+  const result = runGit(root, args);
+  if (result.error) {
+    throw new Error(`Cannot verify ${label} (git ${args.join(' ')}): ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `Cannot verify ${label} (git ${args.join(' ')} exited ${result.status}): ${(result.stderr ?? '').trim()}`,
+    );
+  }
+  return (result.stdout ?? '').trim();
+}
+
+function readAndValidateBuildReceipt(receiptPath, actual) {
+  const resolved = resolve(receiptPath);
+  if (!existsSync(resolved)) {
+    throw new Error(`Build receipt does not exist: ${resolved}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(resolved, 'utf8'));
+  } catch (error) {
+    throw new Error(
+      `Build receipt is not valid JSON (${resolved}): ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error(`Build receipt must be a JSON object: ${resolved}`);
+  }
+  const requiredFields = [
+    'source_head',
+    'desktop_tree',
+    'executable_sha256',
+    'build_command',
+    'build_profile',
+    'rust_pin',
+    'bun_pin',
+  ];
+  for (const field of requiredFields) {
+    if (typeof parsed[field] !== 'string' || parsed[field].trim() === '') {
+      throw new Error(`Build receipt is missing required field '${field}': ${resolved}`);
+    }
+  }
+  if (parsed.source_head.toLowerCase() !== actual.sourceHead.toLowerCase()) {
+    throw new Error(
+      `Build receipt source_head (${parsed.source_head}) does not match committed HEAD (${actual.sourceHead})`,
+    );
+  }
+  if (parsed.desktop_tree.toLowerCase() !== actual.desktopTree.toLowerCase()) {
+    throw new Error(
+      `Build receipt desktop_tree (${parsed.desktop_tree}) does not match HEAD:apps/desktop (${actual.desktopTree})`,
+    );
+  }
+  if (parsed.executable_sha256.toLowerCase() !== actual.exeSha256.toLowerCase()) {
+    throw new Error(
+      `Build receipt executable_sha256 (${parsed.executable_sha256}) does not match executable digest (${actual.exeSha256})`,
+    );
+  }
+  if (parsed.rust_pin !== actual.rustPin) {
+    throw new Error(
+      `Build receipt rust_pin (${parsed.rust_pin}) does not match repository pin (${actual.rustPin})`,
+    );
+  }
+  if (parsed.bun_pin !== actual.bunPin) {
+    throw new Error(
+      `Build receipt bun_pin (${parsed.bun_pin}) does not match repository pin (${actual.bunPin})`,
+    );
+  }
+  return {
+    path: resolved,
+    ...parsed,
+  };
+}
+
+/**
+ * Fail-closed provenance verification for desktop profiling runs.
+ * Verifies git exit codes, clean committed worktree, explicit expected source SHA or build receipt,
+ * executable SHA-256 digest, and tool pins. Records branch as metadata only.
+ */
+export function verifyProfileProvenance({
+  root,
+  exe,
+  expectedSourceSha,
+  buildReceiptPath,
+  runGit = defaultRunGit,
+  computeExeSha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex'),
+  rustPin = readRustPin(root).channel,
+  bunPin = readBunPin(root),
+}) {
+  if (!exe || !existsSync(exe)) {
+    throw new Error(`Tauri shell is missing: ${exe}`);
+  }
+
+  const sourceHead = requireGitSuccess(runGit, root, ['rev-parse', 'HEAD'], 'source HEAD');
+  if (!SHA_40_PATTERN.test(sourceHead)) {
+    throw new Error(`Invalid committed HEAD SHA: ${sourceHead}`);
+  }
+  const desktopTree = requireGitSuccess(
+    runGit,
+    root,
+    ['rev-parse', 'HEAD:apps/desktop'],
+    'desktop tree SHA',
+  );
+  if (!SHA_40_PATTERN.test(desktopTree)) {
+    throw new Error(`Invalid desktop tree SHA: ${desktopTree}`);
+  }
+  const rawBranch = requireGitSuccess(
+    runGit,
+    root,
+    ['branch', '--show-current'],
+    'source branch metadata',
+  );
+  const sourceBranch = rawBranch || 'DETACHED';
+  const statusOutput = requireGitSuccess(
+    runGit,
+    root,
+    ['status', '--porcelain=v1'],
+    'source worktree status',
+  );
+  if (statusOutput !== '') {
+    throw new Error(
+      `Profile requires a clean committed worktree; branch=${sourceBranch} status=${statusOutput}`,
+    );
+  }
+
+  const exeSha256 = computeExeSha256(exe);
+  if (!SHA_256_PATTERN.test(exeSha256)) {
+    throw new Error(`Invalid executable SHA-256 digest: ${exeSha256}`);
+  }
+
+  const trimmedExpectedSha =
+    typeof expectedSourceSha === 'string' && expectedSourceSha.trim() !== ''
+      ? expectedSourceSha.trim()
+      : null;
+  const hasReceipt = typeof buildReceiptPath === 'string' && buildReceiptPath.trim() !== '';
+
+  if (!trimmedExpectedSha && !hasReceipt) {
+    throw new Error(
+      'Explicit --expected-source-sha=<40-hex-sha> or --build-receipt=<path> is required; refusing to equate an arbitrary executable hash with source proof.',
+    );
+  }
+
+  if (trimmedExpectedSha) {
+    if (!SHA_40_PATTERN.test(trimmedExpectedSha)) {
+      throw new Error(
+        `--expected-source-sha must be a full 40-character git SHA: ${trimmedExpectedSha}`,
+      );
+    }
+    if (trimmedExpectedSha.toLowerCase() !== sourceHead.toLowerCase()) {
+      throw new Error(
+        `Committed HEAD (${sourceHead}) does not match --expected-source-sha (${trimmedExpectedSha})`,
+      );
+    }
+  }
+
+  const buildReceipt = hasReceipt
+    ? readAndValidateBuildReceipt(buildReceiptPath, {
+        sourceHead,
+        desktopTree,
+        exeSha256,
+        rustPin,
+        bunPin,
+      })
+    : null;
+
+  return {
+    source_head: sourceHead,
+    desktop_tree: desktopTree,
+    source_branch: sourceBranch,
+    source_worktree_clean: true,
+    expected_source_sha: trimmedExpectedSha ?? buildReceipt.source_head,
+    executable: resolve(exe),
+    executable_sha256: exeSha256,
+    rust_pin: rustPin,
+    bun_pin: bunPin,
+    build_receipt: buildReceipt,
+  };
+}

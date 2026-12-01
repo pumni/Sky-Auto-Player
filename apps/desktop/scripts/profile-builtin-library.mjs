@@ -1,5 +1,4 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, release, tmpdir } from 'node:os';
@@ -7,6 +6,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { readRustPin, verifyInstalledRust } from '../../../scripts/rust-pin.mjs';
+import { verifyProfileProvenance } from './profile-provenance.mjs';
 
 /* global window, document, location, HTMLElement, requestAnimationFrame */
 
@@ -25,31 +25,18 @@ const options = Object.fromEntries(
 );
 const exe = resolve(options.exe ?? join(root, 'target/debug/sky_desktop_shell.exe'));
 const output = resolve(options.output ?? join(tmpdir(), 'sky-builtin-library-profile.json'));
-if (!existsSync(exe)) throw new Error(`Tauri shell is missing: ${exe}`);
 if (existsSync(output)) throw new Error(`Refusing to overwrite existing evidence: ${output}`);
-mkdirSync(dirname(output), { recursive: true });
-
-const sourceHead = spawnSync('git', ['rev-parse', 'HEAD'], {
-  cwd: root,
-  encoding: 'utf8',
-}).stdout.trim();
-const sourceBranch = spawnSync('git', ['branch', '--show-current'], {
-  cwd: root,
-  encoding: 'utf8',
-}).stdout.trim();
-const sourceStatus = spawnSync('git', ['status', '--porcelain=v1'], {
-  cwd: root,
-  encoding: 'utf8',
+const provenance = verifyProfileProvenance({
+  root,
+  exe,
+  expectedSourceSha: options['expected-source-sha'],
+  buildReceiptPath: options['build-receipt'],
+  rustPin,
 });
-if (sourceStatus.status !== 0) {
-  throw new Error(`Cannot verify source worktree status: ${sourceStatus.stderr.trim()}`);
-}
-if (sourceBranch !== 'feat/builtin-library-paging' || sourceStatus.stdout.trim()) {
-  throw new Error(
-    `Profile requires a clean committed feat/builtin-library-paging worktree; branch=${sourceBranch} status=${sourceStatus.stdout.trim()}`,
-  );
-}
-const exeSha256 = createHash('sha256').update(readFileSync(exe)).digest('hex');
+mkdirSync(dirname(output), { recursive: true });
+const sourceHead = provenance.source_head;
+const sourceBranch = provenance.source_branch;
+const exeSha256 = provenance.executable_sha256;
 if (process.platform === 'win32') {
   const activeShells = spawnSync(
     'pwsh',
@@ -220,9 +207,15 @@ function ensureOwnedTempPath(path) {
 
 const report = {
   source_head: sourceHead,
+  desktop_tree: provenance.desktop_tree,
   source_branch: sourceBranch,
-  source_worktree_clean: true,
+  source_worktree_clean: provenance.source_worktree_clean,
+  expected_source_sha: provenance.expected_source_sha,
+  rust_pin: provenance.rust_pin,
+  bun_pin: provenance.bun_pin,
+  build_receipt: provenance.build_receipt,
   build_command:
+    provenance.build_receipt?.build_command ??
     'cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell',
   executable: exe,
   executable_sha256: exeSha256,
