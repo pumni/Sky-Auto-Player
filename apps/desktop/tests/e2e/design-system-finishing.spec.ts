@@ -164,6 +164,10 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
           activeBorderTopWidth: getComputedStyle(active).borderTopWidth,
           activeBorderRight: getComputedStyle(active).borderRightColor,
           activeBorderBottomWidth: getComputedStyle(active).borderBottomWidth,
+          activeTopLeftRadius: getComputedStyle(active).borderTopLeftRadius,
+          activeTopRightRadius: getComputedStyle(active).borderTopRightRadius,
+          leftShoulder: getComputedStyle(active, '::before').width,
+          rightShoulder: getComputedStyle(active, '::after').width,
           triggerWidths: triggers.map((trigger) => trigger.getBoundingClientRect().width),
           triggerTops: triggers.map((trigger) => trigger.getBoundingClientRect().top),
           card: color('--card'),
@@ -197,6 +201,10 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
     expect(result.connected.activeBorderTopWidth).toBe('0px');
     expect(result.connected.activeBorderRight).toBe(result.connected.border);
     expect(result.connected.activeBorderBottomWidth).toBe('0px');
+    expect(result.connected.activeTopLeftRadius).toBe('10px');
+    expect(result.connected.activeTopRightRadius).toBe('10px');
+    expect(result.connected.leftShoulder).toBe('10px');
+    expect(result.connected.rightShoulder).toBe('10px');
 
     // Whole-area hover feedback on inactive primary connected tab and secondary line tab
     const detailsTab = page
@@ -216,11 +224,28 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
     const timingBefore = await timingTab.boundingBox();
     await timingTab.hover();
     await expect
-      .poll(() => timingTab.evaluate((el) => getComputedStyle(el).backgroundColor))
+      .poll(() => timingTab.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
       .toBe(result.line.controlHover);
+    expect(
+      await timingTab.evaluate((el) => {
+        const hover = getComputedStyle(el, '::before');
+        return {
+          background: getComputedStyle(el).backgroundColor,
+          radius: hover.borderTopLeftRadius,
+          inset: [hover.top, hover.right, hover.bottom, hover.left],
+        };
+      }),
+    ).toEqual({
+      background: 'rgba(0, 0, 0, 0)',
+      radius: '6px',
+      inset: ['4px', '2px', '5px', '2px'],
+    });
     expect(await timingTab.getAttribute('aria-selected')).toBe('false');
     expect(await timingTab.boundingBox()).toEqual(timingBefore);
     await page.mouse.move(0, 0);
+    await expect
+      .poll(() => timingTab.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
+      .toBe('rgba(0, 0, 0, 0)');
 
     expect(result.line.variant).toBe('line');
     expect(result.line.indicatorCount).toBe(1);
@@ -244,6 +269,29 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
   await assertColorsAndGeometry();
+  const primaryList = page.getByRole('tablist', { name: 'Utility views' });
+  const details = primaryList.getByRole('tab', { name: 'Details' });
+  await details.click();
+  expect(
+    await details.evaluate((el) => ({
+      radius: getComputedStyle(el).borderTopLeftRadius,
+      shoulder: getComputedStyle(el, '::before').width,
+      shoulderDisplay: getComputedStyle(el, '::before').display,
+    })),
+  ).toMatchObject({
+    radius: '10px',
+    shoulder: '10px',
+    shoulderDisplay: 'block',
+  });
+  expect(
+    await details.evaluate(
+      (el) =>
+        Math.abs(
+          el.getBoundingClientRect().top - (el.parentElement?.getBoundingClientRect().top ?? 0),
+        ),
+    ),
+  ).toBeLessThanOrEqual(1);
+  await primaryList.getByRole('tab', { name: 'Runtime' }).click();
   await page.emulateMedia({ forcedColors: 'active' });
   await expect
     .poll(() =>

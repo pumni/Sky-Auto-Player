@@ -490,7 +490,34 @@ html[data-color-mode='light'] {
   }
 }
 
-/* Connected panel tabs: active tab shares panel surface with open bottom and 6px concave shoulders. */
+/* Line tabs retain their full hit target; the hover surface sits above the selection underline. */
+[data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']::before {
+  content: '';
+  position: absolute;
+  inset: 4px 2px 5px;
+  z-index: -1;
+  border-radius: var(--radius-control);
+  background-color: transparent;
+  pointer-events: none;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+[data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover::before {
+  background-color: var(--control-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']::before {
+    transition: none;
+  }
+}
+
+/* Top-flush connected tabs with convex corners and matching concave shoulders. */
+[data-slot='tabs-list'][data-variant='connected'] {
+  --connected-tab-radius: 10px;
+  padding-inline: var(--connected-tab-radius);
+}
+
 [data-slot='tabs-list'][data-variant='connected']
   [data-slot='tabs-trigger'][aria-selected='true']::before,
 [data-slot='tabs-list'][data-variant='connected']
@@ -498,37 +525,32 @@ html[data-color-mode='light'] {
   content: '';
   position: absolute;
   bottom: 0;
-  width: 6px;
-  height: 6px;
+  width: var(--connected-tab-radius);
+  height: var(--connected-tab-radius);
   pointer-events: none;
 }
 
 [data-slot='tabs-list'][data-variant='connected']
-  [data-slot='tabs-trigger'][aria-selected='true']:first-of-type::before {
-  display: none;
-}
-
-[data-slot='tabs-list'][data-variant='connected']
   [data-slot='tabs-trigger'][aria-selected='true']::before {
-  left: -6px;
+  left: calc(-1 * var(--connected-tab-radius));
   background: radial-gradient(
     circle at 0 0,
-    transparent 5.5px,
-    var(--border) 5.5px,
-    var(--border) 6.5px,
-    var(--card) 6.5px
+    transparent calc(var(--connected-tab-radius) - 0.5px),
+    var(--border) calc(var(--connected-tab-radius) - 0.5px),
+    var(--border) calc(var(--connected-tab-radius) + 0.5px),
+    var(--card) calc(var(--connected-tab-radius) + 0.5px)
   );
 }
 
 [data-slot='tabs-list'][data-variant='connected']
   [data-slot='tabs-trigger'][aria-selected='true']::after {
-  right: -6px;
+  right: calc(-1 * var(--connected-tab-radius));
   background: radial-gradient(
     circle at 100% 0,
-    transparent 5.5px,
-    var(--border) 5.5px,
-    var(--border) 6.5px,
-    var(--card) 6.5px
+    transparent calc(var(--connected-tab-radius) - 0.5px),
+    var(--border) calc(var(--connected-tab-radius) - 0.5px),
+    var(--border) calc(var(--connected-tab-radius) + 0.5px),
+    var(--card) calc(var(--connected-tab-radius) + 0.5px)
   );
 }
 
@@ -601,6 +623,23 @@ html[data-color-mode='light'] {
     outline: 2px solid Highlight !important;
     outline-offset: 2px !important;
     box-shadow: none !important;
+  }
+
+  [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover {
+    forced-color-adjust: none;
+    color: HighlightText;
+  }
+
+  [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover::before {
+    background-color: Highlight;
+  }
+
+  [data-slot='tabs-trigger']:focus-visible {
+    outline-offset: -2px !important;
+  }
+
+  [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']:hover:focus-visible {
+    outline-color: CanvasText !important;
   }
 
   [data-slot='track-row'][data-state='idle'] {
