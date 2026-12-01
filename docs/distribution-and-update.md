@@ -47,6 +47,17 @@ the new launch. There is no periodic polling while the app stays open. Disabling
 automatic checks prevents the startup request; **Settings → Updates → Check for
 updates** always remains available and bypasses the automatic-check preference.
 
+### Desktop release-note presentation
+
+The update dialog renders bounded release notes as read-only GitHub-flavored
+Markdown with preserved line breaks, semantic headings and lists, code, quotes,
+and tables. The renderer uses Markdown tokens and React text/elements, never
+remote HTML injection. Raw HTML is displayed as text, links are inert labels,
+and images are represented by their alt text without fetching remote resources.
+Parsing failure falls back to wrapped plain text. The notes viewport remains
+the only scrolling region; update controls and the native trust boundary are
+unchanged.
+
 ## 3. Trust root and Authenticode governance
 
 - **Tauri Updater Trust:** Public root embedded in `apps/desktop/src-tauri/tauri.conf.json`.

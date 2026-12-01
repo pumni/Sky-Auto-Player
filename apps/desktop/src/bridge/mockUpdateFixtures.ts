@@ -37,11 +37,29 @@ export function getMockUpdateFixtureOptions(search: string): MockUpdateFixtureOp
     return { updateCheckTransportError: makeMockReleaseNotes('long') };
   }
 
+  const markdownNotes = [
+    '# Sky Auto Player',
+    '',
+    '## Improvements',
+    '',
+    'First line',
+    'Second line',
+    '',
+    '- **Playback:** faster',
+    '- *Library:* more songs',
+    '',
+    '<img src=x onerror=alert(1)>',
+    '',
+    '[Remote link](https://example.com)',
+    '',
+    '![Remote image](https://example.com/tracker.png)',
+  ].join('\n');
   const releaseNoteFixtures = ['none', 'short', 'medium', 'long', 'maximum'] as const;
   const fixture = releaseNoteFixtures.find(
     (candidate) => candidate === params.get('mockReleaseNotes'),
   );
-  if (!fixture) return {};
+  const isMarkdown = params.get('mockReleaseNotes') === 'markdown';
+  if (!fixture && !isMarkdown) return {};
 
   return {
     updateSnapshot: {
@@ -49,7 +67,7 @@ export function getMockUpdateFixtureOptions(search: string): MockUpdateFixtureOp
       current_version: '4.0.0-alpha.1-mock',
       available_version: '4.0.0-alpha.2-mock',
       channel: 'stable',
-      release_notes: makeMockReleaseNotes(fixture),
+      release_notes: fixture ? makeMockReleaseNotes(fixture) : markdownNotes,
     },
   };
 }

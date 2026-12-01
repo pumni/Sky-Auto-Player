@@ -264,6 +264,32 @@ and its neutral selected (`#E4E5E7`) and playing (`#EDF0F4`) surfaces remain dis
 palettes and Light appearance are checked against the semantic role pairs in
 `apps/desktop/tests/e2e/theme-accessibility.spec.ts`.
 
+## Hybrid window caption
+
+The Windows desktop shell keeps `decorations: false` and the application-owned 40 px Title Bar.
+`WindowCaptionControls.tsx` renders three 46 px caption buttons; `platform/windowControls.ts`
+uses the official Tauri window API for minimize, close, keyboard maximize/restore, and resize-driven
+state synchronization. Search and application actions remain separate, interactive controls.
+
+`apps/desktop/src-tauri/src/windows_caption.rs` owns the existing Win32 child hit target over the
+maximize/restore button. The target returns `HTMAXBUTTON` for native Windows Snap Layout and
+posts maximize/restore to the parent window; the HTML button remains available for keyboard use
+and when native installation fails. Do not install a second caption overlay or replace this
+mechanism with an additional plugin. Preserve the existing HWND lifecycle and teardown ownership.
+The overlay's horizontal edges are rounded independently from the right-hand client edge at the
+current window DPI, not from a repeatedly rounded button width. Native mouse activation requires an
+owned press and a release within the overlay; cancellation or capture loss clears the press. Capture
+is scoped to the active caption interaction and released before posting the window command. The
+keyboard fallback does not depend on native mouse capture.
+
+Browser tests cover DOM geometry and keyboard activation, not Windows Shell integration.
+Before approving native caption changes, verify a packaged Windows 11 build at 100%, 125%, 150%,
+and 200% scaling: hover for the system Snap Layout (with Windows Snap settings enabled), choose a
+layout, click maximize/restore once, cancel by dragging outside, reject an orphan release, activate
+via Enter/Space, resize and move between monitors,
+and verify Minimize, Close, Search, Settings and Reload still work. Record the exact tested build
+and distinguish these native observations from mock and browser checks.
+
 ## Global Search
 
 `apps/desktop/src/components/chrome/GlobalSearch.tsx` owns the title-bar search composite. It keeps
