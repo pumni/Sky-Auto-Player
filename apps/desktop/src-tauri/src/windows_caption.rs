@@ -6,19 +6,21 @@ use std::mem::size_of;
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 use tauri::{Runtime, WebviewWindow};
 use windows_sys::Win32::Foundation::{
-    GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, SetLastError, WPARAM,
+    GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, RECT, SetLastError, WPARAM,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-    GetParent, HTMAXBUTTON, HWND_TOP, IsWindow, IsZoomed, LWA_ALPHA, PostMessageW,
+    GetParent, GetWindowRect, HTMAXBUTTON, HWND_TOP, IsWindow, IsZoomed, LWA_ALPHA, PostMessageW,
     RegisterClassExW, SC_MAXIMIZE, SC_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
-    SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, WM_DESTROY,
-    WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_SIZE, WM_SYSCOMMAND, WNDCLASSEXW,
-    WS_CHILD, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_OVERLAPPED, WS_VISIBLE,
+    SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, WM_CANCELMODE,
+    WM_CAPTURECHANGED, WM_DESTROY, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_SIZE,
+    WM_SYSCOMMAND, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_OVERLAPPED, WS_VISIBLE,
 };
 
 const TITLEBAR_HEIGHT: u32 = 40;
@@ -51,6 +53,7 @@ struct SnapOverlayState {
     overlay: isize,
     titlebar_height: u32,
     button_width: u32,
+    pressed: bool,
 }
 
 type OverlayRegistry = Mutex<HashMap<isize, SnapOverlayState>>;
@@ -235,6 +238,7 @@ fn reserve_parent(
             overlay: 0,
             titlebar_height: TITLEBAR_HEIGHT,
             button_width: CAPTION_BUTTON_WIDTH,
+            pressed: false,
         },
     );
     Ok(true)
@@ -277,6 +281,7 @@ fn finish_overlay_install(
             overlay: 0,
             titlebar_height: TITLEBAR_HEIGHT,
             button_width: CAPTION_BUTTON_WIDTH,
+            pressed: false,
         });
     if !is_pending_install(parent, registry) {
         // WM_DESTROY removed the reservation while CreateWindowExW or child
@@ -402,9 +407,8 @@ fn position_overlay(parent: isize, state: SnapOverlayState) -> Result<(), String
     }
     // SAFETY: the same live parent HWND is used only for a scalar DPI query.
     let dpi = unsafe { GetDpiForWindow(parent) }.max(96) as u64;
-    let button_width = scale(state.button_width, dpi);
+    let (x, button_width) = caption_button_bounds(client.right, state.button_width, dpi);
     let titlebar_height = scale(state.titlebar_height, dpi);
-    let x = (client.right - button_width * (CLOSE_BUTTONS_TO_THE_RIGHT as i32 + 1)).max(0);
     // SAFETY: parent and the registered overlay child are live on the UI
     // thread; SetWindowPos receives no borrowed pointers.
     if unsafe {
@@ -434,6 +438,14 @@ fn update_overlay_position(parent: HWND) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+// Round each edge from the shared right-hand origin. Rounding a single button
+// and multiplying its physical width shifts the left edge at fractional DPI.
+fn caption_button_bounds(client_width: i32, button_width: u32, dpi: u64) -> (i32, i32) {
+    let left = (client_width - scale(button_width * (CLOSE_BUTTONS_TO_THE_RIGHT + 1), dpi)).max(0);
+    let right = (client_width - scale(button_width * CLOSE_BUTTONS_TO_THE_RIGHT, dpi)).max(0);
+    (left, right - left)
 }
 
 fn scale(value: u32, dpi: u64) -> i32 {
@@ -497,16 +509,40 @@ unsafe extern "system" fn overlay_proc(
         match message {
             WM_NCHITTEST => HTMAXBUTTON as LRESULT,
             WM_NCMOUSEMOVE => 0,
-            WM_NCLBUTTONDOWN | WM_LBUTTONDOWN => 0,
+            WM_NCLBUTTONDOWN | WM_LBUTTONDOWN => {
+                SetCapture(hwnd);
+                let captured = GetCapture() == hwnd;
+                set_overlay_pressed(&SNAP_OVERLAYS, hwnd as isize, captured);
+                0
+            }
             WM_NCLBUTTONUP | WM_LBUTTONUP => {
+                // Consume the press before ReleaseCapture, which can synchronously
+                // deliver WM_CAPTURECHANGED. A duplicate or orphan up is inert.
+                let pressed = set_overlay_pressed(&SNAP_OVERLAYS, hwnd as isize, false);
+                let captured = GetCapture() == hwnd;
+                let inside = pressed && captured && release_inside(hwnd, message, lparam);
+                if captured {
+                    ReleaseCapture();
+                }
                 let parent = GetParent(hwnd);
-                if !parent.is_null() {
+                if inside && !parent.is_null() {
                     let command = if IsZoomed(parent) != 0 {
                         SC_RESTORE
                     } else {
                         SC_MAXIMIZE
                     };
                     PostMessageW(parent, WM_SYSCOMMAND, command as usize, 0);
+                }
+                0
+            }
+            WM_CAPTURECHANGED => {
+                set_overlay_pressed(&SNAP_OVERLAYS, hwnd as isize, false);
+                0
+            }
+            WM_CANCELMODE => {
+                set_overlay_pressed(&SNAP_OVERLAYS, hwnd as isize, false);
+                if GetCapture() == hwnd {
+                    ReleaseCapture();
                 }
                 0
             }
@@ -519,6 +555,42 @@ unsafe extern "system" fn overlay_proc(
             _ => DefWindowProcW(hwnd, message, wparam, lparam),
         }
     }
+}
+
+// Client mouse coordinates are relative to the overlay; nonclient coordinates
+// are screen-relative and may be negative on a monitor left of the primary.
+fn point_in_rect(lparam: LPARAM, rect: &RECT) -> bool {
+    let x = (lparam as u16 as i16) as i32;
+    let y = ((lparam >> 16) as u16 as i16) as i32;
+    x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
+}
+
+unsafe fn release_inside(hwnd: HWND, message: u32, lparam: LPARAM) -> bool {
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: called synchronously with the overlay's live HWND and a writable
+    // stack RECT; these APIs do not retain the pointer.
+    let valid = unsafe {
+        if message == WM_NCLBUTTONUP {
+            GetWindowRect(hwnd, &mut rect)
+        } else {
+            GetClientRect(hwnd, &mut rect)
+        }
+    };
+    valid != 0 && point_in_rect(lparam, &rect)
+}
+
+// Only the owned overlay can arm or consume its press. The guard is dropped
+// before any Win32 call that may synchronously reenter the window procedure.
+fn set_overlay_pressed(registry: &OverlayRegistry, overlay: isize, pressed: bool) -> bool {
+    lock_overlays(registry)
+        .values_mut()
+        .find(|state| overlay != 0 && state.overlay == overlay)
+        .is_some_and(|state| std::mem::replace(&mut state.pressed, pressed))
 }
 
 fn lock_overlays(registry: &OverlayRegistry) -> MutexGuard<'_, HashMap<isize, SnapOverlayState>> {
@@ -564,8 +636,9 @@ fn child_destroyed_from(
 mod tests {
     use super::{
         CaptionOperations, OverlayRegistry, SnapOverlayState, TITLEBAR_HEIGHT,
-        child_destroyed_from, finish_overlay_install, install_overlay, lock_overlays,
-        parent_destroyed_from, reserve_parent, scale,
+        caption_button_bounds, child_destroyed_from, finish_overlay_install, install_overlay,
+        lock_overlays, parent_destroyed_from, point_in_rect, reserve_parent, scale,
+        set_overlay_pressed,
     };
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
@@ -673,6 +746,50 @@ mod tests {
         assert_eq!(scale(TITLEBAR_HEIGHT, 120), 50);
         assert_eq!(scale(TITLEBAR_HEIGHT, 144), 60);
         assert_eq!(scale(TITLEBAR_HEIGHT, 192), 80);
+
+        // The maximize target ends where Close begins, with no extra pixel
+        // taken from Minimize at 125% DPI (92 logical px rounds to 115).
+        assert_eq!(caption_button_bounds(1000, 46, 96), (908, 46));
+        assert_eq!(caption_button_bounds(1000, 46, 120), (885, 57));
+        assert_eq!(caption_button_bounds(1000, 46, 144), (862, 69));
+        assert_eq!(caption_button_bounds(1000, 46, 192), (816, 92));
+        assert_eq!(caption_button_bounds(0, 46, 120), (0, 0));
+    }
+
+    #[test]
+    fn caption_press_is_consumed_once_and_cancellation_clears_it() {
+        let registry = registry();
+        let operations = FakeCaptionOperations::default();
+        install_overlay(100, &registry, &operations).unwrap();
+
+        assert!(!set_overlay_pressed(&registry, 200, false));
+        assert!(!set_overlay_pressed(&registry, 999, true));
+        assert!(!set_overlay_pressed(&registry, 200, true));
+        assert!(set_overlay_pressed(&registry, 200, false));
+        assert!(!set_overlay_pressed(&registry, 200, false));
+        assert!(!set_overlay_pressed(&registry, 200, true));
+        assert!(set_overlay_pressed(&registry, 200, false));
+        assert!(!set_overlay_pressed(&registry, 200, false));
+        child_destroyed_from(200, &registry, &operations);
+        assert!(!set_overlay_pressed(&registry, 200, true));
+    }
+
+    #[test]
+    fn caption_release_bounds_handle_negative_and_exclusive_edges() {
+        use windows_sys::Win32::Foundation::RECT;
+
+        let rect = RECT {
+            left: -100,
+            top: -40,
+            right: -54,
+            bottom: 0,
+        };
+        let point = |x: i16, y: i16| ((x as u16 as u32) | ((y as u16 as u32) << 16)) as isize;
+        assert!(point_in_rect(point(-100, -40), &rect));
+        assert!(point_in_rect(point(-55, -1), &rect));
+        assert!(!point_in_rect(point(-101, -40), &rect));
+        assert!(!point_in_rect(point(-54, -1), &rect));
+        assert!(!point_in_rect(point(-55, 0), &rect));
     }
 
     #[test]

@@ -539,6 +539,14 @@ test('Graphite caption roles preserve their hover states over full safe hit targ
     background: 'rgba(0, 0, 0, 0)',
     outlineWidth: '2px',
   });
+
+  // The HTML button remains the keyboard and browser fallback when the
+  // native Windows hit target is unavailable or does not receive input.
+  await page.keyboard.press('Enter');
+  const keyboardRestore = page.getByRole('button', { name: 'Restore window' });
+  await expect(keyboardRestore).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(restoredMaximize).toBeFocused();
 });
 
 async function expectNonOverlappingGeometry(
