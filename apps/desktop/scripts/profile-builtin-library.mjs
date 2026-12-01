@@ -217,9 +217,8 @@ const report = {
   rust_pin: provenance.rust_pin,
   bun_pin: provenance.bun_pin,
   build_receipt: provenance.build_receipt,
-  build_command:
-    provenance.build_receipt?.build_command ??
-    'cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell',
+  build_command: provenance.build_receipt.build_command,
+  build_profile: provenance.build_receipt.build_profile,
   executable: exe,
   executable_sha256: exeSha256,
   captured_at_utc: new Date().toISOString(),
@@ -230,8 +229,7 @@ const report = {
     cpu: cpus()[0]?.model ?? 'unknown',
     logical_processors: cpus().length,
   },
-  harness:
-    'Windows Tauri debug shell with packaged-assets and WebView2; 21 sequential exact-warm samples plus 21 alternating accepted base→shift+1→base pairs per available window; explicit ordered song IDs; no playback or gameplay input',
+  harness: `Windows Tauri ${provenance.build_receipt.build_profile} shell with packaged-assets and WebView2; 21 sequential exact-warm samples plus 21 alternating accepted base→shift+1→base pairs per available window; explicit ordered song IDs; no playback or gameplay input`,
   fixture:
     'Package D fixture v1: one deterministic one-note JSON user song per row; 96/1000/10000 user rows; built-in resource remains the verified 96-song catalog',
   sizes: [],
@@ -533,19 +531,24 @@ for (const size of widths) {
     await page.waitForFunction(
       (expected) =>
         document
-          .querySelector('[data-slot="track-browser-count"], .track-browser-count')
+          .querySelector('[data-slot="track-browser-count"]')
           ?.textContent?.includes(`${expected} songs`),
       size,
       { timeout: 60_000 },
     );
+    await page.locator('[data-slot="track-row"]').first().waitFor({ timeout: 15_000 });
     sizeReport.memory.before_frontend_scroll_sweep = await pageMetrics(page, cdp, native.pid);
     sizeReport.frontend_scroll_sweep = await page.evaluate(async (count) => {
       const table = document.querySelector('[role="grid"]');
       if (!(table instanceof HTMLElement)) throw new Error('TrackTable viewport was not found');
+      const row = table.querySelector('[data-slot="track-row"]');
+      if (!(row instanceof HTMLElement)) throw new Error('Rendered track row was not found');
+      const rowPitch = row.getBoundingClientRect().height;
+      if (!Number.isFinite(rowPitch) || rowPitch <= 0) throw new Error('Invalid track row pitch');
       const targets = [];
       const maximum = Math.max(0, table.scrollHeight - table.clientHeight);
       for (let index = 0; index < count; index += 100) {
-        const top = Math.min(maximum, index * 40);
+        const top = Math.min(maximum, index * rowPitch);
         table.scrollTop = top;
         table.dispatchEvent(new Event('scroll', { bubbles: true }));
         targets.push(top);
@@ -556,6 +559,7 @@ for (const size of widths) {
       await new Promise(requestAnimationFrame);
       return {
         jumps: targets.length,
+        row_pitch_px: rowPitch,
         maximum_scroll_top_px: maximum,
         returned_to_start: table.scrollTop === 0,
       };

@@ -70,7 +70,8 @@ so there is no redundant left shoulder or parallel left border. Connected tabs r
 and side border, transparent when unselected and matching the Inspector frame when selected
 (normal or overlay border role according to presentation). Unselected tabs use a neutral rounded
 10 px inset hover surface (4 px vertical, 3 px horizontal), without drawing a connected frame
-or changing selection or hit geometry.
+or changing selection or hit geometry. Connected labels use the same semibold weight in both
+states; frame and foreground express selection without changing intrinsic label width.
 Secondary Runtime views (`Performance`, `Timing`, `Events`) use a compact 32 px `line` tab strip with
 an inset 6 px rounded neutral hover surface above the independent selection underline. Symmetric 3 px
 vertical insets and a fixed 16 px line height center the label within the hover surface; the full tab
