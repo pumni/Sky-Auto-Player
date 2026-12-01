@@ -512,10 +512,10 @@ html[data-color-mode='light'] {
   }
 
   :is([data-slot='select-content'], [data-slot='dropdown-menu-content']):is(
-      :hover,
-      :focus-visible,
-      :has(:focus-visible)
-    ) {
+    :hover,
+    :focus-visible,
+    :has(:focus-visible)
+  ) {
     scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 }
