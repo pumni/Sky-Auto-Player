@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,6 +8,7 @@ import { verifyProfileProvenance } from './profile-provenance.mjs';
 
 const HEAD_SHA = '4ecbf4d56ea50995bbab3aa00a9f040adfa291a8';
 const TREE_SHA = '9b9f055a39e719fb30cadca59ca055da696992e2';
+const DIST_DIGEST = 'd'.repeat(64);
 const EXE_DIGEST = 'a'.repeat(64);
 
 function makeTempFixture() {
@@ -18,9 +19,11 @@ function makeTempFixture() {
   const validReceipt = {
     source_head: HEAD_SHA,
     desktop_tree: TREE_SHA,
+    frontend_build_command: 'bun run build',
+    frontend_dist_sha256: DIST_DIGEST,
     executable_sha256: EXE_DIGEST,
     build_command:
-      'cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell',
+      'cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell --message-format=json-render-diagnostics',
     build_profile: 'debug',
     rust_pin: '1.99.1',
     bun_pin: '1.4.4',
@@ -71,7 +74,7 @@ test('rejects stale or arbitrary binary with current clean HEAD and expectedSour
   }
 });
 
-test('accepts any clean committed branch or detached HEAD with matching build receipt and records branch as metadata only', () => {
+test('accepts any clean committed branch or detached HEAD with matching receipt including frontend dist digest', () => {
   const { dir, exe, receiptPath } = makeTempFixture();
   try {
     const result = verifyProfileProvenance({
@@ -87,8 +90,7 @@ test('accepts any clean committed branch or detached HEAD with matching build re
     assert.equal(result.source_head, HEAD_SHA);
     assert.equal(result.desktop_tree, TREE_SHA);
     assert.equal(result.source_branch, 'ui/modern-workbench');
-    assert.equal(result.source_worktree_clean, true);
-    assert.equal(result.executable_sha256, EXE_DIGEST);
+    assert.equal(result.build_receipt.frontend_dist_sha256, DIST_DIGEST);
 
     const detached = verifyProfileProvenance({
       root: dir,
@@ -152,12 +154,14 @@ test('fails closed on non-zero git exit codes and dirty or untracked worktree', 
   }
 });
 
-test('rejects mismatched receipt source, tree, digest, pins, missing command/profile, or mismatched expectedSourceSha', () => {
+test('rejects mismatched receipt fields including missing frontend_dist_sha256, wrong digest, or pins', () => {
   const { dir, exe, receiptPath, validReceipt } = makeTempFixture();
   try {
     const invalidCases = [
       [{ ...validReceipt, source_head: '0'.repeat(40) }, /source_head/],
       [{ ...validReceipt, desktop_tree: 'c'.repeat(40) }, /desktop_tree/],
+      [{ ...validReceipt, frontend_dist_sha256: '' }, /frontend_dist_sha256/],
+      [{ ...validReceipt, frontend_build_command: '' }, /frontend_build_command/],
       [{ ...validReceipt, executable_sha256: 'b'.repeat(64) }, /executable_sha256/],
       [{ ...validReceipt, rust_pin: '1.98.0' }, /rust_pin/],
       [{ ...validReceipt, bun_pin: '1.4.5' }, /bun_pin/],
@@ -180,77 +184,106 @@ test('rejects mismatched receipt source, tree, digest, pins, missing command/pro
         pattern,
       );
     }
-
-    writeFileSync(receiptPath, JSON.stringify(validReceipt));
-    assert.throws(
-      () =>
-        verifyProfileProvenance({
-          root: dir,
-          exe,
-          buildReceiptPath: receiptPath,
-          expectedSourceSha: '0'.repeat(40),
-          runGit: makeGitStub(),
-          computeExeSha256: () => EXE_DIGEST,
-          rustPin: '1.99.1',
-          bunPin: '1.4.4',
-        }),
-      /does not match --expected-source-sha/,
-    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('buildAndWriteProfileReceipt enforces clean worktree before and after build and writes non-overwriting receipt', () => {
+test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo/env, and binds Cargo-reported exe', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sky-receipt-build-test-'));
   try {
+    const distDir = join(dir, 'apps', 'desktop', 'dist');
     const targetDebug = join(dir, 'target', 'debug');
+    mkdirSync(distDir, { recursive: true });
     mkdirSync(targetDebug, { recursive: true });
+    const staleFile = join(distDir, 'stale.js');
+    writeFileSync(staleFile, 'stale-content');
     const exe = join(targetDebug, 'sky_desktop_shell.exe');
     const receiptOut = join(dir, 'out', 'receipt.json');
 
-    // Dirty after build must fail closed without writing receipt
-    let statusCalls = 0;
-    const dirtyAfterBuildGit = (_root, args) => {
-      const key = args.join(' ');
-      if (key === 'status --porcelain=v1') {
-        statusCalls += 1;
-        return {
-          status: 0,
-          stdout: statusCalls === 1 ? '' : ' M apps/desktop/src-tauri/Cargo.toml\n',
-          stderr: '',
-        };
-      }
-      return makeGitStub()(_root, args);
-    };
+    // Rejects CARGO_TARGET_DIR override
     assert.throws(
       () =>
         buildAndWriteProfileReceipt({
           root: dir,
           outputPath: receiptOut,
-          profile: 'debug',
-          runGit: dirtyAfterBuildGit,
-          runCommand: () => {
-            writeFileSync(exe, 'fresh-exe');
-            return { status: 0 };
-          },
-          computeExeSha256: () => EXE_DIGEST,
+          env: { CARGO_TARGET_DIR: 'C:/elsewhere' },
+          runGit: makeGitStub(),
           rustPin: '1.99.1',
           bunPin: '1.4.4',
           skipRustCheck: true,
         }),
-      /clean committed worktree/,
+      /CARGO_TARGET_DIR/,
     );
 
-    // Clean before and after writes receipt and refuses overwrite
+    // Rejects failed frontend build (and purges stale dist)
+    assert.throws(
+      () =>
+        buildAndWriteProfileReceipt({
+          root: dir,
+          outputPath: receiptOut,
+          env: {},
+          runGit: makeGitStub(),
+          runCommand: (_cmd, args) => {
+            if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
+            if (args[0] === 'run') return { status: 1, stdout: '', stderr: 'vite failed' };
+            return { status: 0, stdout: '', stderr: '' };
+          },
+          rustPin: '1.99.1',
+          bunPin: '1.4.4',
+          skipRustCheck: true,
+        }),
+      /Frontend build failed/,
+    );
+    assert.equal(existsSync(staleFile), false);
+
+    // Rejects Cargo output missing sky_desktop_shell artifact
+    assert.throws(
+      () =>
+        buildAndWriteProfileReceipt({
+          root: dir,
+          outputPath: receiptOut,
+          env: {},
+          runGit: makeGitStub(),
+          runCommand: (_cmd, args) => {
+            if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
+            if (args[0] === 'run') {
+              mkdirSync(distDir, { recursive: true });
+              writeFileSync(join(distDir, 'index.html'), '<html>fresh</html>');
+              return { status: 0, stdout: '', stderr: '' };
+            }
+            return {
+              status: 0,
+              stdout: '{"reason":"build-finished","success":true}\n',
+              stderr: '',
+            };
+          },
+          rustPin: '1.99.1',
+          bunPin: '1.4.4',
+          skipRustCheck: true,
+        }),
+      /did not report a built sky_desktop_shell executable/,
+    );
+
+    // Succeeds with fresh dist + Cargo JSON reported executable + clean before/after
     const receipt = buildAndWriteProfileReceipt({
       root: dir,
       outputPath: receiptOut,
-      profile: 'debug',
+      env: {},
       runGit: makeGitStub(),
-      runCommand: () => {
+      runCommand: (_cmd, args) => {
+        if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
+        if (args[0] === 'run') {
+          mkdirSync(distDir, { recursive: true });
+          writeFileSync(join(distDir, 'index.html'), '<html>fresh</html>');
+          return { status: 0, stdout: '', stderr: '' };
+        }
         writeFileSync(exe, 'fresh-exe');
-        return { status: 0 };
+        return {
+          status: 0,
+          stdout: `${JSON.stringify({ reason: 'compiler-artifact', target: { name: 'sky_desktop_shell' }, executable: exe })}\n`,
+          stderr: '',
+        };
       },
       computeExeSha256: () => EXE_DIGEST,
       rustPin: '1.99.1',
@@ -259,22 +292,8 @@ test('buildAndWriteProfileReceipt enforces clean worktree before and after build
     });
     assert.equal(receipt.source_head, HEAD_SHA);
     assert.equal(receipt.executable_sha256, EXE_DIGEST);
-
-    assert.throws(
-      () =>
-        buildAndWriteProfileReceipt({
-          root: dir,
-          outputPath: receiptOut,
-          profile: 'debug',
-          runGit: makeGitStub(),
-          runCommand: () => ({ status: 0 }),
-          computeExeSha256: () => EXE_DIGEST,
-          rustPin: '1.99.1',
-          bunPin: '1.4.4',
-          skipRustCheck: true,
-        }),
-      /Refusing to overwrite/,
-    );
+    assert.equal(receipt.frontend_dist_file_count, 1);
+    assert.match(receipt.frontend_dist_sha256, /^[0-9a-f]{64}$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

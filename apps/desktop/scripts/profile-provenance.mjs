@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { readBunPin } from '../../../scripts/bun-pin.mjs';
 import { readRustPin } from '../../../scripts/rust-pin.mjs';
 
@@ -60,6 +60,39 @@ export function assertCleanCommittedWorktree(root, runGit = defaultRunGit) {
   return { sourceHead, desktopTree, sourceBranch };
 }
 
+export function computeDirectoryDigest(dirPath) {
+  const resolvedRoot = resolve(dirPath);
+  if (!existsSync(resolvedRoot)) {
+    throw new Error(`Directory does not exist for digest: ${resolvedRoot}`);
+  }
+  const files = [];
+  const walk = (current) => {
+    for (const entry of readdirSync(current).sort()) {
+      const full = join(current, entry);
+      const stats = statSync(full);
+      if (stats.isDirectory()) {
+        walk(full);
+      } else if (stats.isFile()) {
+        files.push(full);
+      }
+    }
+  };
+  walk(resolvedRoot);
+  if (files.length === 0) {
+    throw new Error(`Frontend dist directory is empty: ${resolvedRoot}`);
+  }
+  const hash = createHash('sha256');
+  for (const file of files) {
+    const rel = relative(resolvedRoot, file).replace(/\\/g, '/');
+    const fileDigest = createHash('sha256').update(readFileSync(file)).digest('hex');
+    hash.update(`${rel}:${fileDigest}\n`);
+  }
+  return {
+    fileCount: files.length,
+    sha256: hash.digest('hex'),
+  };
+}
+
 function readAndValidateBuildReceipt(receiptPath, actual) {
   const resolved = resolve(receiptPath);
   if (!existsSync(resolved)) {
@@ -80,6 +113,8 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
   const requiredFields = [
     'source_head',
     'desktop_tree',
+    'frontend_dist_sha256',
+    'frontend_build_command',
     'executable_sha256',
     'build_command',
     'build_profile',
@@ -96,6 +131,11 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
   }
   if (!SHA_40_PATTERN.test(parsed.desktop_tree)) {
     throw new Error(`Build receipt desktop_tree is not a valid 40-hex SHA: ${parsed.desktop_tree}`);
+  }
+  if (!SHA_256_PATTERN.test(parsed.frontend_dist_sha256)) {
+    throw new Error(
+      `Build receipt frontend_dist_sha256 is not a valid 64-hex digest: ${parsed.frontend_dist_sha256}`,
+    );
   }
   if (!SHA_256_PATTERN.test(parsed.executable_sha256)) {
     throw new Error(
@@ -135,9 +175,8 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
 
 /**
  * Fail-closed provenance verification for qualifying desktop profiling runs.
- * Requires a build receipt binding the exact executable digest to committed source HEAD,
- * desktop tree, build command/profile, and tool pins. Optional expectedSourceSha acts only
- * as an additional assertion, never as a substitute for a build receipt.
+ * Requires a build receipt binding freshly built frontend assets and exact executable digest
+ * to committed source HEAD, desktop tree, build commands/profile, and tool pins.
  */
 export function verifyProfileProvenance({
   root,
@@ -163,7 +202,7 @@ export function verifyProfileProvenance({
   const hasReceipt = typeof buildReceiptPath === 'string' && buildReceiptPath.trim() !== '';
   if (!hasReceipt) {
     throw new Error(
-      'Qualifying profile runs require --build-receipt=<path> binding the executable digest to committed source; --expected-source-sha alone is not a substitute.',
+      'Qualifying profile runs require --build-receipt=<path> binding freshly built frontend assets and executable digest to committed source; --expected-source-sha alone is not a substitute.',
     );
   }
 
