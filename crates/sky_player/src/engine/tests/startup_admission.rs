@@ -1949,6 +1949,154 @@ fn production_worker_defers_focus_loss_after_up_until_probe_is_reauthorized() {
 }
 
 #[test]
+fn production_worker_keeps_probe_authority_failure_terminal_after_later_focus_loss() {
+    struct ForegroundOverrideReset;
+
+    impl Drop for ForegroundOverrideReset {
+        fn drop(&mut self) {
+            sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+            sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
+            sky_dispatch_win32::focus::set_window_live_for_test(None);
+        }
+    }
+
+    const TARGET_HWND: isize = 123;
+    const TARGET_PID: u32 = 77;
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundOverrideReset;
+
+    for authority_failure_after_probe in [false, true] {
+        let schedule = sky_dispatch_core::plan::build_onset_plan(
+            &[OnsetChordInput {
+                source_action_index: 0,
+                scheduled_us: 0,
+                scan_codes: smallvec::smallvec![0x15],
+            }],
+            &[0x15],
+            100_000,
+        )
+        .expect("single onset cleanup schedule");
+        let startup_hook = Arc::new(StartupOrderingHook::default());
+        startup_hook.arm_startup_checkpoint(StartupCheckpoint::FirstDownCommitted, 1);
+        let send_calls = Arc::new(AtomicU64::new(0));
+        let cleanup_probe_calls = Arc::new(AtomicU64::new(0));
+        let mut fault_script = FaultInjectionScript::none();
+        fault_script.send_call_count = Some(Arc::clone(&send_calls));
+        fault_script.cleanup_probe_call_count = Some(Arc::clone(&cleanup_probe_calls));
+        let mut authority_results = vec![
+            sky_dispatch_win32::focus::ForegroundOwnerMatch::OwnerQueryUnavailable,
+            sky_dispatch_win32::focus::ForegroundOwnerMatch::NotForeground,
+        ];
+        // Keep terminal cleanup on the same positively observed background
+        // path even if another parallel test changes the process-wide seam.
+        authority_results.extend(std::iter::repeat_n(
+            sky_dispatch_win32::focus::ForegroundOwnerMatch::NotForeground,
+            32,
+        ));
+        if authority_failure_after_probe {
+            fault_script.cleanup_owner_results_after_probe = Some(Box::new(authority_results));
+        } else {
+            fault_script.cleanup_owner_results_after_release_up = Some(Box::new(authority_results));
+        }
+
+        let mut options = test_session_options(
+            schedule,
+            1,
+            BackendConfig::Mock {
+                latency_base_us: 0,
+                latency_per_key_us: 0,
+                fault_script,
+            },
+        );
+        options.focus.require_focus = true;
+        options.startup_ordering_hook = Some(Arc::clone(&startup_hook));
+
+        sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+        sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+        let session = NativeDispatchSession::new(options).expect("probe authority worker");
+        let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
+        session.bind_initial_target_for_test(TARGET_HWND);
+        session
+            .bind_window_identity_authority_for_test(
+                sky_dispatch_win32::focus::WindowIdentityAuthority::synthetic_for_test(
+                    TARGET_HWND,
+                    TARGET_PID,
+                ),
+                TARGET_PID,
+            )
+            .expect("bind cleanup origin authority");
+        session.set_focus_hint(true);
+        session.arm(0).expect("arm probe authority worker");
+        assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+        assert_eq!(send_calls.load(Ordering::Acquire), 1, "one authored Down");
+
+        sky_dispatch_win32::focus::set_foreground_window_for_test(Some(456));
+        sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(88)));
+        session.set_focus_hint(false);
+        startup_hook.release_startup_checkpoint();
+        let pause_deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if session.snapshot_lite().is_paused {
+                break;
+            }
+            assert!(
+                Instant::now() < pause_deadline,
+                "focus loss did not pause before cleanup: {:?}",
+                session.snapshot_lite()
+            );
+            std::thread::yield_now();
+        }
+
+        startup_hook.arm_startup_checkpoint(StartupCheckpoint::PauseCleanupAdmission, 1);
+        sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+        sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+        session.set_focus_hint(true);
+        assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+        startup_hook.arm_startup_checkpoint(StartupCheckpoint::TerminalCleanup, 1);
+        startup_hook.release_startup_checkpoint();
+        assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+        assert_eq!(
+            cleanup_probe_calls.load(Ordering::Acquire),
+            u64::from(authority_failure_after_probe),
+            "the authority failure must occur at the selected probe boundary"
+        );
+
+        // The failed resumable drain must enter terminal finalization. Keep
+        // the original target absent so finalization preserves probe-only debt.
+        sky_dispatch_win32::focus::set_foreground_window_for_test(Some(456));
+        sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(88)));
+        session.set_focus_hint(false);
+        startup_hook.release_startup_checkpoint();
+        assert!(session.join(Duration::from_secs(5)).expect("worker join"));
+
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.status, EnginePollStatus::Error.as_str());
+        let terminal_error = snapshot
+            .terminal_error
+            .as_deref()
+            .expect("authority failure reaches terminal finalizer");
+        assert!(
+            terminal_error.contains("tracked cleanup foreground owner query is unavailable"),
+            "later NotForeground evidence replaced the original failure: {terminal_error}"
+        );
+        assert_eq!(snapshot.final_release_obligation_mask, 1);
+        assert_eq!(
+            snapshot
+                .release_outcome
+                .as_ref()
+                .map(|outcome| outcome.stuck_mask),
+            Some(1)
+        );
+        assert_eq!(
+            send_calls.load(Ordering::Acquire),
+            2,
+            "finalization of a probe-only residual never repeats Up"
+        );
+        assert_eq!(startup_hook.down_sender_attempt_count(), 1);
+    }
+}
+
+#[test]
 fn production_worker_keeps_held_probe_terminal_when_focus_is_lost_after_probe() {
     struct ForegroundOverrideReset;
     impl Drop for ForegroundOverrideReset {

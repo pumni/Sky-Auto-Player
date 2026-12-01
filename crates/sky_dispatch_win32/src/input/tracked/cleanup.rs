@@ -228,6 +228,7 @@ impl TrackedKeyState {
         let mut terminal_send_attempts = SmallVec::<[TerminalSendAttemptEvidence; 4]>::new();
         let mut withheld_reason = None;
         let mut focus_withheld = None;
+        let mut probe_authority_failure_observed = false;
         let mut foreground_match_observed = false;
         let mut last_probe_observation = None;
         let mut attempted_mask = 0u16;
@@ -256,6 +257,13 @@ impl TrackedKeyState {
                 && drain_decision.terminal_requested
                 && !drain_decision.origin_foreground;
             if !drain_decision.origin_foreground && !background_terminal {
+                if probe_authority_failure_observed {
+                    // A later NotForeground sample cannot erase an earlier
+                    // non-focus authority failure from this bounded probe
+                    // drain and turn the mixed evidence into a resumable
+                    // focus-only deferral.
+                    break;
+                }
                 withheld_reason = Some("tracked cleanup origin is not foreground".into());
                 if !drain_decision.terminal_requested {
                     focus_withheld = Some(CleanupFocusWithheld {
@@ -447,7 +455,14 @@ impl TrackedKeyState {
                     last_probe_observation,
                 ) {
                     Err(reason) => {
-                        withheld_reason = Some(reason);
+                        if focus_withheld.is_some() {
+                            withheld_reason = Some(reason);
+                        } else {
+                            probe_authority_failure_observed = true;
+                            if withheld_reason.is_none() {
+                                withheld_reason = Some(reason);
+                            }
+                        }
                         final_probe_verdict = TerminalProbeVerdict::Inconclusive(needs_probe);
                         if focus_withheld.is_some() {
                             break;
@@ -471,7 +486,14 @@ impl TrackedKeyState {
                             Some(observed_probe),
                         ) {
                             Err(reason) => {
-                                withheld_reason = Some(reason);
+                                if focus_withheld.is_some() {
+                                    withheld_reason = Some(reason);
+                                } else {
+                                    probe_authority_failure_observed = true;
+                                    if withheld_reason.is_none() {
+                                        withheld_reason = Some(reason);
+                                    }
+                                }
                                 final_probe_verdict =
                                     TerminalProbeVerdict::Inconclusive(needs_probe);
                                 if focus_withheld.is_some() {

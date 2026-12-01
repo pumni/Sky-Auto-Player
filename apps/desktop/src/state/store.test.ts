@@ -2,6 +2,7 @@ import { act, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMockBridge } from '../bridge/mockBridge';
 import type {
+  PlaybackCommandAck,
   LibraryNavigation,
   LibrarySource,
   SearchRequest,
@@ -2372,6 +2373,336 @@ describe('desktop store', () => {
 
     await act(async () => store.getState().pausePlayback());
     expect(pauseCalls).toBe(0);
+  });
+
+  it('resolves the actual Start operation when an armed pre-roll Pause is observed', async () => {
+    const bridge = createMockBridge({
+      playbackDurationMs: 60_000,
+      startDelayMs: 5_000,
+      emitSnapshots: false,
+    });
+    const startPlayback = vi.spyOn(bridge, 'startPlayback');
+    const store = createDesktopStore(bridge);
+    try {
+      await act(async () => store.getState().initialize());
+      const first = rowAt(store, 0);
+      if (!first) throw new Error('mock library is empty');
+      await act(async () => store.getState().selectSong(first.song_id));
+      await act(async () => store.getState().prepareSelectedPlayback());
+      await act(async () => store.getState().startPreparedPlayback('proceed'));
+
+      const starting = store.getState().playback;
+      const sessionId = starting.sessionId;
+      if (!sessionId) throw new Error('actual Start did not bind its session');
+      expect(startPlayback).toHaveBeenCalledTimes(1);
+      expect(starting.transportOperation).toBe('starting');
+      expect(starting.startRequestId).toBeNull();
+
+      store.getState().applyEvent({
+        v: 2,
+        name: 'playback.snapshot',
+        payload: {
+          session_id: sessionId,
+          seq: starting.lastEventSequence + 1,
+          control: { pause_generation: 0, resume_pending: false },
+          state: 'starting',
+          song_id: first.song_id,
+          title: first.title,
+          current_us: 0,
+          total_us: first.duration_us ?? 10_000_000,
+          pre_roll_remaining_us: 2_000_000,
+          focus_state: 'focused',
+          health: 'healthy',
+          input_path_degraded: false,
+          message: null,
+        },
+      });
+      expect(store.getState().playback.transportOperation).toBe('starting');
+
+      store.getState().applyEvent({
+        v: 2,
+        name: 'playback.state_changed',
+        payload: {
+          session_id: sessionId,
+          seq: store.getState().playback.lastEventSequence + 1,
+          control: { pause_generation: 1, resume_pending: false },
+          song_id: first.song_id,
+          state: 'paused',
+          physical: false,
+          message: null,
+          outcome: null,
+        },
+      });
+
+      expect(store.getState().playback).toMatchObject({
+        sessionId,
+        state: 'paused',
+        startRequestId: null,
+        transportOperation: null,
+        control: { pause_generation: 1, resume_pending: false },
+        snapshot: { pre_roll_remaining_us: 2_000_000 },
+      });
+
+      const resumeAcknowledgement: PlaybackCommandAck = {
+        accepted: true,
+        session_id: sessionId,
+        state: 'starting',
+        pending_command: null,
+        control: { pause_generation: 2, resume_pending: false },
+        reason: null,
+      };
+      const resumePlayback = vi.fn(async () => resumeAcknowledgement);
+      bridge.resumePlayback = resumePlayback;
+      await act(async () => store.getState().resumePlayback());
+
+      expect(resumePlayback).toHaveBeenCalledWith({ sessionId, pauseGeneration: 1 });
+      expect(startPlayback).toHaveBeenCalledTimes(1);
+      expect(store.getState().playback).toMatchObject({
+        sessionId,
+        state: 'starting',
+        transportOperation: null,
+        resumeRequest: null,
+      });
+    } finally {
+      await bridge.shutdown();
+    }
+  });
+
+  it('resolves a committed Resume from a delayed Preroll snapshot and protects a newer operation', async () => {
+    const bridge = createMockBridge({ playbackDurationMs: 60_000, startDelayMs: 5 });
+    const store = createDesktopStore(bridge);
+    const resumeAcknowledgement = deferred<PlaybackCommandAck>();
+    const resumeStarted = deferred<Parameters<typeof bridge.resumePlayback>[0]>();
+    const pauseAcknowledgement = deferred<PlaybackCommandAck>();
+    const pauseStarted = deferred<Parameters<typeof bridge.pausePlayback>[0]>();
+
+    try {
+      await act(async () => store.getState().initialize());
+      await startFirstSong(store);
+      await waitFor(() => expect(store.getState().playback.state).toBe('playing'));
+      await act(async () => store.getState().pausePlayback());
+      const paused = store.getState().playback;
+      const sessionId = paused.sessionId;
+      const songId = paused.currentSong?.songId;
+      const pauseGeneration = paused.control.pause_generation;
+      if (!sessionId || !songId) throw new Error('paused playback session is missing');
+
+      bridge.resumePlayback = async (request) => {
+        resumeStarted.resolve(request);
+        return resumeAcknowledgement.promise;
+      };
+      let resumePromise!: Promise<void>;
+      act(() => {
+        resumePromise = store.getState().resumePlayback();
+      });
+      await resumeStarted.promise;
+      expect(store.getState().playback).toMatchObject({
+        transportOperation: 'resuming',
+        resumeRequest: { pauseGeneration, phase: 'submitting' },
+      });
+
+      store.getState().applyEvent({
+        v: 2,
+        name: 'playback.snapshot',
+        payload: {
+          session_id: sessionId,
+          seq: store.getState().playback.lastEventSequence + 1,
+          control: { pause_generation: pauseGeneration + 1, resume_pending: false },
+          state: 'starting',
+          song_id: songId,
+          title: paused.currentSong!.title,
+          current_us: 0,
+          total_us: paused.currentSong!.durationUs ?? 10_000_000,
+          pre_roll_remaining_us: 1_500_000,
+          focus_state: 'focused',
+          health: 'healthy',
+          input_path_degraded: false,
+          message: null,
+        },
+      });
+
+      expect(store.getState().playback).toMatchObject({
+        sessionId,
+        state: 'starting',
+        control: { pause_generation: pauseGeneration + 1, resume_pending: false },
+        snapshot: { state: 'starting', pre_roll_remaining_us: 1_500_000 },
+        transportOperation: null,
+        resumeRequest: null,
+      });
+
+      bridge.pausePlayback = async (request) => {
+        pauseStarted.resolve(request);
+        return pauseAcknowledgement.promise;
+      };
+      let pausePromise!: Promise<void>;
+      act(() => {
+        pausePromise = store.getState().pausePlayback();
+      });
+      await pauseStarted.promise;
+      expect(store.getState().playback.transportOperation).toBe('pausing');
+
+      resumeAcknowledgement.resolve({
+        accepted: true,
+        session_id: sessionId,
+        state: 'starting',
+        pending_command: null,
+        control: { pause_generation: pauseGeneration + 1, resume_pending: false },
+        reason: null,
+      });
+      await act(async () => resumePromise);
+      expect(store.getState().playback.transportOperation).toBe('pausing');
+
+      pauseAcknowledgement.resolve({
+        accepted: true,
+        session_id: sessionId,
+        state: 'paused',
+        pending_command: null,
+        control: { pause_generation: pauseGeneration + 2, resume_pending: false },
+        reason: null,
+      });
+      await act(async () => pausePromise);
+      expect(store.getState().playback.transportOperation).toBeNull();
+    } finally {
+      resumeAcknowledgement.resolve({
+        accepted: false,
+        session_id: store.getState().playback.sessionId ?? '',
+        state: 'paused',
+        pending_command: null,
+        control: store.getState().playback.control,
+        reason: 'test cleanup',
+      });
+      pauseAcknowledgement.resolve({
+        accepted: false,
+        session_id: store.getState().playback.sessionId ?? '',
+        state: 'paused',
+        pending_command: null,
+        control: store.getState().playback.control,
+        reason: 'test cleanup',
+      });
+      await bridge.shutdown();
+    }
+  });
+
+  it('resolves a superseding Paused observation before Resume acknowledgement without clearing a newer Resume', async () => {
+    const bridge = createMockBridge({ playbackDurationMs: 60_000, startDelayMs: 5 });
+    const store = createDesktopStore(bridge);
+    const firstAcknowledgement = deferred<PlaybackCommandAck>();
+    const secondAcknowledgement = deferred<PlaybackCommandAck>();
+    const resumeRequests: Parameters<typeof bridge.resumePlayback>[0][] = [];
+    let signalFirstResume!: () => void;
+    let signalSecondResume!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      signalFirstResume = resolve;
+    });
+    const secondStarted = new Promise<void>((resolve) => {
+      signalSecondResume = resolve;
+    });
+    bridge.resumePlayback = async (request) => {
+      resumeRequests.push(request);
+      if (resumeRequests.length === 1) {
+        signalFirstResume();
+        return firstAcknowledgement.promise;
+      }
+      signalSecondResume();
+      return secondAcknowledgement.promise;
+    };
+
+    try {
+      await act(async () => store.getState().initialize());
+      await startFirstSong(store);
+      await waitFor(() => expect(store.getState().playback.state).toBe('playing'));
+      await act(async () => store.getState().pausePlayback());
+      const sessionId = store.getState().playback.sessionId;
+      const songId = store.getState().playback.currentSong?.songId;
+      const pauseGeneration = store.getState().playback.control.pause_generation;
+      if (!sessionId || !songId) throw new Error('paused playback session is missing');
+
+      let firstResume!: Promise<void>;
+      act(() => {
+        firstResume = store.getState().resumePlayback();
+      });
+      await firstStarted;
+      const firstOperationEpoch = store.getState().playback.resumeRequest?.operationEpoch;
+      expect(store.getState().playback.transportOperation).toBe('resuming');
+
+      store.getState().applyEvent({
+        v: 2,
+        name: 'playback.state_changed',
+        payload: {
+          session_id: sessionId,
+          seq: store.getState().playback.lastEventSequence + 1,
+          control: { pause_generation: pauseGeneration + 2, resume_pending: false },
+          song_id: songId,
+          state: 'paused',
+          physical: false,
+          message: null,
+          outcome: null,
+        },
+      });
+      expect(store.getState().playback).toMatchObject({
+        sessionId,
+        state: 'paused',
+        control: { pause_generation: pauseGeneration + 2, resume_pending: false },
+        transportOperation: null,
+        resumeRequest: null,
+      });
+
+      let secondResume!: Promise<void>;
+      act(() => {
+        secondResume = store.getState().resumePlayback();
+      });
+      await secondStarted;
+      const secondRequest = store.getState().playback.resumeRequest;
+      expect(secondRequest?.operationEpoch).toBeGreaterThan(firstOperationEpoch ?? 0);
+      expect(store.getState().playback.transportOperation).toBe('resuming');
+
+      firstAcknowledgement.resolve({
+        accepted: true,
+        session_id: sessionId,
+        state: 'starting',
+        pending_command: null,
+        control: { pause_generation: pauseGeneration + 1, resume_pending: false },
+        reason: null,
+      });
+      await act(async () => firstResume);
+      expect(store.getState().playback.transportOperation).toBe('resuming');
+      expect(store.getState().playback.resumeRequest).toEqual(secondRequest);
+
+      secondAcknowledgement.resolve({
+        accepted: true,
+        session_id: sessionId,
+        state: 'paused',
+        pending_command: 'resume',
+        control: { pause_generation: pauseGeneration + 2, resume_pending: true },
+        reason: null,
+      });
+      await act(async () => secondResume);
+      expect(store.getState().playback.transportOperation).toBeNull();
+      expect(store.getState().playback.resumeRequest).toMatchObject({
+        pauseGeneration: pauseGeneration + 2,
+        phase: 'pending',
+      });
+    } finally {
+      const sessionId = store.getState().playback.sessionId ?? '';
+      const control = store.getState().playback.control;
+      firstAcknowledgement.resolve({
+        accepted: false,
+        session_id: sessionId,
+        state: 'paused',
+        pending_command: null,
+        control,
+        reason: 'test cleanup',
+      });
+      secondAcknowledgement.resolve({
+        accepted: false,
+        session_id: sessionId,
+        state: 'paused',
+        pending_command: null,
+        control,
+        reason: 'test cleanup',
+      });
+      await bridge.shutdown();
+    }
   });
 
   it('rejects a delayed same-session Resume after Pause advances its observed generation', async () => {

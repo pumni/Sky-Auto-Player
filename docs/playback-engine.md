@@ -253,6 +253,10 @@ is admitted only after the worker publishes Paused. The UI keeps the Pause
 control available during observed pre-roll and reconciles both commands from
 the worker's generation-bound acknowledgment.
 
+An outstanding start-like UI operation is settled by a Paused observation only
+when the same bound session has positive pre-roll snapshot evidence and the
+pause generation advanced. A pre-arm Starting observation cannot settle Start.
+
 The worker stores pause reasons, the checked pause generation, Resume intent,
 and its tokenized disposition in one atomic state word. The desktop receives a
 coherent control projection containing the current generation and whether that
@@ -262,11 +266,14 @@ pre-reload events without overwriting newer control state.
 Every desktop playback command carries its observed `pauseGeneration`; Resume
 is rejected if that generation is missing or stale. A Resume request remains
 visible while the native worker waits for foreground, including after the
-generic operation timeout. A Paused snapshot does not acknowledge it. Only a
-Playing state or an explicit user cancellation clears the pending UI request.
-On frontend reload, startup status reconciliation restores a native pending
-Resume from this projection without treating an ordinary Paused state as an
-acknowledgment.
+generic operation timeout. A same-generation Paused snapshot does not
+acknowledge it. A same-session observation with an advanced generation and no
+pending Resume resolves the request when state returns to Starting/Playing, or
+supersedes it when a newer Paused state arrives. Stale sequences and
+observations that do not advance the generation leave both request and
+operation ownership intact. On frontend reload, startup status reconciliation
+restores a native pending Resume from this projection without treating an
+ordinary Paused state as an acknowledgment.
 
 Pause cleanup may run after the original target is foreground again without a
 Resume. It uses the retained session authority, verifies journal cleanup and
@@ -286,7 +293,9 @@ affected pending Resume generation. A first loss sample before any positive
 foreground observation preserves a Resume waiting for its first return. A
 probe-only residual is retried by probing after the target returns and never
 emits another Up. No deferred cleanup commits scheduler cancellation or sends
-a musical Down before a later explicit Resume.
+a musical Down before a later explicit Resume. A non-focus probe-authority
+failure remains attached to that drain; later NotForeground evidence cannot
+replace it with a resumable focus-only deferral.
 
 When the engine is paused with a clean journal (all obligations reconciled),
 the worker performs zero periodic waitable-timer wakes and waits indefinitely

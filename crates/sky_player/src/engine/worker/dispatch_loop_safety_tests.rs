@@ -986,6 +986,94 @@ fn cleanup_probe_rechecks_owner_before_accepting_all_up() {
 }
 
 #[test]
+fn prior_probe_authority_failure_is_not_downgraded_by_later_focus_loss() {
+    use sky_dispatch_win32::input::CleanupDrainDecision;
+
+    struct ForegroundReset;
+    impl Drop for ForegroundReset {
+        fn drop(&mut self) {
+            sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+            sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
+            sky_dispatch_win32::focus::set_window_live_for_test(None);
+        }
+    }
+
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundReset;
+
+    for authority_failure_after_probe in [false, true] {
+        let chords = [test_chord(6669, 0, 0x15)];
+        let mut harness = ProductionDispatchTestHarness::create_harness(&chords);
+        harness.configure_focus_owner_for_test(1, 101);
+        let cleanup = harness.configure_mock_cleanup_emitter_for_test();
+        harness.resources.backend.active_mask = 1;
+
+        let probe_calls = Arc::new(AtomicUsize::new(0));
+        let probe_calls_for_probe = Arc::clone(&probe_calls);
+        harness.resources.backend.set_probe(move |_, _| {
+            probe_calls_for_probe.fetch_add(1, Ordering::AcqRel);
+            InstrumentPhysicalState::AllUp
+        });
+        let origin = super::super::load_target_stamp(&harness.target).expect("retained origin");
+        let failure = "test cleanup probe owner query unavailable";
+        let mut drain_call = 0;
+        let error = super::super::super::cleanup::suspend_scheduler_input(
+            &mut harness.resources.backend,
+            &mut harness.resources.scheduler,
+            super::super::super::cleanup::CleanupTarget::for_session(
+                &harness.target,
+                Some(origin),
+                true,
+            ),
+            || {
+                let current = drain_call;
+                drain_call += 1;
+                let foreground = |origin_foreground| {
+                    Ok(CleanupDrainDecision {
+                        terminal_requested: false,
+                        origin_foreground,
+                    })
+                };
+                match (authority_failure_after_probe, current) {
+                    (false, 0 | 1) | (true, 0..=2) => foreground(true),
+                    (false, 2) | (true, 3) => Err(failure.into()),
+                    (false, 3) | (true, 4) => foreground(false),
+                    _ => panic!("cleanup drain exceeded its deterministic sample script"),
+                }
+            },
+        )
+        .expect_err("mixed authority evidence must fail closed");
+
+        let super::super::super::cleanup::SchedulerCleanupError::Failed(message) = error else {
+            panic!("non-focus probe authority failure was misclassified as resumable focus loss")
+        };
+        assert!(
+            message.contains(failure),
+            "original authority failure was lost: {message}"
+        );
+        assert_eq!(
+            drain_call,
+            if authority_failure_after_probe { 5 } else { 4 }
+        );
+        assert_eq!(
+            probe_calls.load(Ordering::Acquire),
+            usize::from(authority_failure_after_probe),
+            "the failure stage controls whether the physical probe ran"
+        );
+        let cleanup_calls = cleanup.lock().expect("cleanup send capture");
+        assert_eq!(
+            cleanup_calls.len(),
+            1,
+            "probe-only recovery must not resend Up"
+        );
+        assert_eq!(cleanup_calls[0], (vec![0x15], true));
+        assert_eq!(harness.resources.backend.needs_up_mask(), 0);
+        assert_eq!(harness.resources.backend.needs_probe_mask, 1);
+        assert_eq!(harness.release_obligation_mask_for_test(), 1);
+    }
+}
+
+#[test]
 fn focus_recovery_cleanup_rejects_invalidated_session_target() {
     struct ForegroundReset;
     impl Drop for ForegroundReset {
