@@ -266,12 +266,16 @@ posts maximize/restore to the parent window; the HTML button remains available f
 and when native installation fails. Do not install a second caption overlay or replace this
 mechanism with an additional plugin. Preserve the existing HWND lifecycle and teardown ownership.
 The overlay's horizontal edges are rounded independently from the right-hand client edge at the
-current window DPI, not from a repeatedly rounded button width.
+current window DPI, not from a repeatedly rounded button width. Native mouse activation requires an
+owned press and a release within the overlay; cancellation or capture loss clears the press. Capture
+is scoped to the active caption interaction and released before posting the window command. The
+keyboard fallback does not depend on native mouse capture.
 
 Browser tests cover DOM geometry and keyboard activation, not Windows Shell integration.
 Before approving native caption changes, verify a packaged Windows 11 build at 100%, 125%, 150%,
 and 200% scaling: hover for the system Snap Layout (with Windows Snap settings enabled), choose a
-layout, click maximize/restore once, activate via Enter/Space, resize and move between monitors,
+layout, click maximize/restore once, cancel by dragging outside, reject an orphan release, activate
+via Enter/Space, resize and move between monitors,
 and verify Minimize, Close, Search, Settings and Reload still work. Record the exact tested build
 and distinguish these native observations from mock and browser checks.
 
