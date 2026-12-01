@@ -31,7 +31,7 @@ export function PlaylistNavItem({
   return (
     <div
       data-slot="playlist-nav-item"
-      className={`group relative grid h-10 min-h-10 min-w-0 grid-cols-[minmax(0,1fr)_30px] items-center rounded-control border border-transparent transition-colors duration-fast motion-reduce:transition-none ${
+      className={`group relative grid h-[var(--rail-item-size)] min-h-[var(--rail-item-size)] min-w-0 grid-cols-[minmax(0,1fr)_30px] items-center rounded-control border border-transparent transition-colors duration-fast motion-reduce:transition-none ${
         active
           ? 'border-overlay-border bg-selection forced-colors:border-[Highlight] forced-colors:bg-[Highlight]'
           : 'hover:bg-control-hover'
@@ -42,7 +42,7 @@ export function PlaylistNavItem({
         embedded
         label={playlist.name}
         active={active}
-        icon={<ListMusic className="size-6" strokeWidth={1.6} />}
+        icon={<ListMusic className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />}
         onSelect={onSelect}
       >
         {playlist.name}

@@ -18,7 +18,8 @@ import {
   selectNowPlayingSongId,
   selectRowAtIndex,
 } from '../../state/store';
-import { TRACK_ROW_HEIGHT_PX, VirtualTrackRow } from './TrackRow';
+import { VirtualTrackRow } from './TrackRow';
+import { TRACK_ROW_HEIGHT_PX } from './trackTableGeometry';
 import { TrackTableHeader } from './TrackTableHeader';
 import {
   ScrollAreaContent,

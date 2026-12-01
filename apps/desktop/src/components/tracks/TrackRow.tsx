@@ -13,8 +13,6 @@ import {
   TRACK_TABLE_ROW_INSET_CLASS,
 } from './trackTableGeometry';
 
-export { TRACK_ROW_HEIGHT_PX };
-
 interface TrackRowProps {
   index: number;
   ordinal?: number;

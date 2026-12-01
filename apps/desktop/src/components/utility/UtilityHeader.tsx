@@ -1,11 +1,9 @@
 import { ChevronRight, X } from 'lucide-react';
 import type { RefObject } from 'react';
-import type { UtilityView } from '../../state/store';
 import { Button } from '../ui/button';
 import { TabsList, TabsTrigger } from '../ui/tabs';
 
 interface UtilityHeaderProps {
-  activeView: UtilityView;
   presentationMode: 'docked' | 'overlay';
   collapseButtonRef?: RefObject<HTMLButtonElement | null> | undefined;
   onCollapse?: () => void;
@@ -23,7 +21,7 @@ export function UtilityHeader({
   return (
     <header
       data-slot="utility-header"
-      className="flex h-9 min-h-9 w-full min-w-0 flex-none items-center justify-between gap-2 border-b border-border bg-surface pl-1 pr-1"
+      className="flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full min-w-0 flex-none items-center justify-between gap-2 border-b border-border bg-surface pl-0 pr-1"
     >
       <TabsList aria-label="Utility views" variant="connected" activateOnFocus>
         <TabsTrigger value="details">

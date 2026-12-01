@@ -399,17 +399,24 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     const record = async (state: 'empty' | 'selected' | 'cleared' | 'runtime') => {
       const label = state === 'runtime' ? 'Runtime' : 'Details';
       const activeTab = inspector.getByRole('tab', { name: label });
-      const foreground = await page.evaluate(() => {
+      const inactiveLabel = state === 'runtime' ? 'Details' : 'Runtime';
+      const inactiveTab = inspector.getByRole('tab', { name: inactiveLabel });
+      const { foreground, textSecondary } = await page.evaluate(() => {
         const probe = document.createElement('span');
-        probe.style.color = 'var(--foreground)';
         document.body.append(probe);
-        const color = getComputedStyle(probe).color;
+        probe.style.color = 'var(--foreground)';
+        const fg = getComputedStyle(probe).color;
+        probe.style.color = 'var(--text-secondary)';
+        const sec = getComputedStyle(probe).color;
         probe.remove();
-        return color;
+        return { foreground: fg, textSecondary: sec };
       });
       await expect
         .poll(() => activeTab.evaluate((tab) => getComputedStyle(tab).color))
         .toBe(foreground);
+      await expect
+        .poll(() => inactiveTab.evaluate((tab) => getComputedStyle(tab).color))
+        .toBe(textSecondary);
       await expect
         .poll(() =>
           page.evaluate(() => {
@@ -493,8 +500,16 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       expect(header.borderBottomStyle).toBe('solid');
       expect(header.borderBottomColor).toBe('rgb(42, 43, 44)');
       expect(
-        Math.abs(details.x - (tabs.x + 6)),
-        `${state} first tab starts after the 6px concave shoulder inset`,
+        Math.abs(details.x - tabs.x),
+        `${state} first tab starts flush at the tablist left edge`,
+      ).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(details.y - header.y),
+        `${state} connected tab starts top-flush with the Inspector header`,
+      ).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(runtime.y - header.y),
+        `${state} second connected tab starts top-flush with the Inspector header`,
       ).toBeLessThanOrEqual(1);
       expect(details.x).toBeLessThan(runtime.x);
       expect(details.flex).toBe('0 0 auto');
@@ -544,7 +559,7 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       expect(Math.abs(close.height - 28)).toBeLessThanOrEqual(0.1);
       expect(Math.abs(surface.width - baselineSurface.width)).toBeLessThanOrEqual(1);
       expect(Math.abs(close.right - (header.right - 4))).toBeLessThanOrEqual(1);
-      expect(Math.abs(tabs.x - (header.x + 4))).toBeLessThanOrEqual(1);
+      expect(Math.abs(tabs.x - header.x)).toBeLessThanOrEqual(1);
       expect(tabs.right).toBeLessThanOrEqual(close.x);
       expectConnectedTabs(state);
     }

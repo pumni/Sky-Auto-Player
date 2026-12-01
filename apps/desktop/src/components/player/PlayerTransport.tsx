@@ -288,19 +288,19 @@ function PlayerTransportTimeline({
 
   return (
     <div
-      className={`relative grid h-4 min-h-4 min-w-0 grid-cols-[minmax(36px,auto)_minmax(0,1fr)_minmax(36px,auto)] items-center gap-2 ${timelineSongExists ? '' : 'text-text-tertiary'}`}
+      className={`relative grid h-4 min-h-4 min-w-0 grid-cols-[minmax(44px,auto)_minmax(0,1fr)_minmax(44px,auto)] items-center gap-2 ${timelineSongExists ? '' : 'text-text-tertiary'}`}
       aria-label={progressLabel}
       data-slot="player-timeline"
     >
       <div
-        className="pointer-events-none col-span-3 col-start-1 row-start-1 grid h-4 min-w-0 grid-cols-[minmax(36px,auto)_minmax(0,1fr)_minmax(36px,auto)] items-center gap-2 text-[11px] leading-4 tabular-nums text-text-tertiary aria-hidden:invisible"
+        className="pointer-events-none col-span-3 col-start-1 row-start-1 grid h-4 min-w-0 grid-cols-subgrid items-center text-[11px] leading-4 tabular-nums text-text-tertiary aria-hidden:invisible"
         aria-hidden={!timelineSongExists || transportStatus !== null}
         data-slot="player-timeline-labels"
       >
-        <span className="col-start-1 text-right">
+        <span className="col-start-1 whitespace-nowrap text-right">
           {timelineSongExists ? formatPlayerDuration(currentUs) : ''}
         </span>
-        <span className="col-start-3 text-left">
+        <span className="col-start-3 whitespace-nowrap text-left">
           {timelineSongExists ? formatPlayerDuration(totalUs) : ''}
         </span>
       </div>

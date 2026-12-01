@@ -132,7 +132,7 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
     >
       <header
         data-slot="track-browser-header"
-        className="relative flex h-9 min-h-9 flex-none items-center gap-2 bg-surface px-3 @max-[440px]/track-browser:px-2"
+        className="relative flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] flex-none items-center gap-2 bg-surface px-3 @max-[440px]/track-browser:px-2"
       >
         <div
           data-slot="track-browser-heading-content"

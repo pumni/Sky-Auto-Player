@@ -55,10 +55,12 @@ The Library's empty Playlists action uses an outline while Built-in Songs are av
 primary style when that source is unavailable. Its help text stays short and explains the playlist's
 purpose. The Track Browser heading stays fixed at 36 px tall with 14/20 px title typography and 12 px count
 across all pane widths, and track rows remain 40 px tall via the shared `trackTableGeometry.ts` contract.
-The Inspector uses a single 36 px connected-tab header (`Details` and `Runtime`) with a compact line
-tab strip for secondary Runtime views (`Performance`, `Timing`, `Events`). Library and collapsed
-Inspector rails share the 48 px rail geometry with 40 px targets, 24 px glyphs centered at 24 px,
-and a close-fitting neutral 1 px selected outline.
+The Inspector uses a single 36 px top-flush connected-tab header (`Details` and `Runtime`) with whole-area
+neutral hover feedback, open bottom seam, and a compact 32 px `line` tab strip with whole-area hover for
+secondary Runtime views (`Performance`, `Timing`, `Events`). Library and collapsed Inspector rails share
+the 48 px rail geometry with 40 px targets, 24 px glyphs centered at 24 px, a stable leading Library
+toggle anchor and persistent primary-item Tooltip DOM identity, and a close-fitting neutral 1 px selected
+outline. All shared layout dimensions project from `workbenchGeometry.ts` via CSS custom properties.
 Selected rows keep the selection surface and accent rail; playing rows keep a distinct playing
 surface, music glyph, and accent title. When one row is both selected and playing, the selected
 surface/rail and the playing glyph remain visible together, and hover preserves each row's state.

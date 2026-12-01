@@ -334,14 +334,17 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
   expect(collapsedLayout.launcherMarginTop).toBe('8px');
   expect(collapsedLayout.launcherPaddingTop).toBe('6px');
   await page.mouse.move(0, 0);
-  const collapsedToggleStyle = await collapseButton.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { color: style.color, background: style.backgroundColor };
-  });
-  expect(collapsedToggleStyle).toEqual({
-    color: 'rgb(179, 181, 184)',
-    background: 'rgba(0, 0, 0, 0)',
-  });
+  await expect
+    .poll(() =>
+      collapseButton.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { color: style.color, background: style.backgroundColor };
+      }),
+    )
+    .toEqual({
+      color: 'rgb(179, 181, 184)',
+      background: 'rgba(0, 0, 0, 0)',
+    });
   await collapseButton.hover();
   await expect
     .poll(() =>
@@ -549,7 +552,7 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
     paddingTop: '0px',
     paddingRight: '4px',
     paddingBottom: '0px',
-    paddingLeft: '10px',
+    paddingLeft: '0px',
   });
   expect(expanded.dividerSpacing).toEqual({ marginTop: '12px', paddingTop: '8px' });
   expect(expanded.primaryRowGap).toBe('4px');
@@ -787,4 +790,76 @@ test('Graphite automatic compact navigation preserves the saved expanded prefere
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(640);
+});
+
+test('Library leading toggle anchor stays fixed and Track Browser column edges align across breakpoints', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/');
+  await expect(page.locator('[data-slot="library-nav-icon"] svg').first()).toBeVisible();
+  const readNavAnchors = () =>
+    page.evaluate(() => {
+      const pane = document.querySelector<HTMLElement>('[data-pane="navigator"]');
+      const toggle = document.querySelector<HTMLElement>(
+        'button[aria-label="Collapse library navigator"], button[aria-label="Expand library navigator"]',
+      );
+      const firstIcon = document.querySelector<SVGElement>('[data-slot="library-nav-icon"] svg');
+      if (!pane || !toggle || !firstIcon) return null;
+      const p = pane.getBoundingClientRect();
+      const t = toggle.getBoundingClientRect();
+      const i = firstIcon.getBoundingClientRect();
+      return {
+        toggleCenterX: t.x + t.width / 2 - p.x,
+        toggleY: t.y - p.y,
+        iconCenterX: i.x + i.width / 2 - p.x,
+        iconY: i.y - p.y,
+      };
+    });
+
+  const expandedAnchors = await readNavAnchors();
+  expect(expandedAnchors).not.toBeNull();
+  await page.getByRole('button', { name: 'Collapse library navigator' }).click();
+  await expect(page.locator('[data-pane="navigator"]')).toHaveAttribute('data-collapsed', 'true');
+  const collapsedAnchors = await readNavAnchors();
+  expect(collapsedAnchors).not.toBeNull();
+  if (expandedAnchors && collapsedAnchors) {
+    expect(Math.abs(expandedAnchors.toggleCenterX - 24)).toBeLessThanOrEqual(1);
+    expect(Math.abs(collapsedAnchors.toggleCenterX - 24)).toBeLessThanOrEqual(1);
+    expect(Math.abs(expandedAnchors.toggleY - collapsedAnchors.toggleY)).toBeLessThanOrEqual(1);
+    expect(Math.abs(expandedAnchors.iconCenterX - 24)).toBeLessThanOrEqual(1);
+    expect(Math.abs(collapsedAnchors.iconCenterX - 24)).toBeLessThanOrEqual(1);
+    expect(Math.abs(expandedAnchors.iconY - collapsedAnchors.iconY)).toBeLessThanOrEqual(1);
+  }
+
+  for (const width of [1366, 800, 640]) {
+    await page.setViewportSize({ width, height: 560 });
+    await expect(page.locator('[data-slot="track-row"]').first()).toBeVisible();
+    const columns = await page.evaluate(() => {
+      const headerCells = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="row"][aria-rowindex="1"] [role="columnheader"]'),
+      )
+        .filter((el) => getComputedStyle(el).display !== 'none')
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.x, right: r.right };
+        });
+      const rowCells = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-slot="track-row"]:first-of-type [role="gridcell"]'),
+      )
+        .filter((el) => getComputedStyle(el).display !== 'none')
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.x, right: r.right };
+        });
+      return { headerCells, rowCells };
+    });
+    expect(columns.headerCells.length).toBe(columns.rowCells.length);
+    for (let i = 0; i < columns.headerCells.length; i += 1) {
+      expect(Math.abs(columns.headerCells[i]!.x - columns.rowCells[i]!.x)).toBeLessThanOrEqual(2);
+      expect(
+        Math.abs(columns.headerCells[i]!.right - columns.rowCells[i]!.right),
+      ).toBeLessThanOrEqual(2);
+    }
+  }
 });

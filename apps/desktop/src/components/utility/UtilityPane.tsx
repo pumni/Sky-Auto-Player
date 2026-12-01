@@ -35,7 +35,7 @@ function UtilityRailItem({ label, active, icon, onSelect }: UtilityRailItemProps
           <Button
             variant="ghost"
             size="icon"
-            className="relative size-10 rounded-control border border-transparent bg-transparent p-0 text-text-secondary hover:bg-control-hover hover:text-foreground focus-visible:ring-offset-1 focus-visible:ring-offset-card aria-pressed:border-overlay-border aria-pressed:bg-selection aria-pressed:text-foreground aria-pressed:hover:bg-selection aria-pressed:forced-colors:border-[Highlight] aria-pressed:forced-colors:bg-[Highlight] aria-pressed:forced-colors:text-[HighlightText]"
+            className="relative size-[var(--rail-item-size)] rounded-control border border-transparent bg-transparent p-0 text-text-secondary hover:bg-control-hover hover:text-foreground focus-visible:ring-offset-1 focus-visible:ring-offset-card aria-pressed:border-overlay-border aria-pressed:bg-selection aria-pressed:text-foreground aria-pressed:hover:bg-selection aria-pressed:forced-colors:border-[Highlight] aria-pressed:forced-colors:bg-[Highlight] aria-pressed:forced-colors:text-[HighlightText]"
             type="button"
             aria-label={label}
             aria-pressed={active}
@@ -165,12 +165,12 @@ export function UtilityPane({
           }
         }}
       >
-        <div className="mb-1 flex h-9 min-h-9 w-full items-center justify-center">
+        <div className="mb-1 flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full items-center justify-center">
           <Button
             variant="ghost"
             size="icon-sm"
             ref={expandButtonRef}
-            className="h-9 w-10 p-0 text-text-secondary hover:bg-control-hover hover:text-foreground"
+            className="h-[var(--pane-header-height)] w-[var(--rail-item-size)] p-0 text-text-secondary hover:bg-control-hover hover:text-foreground"
             type="button"
             aria-label="Expand Inspector"
             title="Expand Inspector"
@@ -183,13 +183,13 @@ export function UtilityPane({
           <UtilityRailItem
             label="Song Details"
             active={utility.activeView === 'details'}
-            icon={<FileMusic className="size-6" strokeWidth={1.6} />}
+            icon={<FileMusic className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />}
             onSelect={() => handleRailExpand('details')}
           />
           <UtilityRailItem
             label="Runtime"
             active={utility.activeView === 'diagnostics'}
-            icon={<Activity className="size-6" strokeWidth={1.6} />}
+            icon={<Activity className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />}
             onSelect={() => handleRailExpand('diagnostics')}
           />
         </div>
@@ -221,7 +221,6 @@ export function UtilityPane({
         }}
       >
         <UtilityHeader
-          activeView={utility.activeView}
           presentationMode={presentationMode}
           collapseButtonRef={collapseButtonRef}
           {...(onToggleCollapsed ? { onCollapse: handleToggleCollapsed } : {})}

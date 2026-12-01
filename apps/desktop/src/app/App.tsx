@@ -18,8 +18,11 @@ import { PlayerBar } from '../components/player/PlayerBar';
 import { TooltipProvider } from '../components/ui/tooltip';
 import { Workbench } from '../components/workbench/Workbench';
 import {
+  PANE_HEADER_HEIGHT_PX,
   PLAYER_DOCK_HEIGHT_PX,
   PLAYER_DOCK_ROW_HEIGHT_PX,
+  RAIL_ICON_SIZE_PX,
+  RAIL_ITEM_SIZE_PX,
   TITLE_BAR_HEIGHT_PX,
 } from '../components/workbench/workbenchGeometry';
 import {
@@ -154,8 +157,11 @@ export function App({ bridge }: AppProps) {
             style={
               {
                 '--titlebar-height': `${TITLE_BAR_HEIGHT_PX}px`,
+                '--pane-header-height': `${PANE_HEADER_HEIGHT_PX}px`,
                 '--player-dock-height': `${PLAYER_DOCK_HEIGHT_PX}px`,
                 '--player-dock-row-height': `${PLAYER_DOCK_ROW_HEIGHT_PX}px`,
+                '--rail-item-size': `${RAIL_ITEM_SIZE_PX}px`,
+                '--rail-icon-size': `${RAIL_ICON_SIZE_PX}px`,
               } as CSSProperties
             }
           >

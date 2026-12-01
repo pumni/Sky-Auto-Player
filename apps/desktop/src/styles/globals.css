@@ -504,6 +504,11 @@ html[data-color-mode='light'] {
 }
 
 [data-slot='tabs-list'][data-variant='connected']
+  [data-slot='tabs-trigger'][aria-selected='true']:first-of-type::before {
+  display: none;
+}
+
+[data-slot='tabs-list'][data-variant='connected']
   [data-slot='tabs-trigger'][aria-selected='true']::before {
   left: -6px;
   background: radial-gradient(
