@@ -1,6 +1,6 @@
 # Lean Native Playback Core — implementation and review plan
 
-Status (2026-11-30): WP1 ACCEPTED WITH LIMITATIONS (campaign INCOMPLETE, closed); WP2 and WP3 SOURCE ACCEPTED; WP4 ASSIGNED (nonphysical preparation only until explicit owner approval).
+Status (2026-12-01): implementation, scoped source review and repository hygiene audit CLOSED; WP1 ACCEPTED WITH LIMITATIONS; WP2/WP3 and WP4 preparation/execution infrastructure SOURCE ACCEPTED; WP4B native qualification BLOCKED/INCOMPLETE; WP4C NOT RUN. Final required CI and explicit owner integration decision remain separate gates. See §6 for the controlling closeout; earlier assignments below are historical, not execution authorization.
 Baseline: `0efe856d28e624853a96b83b4f0fb2b9bbc60027`.
 Branch: `refactor/lean-native-playback-core` (one shared branch for all work).
 Normative behavior: [design specification](lean-native-playback-spec.md).
@@ -108,7 +108,9 @@ Starting production source is the accepted WP2 SHA above. First trace actual con
 
 Accepted at `7eacf87d01220a11efec14bc22fcd0bd652c99bb`. [Handoff](https://github.com/pumni/Sky-Auto-Player/pull/700#issuecomment-7273373572) and [evidence](evidence/lean-native-playback/wp3.md). The boot-bound immutable stamp and session-owned release proof replace redundant candidate propagation/reloads; live invalidation, external admission and raw sender proof remain. Reported measured mock target atomic reads Down 23→13, Up 21→11, mixed 23→13, fallback 25→15; generation reloads 6–7→0. These are not native timing gains. Nonphysical stream/telemetry parity, zero-allocation, assembly and full check-all reported PASS. Do not reopen the accepted architecture or optimize existing deferred telemetry speculatively.
 
-## 4. WP4 — Runtime characterization, convergence and final acceptance (ASSIGNED — nonphysical preparation)
+## 4. WP4 — Runtime characterization, convergence and final acceptance (CLOSED — native qualification blocked)
+
+The following is the historical qualification plan and its guardrails, not a current assignment. See §6 for actual dispositions.
 
 Goal: choose production constants from evidence, finalize all docs/contracts, verify exact head. No new architecture.
 
@@ -140,13 +142,40 @@ Prepare a finite exact row/scenario table with expected events/terminal outcomes
 | Decision | Owner | Status |
 |---|---|---|
 | Hold-only, strict order, single writer, raw SendInput | leader | frozen |
-| Explicit Resume after observed loss | leader | approved design for WP2 only |
+| Explicit Resume after observed loss | leader | implemented; source accepted |
 | Retained foreground, lease, modifier, journal, quarantine | leader | frozen |
-| Minimal receiver scope and diagnostic protocol | leader | WP1 assigned; material changes escalate |
-| Numeric performance budgets and runtime winner | leader | pending WP1 evidence |
+| Minimal receiver scope and diagnostic protocol | leader | implemented; historical scope closed |
+| Numeric performance budgets and runtime winner | leader | comparison guardrails retained; no physical winner established; defaults retained |
 | Packed controls, IME advisory, optional handoff simplification | leader | not automatically approved |
 | Physical native run machine/receiver/scope | user | separate explicit authorization required |
-| Routine code/test implementation | CLI | delegated within active WP |
+| Routine code/test implementation | CLI | assignment closed; no further package authorized |
 | Merge/release | user | not authorized |
 
 Review statuses: ASSIGNED, IMPLEMENTING, READY FOR REVIEW, CHANGES REQUESTED, ACCEPTED, BLOCKED. Leader comments must name WP and reviewed SHA; acceptance of one SHA does not automatically accept later commits. Review immediately when pushed, independent of CI completion. Only final merge gate requires exact-head required CI and all applicable checks. Use PR comments as durable decision log, not chat memory alone.
+
+## 6. Final closeout — 2026-12-01
+
+The original baseline remains `0efe856d28e624853a96b83b4f0fb2b9bbc60027` for historical evidence and removal audit. Do not reinterpret earlier manifests, trees, binary hashes, or run outcomes against a later revision.
+
+| Scope | Final disposition |
+|---|---|
+| WP1 | Closed with limitations: 33/36 valid measurements, 16/18 complete pairs; campaign INCOMPLETE. |
+| WP2 / WP3 | Source accepted; mock operation-count improvements are not physical speedup evidence. |
+| WP4A and WP4B execution infrastructure | Source accepted; versioned nonphysical preparation and runner contracts retained. |
+| WP4B native qualification | BLOCKED/INCOMPLETE: original campaign at `8a0b2aa0` attempted one row, zero qualified/finalized, 31 NOT RUN; subsequent preparation refresh failed before a new approved plan. No native campaign at final source. |
+| WP4C | NOT RUN; production defaults unchanged. |
+| Final lifecycle correction | F1/F1a/F2/F2a accepted at `431fdea5b7b624bfe09cec861f0e6509c2e0745e`. |
+| Main synchronization and hygiene | Reviewed at `e75b977973a052119a609f803d82b8cf771c30a0`; no additional deletion candidate established. |
+| Integration / release | Not authorized. Required exact-final-head CI and explicit owner decision remain necessary; original native acceptance gate is not satisfied. |
+
+### Source review and repository hygiene
+
+The [independent lifecycle review](https://github.com/pumni/Sky-Auto-Player/pull/700#issuecomment-7300385024) identified pre-roll pause projection and resumable cleanup contract gaps. The [final source acceptance](https://github.com/pumni/Sky-Auto-Player/pull/700#issuecomment-7303299319) closed F1/F1a/F2/F2a after targeted regressions. The [WP4 closeout decision](https://github.com/pumni/Sky-Auto-Player/pull/700#issuecomment-7300166074) preserves the incomplete native verdict.
+
+The [synchronization and hygiene handoff](https://github.com/pumni/Sky-Auto-Player/pull/700#issuecomment-7304443470) records a normal merge of main `522487bc302c0ac7b3c1f2c02bace8efa70d7aaa` into the accepted refactor head `431fdea5b7b624bfe09cec861f0e6509c2e0745e`. Both parents and all historical review commits are preserved. The leader compared tracked file identities against both parents: twelve of fourteen changes from the first parent exactly match main, and the two combined files (`engine/config.rs` and `docs/desktop-workbench.md`) preserve the startup-checkpoint lost-wakeup fix and the refactored lifecycle. The integration diff against pinned main contains 137 paths (111 modified, 26 added, no whole-file deletion).
+
+The reported checkout audit classified all 26 added files as retained live wire types, feature-gated receivers, design/evidence documents, versioned fixtures, or verification tools. Earlier packages removed obsolete focus auto-resume/grace/counter state, duplicate pause transitions, candidate target-stamp propagation and redundant internal owner/generation checks. See the WP3 deletion ledger and the linked hygiene handoff. No further deletion is justified by the available evidence; no deletion quota or extra cleanup commit is required. Historical evidence and legitimate version-bound tooling remain intact. The leader reviewed the report and selected actual consumers and Git trees, not a fresh exhaustive local checkout search; the published handoff summarizes the search conclusions rather than including every raw search command and output. This is scoped hygiene acceptance, not a guarantee of zero unused symbols across the repository.
+
+At synchronized source, the CLI reported four focused Rust regressions, full check-all, 569 desktop unit tests, 13 tooling tests, frozen installs and website checks (10 unit and 115 browser tests) passing. [CI run 46600653612](https://github.com/pumni/Sky-Auto-Player/actions/runs/46600653612) was in progress at closeout review; its supply-chain job passed (hosted OSV reported no issues, exit 0; Rust audit retained allowed warnings including the unmaintained chrono advisory). Main's cross-spawn 7.1.2 lockfile changes resolve the previously reported cross-spawn scanner blocker at that reviewed revision. No additional dependency update or security exception was introduced. This closeout is documentation-only and requires its own final required CI; do not label pending CI as passed.
+
+No further implementation, hygiene deletion, physical qualification, tuning, or benchmark infrastructure task is assigned. No final native stream parity, native lifecycle qualification, game consumption or physical speedup claim is established. The original acceptance contract recommends holding integration/stable release; any integration despite missing native evidence requires explicit documented owner residual-risk acceptance and successful required gates for the exact final revision. No implicit merge or release permission follows from this closeout.
