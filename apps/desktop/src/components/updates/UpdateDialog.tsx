@@ -10,6 +10,7 @@ import {
   ScrollAreaThumb,
   ScrollAreaViewport,
 } from '../ui/scroll-area';
+import { ReleaseNotes } from './ReleaseNotes';
 
 interface UpdateDialogProps {
   useStore: DesktopStoreHook;
@@ -115,12 +116,7 @@ export function UpdateDialog({ useStore, onCloseComplete }: UpdateDialogProps) {
                     >
                       What’s new
                     </h3>
-                    <p
-                      data-slot="update-release-notes"
-                      className="m-0 min-w-0 break-words text-[13px] leading-relaxed text-text-secondary [overflow-wrap:anywhere]"
-                    >
-                      {update.releaseNotes}
-                    </p>
+                    <ReleaseNotes notes={update.releaseNotes} />
                   </ScrollAreaContent>
                 </ScrollAreaViewport>
                 <ScrollAreaScrollbar orientation="vertical">
