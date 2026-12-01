@@ -402,9 +402,8 @@ fn position_overlay(parent: isize, state: SnapOverlayState) -> Result<(), String
     }
     // SAFETY: the same live parent HWND is used only for a scalar DPI query.
     let dpi = unsafe { GetDpiForWindow(parent) }.max(96) as u64;
-    let button_width = scale(state.button_width, dpi);
+    let (x, button_width) = caption_button_bounds(client.right, state.button_width, dpi);
     let titlebar_height = scale(state.titlebar_height, dpi);
-    let x = (client.right - button_width * (CLOSE_BUTTONS_TO_THE_RIGHT as i32 + 1)).max(0);
     // SAFETY: parent and the registered overlay child are live on the UI
     // thread; SetWindowPos receives no borrowed pointers.
     if unsafe {
@@ -434,6 +433,14 @@ fn update_overlay_position(parent: HWND) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+// Round each edge from the shared right-hand origin. Rounding a single button
+// and multiplying its physical width shifts the left edge at fractional DPI.
+fn caption_button_bounds(client_width: i32, button_width: u32, dpi: u64) -> (i32, i32) {
+    let left = (client_width - scale(button_width * (CLOSE_BUTTONS_TO_THE_RIGHT + 1), dpi)).max(0);
+    let right = (client_width - scale(button_width * CLOSE_BUTTONS_TO_THE_RIGHT, dpi)).max(0);
+    (left, right - left)
 }
 
 fn scale(value: u32, dpi: u64) -> i32 {
@@ -564,8 +571,8 @@ fn child_destroyed_from(
 mod tests {
     use super::{
         CaptionOperations, OverlayRegistry, SnapOverlayState, TITLEBAR_HEIGHT,
-        child_destroyed_from, finish_overlay_install, install_overlay, lock_overlays,
-        parent_destroyed_from, reserve_parent, scale,
+        caption_button_bounds, child_destroyed_from, finish_overlay_install, install_overlay,
+        lock_overlays, parent_destroyed_from, reserve_parent, scale,
     };
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
@@ -673,6 +680,14 @@ mod tests {
         assert_eq!(scale(TITLEBAR_HEIGHT, 120), 50);
         assert_eq!(scale(TITLEBAR_HEIGHT, 144), 60);
         assert_eq!(scale(TITLEBAR_HEIGHT, 192), 80);
+
+        // The maximize target ends where Close begins, with no extra pixel
+        // taken from Minimize at 125% DPI (92 logical px rounds to 115).
+        assert_eq!(caption_button_bounds(1000, 46, 96), (908, 46));
+        assert_eq!(caption_button_bounds(1000, 46, 120), (885, 57));
+        assert_eq!(caption_button_bounds(1000, 46, 144), (862, 69));
+        assert_eq!(caption_button_bounds(1000, 46, 192), (816, 92));
+        assert_eq!(caption_button_bounds(0, 46, 120), (0, 0));
     }
 
     #[test]
