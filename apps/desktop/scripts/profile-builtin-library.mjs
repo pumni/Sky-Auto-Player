@@ -160,7 +160,7 @@ async function pageMetrics(page, cdp, shellPid) {
     cdp.send('Runtime.getHeapUsage').catch(() => null),
     cdp.send('Performance.getMetrics').catch(() => null),
     page.evaluate(() => {
-      const table = document.querySelector('[role="grid"]');
+      const table = document.querySelector('[data-track-table-viewport]');
       return {
         nodes: document.querySelectorAll('*').length,
         rows: document.querySelectorAll('[data-slot="track-row"]').length,
@@ -539,7 +539,7 @@ for (const size of widths) {
     await page.locator('[data-slot="track-row"]').first().waitFor({ timeout: 15_000 });
     sizeReport.memory.before_frontend_scroll_sweep = await pageMetrics(page, cdp, native.pid);
     sizeReport.frontend_scroll_sweep = await page.evaluate(async (count) => {
-      const table = document.querySelector('[role="grid"]');
+      const table = document.querySelector('[data-track-table-viewport]');
       if (!(table instanceof HTMLElement)) throw new Error('TrackTable viewport was not found');
       const row = table.querySelector('[data-slot="track-row"]');
       if (!(row instanceof HTMLElement)) throw new Error('Rendered track row was not found');

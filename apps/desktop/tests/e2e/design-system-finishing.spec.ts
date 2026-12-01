@@ -383,6 +383,7 @@ async function verifyScrollbarPalette(
 ) {
   await page.goto('/');
   const grid = page.getByRole('grid');
+  const viewport = page.locator('[data-track-table-viewport]');
   const scrollArea = page.locator('[data-slot="scroll-area"]:has([role="grid"])');
   const scrollbar = scrollArea.locator(
     '[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]',
@@ -397,6 +398,14 @@ async function verifyScrollbarPalette(
     await expect
       .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).pointerEvents))
       .toBe('none');
+  };
+  const expectHoverVisible = async () => {
+    await expect
+      .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).opacity))
+      .toBe('1');
+    await expect
+      .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).pointerEvents))
+      .toBe('auto');
   };
   const expectActive = async () => {
     await expect
@@ -501,18 +510,18 @@ async function verifyScrollbarPalette(
     await test.step('preserve contrast and visibility in light mode', async () => {
       await page.emulateMedia({ colorScheme: 'light' });
       await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
-      await grid.evaluate((element) => {
+      await viewport.evaluate((element) => {
         element.scrollTop = 0;
       });
       await page.mouse.move(0, 0);
       await expectHidden();
-      const previousTop = await grid.evaluate((element) => element.scrollTop);
-      await grid.hover();
+      const previousTop = await viewport.evaluate((element) => element.scrollTop);
+      await viewport.hover();
       await expectScrollRevealObserved(async () => {
         await page.mouse.wheel(0, 320);
         await page.mouse.wheel(0, 320);
         await expect
-          .poll(() => grid.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
+          .poll(() => viewport.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
           .toBeGreaterThan(previousTop);
       });
       const colors = await readContrastColors();
@@ -541,13 +550,18 @@ async function verifyScrollbarPalette(
     return;
   }
 
-  await test.step('keep the scrollbar hidden while idle and hovered', async () => {
-    await grid.evaluate((element) => {
+  await test.step('reveal the scrollbar on pane hover before scrolling', async () => {
+    await viewport.evaluate((element) => {
       element.scrollTop = 0;
     });
     await page.mouse.move(0, 0);
     await expectHidden();
+    await page.locator('[data-slot="track-browser-header"]').hover();
+    await expectHoverVisible();
+    expect(await viewport.evaluate((element) => element.scrollTop)).toBe(0);
     await page.getByRole('row', { name: /Aurora Landing/ }).hover();
+    await expectHoverVisible();
+    await page.mouse.move(0, 0);
     await expectHidden();
   });
 
@@ -556,12 +570,12 @@ async function verifyScrollbarPalette(
       await grid.focus();
       await expect(grid).toBeFocused();
       await expectHidden();
-      const previousTop = await grid.evaluate((element) => element.scrollTop);
+      const previousTop = await viewport.evaluate((element) => element.scrollTop);
       await expectScrollRevealObserved(async () => {
         await page.keyboard.press('PageDown');
         await page.keyboard.press('PageDown');
         await expect
-          .poll(() => grid.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
+          .poll(() => viewport.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
           .toBeGreaterThan(previousTop);
       });
       await waitForScrollToSettle();
@@ -570,13 +584,13 @@ async function verifyScrollbarPalette(
   }
 
   await test.step('reveal the scrollbar during wheel scrolling and retain contrast', async () => {
-    const previousTop = await grid.evaluate((element) => element.scrollTop);
-    await grid.hover();
+    const previousTop = await viewport.evaluate((element) => element.scrollTop);
+    await viewport.hover();
     await expectScrollRevealObserved(async () => {
       await page.mouse.wheel(0, 320);
       await page.mouse.wheel(0, 320);
       await expect
-        .poll(() => grid.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
+        .poll(() => viewport.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
         .toBeGreaterThan(previousTop);
     });
 
@@ -616,6 +630,8 @@ async function verifyScrollbarPalette(
       await page.mouse.up();
       await expect.poll(() => scrollbar.getAttribute('data-dragging')).toBeNull();
       await waitForScrollToSettle();
+      await expectHoverVisible();
+      await page.mouse.move(0, 0);
       await expectHidden();
 
       const cancelThumbBox = await thumb.boundingBox();
@@ -638,11 +654,15 @@ async function verifyScrollbarPalette(
       await expect.poll(() => scrollbar.getAttribute('data-dragging')).toBeNull();
       await page.mouse.up();
       await waitForScrollToSettle();
+      await expectHoverVisible();
+      await page.mouse.move(0, 0);
       await expectHidden();
     });
   } else {
-    await test.step('hide the scrollbar after scrolling settles', async () => {
+    await test.step('retain the scrollbar while hovered and hide after leaving', async () => {
       await waitForScrollToSettle();
+      await expectHoverVisible();
+      await page.mouse.move(0, 0);
       await expectHidden();
     });
   }

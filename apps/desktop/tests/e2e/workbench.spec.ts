@@ -959,7 +959,7 @@ test('long Song Details content scrolls independently in the compact overlay', a
       page.getByRole('grid', { name: `Built-in Songs, page ${pageNumber}` }),
     ).toBeVisible();
   }
-  const trackTable = page.locator('[role="grid"]');
+  const trackTable = page.locator('[data-track-table-viewport]');
   await trackTable.evaluate((element) => {
     const rowPitch =
       element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
@@ -985,7 +985,7 @@ test('long Song Details content scrolls independently in the compact overlay', a
     scrollWidth: element.scrollWidth,
     clientHeight: element.clientHeight,
     scrollHeight: element.scrollHeight,
-    trackScrollTop: document.querySelector<HTMLElement>('[role="grid"]')?.scrollTop ?? 0,
+    trackScrollTop: document.querySelector<HTMLElement>('[data-track-table-viewport]')?.scrollTop ?? 0,
   }));
   expect(contentSize.scrollWidth).toBeLessThanOrEqual(contentSize.clientWidth);
   expect(contentSize.scrollHeight).toBeGreaterThan(contentSize.clientHeight);
@@ -1036,7 +1036,7 @@ test('compact Runtime retains live metrics, event history, trace export, and ind
     .getByRole('tabpanel')
     .locator('[data-slot="scroll-area-viewport"]');
   const trackScrollTop = await page
-    .locator('[role="grid"]')
+    .locator('[data-track-table-viewport]')
     .evaluate((element) => element.scrollTop);
   const performanceSize = await runtimeView.evaluate((element) => ({
     clientHeight: element.clientHeight,
@@ -1047,7 +1047,7 @@ test('compact Runtime retains live metrics, event history, trace export, and ind
     element.scrollTop = element.scrollHeight;
   });
   expect(await runtimeView.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-  expect(await page.locator('[role="grid"]').evaluate((element) => element.scrollTop)).toBe(
+  expect(await page.locator('[data-track-table-viewport]').evaluate((element) => element.scrollTop)).toBe(
     trackScrollTop,
   );
 

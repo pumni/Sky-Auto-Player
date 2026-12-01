@@ -416,7 +416,7 @@ test('preserves focus, scroll, and Runtime secondary tab across toggles and alig
 
   // Track Browser scroll preservation across Navigator collapse/expand
   const scrolledTop = await page.evaluate(() => {
-    const viewport = document.querySelector<HTMLElement>('[role="grid"]');
+    const viewport = document.querySelector<HTMLElement>('[data-track-table-viewport]');
     if (!viewport) return 0;
     viewport.scrollTop = 280;
     viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
@@ -433,7 +433,7 @@ test('preserves focus, scroll, and Runtime secondary tab across toggles and alig
     'data-pane-transitioning',
   );
   expect(
-    await page.evaluate(() => document.querySelector<HTMLElement>('[role="grid"]')?.scrollTop ?? 0),
+    await page.evaluate(() => document.querySelector<HTMLElement>('[data-track-table-viewport]')?.scrollTop ?? 0),
   ).toBe(scrolledTop);
 
   // Runtime secondary tab preservation across Inspector collapse/expand

@@ -71,7 +71,7 @@ async function readBuiltinPagerGeometry(page: Page) {
       wrap: rect(required('[data-slot="builtin-pager"]')),
       range: rect(required('[data-slot="builtin-pager-range"]')),
       locate: rect(required('[data-slot="builtin-pager-locate"]')),
-      table: rect(required('[role="grid"]')),
+      table: rect(required('[data-track-table-viewport]')),
       player: rect(required('[data-slot="player-dock"]')),
     };
   });
@@ -1464,7 +1464,7 @@ test('Locate selected follows the selected row without replacing Now Playing', a
   await jumpToBuiltinPage(page, 2);
 
   const player = page.getByRole('contentinfo', { name: 'Player controls' });
-  const table = page.locator('[role="grid"]');
+  const table = page.locator('[data-track-table-viewport]');
   const song175 = page.getByRole('row', { name: /Song 175/ });
   await table.evaluate((element, rowPitch) => {
     element.scrollTop = 74 * rowPitch;
@@ -1533,7 +1533,7 @@ test('Built-in playback crosses page boundaries without replacing selection', as
   const pageOne = page.getByRole('grid', { name: 'Built-in Songs, page 1' });
   const song100 = page.getByRole('row', { name: /Song 100/ });
   const player = page.getByRole('contentinfo', { name: 'Player controls' });
-  const table = page.locator('[role="grid"]');
+  const table = page.locator('[data-track-table-viewport]');
   await expect(pageOne).toBeVisible();
   await table.evaluate((element, rowPitch) => {
     element.scrollTop = 99 * rowPitch;
@@ -2184,7 +2184,7 @@ test('virtualized grid navigation keeps its active descendant mounted across pag
 }) => {
   await page.goto('/?mockPlaybackDurationMs=120000');
   const grid = page.getByRole('grid', { name: 'Built-in Songs, page 1' });
-  const list = page.locator('[role="grid"]');
+  const list = page.locator('[data-track-table-viewport]');
 
   await grid.focus();
   await page.keyboard.press('End');
@@ -2560,7 +2560,7 @@ test('long sheet titles remain contained in the Track Browser, Utility, and Play
       page.getByRole('grid', { name: `Built-in Songs, page ${pageNumber}` }),
     ).toBeVisible();
   }
-  const list = page.locator('[role="grid"]');
+  const list = page.locator('[data-track-table-viewport]');
   await list.evaluate((element, rowPitch) => {
     element.scrollTop = 95 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
@@ -2601,7 +2601,7 @@ test('F3.2 custom scrollbar and grid geometry stays stable across Built-in page 
   await page.goto('/?mockCatalogCount=106');
   await expect(page.getByRole('grid', { name: 'Built-in Songs, page 1' })).toBeVisible();
   const readColumns = async () =>
-    page.locator('[role="grid"]').evaluate((table) => {
+    page.locator('[data-track-table-viewport]').evaluate((table) => {
       const element = table as HTMLElement;
       const root = element.closest<HTMLElement>('[data-slot="scroll-area"]');
       const scrollbar = root?.querySelector<HTMLElement>(
@@ -2714,7 +2714,7 @@ test('F3.2 stable track gutter covers 106, 500, 10000 songs and a one-row search
 }) => {
   await page.setViewportSize({ width: 800, height: 560 });
   const readScrollport = async () =>
-    page.locator('[role="grid"]').evaluate((table) => {
+    page.locator('[data-track-table-viewport]').evaluate((table) => {
       const element = table as HTMLElement;
       const scrollArea = element.closest<HTMLElement>('[data-slot="scroll-area"]');
       const verticalScrollbar = scrollArea?.querySelector<HTMLElement>(

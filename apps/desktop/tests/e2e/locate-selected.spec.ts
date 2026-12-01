@@ -54,7 +54,7 @@ test('Locate selected in the pager footer centers an off-screen row on demand', 
   await expect(locate).toBeEnabled();
   await expect(page.locator('[data-slot="track-browser-locate-button"]')).toHaveCount(0);
 
-  await grid.evaluate((element, rowPitch) => {
+  await page.locator('[data-track-table-viewport]').evaluate((element, rowPitch) => {
     element.scrollTop = 70 * rowPitch;
   }, TRACK_ROW_HEIGHT_PX);
   await expect(selected).toHaveCount(0);
