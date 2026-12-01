@@ -505,8 +505,8 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       const frame = geometryFor(state, '[data-pane="inspector"]');
       expect(header.borderBottomColor).toBe(frame.borderTopColor);
       expect(
-        Math.abs(details.x - tabs.x - 10),
-        `${state} first tab reserves room for its 10px connected shoulder`,
+        Math.abs(details.x - tabs.x),
+        `${state} first tab joins the outer frame without a leading inset`,
       ).toBeLessThanOrEqual(1);
       expect(
         Math.abs(details.y - header.y),

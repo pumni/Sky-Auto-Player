@@ -55,10 +55,14 @@ The Library's empty Playlists action uses an outline while Built-in Songs are av
 primary style when that source is unavailable. Its help text stays short and explains the playlist's
 purpose. The Track Browser heading stays fixed at 36 px tall with 14/20 px title typography and 12 px count
 across all pane widths, and track rows remain 40 px tall via the shared `trackTableGeometry.ts` contract.
-The Inspector uses a single 36 px top-flush connected-tab header (`Details` and `Runtime`) with whole-area
-neutral hover feedback, 10 px convex top corners and concave shoulders, and an open bottom seam.
-Connected tabs reserve a 1 px top and side border in all states, transparent at rest and matching the
-Inspector frame on hover and selection (normal or overlay border role according to presentation).
+The Inspector uses a single 36 px top-flush connected-tab header (`Details` and `Runtime`) with 10 px
+inner convex corners and concave shoulders, and an open bottom seam. The first tab starts at the
+outer frame without a leading inset; when selected, the pane owns its outer left edge and corner,
+so there is no redundant left shoulder or parallel left border. Connected tabs reserve a 1 px top
+and side border, transparent when unselected and matching the Inspector frame when selected
+(normal or overlay border role according to presentation). Unselected tabs use a neutral rounded
+10 px inset hover surface (4 px vertical, 3 px horizontal), without drawing a connected frame
+or changing selection or hit geometry.
 Secondary Runtime views (`Performance`, `Timing`, `Events`) use a compact 32 px `line` tab strip with
 an inset 6 px rounded neutral hover surface above the independent selection underline. Symmetric 3 px
 vertical insets and a fixed 16 px line height center the label within the hover surface; the full tab

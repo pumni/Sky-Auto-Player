@@ -211,24 +211,32 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
     expect(result.connected.leftShoulder).toBe('10px');
     expect(result.connected.rightShoulder).toBe('10px');
 
-    // Connected hover uses the pane frame; line hover stays inside the full hit target.
+    // Both hover surfaces stay inside the full hit target and leave selection unchanged.
     const detailsTab = page
       .getByRole('tablist', { name: 'Utility views' })
       .getByRole('tab', { name: 'Details' });
     const detailsBefore = await detailsTab.boundingBox();
     await detailsTab.hover();
     await expect
-      .poll(() => detailsTab.evaluate((el) => getComputedStyle(el).backgroundColor))
+      .poll(() => detailsTab.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
       .toBe(result.connected.controlHover);
-    await expect
-      .poll(() => detailsTab.evaluate((el) => getComputedStyle(el).borderTopColor))
-      .toBe(result.connected.frameBorder);
     expect(
       await detailsTab.evaluate((el) => {
         const style = getComputedStyle(el);
-        return [style.borderTopWidth, style.borderLeftColor, style.borderRightColor];
+        const hover = getComputedStyle(el, '::before');
+        return {
+          background: style.backgroundColor,
+          borders: [style.borderTopColor, style.borderLeftColor, style.borderRightColor],
+          radius: hover.borderTopLeftRadius,
+          inset: [hover.top, hover.right, hover.bottom, hover.left],
+        };
       }),
-    ).toEqual(['1px', result.connected.frameBorder, result.connected.frameBorder]);
+    ).toEqual({
+      background: 'rgba(0, 0, 0, 0)',
+      borders: Array(3).fill('rgba(0, 0, 0, 0)'),
+      radius: '10px',
+      inset: ['4px', '3px', '4px', '3px'],
+    });
     expect(await detailsTab.getAttribute('aria-selected')).toBe('false');
     expect(await detailsTab.boundingBox()).toEqual(detailsBefore);
 
@@ -304,14 +312,18 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
   await details.click();
   expect(
     await details.evaluate((el) => ({
-      radius: getComputedStyle(el).borderTopLeftRadius,
-      shoulder: getComputedStyle(el, '::before').width,
-      shoulderDisplay: getComputedStyle(el, '::before').display,
+      outerRadius: getComputedStyle(el).borderTopLeftRadius,
+      innerRadius: getComputedStyle(el).borderTopRightRadius,
+      outerShoulder: getComputedStyle(el, '::before').content,
+      innerShoulder: getComputedStyle(el, '::after').width,
+      outerBorder: getComputedStyle(el).borderLeftColor,
     })),
-  ).toMatchObject({
-    radius: '10px',
-    shoulder: '10px',
-    shoulderDisplay: 'block',
+  ).toEqual({
+    outerRadius: '0px',
+    innerRadius: '10px',
+    outerShoulder: 'none',
+    innerShoulder: '10px',
+    outerBorder: 'rgba(0, 0, 0, 0)',
   });
   expect(
     await details.evaluate(
@@ -321,7 +333,29 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
         ),
     ),
   ).toBeLessThanOrEqual(1);
-  await primaryList.getByRole('tab', { name: 'Runtime' }).click();
+  expect(
+    await details.evaluate(
+      (el) =>
+        Math.abs(
+          el.getBoundingClientRect().left - (el.parentElement?.getBoundingClientRect().left ?? 0),
+        ),
+    ),
+  ).toBeLessThanOrEqual(1);
+  const runtime = primaryList.getByRole('tab', { name: 'Runtime' });
+  const runtimeBefore = await runtime.boundingBox();
+  await runtime.hover();
+  await expect
+    .poll(() =>
+      runtime.evaluate((el) => {
+        const hover = getComputedStyle(el, '::before');
+        return hover.backgroundColor !== 'rgba(0, 0, 0, 0)' && hover.borderTopLeftRadius === '10px';
+      }),
+    )
+    .toBe(true);
+  await expect(details).toHaveAttribute('aria-selected', 'true');
+  await expect(runtime).toHaveAttribute('aria-selected', 'false');
+  expect(await runtime.boundingBox()).toEqual(runtimeBefore);
+  await runtime.click();
   await page.emulateMedia({ forcedColors: 'active' });
   await expect
     .poll(() =>
