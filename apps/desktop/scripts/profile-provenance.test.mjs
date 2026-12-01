@@ -29,6 +29,8 @@ function makeTempFixture() {
       'cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell --message-format=json-render-diagnostics',
     build_profile: 'debug',
     actual_bun_version: '1.4.4',
+    native_build_commit: HEAD_SHA,
+    native_rustc_version: 'rustc 1.99.1 (test compiler)',
     rust_pin: '1.99.1',
     bun_pin: '1.4.4',
   };
@@ -175,6 +177,9 @@ test('rejects mismatched receipt fields including missing frontend_dist_sha256, 
       [{ ...validReceipt, bun_pin: '1.4.5' }, /bun_pin/],
       [{ ...validReceipt, build_command: '' }, /build_command/],
       [{ ...validReceipt, build_profile: '' }, /build_profile/],
+      [{ ...validReceipt, build_profile: 'unknown' }, /build_profile/],
+      [{ ...validReceipt, native_build_commit: '0'.repeat(40) }, /native_build_commit/],
+      [{ ...validReceipt, native_rustc_version: 'rustc 1.98.0' }, /native_rustc_version/],
     ];
     for (const [badReceipt, pattern] of invalidCases) {
       writeFileSync(receiptPath, JSON.stringify(badReceipt));
@@ -217,6 +222,8 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
       { SKY_NATIVE_DIRTY_WORKTREE: 'true' },
       { SKY_NATIVE_SOURCE_FINGERPRINT: 'spoofed' },
       { RUSTUP_TOOLCHAIN: 'nightly' },
+      { cargo_build_rustc: 'other-compiler' },
+      { SKY_DESKTOP_RESTART_SELFTEST: '' },
     ]) {
       assert.throws(
         () =>
@@ -243,7 +250,8 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
           runGit: makeGitStub(),
           runCommand: (_cmd, args) => {
             if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
-            if (args[0] === 'install') return { status: 1, stdout: '', stderr: 'lockfile mismatch' };
+            if (args[0] === 'install')
+              return { status: 1, stdout: '', stderr: 'lockfile mismatch' };
             return { status: 0, stdout: '', stderr: '' };
           },
           rustPin: '1.99.1',
@@ -335,34 +343,52 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
       /did not report a built sky_desktop_shell executable/,
     );
 
-    // Succeeds with frozen install + fresh dist + Cargo JSON reported executable + clean before/after
+    // The same reported artifact must fail if its actual embedded metadata is stale.
     let capturedCargoEnv = null;
-    const receipt = buildAndWriteProfileReceipt({
-      root: dir,
-      outputPath: receiptOut,
-      env: {},
-      runGit: makeGitStub(),
-      runCommand: (cmd, args, _cwd, _capture, commandEnv) => {
-        if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
-        if (args[0] === 'install') return { status: 0, stdout: '', stderr: '' };
-        if (args[0] === 'run') {
-          mkdirSync(distDir, { recursive: true });
-          writeFileSync(join(distDir, 'index.html'), '<html>fresh</html>');
-          return { status: 0, stdout: '', stderr: '' };
-        }
-        if (cmd === 'cargo') capturedCargoEnv = commandEnv;
-        writeFileSync(exe, 'fresh-exe');
-        return {
-          status: 0,
-          stdout: `${JSON.stringify({ reason: 'compiler-artifact', target: { name: 'sky_desktop_shell' }, executable: exe })}\n`,
-          stderr: '',
-        };
-      },
-      computeExeSha256: () => EXE_DIGEST,
-      rustPin: '1.99.1',
-      bunPin: '1.4.4',
-      skipRustCheck: true,
-    });
+    let nativeCommit = '0'.repeat(40);
+    const buildReceipt = () =>
+      buildAndWriteProfileReceipt({
+        root: dir,
+        outputPath: receiptOut,
+        env: {},
+        runGit: makeGitStub(),
+        runCommand: (cmd, args, _cwd, _capture, commandEnv) => {
+          if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
+          if (args[0] === 'install') return { status: 0, stdout: '', stderr: '' };
+          if (args[0] === 'run') {
+            mkdirSync(distDir, { recursive: true });
+            writeFileSync(join(distDir, 'index.html'), '<html>fresh</html>');
+            return { status: 0, stdout: '', stderr: '' };
+          }
+          if (args[0] === '--selftest-build-info') {
+            assert.equal(cmd, exe);
+            return {
+              status: 0,
+              stdout: JSON.stringify({
+                schema_version: 1,
+                native_build_commit: nativeCommit,
+                rustc_version: 'rustc 1.99.1 (test compiler)',
+              }),
+              stderr: '',
+            };
+          }
+          if (cmd === 'cargo') capturedCargoEnv = commandEnv;
+          writeFileSync(exe, 'fresh-exe');
+          return {
+            status: 0,
+            stdout: `${JSON.stringify({ reason: 'compiler-artifact', target: { name: 'sky_desktop_shell' }, executable: exe })}\n`,
+            stderr: '',
+          };
+        },
+        computeExeSha256: () => EXE_DIGEST,
+        rustPin: '1.99.1',
+        bunPin: '1.4.4',
+        skipRustCheck: true,
+      });
+    assert.throws(buildReceipt, /Native build-info selftest does not match/);
+    assert.equal(existsSync(receiptOut), false);
+    nativeCommit = HEAD_SHA;
+    const receipt = buildReceipt();
     assert.equal(receipt.source_head, HEAD_SHA);
     assert.equal(receipt.executable_sha256, EXE_DIGEST);
     assert.equal(receipt.frontend_dist_file_count, 1);
@@ -371,7 +397,9 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
     assert.match(receipt.frontend_dist_sha256, /^[0-9a-f]{64}$/);
     assert.equal(capturedCargoEnv?.SKY_NATIVE_BUILD_COMMIT, HEAD_SHA);
     assert.equal(capturedCargoEnv?.SKY_NATIVE_DIRTY_WORKTREE, 'false');
-    assert.equal(capturedCargoEnv?.SKY_NATIVE_SOURCE_FINGERPRINT, receipt.frontend_dist_sha256);
+    assert.equal(capturedCargoEnv?.SKY_NATIVE_SOURCE_FINGERPRINT, undefined);
+    assert.equal(receipt.native_build_commit, HEAD_SHA);
+    assert.equal(receipt.native_rustc_version, 'rustc 1.99.1 (test compiler)');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

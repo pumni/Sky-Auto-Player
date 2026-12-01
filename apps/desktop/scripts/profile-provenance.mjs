@@ -120,6 +120,8 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
     'build_command',
     'build_profile',
     'actual_bun_version',
+    'native_build_commit',
+    'native_rustc_version',
     'rust_pin',
     'bun_pin',
   ];
@@ -136,7 +138,9 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
     !Number.isInteger(parsed.frontend_dist_file_count) ||
     parsed.frontend_dist_file_count <= 0
   ) {
-    throw new Error(`Build receipt frontend_dist_file_count must be a positive integer: ${resolved}`);
+    throw new Error(
+      `Build receipt frontend_dist_file_count must be a positive integer: ${resolved}`,
+    );
   }
   if (!SHA_40_PATTERN.test(parsed.source_head)) {
     throw new Error(`Build receipt source_head is not a valid 40-hex SHA: ${parsed.source_head}`);
@@ -173,6 +177,18 @@ function readAndValidateBuildReceipt(receiptPath, actual) {
     throw new Error(
       `Build receipt rust_pin (${parsed.rust_pin}) does not match repository pin (${actual.rustPin})`,
     );
+  }
+  if (!['debug', 'release', 'dist'].includes(parsed.build_profile)) {
+    throw new Error(`Build receipt build_profile is unsupported: ${parsed.build_profile}`);
+  }
+  if (parsed.native_build_commit !== actual.sourceHead) {
+    throw new Error('Build receipt native_build_commit does not match committed HEAD.');
+  }
+  if (
+    parsed.native_rustc_version.split(/\s+/)[0] !== 'rustc' ||
+    parsed.native_rustc_version.split(/\s+/)[1] !== actual.rustPin
+  ) {
+    throw new Error('Build receipt native_rustc_version does not match repository Rust pin.');
   }
   if (parsed.bun_pin !== actual.bunPin) {
     throw new Error(

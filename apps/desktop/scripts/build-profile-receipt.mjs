@@ -18,7 +18,12 @@ const FORBIDDEN_ENV_OVERRIDES = [
   'SKY_NATIVE_SOURCE_FINGERPRINT',
   'RUSTC',
   'RUSTC_WRAPPER',
+  'RUSTC_WORKSPACE_WRAPPER',
+  'CARGO_BUILD_RUSTC',
+  'CARGO_BUILD_RUSTC_WRAPPER',
+  'CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER',
   'RUSTUP_TOOLCHAIN',
+  'SKY_DESKTOP_RESTART_SELFTEST',
 ];
 
 function buildControlledEnv(baseEnv, bunExe) {
@@ -67,6 +72,9 @@ export function buildAndWriteProfileReceipt({
       cwd,
       env: commandEnv,
       encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+      ...(args[0] === '--selftest-build-info' ? { timeout: 30_000 } : {}),
       stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     }),
   computeExeSha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex'),
@@ -77,8 +85,8 @@ export function buildAndWriteProfileReceipt({
   if (!VALID_PROFILES.has(profile)) {
     throw new Error(`Unsupported build profile '${profile}'; expected debug, release, or dist.`);
   }
-  const presentOverrides = FORBIDDEN_ENV_OVERRIDES.filter(
-    (key) => typeof env[key] === 'string' && env[key].trim() !== '',
+  const presentOverrides = Object.keys(env).filter((key) =>
+    FORBIDDEN_ENV_OVERRIDES.includes(key.toUpperCase()),
   );
   if (presentOverrides.length > 0) {
     throw new Error(
@@ -165,7 +173,6 @@ export function buildAndWriteProfileReceipt({
     ...childEnv,
     SKY_NATIVE_BUILD_COMMIT: before.sourceHead,
     SKY_NATIVE_DIRTY_WORKTREE: 'false',
-    SKY_NATIVE_SOURCE_FINGERPRINT: distDigestBeforeNative.sha256,
   };
   const buildResult = runCommand('cargo', cargoArgs, root, true, nativeEnv);
   if (buildResult.error) {
@@ -206,6 +213,36 @@ export function buildAndWriteProfileReceipt({
     throw new Error(`Cargo-reported executable does not exist: ${exe}`);
   }
   const exeSha256 = computeExeSha256(exe);
+  // The existing metadata-only selftest exits before opening the desktop or starting playback.
+  // Check the actual artifact, rather than treating injected build environment as proof.
+  const metadataResult = runCommand(exe, ['--selftest-build-info'], root, true, childEnv);
+  if (metadataResult.error || metadataResult.status !== 0) {
+    throw new Error(
+      `Native build-info selftest failed: ${metadataResult.error?.message ?? metadataResult.stderr ?? metadataResult.status}`,
+    );
+  }
+  let metadata;
+  try {
+    metadata = JSON.parse((metadataResult.stdout ?? '').trim());
+  } catch (error) {
+    throw new Error('Native build-info selftest returned invalid JSON.', { cause: error });
+  }
+  if (
+    metadata?.schema_version !== 1 ||
+    metadata.native_build_commit !== before.sourceHead ||
+    typeof metadata.rustc_version !== 'string' ||
+    metadata.rustc_version.split(/\s+/)[0] !== 'rustc' ||
+    metadata.rustc_version.split(/\s+/)[1] !== rustPin
+  ) {
+    throw new Error('Native build-info selftest does not match committed source or Rust pin.');
+  }
+  if (computeExeSha256(exe) !== exeSha256) {
+    throw new Error('Native executable changed during build-info verification.');
+  }
+  const verified = assertCleanCommittedWorktree(root, runGit);
+  if (verified.sourceHead !== before.sourceHead || verified.desktopTree !== before.desktopTree) {
+    throw new Error('Source changed during native build-info verification.');
+  }
 
   const receipt = {
     source_head: after.sourceHead,
@@ -216,7 +253,8 @@ export function buildAndWriteProfileReceipt({
     frontend_build_command: frontendBuildCommand,
     frontend_dist_sha256: distDigestAfterNative.sha256,
     frontend_dist_file_count: distDigestAfterNative.fileCount,
-    source_fingerprint: distDigestAfterNative.sha256,
+    native_build_commit: metadata.native_build_commit,
+    native_rustc_version: metadata.rustc_version,
     build_command: buildCommand,
     build_profile: profile,
     executable: exe,

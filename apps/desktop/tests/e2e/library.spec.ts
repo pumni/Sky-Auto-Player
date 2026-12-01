@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { TRACK_ROW_HEIGHT_PX } from '../../src/components/tracks/trackTableGeometry';
 import {
   installControlledMockSearch,
   resolveControlledMockSearch,
@@ -1465,12 +1466,9 @@ test('Locate selected follows the selected row without replacing Now Playing', a
   const player = page.getByRole('contentinfo', { name: 'Player controls' });
   const table = page.locator('[role="grid"]');
   const song175 = page.getByRole('row', { name: /Song 175/ });
-  await table.evaluate((element) => {
-    const rowPitch =
-      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
-        .height || 40;
+  await table.evaluate((element, rowPitch) => {
     element.scrollTop = 74 * rowPitch;
-  });
+  }, TRACK_ROW_HEIGHT_PX);
   await expect(song175).toBeInViewport();
   await song175.locator('[data-track-title]').click();
   await player.getByRole('button', { name: 'Play', exact: true }).click();
@@ -1482,12 +1480,9 @@ test('Locate selected follows the selected row without replacing Now Playing', a
   );
 
   const song180 = page.getByRole('row', { name: /Song 180/ });
-  await table.evaluate((element) => {
-    const rowPitch =
-      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
-        .height || 40;
+  await table.evaluate((element, rowPitch) => {
     element.scrollTop = 79 * rowPitch;
-  });
+  }, TRACK_ROW_HEIGHT_PX);
   await expect(song180).toBeInViewport();
   await song180.locator('[data-track-title]').click();
   await expect(song180).toHaveAttribute('aria-selected', 'true');
@@ -1540,13 +1535,10 @@ test('Built-in playback crosses page boundaries without replacing selection', as
   const player = page.getByRole('contentinfo', { name: 'Player controls' });
   const table = page.locator('[role="grid"]');
   await expect(pageOne).toBeVisible();
-  await table.evaluate((element) => {
-    const rowPitch =
-      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
-        .height || 40;
+  await table.evaluate((element, rowPitch) => {
     element.scrollTop = 99 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
-  });
+  }, TRACK_ROW_HEIGHT_PX);
   await expect(song100).toBeInViewport();
   await song100.locator('[data-track-title]').click();
   await expect(song100).toHaveAttribute('aria-selected', 'true');
@@ -1583,13 +1575,10 @@ test('Built-in playback crosses page boundaries without replacing selection', as
 
   await page.getByRole('button', { name: 'Previous page' }).click();
   await expect(pageOne).toBeVisible();
-  await table.evaluate((element) => {
-    const rowPitch =
-      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
-        .height || 40;
+  await table.evaluate((element, rowPitch) => {
     element.scrollTop = 99 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
-  });
+  }, TRACK_ROW_HEIGHT_PX);
   await expect(song100).toBeInViewport();
   await expect(song100).toHaveAttribute('aria-selected', 'true');
   await expect(player.locator('[role="group"][aria-label^="Playback for"] strong')).toHaveText(
@@ -2572,13 +2561,10 @@ test('long sheet titles remain contained in the Track Browser, Utility, and Play
     ).toBeVisible();
   }
   const list = page.locator('[role="grid"]');
-  await list.evaluate((element) => {
-    const rowPitch =
-      element.querySelector<HTMLElement>('[data-slot="track-row"]')?.getBoundingClientRect()
-        .height || 40;
+  await list.evaluate((element, rowPitch) => {
     element.scrollTop = 95 * rowPitch;
     element.dispatchEvent(new Event('scroll'));
-  });
+  }, TRACK_ROW_HEIGHT_PX);
   const longTitle = /A sheet with an intentionally long title/;
   await expect(page.getByRole('row', { name: longTitle })).toBeVisible();
   await page.getByRole('row', { name: longTitle }).click();
