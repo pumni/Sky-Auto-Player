@@ -141,7 +141,9 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
           listTop: listRect.top,
           listPaddingTop: getComputedStyle(list).paddingTop,
           headerTop: list.parentElement?.getBoundingClientRect().top ?? 0,
-          headerPaddingTop: list.parentElement ? getComputedStyle(list.parentElement).paddingTop : '',
+          headerPaddingTop: list.parentElement
+            ? getComputedStyle(list.parentElement).paddingTop
+            : '',
           parentWidth: (() => {
             const parent = list.parentElement;
             if (!parent) return 0;
@@ -326,19 +328,17 @@ test('Inspector uses connected tabs and Runtime uses a compact line indicator', 
     outerBorder: 'rgba(0, 0, 0, 0)',
   });
   expect(
-    await details.evaluate(
-      (el) =>
-        Math.abs(
-          el.getBoundingClientRect().top - (el.parentElement?.getBoundingClientRect().top ?? 0),
-        ),
+    await details.evaluate((el) =>
+      Math.abs(
+        el.getBoundingClientRect().top - (el.parentElement?.getBoundingClientRect().top ?? 0),
+      ),
     ),
   ).toBeLessThanOrEqual(1);
   expect(
-    await details.evaluate(
-      (el) =>
-        Math.abs(
-          el.getBoundingClientRect().left - (el.parentElement?.getBoundingClientRect().left ?? 0),
-        ),
+    await details.evaluate((el) =>
+      Math.abs(
+        el.getBoundingClientRect().left - (el.parentElement?.getBoundingClientRect().left ?? 0),
+      ),
     ),
   ).toBeLessThanOrEqual(1);
   const runtime = primaryList.getByRole('tab', { name: 'Runtime' });
