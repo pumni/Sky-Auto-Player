@@ -455,7 +455,12 @@ impl TrackedKeyState {
                     last_probe_observation,
                 ) {
                     Err(reason) => {
-                        if focus_withheld.is_some() {
+                        let focus_loss_observed = focus_withheld.is_some();
+                        if focus_loss_observed && probe_authority_failure_observed {
+                            // Mixed authority evidence is fail-stop at every
+                            // probe boundary. Keep the first non-focus reason.
+                            focus_withheld = None;
+                        } else if focus_loss_observed {
                             withheld_reason = Some(reason);
                         } else {
                             probe_authority_failure_observed = true;
@@ -464,7 +469,7 @@ impl TrackedKeyState {
                             }
                         }
                         final_probe_verdict = TerminalProbeVerdict::Inconclusive(needs_probe);
-                        if focus_withheld.is_some() {
+                        if focus_loss_observed {
                             break;
                         }
                     }
@@ -486,7 +491,12 @@ impl TrackedKeyState {
                             Some(observed_probe),
                         ) {
                             Err(reason) => {
-                                if focus_withheld.is_some() {
+                                let focus_loss_observed = focus_withheld.is_some();
+                                if focus_loss_observed && probe_authority_failure_observed {
+                                    // The post-probe observation cannot
+                                    // downgrade an earlier authority failure.
+                                    focus_withheld = None;
+                                } else if focus_loss_observed {
                                     withheld_reason = Some(reason);
                                 } else {
                                     probe_authority_failure_observed = true;
@@ -496,7 +506,7 @@ impl TrackedKeyState {
                                 }
                                 final_probe_verdict =
                                     TerminalProbeVerdict::Inconclusive(needs_probe);
-                                if focus_withheld.is_some() {
+                                if focus_loss_observed {
                                     break;
                                 }
                             }
