@@ -1,4 +1,5 @@
 import { expect, type Locator, test } from '@playwright/test';
+import { getMockUpdateFixtureOptions } from '../../src/bridge/mockUpdateFixtures';
 
 const viewports = [
   { width: 1366, height: 768 },
@@ -20,14 +21,17 @@ const finalNoteLine = 'FINAL RELEASE NOTE LINE — Hoàn tất cập nhật.';
 async function readReleaseNotesScrollState(notesRegion: Locator) {
   return notesRegion.evaluate((region, marker) => {
     const text = region.querySelector<HTMLElement>('[data-slot="update-release-notes"]');
-    const textNode = text?.firstChild;
-    if (!textNode || textNode.nodeType !== Node.TEXT_NODE) {
-      throw new Error('Update release notes text node is missing');
+    if (!text) throw new Error('Update release notes are missing');
+    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+    let textNode = walker.nextNode();
+    while (textNode && !textNode.textContent?.includes(marker)) {
+      textNode = walker.nextNode();
     }
-    const start = Math.max(0, (textNode.textContent?.length ?? 0) - marker.length);
+    if (!textNode) throw new Error('Final release notes marker is missing');
+    const start = textNode.textContent?.indexOf(marker) ?? -1;
     const range = document.createRange();
     range.setStart(textNode, start);
-    range.setEnd(textNode, textNode.textContent?.length ?? start);
+    range.setEnd(textNode, start + marker.length);
     const finalMarkerFragments = [...range.getClientRects()].map((rect) => ({
       top: rect.top,
       bottom: rect.bottom,
@@ -131,7 +135,7 @@ test('update modal adapts to release-note length and viewport geometry', async (
                 maxScroll: Math.max(0, notesRegion.scrollHeight - notesRegion.clientHeight),
               }
             : null,
-          notesLength: notes?.textContent?.length ?? 0,
+          notesText: notes?.innerText ?? '',
           activeScrollports: [...element.querySelectorAll<HTMLElement>('*')]
             .filter((node) => {
               const style = getComputedStyle(node);
@@ -153,7 +157,14 @@ test('update modal adapts to release-note length and viewport geometry', async (
       });
 
       expect(geometry).not.toBeNull();
-      expect(geometry?.notesLength).toBe(fixture.length);
+      const expectedNotes =
+        getMockUpdateFixtureOptions(`?mockReleaseNotes=${fixture.name}`).updateSnapshot
+          ?.release_notes ?? '';
+      expect(expectedNotes).toHaveLength(fixture.length);
+      // Plain-text fixtures must retain every character other than rendered whitespace.
+      expect(geometry?.notesText.replace(/\s+/g, ' ').trim()).toBe(
+        expectedNotes.replace(/\s+/g, ' ').trim(),
+      );
       if (geometry?.notesRegion) {
         expect(geometry.notesRegion.scrollWidth).toBeLessThanOrEqual(
           geometry.notesRegion.clientWidth + 1,
@@ -256,8 +267,9 @@ test('update modal adapts to release-note length and viewport geometry', async (
             element.scrollTop = 0;
           });
           const firstLine = await notes.evaluate((element) => {
-            const textNode = element.firstChild;
-            if (!textNode || textNode.nodeType !== Node.TEXT_NODE) return null;
+            const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+            const textNode = walker.nextNode();
+            if (!textNode) return null;
             const range = document.createRange();
             range.setStart(textNode, 0);
             range.setEnd(textNode, Math.min(32, textNode.textContent?.length ?? 0));
@@ -481,4 +493,38 @@ test('update notes and actions remain visible with forced colors and reduced mot
   await expect(dialog.getByRole('button', { name: 'Update and restart' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Later' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Skip this version' })).toBeVisible();
+});
+
+test('release notes render Markdown with distinct lines and inert remote content', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 560 });
+  await page.goto('/?mockReleaseNotes=markdown');
+  await page.getByRole('button', { name: /Open update 4\.0\.0-alpha\.2-mock/ }).click();
+
+  const dialog = page.getByRole('dialog');
+  const notes = dialog.locator('[data-slot="update-release-notes"]');
+  await expect(notes.getByRole('heading', { name: 'Sky Auto Player' })).toBeVisible();
+  await expect(notes.getByRole('heading', { name: 'Improvements' })).toBeVisible();
+  await expect(notes.locator('p br')).toHaveCount(1);
+  const items = notes.getByRole('listitem');
+  await expect(items).toHaveCount(2);
+  await expect(notes.locator('strong')).toHaveText('Playback:');
+  await expect(notes.locator('em')).toHaveText('Library:');
+  const linePositions = await notes.evaluate((element) => {
+    const paragraphs = [...element.querySelectorAll('p')];
+    const paragraph = paragraphs.find((node) => node.querySelector('br'));
+    const first = paragraph?.firstChild;
+    const last = paragraph?.lastChild;
+    if (!first || !last) return null;
+    const range = document.createRange();
+    range.selectNodeContents(first);
+    const firstTop = range.getBoundingClientRect().top;
+    range.selectNodeContents(last);
+    return { firstTop, lastTop: range.getBoundingClientRect().top };
+  });
+  expect(linePositions).not.toBeNull();
+  expect(linePositions?.lastTop).toBeGreaterThan(linePositions?.firstTop ?? 0);
+  await expect(notes).toContainText('<img src=x onerror=alert(1)>');
+  await expect(notes).toContainText('Remote link');
+  await expect(notes.locator('img, script, a, iframe, [href], [src]')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Update and restart' })).toBeVisible();
 });
