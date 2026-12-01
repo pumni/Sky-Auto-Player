@@ -27,6 +27,8 @@ const mockDiagnosticsStatus = diagnosticsStatuses.find(
 );
 const mockUpdateState = mockParams.get('mockUpdateState');
 const mockStartDelay = Number(mockParams.get('mockStartDelayMs'));
+const mockPlaybackTotalUs = Number(mockParams.get('mockPlaybackTotalUs'));
+const mockPlaybackStartOffsetUs = Number(mockParams.get('mockPlaybackStartOffsetUs'));
 const mockStartResponseDelay = Number(mockParams.get('mockStartResponseDelayMs'));
 const mockStatusQueryFailures = Number(mockParams.get('mockStatusQueryFailures'));
 const mockStartFailureCode = mockParams.get('mockStartFailure');
@@ -125,6 +127,12 @@ const createBrowserBridge = async () => {
             playbackDurationsMs: mockDurations,
           }
         : {}),
+    ...(Number.isFinite(mockPlaybackTotalUs) && mockPlaybackTotalUs > 0
+      ? { playbackTotalUs: Math.min(mockPlaybackTotalUs, 360_000_000_000) }
+      : {}),
+    ...(Number.isFinite(mockPlaybackStartOffsetUs) && mockPlaybackStartOffsetUs >= 0
+      ? { playbackStartOffsetUs: Math.min(mockPlaybackStartOffsetUs, 360_000_000_000) }
+      : {}),
     ...(Number.isFinite(mockStartDelay) && mockStartDelay > 0
       ? { startDelayMs: Math.min(mockStartDelay, 15_000) }
       : {}),

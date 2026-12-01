@@ -18,6 +18,12 @@ Inspector, and their separators only. `apps/desktop/src/components/player/Player
 `--min-track-browser-width`. The separator is 4 px wide and is measured from its rendered element.
 `apps/desktop/src/components/workbench/useWorkbenchLayout.ts` connects
 measured viewport changes and separator input to the geometry policy.
+`apps/desktop/src/components/workbench/useWorkbenchMotion.ts` owns the explicit pane collapse/expand
+transition lifecycle (`190 ms` `--ease-standard` on registered `--navigator-pane-width` /
+`--utility-pane-width` properties, `80 ms` label exit, `110 ms` delayed label entry), validating
+start/target geometry against `solveWorkbenchGeometry`, reversing cleanly from current rendered
+widths, and cancelling immediately on pointer drag, keyboard resize, viewport/topology changes,
+reduced motion, theme application, or unmount without per-frame React state or preference writes.
 `apps/desktop/src/components/workbench/workbenchDragPolicy.ts` keeps resize rebasing and in-session
 topology decisions transient. `apps/desktop/src/components/workbench/useWorkbenchPreferences.ts`
 loads and updates the UI layout, while `apps/desktop/src/state/workbenchPreferences.ts` validates and
@@ -345,8 +351,9 @@ pixel or prove Windows High Contrast or packaged WebView2 behavior.
 - `apps/desktop/src/components/utility/UtilityPane.test.tsx` covers utility tab selection, keyboard tab
   movement, the lazy Diagnostics mount, and close focus restoration.
 - `apps/desktop/src/components/workbench` unit tests plus `apps/desktop/tests/e2e/workbench-layout.spec.ts`,
-  `apps/desktop/tests/e2e/workbench-resize.spec.ts`, and
-  `apps/desktop/tests/e2e/workbench-state-regression.spec.ts` cover pane geometry, pointer/keyboard
+  `apps/desktop/tests/e2e/workbench-resize.spec.ts`, `apps/desktop/tests/e2e/workbench-motion.spec.ts`,
+  and `apps/desktop/tests/e2e/workbench-state-regression.spec.ts` cover pane geometry, explicit
+  reversible pane transitions, interruption handling, focus/scroll preservation, pointer/keyboard
   resize, focus/ARIA state, responsive topology, and preference v5 persistence.
 - `apps/desktop/tests/e2e/settings-diagnostics.spec.ts`,
   `apps/desktop/tests/e2e/theme-accessibility.spec.ts`,

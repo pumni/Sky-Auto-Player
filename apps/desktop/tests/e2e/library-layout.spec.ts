@@ -652,9 +652,15 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
     await responsiveCollapse.click();
   }
   await expect(page.locator('[data-pane="navigator"]')).toHaveAttribute('data-collapsed', 'true');
+  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
+    'data-pane-transitioning',
+  );
   await expectCollapsedGeometry();
   await page.setViewportSize({ width: 640, height: 448 });
   await expect(page.locator('[data-pane="navigator"]')).toHaveAttribute('data-collapsed', 'true');
+  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
+    'data-pane-transitioning',
+  );
   await expectCollapsedGeometry();
 
   await page.setViewportSize({ width: 1366, height: 768 });
@@ -672,6 +678,9 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
   await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
     'data-collapsed',
     'true',
+  );
+  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
+    'data-pane-transitioning',
   );
   for (const name of ['Longest playlist title for alignment', 'Short list']) {
     await page.getByRole('button', { name: `More actions for ${name}` }).click();
@@ -767,6 +776,9 @@ test('Graphite automatic compact navigation preserves the saved expanded prefere
     'data-collapsed',
     'true',
   );
+  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
+    'data-pane-transitioning',
+  );
   await expect(page.locator('[data-slot="workbench"]')).toHaveAttribute('data-layout-fits', 'true');
   await expect.poll(preference).toBe('expanded');
 
@@ -778,6 +790,9 @@ test('Graphite automatic compact navigation preserves the saved expanded prefere
   await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
     'data-collapsed',
     'true',
+  );
+  await expect(page.locator('[data-pane="navigator"]')).not.toHaveAttribute(
+    'data-pane-transitioning',
   );
   await expect.poll(preference).toBe('expanded');
   await page.setViewportSize({ width: 640, height: 448 });
@@ -837,7 +852,9 @@ test('Library leading toggle anchor stays fixed and Track Browser column edges a
     await expect(page.locator('[data-slot="track-row"]').first()).toBeVisible();
     const columns = await page.evaluate(() => {
       const headerCells = Array.from(
-        document.querySelectorAll<HTMLElement>('[role="row"][aria-rowindex="1"] [role="columnheader"]'),
+        document.querySelectorAll<HTMLElement>(
+          '[role="row"][aria-rowindex="1"] [role="columnheader"]',
+        ),
       )
         .filter((el) => getComputedStyle(el).display !== 'none')
         .map((el) => {
@@ -845,7 +862,9 @@ test('Library leading toggle anchor stays fixed and Track Browser column edges a
           return { x: r.x, right: r.right };
         });
       const rowCells = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-slot="track-row"]:first-of-type [role="gridcell"]'),
+        document.querySelectorAll<HTMLElement>(
+          '[data-slot="track-row"]:first-of-type [role="gridcell"]',
+        ),
       )
         .filter((el) => getComputedStyle(el).display !== 'none')
         .map((el) => {

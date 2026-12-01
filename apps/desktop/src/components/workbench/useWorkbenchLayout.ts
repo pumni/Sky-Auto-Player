@@ -23,49 +23,7 @@ import {
 } from './workbenchDragPolicy';
 import type { UtilityDragTopology } from './workbenchDragPolicy';
 import { useWorkbenchPreferences } from './useWorkbenchPreferences';
-import type {
-  NavigatorPreference,
-  UtilityPreference,
-  WorkbenchPreferencesV5,
-} from '../../state/workbenchPreferences';
-
-export {
-  AUTO_COLLAPSE_NAVIGATOR_MAX_WIDTH,
-  OUTER_INLINE_PADDING,
-  MIN_TRACK_BROWSER_WIDTH,
-  MIN_UTILITY_OVERLAY_WIDTH,
-  MAX_UTILITY_OVERLAY_WIDTH,
-  UTILITY_OVERLAY_WIDTH_FRACTION,
-  WORKBENCH_GUTTER,
-  getNavigatorWidthMax,
-  getUtilityOverlayWidth,
-  getUtilityPresentationMode,
-  getUtilityWidthMax,
-  getUtilityWidthMin,
-  solveWorkbenchGeometry,
-} from './workbenchGeometry';
-export {
-  COMPACT_NAVIGATOR_WIDTH,
-  COMPACT_UTILITY_WIDTH,
-  DEFAULT_NAVIGATOR_WIDTH,
-  DEFAULT_UTILITY_WIDTH,
-  MAX_NAVIGATOR_WIDTH,
-  MAX_UTILITY_WIDTH,
-  MIN_NAVIGATOR_WIDTH,
-  MIN_UTILITY_WIDTH,
-  LEGACY_WORKBENCH_STORAGE_KEY,
-  LEGACY_WORKBENCH_V1_STORAGE_KEY,
-  LEGACY_WORKBENCH_V2_STORAGE_KEY,
-  LEGACY_WORKBENCH_V3_STORAGE_KEY,
-  LEGACY_WORKBENCH_V4_STORAGE_KEY,
-  WORKBENCH_STORAGE_KEY,
-  loadWorkbenchPreferences as loadWorkbenchLayout,
-  normalizeWorkbenchPreferences,
-  updateWorkbenchPreferences,
-} from '../../state/workbenchPreferences';
-export type { UtilityPresentationMode, WorkbenchGeometry } from './workbenchGeometry';
-export type { NavigatorPreference, UtilityPreference, WorkbenchPreferencesV5 };
-export type WorkbenchLayoutStateV4 = WorkbenchPreferencesV5;
+import type { NavigatorPreference, UtilityPreference } from '../../state/workbenchPreferences';
 
 export function useWorkbenchLayout(
   viewportWidth: number,

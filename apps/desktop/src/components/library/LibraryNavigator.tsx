@@ -110,10 +110,22 @@ export function LibraryNavigator({
   const navRef = useRef<HTMLElement>(null);
   const toggleButtonRef = useRef<HTMLButtonElement>(null);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
+  const expandedPlaylistViewportRef = useRef<HTMLDivElement>(null);
+  const collapsedPlaylistViewportRef = useRef<HTMLDivElement>(null);
+  const expandedPlaylistScrollTopRef = useRef(0);
+  const collapsedPlaylistScrollTopRef = useRef(0);
   const focusedTargetBeforeCollapseRef = useRef<'add' | 'other' | null>(null);
   const previousCollapsedRef = useRef(collapsed);
 
   useLayoutEffect(() => {
+    if (collapsed) {
+      if (collapsedPlaylistViewportRef.current) {
+        collapsedPlaylistViewportRef.current.scrollTop = collapsedPlaylistScrollTopRef.current;
+      }
+    } else if (expandedPlaylistViewportRef.current) {
+      expandedPlaylistViewportRef.current.scrollTop = expandedPlaylistScrollTopRef.current;
+    }
+
     if (previousCollapsedRef.current === collapsed) return;
     previousCollapsedRef.current = collapsed;
     const lostFocus =
@@ -260,10 +272,14 @@ export function LibraryNavigator({
         >
           <ScrollAreaRoot className="min-h-0 w-full flex-1">
             <ScrollAreaViewport
+              ref={collapsedPlaylistViewportRef}
               data-slot="library-collapsed-playlist-scroller"
               className="size-full"
               role="group"
               aria-label="Playlists"
+              onScroll={(event) => {
+                collapsedPlaylistScrollTopRef.current = event.currentTarget.scrollTop;
+              }}
             >
               <ScrollAreaContent className="flex min-h-full w-full flex-col items-center gap-1">
                 {collapsedPlaylists.map((playlist, index) => {
@@ -325,7 +341,13 @@ export function LibraryNavigator({
           data-slot="library-secondary-sections"
           className="mt-3 min-h-0 min-w-0 flex-1 border-t border-border pt-2"
         >
-          <ScrollAreaViewport className="size-full">
+          <ScrollAreaViewport
+            ref={expandedPlaylistViewportRef}
+            className="size-full"
+            onScroll={(event) => {
+              expandedPlaylistScrollTopRef.current = event.currentTarget.scrollTop;
+            }}
+          >
             <ScrollAreaContent className="grid min-w-0 content-start gap-3">
               <LibrarySection label="Playlists" showWhenEmpty>
                 {navigation.playlistOrder.map((id) => {

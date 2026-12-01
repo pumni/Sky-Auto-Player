@@ -439,12 +439,56 @@ test('compact dock bounds a long prepared title with fallback fonts at 800 and 6
 test('inline timeline keeps hour-long elapsed and total labels separate from progress at 800 and 640', async ({
   page,
 }) => {
-  for (const viewport of [
-    { width: 800, height: 560 },
-    { width: 640, height: 448 },
-  ]) {
-    await page.setViewportSize(viewport);
-    await page.goto('/?mockPlaybackDurationMs=3909000&mockStartDelayMs=10');
+  const readTimeline = () =>
+    page.evaluate(() => {
+      const labels = document.querySelectorAll<HTMLElement>(
+        '[data-slot="player-timeline-labels"] > span',
+      );
+      const progress = document.querySelector<HTMLProgressElement>(
+        '[data-slot="player-timeline"] progress',
+      );
+      if (labels.length !== 2 || !progress) return null;
+      const elapsed = labels[0]!.getBoundingClientRect();
+      const total = labels[1]!.getBoundingClientRect();
+      const bar = progress.getBoundingClientRect();
+      return {
+        elapsedText: labels[0]!.textContent?.trim() ?? '',
+        totalText: labels[1]!.textContent?.trim() ?? '',
+        progressValue: progress.value,
+        progressMax: progress.max,
+        ariaLabel: progress.getAttribute('aria-label') ?? '',
+        elapsedRight: elapsed.right,
+        barLeft: bar.left,
+        barRight: bar.right,
+        barWidth: bar.width,
+        totalLeft: total.left,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+
+  // Drive real playback.snapshot events across both the 9:59 -> 10:00 and 59:59 -> 1:00:00 boundaries.
+  const boundaryCases = [
+    {
+      viewport: { width: 800, height: 560 },
+      totalUs: 45_296_000_000, // 12:34:56
+      startOffsetUs: 3_598_800_000, // 59:58.8 -> crosses 59:59 -> 1:00:00
+      expectedTotal: '12:34:56',
+      expectedCrossedElapsed: /^1:00:0\d$/,
+    },
+    {
+      viewport: { width: 640, height: 448 },
+      totalUs: 45_296_000_000, // 12:34:56
+      startOffsetUs: 598_800_000, // 9:58.8 -> crosses 9:59 -> 10:00
+      expectedTotal: '12:34:56',
+      expectedCrossedElapsed: /^10:0\d$/,
+    },
+  ] as const;
+
+  for (const scenario of boundaryCases) {
+    await page.setViewportSize(scenario.viewport);
+    await page.goto(
+      `/?mockPlaybackDurationMs=10000&mockStartDelayMs=10&mockPlaybackTotalUs=${scenario.totalUs}&mockPlaybackStartOffsetUs=${scenario.startOffsetUs}`,
+    );
     await page.getByRole('row', { name: /Candle Run/ }).click();
     const player = page.getByRole('contentinfo', { name: 'Player controls' });
     await player.getByRole('button', { name: 'Configure playback profile' }).click();
@@ -453,48 +497,25 @@ test('inline timeline keeps hour-long elapsed and total labels separate from pro
       .getByRole('button', { name: 'Test playback (no input)' })
       .click();
     await expect(player.getByRole('button', { name: 'Pause' })).toBeVisible();
-    await expect(player.locator('[data-slot="player-timeline-labels"]')).toContainText('2:10');
 
-    const measureTimeline = () =>
-      page.evaluate(() => {
-        const labels = document.querySelectorAll<HTMLElement>(
-          '[data-slot="player-timeline-labels"] > span',
-        );
-        const progress = document.querySelector<HTMLElement>(
-          '[data-slot="player-timeline"] progress',
-        );
-        if (labels.length !== 2 || !progress) return null;
-        const elapsed = labels[0]!.getBoundingClientRect();
-        const total = labels[1]!.getBoundingClientRect();
-        const bar = progress.getBoundingClientRect();
-        return {
-          elapsedRight: elapsed.right,
-          barLeft: bar.left,
-          barRight: bar.right,
-          barWidth: bar.width,
-          totalLeft: total.left,
-          overflowX: document.documentElement.scrollWidth > window.innerWidth,
-        };
-      });
+    // Wait for genuine snapshot ticks to format the 12:34:56 total and cross the digit/hour boundary.
+    await expect
+      .poll(async () => (await readTimeline())?.totalText, { timeout: 5_000 })
+      .toBe(scenario.expectedTotal);
+    await expect
+      .poll(async () => (await readTimeline())?.elapsedText ?? '', { timeout: 5_000 })
+      .toMatch(scenario.expectedCrossedElapsed);
 
-    for (const sample of [null, ['1:05:09', '12:34:56']] as const) {
-      if (sample) {
-        await page.evaluate(([elapsedText, totalText]) => {
-          const labels = document.querySelectorAll<HTMLElement>(
-            '[data-slot="player-timeline-labels"] > span',
-          );
-          if (labels[0]) labels[0].textContent = elapsedText;
-          if (labels[1]) labels[1].textContent = totalText;
-        }, sample);
-      }
-      const timeline = await measureTimeline();
-      expect(timeline).not.toBeNull();
-      if (timeline) {
-        expect(timeline.elapsedRight).toBeLessThanOrEqual(timeline.barLeft);
-        expect(timeline.barRight).toBeLessThanOrEqual(timeline.totalLeft);
-        expect(timeline.barWidth).toBeGreaterThanOrEqual(40);
-        expect(timeline.overflowX).toBe(false);
-      }
+    const timeline = await readTimeline();
+    expect(timeline).not.toBeNull();
+    if (timeline) {
+      expect(timeline.progressMax).toBe(scenario.totalUs);
+      expect(timeline.progressValue).toBeGreaterThan(scenario.startOffsetUs);
+      expect(timeline.ariaLabel).toContain(scenario.expectedTotal);
+      expect(timeline.elapsedRight).toBeLessThanOrEqual(timeline.barLeft);
+      expect(timeline.barRight).toBeLessThanOrEqual(timeline.totalLeft);
+      expect(timeline.barWidth).toBeGreaterThanOrEqual(40);
+      expect(timeline.overflowX).toBe(false);
     }
     expectPlayerBarGeometry(await readPlayerBarGeometry(page));
   }

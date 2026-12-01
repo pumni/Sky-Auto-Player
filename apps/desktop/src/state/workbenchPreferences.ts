@@ -4,9 +4,6 @@ export const LEGACY_WORKBENCH_V3_STORAGE_KEY = 'sky.ui.workbench.v3';
 export const LEGACY_WORKBENCH_V2_STORAGE_KEY = 'sky.ui.workbench.v2';
 export const LEGACY_WORKBENCH_V1_STORAGE_KEY = 'sky.ui.workbench.v1';
 
-// Keep the existing v2 export available to minimize call-site churn.
-export const LEGACY_WORKBENCH_STORAGE_KEY = LEGACY_WORKBENCH_V2_STORAGE_KEY;
-
 export const MIN_NAVIGATOR_WIDTH = 200;
 export const COMPACT_NAVIGATOR_WIDTH = 48;
 export const DEFAULT_NAVIGATOR_WIDTH = 240;

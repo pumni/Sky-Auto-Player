@@ -32,8 +32,8 @@ export function LibraryNavItem({
           <Button
             variant="ghost"
             size="default"
-            className={`relative grid h-[var(--rail-item-size)] min-h-[var(--rail-item-size)] w-full items-center justify-start gap-0 overflow-hidden rounded-control bg-transparent p-0 text-left text-[13px] font-medium text-text-secondary outline-none transition-colors duration-fast focus-visible:ring-offset-1 focus-visible:ring-offset-card disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none ${
-              collapsed ? 'grid-cols-[38px_0px_0px] pr-0' : 'grid-cols-[38px_minmax(0,1fr)_auto] pr-2'
+            className={`relative grid h-[var(--rail-item-size)] min-h-[var(--rail-item-size)] w-full grid-cols-[38px_minmax(0,1fr)_auto] items-center justify-start gap-0 overflow-hidden rounded-control bg-transparent p-0 text-left text-[13px] font-medium text-text-secondary outline-none transition-colors duration-fast focus-visible:ring-offset-1 focus-visible:ring-offset-card disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none ${
+              collapsed ? 'pr-0' : 'pr-2'
             } ${
               embedded
                 ? 'border-0 hover:bg-transparent hover:text-foreground data-[active=true]:bg-transparent data-[active=true]:text-foreground'
@@ -61,8 +61,10 @@ export function LibraryNavItem({
         <span
           data-slot="library-nav-label"
           aria-hidden={collapsed || undefined}
-          className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap pl-1 ${
-            collapsed ? 'pointer-events-none opacity-0' : 'pr-1'
+          className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap pl-1 transition-[opacity,translate] motion-reduce:translate-x-0 motion-reduce:transition-none motion-reduce:delay-0 ${
+            collapsed
+              ? 'pointer-events-none -translate-x-1 opacity-0 duration-micro ease-exit'
+              : 'translate-x-0 pr-1 opacity-100 duration-pane-label-enter delay-[80ms] ease-enter'
           }`}
         >
           {children}
@@ -70,8 +72,10 @@ export function LibraryNavItem({
         {count !== undefined && (
           <span
             aria-hidden={collapsed || undefined}
-            className={`tabular-nums text-xs text-text-tertiary ${
-              collapsed ? 'pointer-events-none opacity-0' : ''
+            className={`tabular-nums text-xs text-text-tertiary transition-[opacity,translate] motion-reduce:translate-x-0 motion-reduce:transition-none motion-reduce:delay-0 ${
+              collapsed
+                ? 'pointer-events-none -translate-x-1 opacity-0 duration-micro ease-exit'
+                : 'translate-x-0 opacity-100 duration-pane-label-enter delay-[80ms] ease-enter'
             }`}
           >
             {count}

@@ -79,14 +79,45 @@ export function UtilityPane({
   const expandButtonRef = useRef<HTMLButtonElement>(null);
   const collapseButtonRef = useRef<HTMLButtonElement>(null);
   const pendingFocusTransition = useRef<'toCollapsed' | 'toExpanded' | null>(null);
+  const hadFocusInsideRef = useRef(false);
+  const previousCollapsedRef = useRef(collapsed);
+  const detailsScrollTopRef = useRef(0);
 
   useLayoutEffect(() => {
+    if (!collapsed) {
+      const detailsViewport = paneRef.current?.querySelector<HTMLElement>('[data-song-details]');
+      if (detailsViewport && detailsScrollTopRef.current > 0) {
+        detailsViewport.scrollTop = detailsScrollTopRef.current;
+      }
+    }
+
+    const collapsedChanged = previousCollapsedRef.current !== collapsed;
+    previousCollapsedRef.current = collapsed;
+
     if (pendingFocusTransition.current === 'toCollapsed') {
       pendingFocusTransition.current = null;
+      hadFocusInsideRef.current = false;
       expandButtonRef.current?.focus();
-    } else if (pendingFocusTransition.current === 'toExpanded') {
+      return;
+    }
+    if (pendingFocusTransition.current === 'toExpanded') {
       pendingFocusTransition.current = null;
+      hadFocusInsideRef.current = false;
       collapseButtonRef.current?.focus();
+      return;
+    }
+
+    if (
+      collapsedChanged &&
+      hadFocusInsideRef.current &&
+      (document.activeElement === document.body || !document.activeElement?.isConnected)
+    ) {
+      hadFocusInsideRef.current = false;
+      if (collapsed) {
+        expandButtonRef.current?.focus();
+      } else {
+        collapseButtonRef.current?.focus();
+      }
     }
   }, [collapsed]);
 
@@ -158,6 +189,15 @@ export function UtilityPane({
         aria-label={`Utility: ${utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details'}`}
         data-presentation-mode={presentationMode}
         data-collapsed="true"
+        onFocusCapture={() => {
+          hadFocusInsideRef.current = true;
+        }}
+        onBlurCapture={(event) => {
+          const next = event.relatedTarget;
+          if (next instanceof Node && !paneRef.current?.contains(next)) {
+            hadFocusInsideRef.current = false;
+          }
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && !event.defaultPrevented) {
             event.preventDefault();
@@ -206,6 +246,20 @@ export function UtilityPane({
       tabIndex={-1}
       aria-label={`Utility: ${utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details'}`}
       data-presentation-mode={presentationMode}
+      onFocusCapture={() => {
+        hadFocusInsideRef.current = true;
+      }}
+      onBlurCapture={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && !paneRef.current?.contains(next)) {
+          hadFocusInsideRef.current = false;
+        }
+      }}
+      onScrollCapture={(event) => {
+        if (event.target instanceof HTMLElement && event.target.hasAttribute('data-song-details')) {
+          detailsScrollTopRef.current = event.target.scrollTop;
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !event.defaultPrevented) {
           event.preventDefault();

@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useWorkbenchLayout, WORKBENCH_STORAGE_KEY } from './useWorkbenchLayout';
+import { WORKBENCH_STORAGE_KEY } from '../../state/workbenchPreferences';
+import { useWorkbenchLayout } from './useWorkbenchLayout';
 
 afterEach(() => {
   cleanup();

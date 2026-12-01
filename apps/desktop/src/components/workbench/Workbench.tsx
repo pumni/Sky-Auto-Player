@@ -10,10 +10,6 @@ import {
   useState,
 } from 'react';
 import type { DesktopStoreHook } from '../../state/store';
-import { LibraryNavigator } from '../library/LibraryNavigator';
-import { TrackBrowser } from '../tracks/TrackBrowser';
-import { UtilityPane } from '../utility/UtilityPane';
-import { ResizableSeparator, type ResizableSeparatorDragResult } from './ResizableSeparator';
 import {
   COMPACT_NAVIGATOR_WIDTH,
   COMPACT_UTILITY_WIDTH,
@@ -21,8 +17,13 @@ import {
   DEFAULT_UTILITY_WIDTH,
   MIN_NAVIGATOR_WIDTH,
   MIN_UTILITY_WIDTH,
-  useWorkbenchLayout,
-} from './useWorkbenchLayout';
+} from '../../state/workbenchPreferences';
+import { LibraryNavigator } from '../library/LibraryNavigator';
+import { TrackBrowser } from '../tracks/TrackBrowser';
+import { UtilityPane } from '../utility/UtilityPane';
+import { ResizableSeparator, type ResizableSeparatorDragResult } from './ResizableSeparator';
+import { useWorkbenchLayout } from './useWorkbenchLayout';
+import { useWorkbenchMotion } from './useWorkbenchMotion';
 import { WorkbenchPane } from './WorkbenchPane';
 import {
   NAVIGATOR_COLLAPSE_THRESHOLD,
@@ -126,6 +127,15 @@ export function Workbench({ utilityTriggerRef, useStore }: WorkbenchProps) {
   const layout = useWorkbenchLayout(viewportWidth, utilityDocked, viewport.revision);
   const previousUtilityOpenRef = useRef(utility.open);
   const liveResizeRef = useRef<LiveResizeSession | null>(null);
+  const isDragging = useCallback(() => liveResizeRef.current !== null, []);
+  const motion = useWorkbenchMotion({
+    workbenchRef,
+    viewportWidth,
+    utilityDocked,
+    navigatorWidth: layout.navigatorWidth,
+    utilityWidth: layout.utilityWidth,
+    isDragging,
+  });
 
   const finishUtilityExit = useCallback(() => {
     if (useStore.getState().utility.open || !utilityOverlayMounted) return;
@@ -231,6 +241,7 @@ export function Workbench({ utilityTriggerRef, useStore }: WorkbenchProps) {
   };
 
   const beginLiveResize = (pane: 'navigator' | 'utility') => {
+    motion.cancelMotion(true);
     const lockUtility = pane === 'utility' && !layout.utilityCollapsed;
     liveResizeRef.current = {
       pane,
@@ -376,12 +387,13 @@ export function Workbench({ utilityTriggerRef, useStore }: WorkbenchProps) {
       >
         <LibraryNavigator
           collapsed={layout.navigatorCollapsed}
-          onToggleCollapsed={() =>
+          onToggleCollapsed={() => {
+            motion.prepareExplicitToggle();
             layout.setNavigatorPreference(
               layout.navigatorCollapsed ? 'expanded' : 'collapsed',
               true,
-            )
-          }
+            );
+          }}
           useStore={useStore}
         />
       </WorkbenchPane>
@@ -485,13 +497,17 @@ export function Workbench({ utilityTriggerRef, useStore }: WorkbenchProps) {
               presentationMode={utilityOverlayPresented ? 'overlay' : 'docked'}
               isExiting={!utility.open && utilityOverlayPresented}
               collapsed={utilityDocked && layout.utilityCollapsed}
-              onToggleCollapsed={() =>
+              onToggleCollapsed={() => {
+                motion.prepareExplicitToggle();
                 layout.setUtilityPreference(
                   layout.utilityCollapsed ? 'expanded' : 'collapsed',
                   true,
-                )
-              }
-              onExpand={() => layout.setUtilityPreference('expanded', true)}
+                );
+              }}
+              onExpand={() => {
+                motion.prepareExplicitToggle();
+                layout.setUtilityPreference('expanded', true);
+              }}
               useStore={useStore}
               utilityTriggerRef={utilityTriggerRef}
             />
