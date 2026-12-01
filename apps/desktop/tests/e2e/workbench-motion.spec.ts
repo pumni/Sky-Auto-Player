@@ -50,6 +50,10 @@ async function seedExpandedWorkbench(page: Page, width = 1366, height = 768) {
   await page.reload();
   await expect(page.locator('[data-pane="navigator"]')).toBeVisible();
   await expect(page.locator('[data-pane="inspector"]')).toBeVisible();
+  // The mock catalog must be ready before sampling frames with both primary counts.
+  await expect(
+    page.locator('[data-slot="library-primary-items"] [data-slot="library-nav-count"]'),
+  ).toHaveCount(2);
 }
 
 async function installStorageWriteCounter(page: Page) {
@@ -231,6 +235,9 @@ test('explicit pane toggles animate monotonically in both directions with anchor
       .locator('[data-pane="navigator"]')
       .evaluate((el) => el.getBoundingClientRect().width),
   ).toBe(48);
+  const library = page.getByRole('navigation', { name: 'Library' });
+  await expect(library.getByRole('button', { name: 'Built-in Songs', exact: true })).toBeVisible();
+  await expect(library.getByRole('button', { name: 'Liked Songs', exact: true })).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, '__wp2PrefWrites'))).toBe(1);
 
   // 2. Inspector collapse: prove nontrivial intermediate widths, monotonic decrease, and outer-right 24px rail anchor
@@ -283,6 +290,8 @@ test('explicit pane toggles animate monotonically in both directions with anchor
       .locator('[data-pane="navigator"]')
       .evaluate((el) => el.getBoundingClientRect().width),
   ).toBe(240);
+  await expect(library.getByRole('button', { name: /^Built-in Songs\s*\d+$/ })).toBeVisible();
+  await expect(library.getByRole('button', { name: /^Liked Songs\s*\d+$/ })).toBeVisible();
 
   const utilExpandPromise = sampleFramesFor(page, 320);
   await page.getByRole('button', { name: 'Expand Inspector' }).click();
