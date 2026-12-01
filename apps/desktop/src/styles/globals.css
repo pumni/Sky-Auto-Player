@@ -491,13 +491,32 @@ html[data-color-mode='light'] {
   }
 }
 
-/* Reveal only the overflowing scrollbars in the hovered workbench pane. Base UI
-   still owns overflow, scrolling and drag state; no new visibility timers. */
+/* Every shared scroll region reveals its overflowing scrollbar on hover.
+   Workbench panes extend the activation region to include their fixed headings.
+   Base UI still owns overflow, scrolling and drag state. */
 @media (hover: hover) {
+  [data-slot='scroll-area']:hover > [data-slot='scroll-area-scrollbar'],
   [data-workbench-pane]:hover [data-slot='scroll-area-scrollbar'] {
     opacity: 1;
     pointer-events: auto;
-    transition-duration: var(--duration-micro);
+    transition-duration: var(--duration-scrollbar-enter);
+  }
+}
+
+/* Select and menu popups retain native scrolling and keyboard navigation.
+   Change only scrollbar paint, not its width or reserved space. Keep platform
+   defaults for touch and forced-colors. */
+@media (hover: hover) and (forced-colors: none) {
+  :is([data-slot='select-content'], [data-slot='dropdown-menu-content']) {
+    scrollbar-color: transparent transparent;
+  }
+
+  :is([data-slot='select-content'], [data-slot='dropdown-menu-content']):is(
+      :hover,
+      :focus-visible,
+      :has(:focus-visible)
+    ) {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
   }
 }
 

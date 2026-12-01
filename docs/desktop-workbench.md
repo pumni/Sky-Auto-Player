@@ -186,23 +186,23 @@ Ordinary overflowing panels use the source-owned `components/ui/scroll-area.tsx`
 Base UI's native scroll viewport and custom scrollbar parts. Each active content panel has one
 scroll viewport; the Details and Runtime tabs own independent viewports, and Runtime's
 Performance, Timing, and Events tabs each own one viewport beneath their fixed tab list. The
-library and Settings navigation/content panes use the same component. In an overflowing Workbench
-pane, hovering anywhere over that pane reveals its scrollbar, even before scrolling. A scrollbar
-also remains visible during actual scrolling or thumb drag. Leaving the pane hides it after
-scrolling/dragging settles. Outside the Workbench (including Settings), hover and focus alone
-do not reveal ordinary scrollbars. They fade in over 80 ms and fade out over 180 ms, with transitions
-removed for reduced motion. Forced-colors mode keeps an
-overflow scrollbar visible so the scroll position remains discoverable. Thumb colors use neutral
-theme-derived roles, not foreground text colors. There is no app-wide native scrollbar override or
-per-region scroll timer. The Songs heading, count and heading actions scroll in the same Base UI
+library, Settings navigation/content panes, playback popovers and update dialogs use the same
+component. Hovering an overflowing scroll region reveals its scrollbar before scrolling; Workbench
+panes extend that activation area to their fixed headings. The scrollbar remains visible during
+actual scrolling or thumb drag and hides after the pointer leaves and scrolling/dragging settles.
+Shared scrollbars fade in over 80 ms and fade out over 180 ms, with transitions removed for reduced
+motion. Forced-colors mode keeps an overflow scrollbar visible so the scroll position remains
+discoverable. Thumb colors use neutral theme-derived roles, not foreground text colors. There is
+no per-region scroll timer or app-wide native scrollbar override. The Songs heading, count and heading actions scroll in the same Base UI
 viewport as the virtualized rows. The 32 px column header sticks to its top edge; pagination stays
 outside the viewport. The semantic grid owns keyboard focus and row indices, while the viewport
 owns scrolling and its visible focus outline. TanStack Virtual uses the viewport and measured
 heading height plus column height as its scroll margin, subtracting that margin from row-frame
 offsets and reserving sticky-header scroll padding. Empty states retain the heading. Both rail
 toggle controls use a centered 32 × 28 px target in the existing 36 px heading; 40 px navigation
-tiles and the 24 px icon anchors stay unchanged. Select and menu popups keep their own
-library-managed scrolling.
+tiles and the 24 px icon anchors stay unchanged. Select and menu popups keep their native
+library-managed scrolling, revealing the native thumb on hover or visible keyboard focus without
+changing scrollbar width. Touch and forced-colors keep platform defaults for native scrollbars.
 
 Runtime metrics, timing plots, events, and trace export remain available in either presentation.
 The Inspector ends above the Player Dock, which keeps its own independent geometry and controls.
