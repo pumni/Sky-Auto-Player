@@ -257,7 +257,7 @@ test('compact dock preserves title, active status, test mode, progress, and cent
         documentWidth: document.documentElement.scrollWidth,
       };
     });
-    expect(measurements.dock?.height).toBe(92);
+    expect(measurements.dock?.height).toBe(76);
     expect(measurements.title?.clipped).toBe(false);
     expect(measurements.status?.clipped).toBe(false);
     expect(measurements.status?.text).toBe('Playing');
@@ -324,7 +324,7 @@ test('compact dock keeps a prepared risk label and confirmation state visible at
         width: document.documentElement.scrollWidth,
       };
     });
-    expect(state.dock?.bottom).toBe(viewport.height);
+    expect(state.dock?.bottom).toBe(viewport.height - 4);
     expect(state.titleClipped, JSON.stringify(state)).toBe(false);
     expect(state.statusClipped, JSON.stringify(state)).toBe(false);
     expect(state.riskClipped, JSON.stringify(state)).toBe(false);
@@ -409,8 +409,8 @@ test('compact dock bounds a long prepared title with fallback fonts at 800 and 6
         width: document.documentElement.scrollWidth,
       };
     });
-    expect(state.dock?.height, JSON.stringify(state)).toBe(92);
-    expect(state.dock?.bottom, JSON.stringify(state)).toBe(viewport.height);
+    expect(state.dock?.height, JSON.stringify(state)).toBe(76);
+    expect(state.dock?.bottom, JSON.stringify(state)).toBe(viewport.height - 4);
     expect(state.infoName, JSON.stringify(state)).toBe(`Playback for ${longTitle}`);
     expect(state.titleText, JSON.stringify(state)).toBe(longTitle);
     expect(state.titleAttribute, JSON.stringify(state)).toBe(longTitle);

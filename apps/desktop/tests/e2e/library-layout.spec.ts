@@ -22,8 +22,7 @@ test('shared Library and Track Browser geometry stays fixed across palettes', as
     await selectPalette(page, palette);
     const expanded = await page.evaluate(() => {
       const rect = (element: Element | null) => {
-        if (!(element instanceof HTMLElement))
-          throw new Error('Expected layout element is missing');
+        if (!(element instanceof Element)) throw new Error('Expected layout element is missing');
         const box = element.getBoundingClientRect();
         return { x: box.x, y: box.y, right: box.right, width: box.width, height: box.height };
       };
@@ -44,6 +43,7 @@ test('shared Library and Track Browser geometry stays fixed across palettes', as
         return {
           row: rect(row),
           icon: rect(item?.querySelector('[data-slot="library-nav-icon"]') ?? null),
+          svg: rect(item?.querySelector('[data-slot="library-nav-icon"] svg') ?? null),
           label: rect(item?.querySelector('[data-slot="library-nav-label"]') ?? null),
         };
       });
@@ -69,19 +69,24 @@ test('shared Library and Track Browser geometry stays fixed across palettes', as
       };
     });
     expect(expanded.navigator.width).toBe(240);
-    expect(expanded.navigatorPadding).toEqual(['0px', '8px', '12px', '8px']);
-    expect(expanded.headingMinHeight).toBe('40px');
-    expect(expanded.headingMarginBottom).toBe('6px');
+    expect(expanded.navigatorPadding).toEqual(['0px', '3px', '8px', '3px']);
+    expect(expanded.headingMinHeight).toBe('36px');
+    expect(expanded.headingMarginBottom).toBe('4px');
     expect(expanded.primaryRowGap).toBe('4px');
     expect(expanded.rows).toHaveLength(4);
     for (const row of expanded.rows) {
-      expect(row.row.height).toBe(42);
-      expect(row.icon.width).toBe(24);
-      expect(Math.abs(row.label.x - (row.icon.x + 32))).toBeLessThanOrEqual(1);
+      expect(row.row.height).toBe(40);
+      expect(row.icon.width).toBe(38);
+      expect(row.svg.width).toBe(24);
+      expect(row.svg.height).toBe(24);
+      expect(
+        Math.abs(row.svg.x + row.svg.width / 2 - (expanded.navigator.x + 24)),
+      ).toBeLessThanOrEqual(1);
+      expect(Math.abs(row.label.x - (row.icon.x + 38))).toBeLessThanOrEqual(1);
     }
-    expect(expanded.trackHeader.height).toBe(40);
+    expect(expanded.trackHeader.height).toBe(36);
     expect(expanded.columnHeader.height).toBe(32);
-    expect(expanded.firstSong.height).toBe(46);
+    expect(expanded.firstSong.height).toBe(40);
     expect(expanded.firstSong.y).toBeCloseTo(expanded.columnHeader.y + 32, 0);
     expect(expanded.documentWidth).toBeLessThanOrEqual(1366);
 
@@ -120,13 +125,13 @@ test('shared Library and Track Browser geometry stays fixed across palettes', as
     });
     expect(compact.paneWidth).toBe(48);
     expect(compact.tiles).toHaveLength(6);
-    for (const tile of compact.tiles) {
+    for (const [index, tile] of compact.tiles.entries()) {
       expect(tile.width).toBe(40);
-      expect(tile.height).toBe(40);
+      expect(tile.height).toBe(index === 0 ? 36 : 40);
       expect(Math.abs(tile.x + tile.width / 2 - compact.paneCenterX)).toBeLessThanOrEqual(1);
       expect(tile.targeted).toBe(true);
     }
-    expect(compact.headerHeight).toBe(32);
+    expect(compact.headerHeight).toBe(36);
     expect(compact.documentWidth).toBeLessThanOrEqual(640);
   }
 });
@@ -224,10 +229,9 @@ test('Graphite workspace header follows the Track Browser width without changing
       throw new Error('Graphite workspace header geometry is incomplete');
     }
 
-    const expectedHeaderHeight = geometry.browserWidth < 680 ? 32 : 40;
-    expect(geometry.header.height).toBe(expectedHeaderHeight);
+    expect(geometry.header.height).toBe(36);
     expect(geometry.columnHeader.height).toBe(32);
-    expect(geometry.firstSong.height).toBe(46);
+    expect(geometry.firstSong.height).toBe(40);
     expect(geometry.firstSong.y).toBeCloseTo(geometry.columnHeader.bottom, 0);
     expect(geometry.headingContentStyle?.alignItems).toBe('baseline');
     expect(geometry.headingTag).toBe('H1');
@@ -235,10 +239,10 @@ test('Graphite workspace header follows the Track Browser width without changing
     expect(geometry.headerStyle?.background).toBe('rgb(18, 19, 20)');
     expect(geometry.sourceStyle?.background).toBe('rgba(0, 0, 0, 0)');
     expect(geometry.sourceStyle?.color).toBe('rgb(226, 228, 232)');
-    expect(geometry.titleStyle?.fontSize).toBe(expectedHeaderHeight === 40 ? '20px' : '16px');
-    expect(geometry.titleStyle?.lineHeight).toBe(expectedHeaderHeight === 40 ? '28px' : '22px');
+    expect(geometry.titleStyle?.fontSize).toBe('14px');
+    expect(geometry.titleStyle?.lineHeight).toBe('20px');
     expect(geometry.titleStyle?.fontWeight).toBe('600');
-    expect(geometry.countStyle?.fontSize).toBe(expectedHeaderHeight === 40 ? '12px' : '11px');
+    expect(geometry.countStyle?.fontSize).toBe('12px');
     expect(geometry.browserStyle?.background).toBe('rgb(18, 19, 20)');
     expect(geometry.columnStyle?.background).toBe('rgb(18, 19, 20)');
     expect(geometry.columnStyle?.borderBottomWidth).toBe('0px');
@@ -267,10 +271,10 @@ test('Graphite workspace header follows the Track Browser width without changing
   await expect
     .poll(() => browserPane.evaluate((element) => element.clientWidth))
     .toBeLessThanOrEqual(520);
-  await expect(page.locator('[data-slot="track-browser-header"]')).toHaveCSS('height', '32px');
+  await expect(page.locator('[data-slot="track-browser-header"]')).toHaveCSS('height', '36px');
   await expect(page.locator('[data-slot="track-browser-header"] h1')).toHaveCSS(
     'font-size',
-    '16px',
+    '14px',
   );
   await browserPane.evaluate((element, flex) => {
     element.style.flex = flex;
@@ -293,7 +297,11 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
   await expect(navigator.getByRole('button', { name: 'Built-in Songs' })).toBeVisible();
   await expect(navigator.getByRole('button', { name: 'Liked Songs' })).toBeVisible();
   const collapsedLabels = navigator.locator('[data-slot="library-nav-label"]');
-  await expect(collapsedLabels).toHaveCount(0);
+  await expect(collapsedLabels).toHaveCount(2);
+  for (let i = 0; i < 2; i += 1) {
+    await expect(collapsedLabels.nth(i)).toHaveAttribute('aria-hidden', 'true');
+    await expect(collapsedLabels.nth(i)).toHaveCSS('opacity', '0');
+  }
   const collapsedLayout = await page.evaluate(() => {
     const navigator = document.querySelector<HTMLElement>('[data-slot="library-navigator"]');
     const launchers = document.querySelector<HTMLElement>(
@@ -317,7 +325,7 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
       footerPaddingTop: footerStyle.paddingTop,
     };
   });
-  expect(collapsedLayout.paddingTop).toBe('8px');
+  expect(collapsedLayout.paddingTop).toBe('0px');
   expect(collapsedLayout.paddingBottom).toBe('8px');
   expect(collapsedLayout.footerPaddingTop).toBe('8px');
   expect(collapsedLayout.secondarySectionCount).toBe(0);
@@ -370,9 +378,9 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
         }),
       );
     expect(tiles.length).toBeGreaterThan(0);
-    for (const tile of tiles) {
+    for (const [index, tile] of tiles.entries()) {
       expect(tile.width, JSON.stringify(tiles)).toBeCloseTo(40, 0);
-      expect(tile.height).toBeCloseTo(40, 0);
+      expect(tile.height).toBeCloseTo(index === 0 ? 36 : 40, 0);
       expect(Math.abs(tile.x + tile.width / 2 - (pane.x + pane.width / 2))).toBeLessThanOrEqual(1);
       expect(tile.hitTargeted).toBe(true);
     }
@@ -407,7 +415,7 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
       const style = getComputedStyle(element);
       return [style.paddingTop, style.paddingBottom];
     });
-  expect(compactPadding).toEqual(['8px', '8px']);
+  expect(compactPadding).toEqual(['0px', '8px']);
   const compactTileBounds = await navigator
     .locator(
       '[data-slot="library-nav-item"], [data-slot="library-add-button"][data-collapsed="true"], button[aria-label="Collapse library navigator"], button[aria-label="Expand library navigator"]',
@@ -419,9 +427,9 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
       }),
     );
   expect(compactTileBounds.length).toBeGreaterThan(0);
-  for (const tile of compactTileBounds) {
+  for (const [index, tile] of compactTileBounds.entries()) {
     expect(tile.width).toBeCloseTo(40, 0);
-    expect(tile.height).toBeCloseTo(40, 0);
+    expect(tile.height).toBeCloseTo(index === 0 ? 36 : 40, 0);
   }
 });
 
@@ -534,32 +542,32 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
       rows,
     };
   });
-  expect(expanded.navigatorPadding).toEqual(['0px', '8px', '12px', '8px']);
+  expect(expanded.navigatorPadding).toEqual(['0px', '3px', '8px', '3px']);
   expect(expanded.headingStyle).toEqual({
-    minHeight: '40px',
-    marginBottom: '6px',
+    minHeight: '36px',
+    marginBottom: '4px',
     paddingTop: '0px',
-    paddingRight: '0px',
+    paddingRight: '4px',
     paddingBottom: '0px',
-    paddingLeft: '8px',
+    paddingLeft: '10px',
   });
   expect(expanded.dividerSpacing).toEqual({ marginTop: '12px', paddingTop: '8px' });
   expect(expanded.primaryRowGap).toBe('4px');
-  expect(Math.abs(expanded.heading.x - expanded.sectionHeading.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(expanded.footerCenter - expanded.pane.centerX)).toBeLessThanOrEqual(1);
   expect(Math.abs(expanded.dividerInsets[0] - expanded.dividerInsets[1])).toBeLessThanOrEqual(1);
   expect(expanded.rows).toHaveLength(4);
   for (const row of expanded.rows) {
-    expect(row.icon.width).toBeCloseTo(24, 0);
-    expect(Math.abs(row.icon.x - expanded.heading.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(row.icon.x - (expanded.navigatorInnerLeft + 8))).toBeLessThanOrEqual(1);
-    expect(Math.abs(row.label.x - (row.icon.x + 32))).toBeLessThanOrEqual(1);
+    expect(row.icon.width).toBeCloseTo(38, 0);
+    expect(Math.abs(row.icon.x + row.icon.width / 2 - (expanded.pane.x + 24))).toBeLessThanOrEqual(
+      1,
+    );
+    expect(Math.abs(row.label.x - (row.icon.x + 38))).toBeLessThanOrEqual(1);
   }
-  for (const row of expanded.rows) expect(row.row.height).toBeCloseTo(42, 0);
+  for (const row of expanded.rows) expect(row.row.height).toBeCloseTo(40, 0);
   const playlistMenus = expanded.rows.map((row) => row.menu).filter((menu) => menu !== null);
   expect(playlistMenus).toHaveLength(2);
   for (const menu of playlistMenus) {
-    expect(Math.abs(menu!.right - expanded.headingActions.right)).toBeLessThanOrEqual(1);
+    expect(menu!.right).toBeLessThanOrEqual(expanded.pane.right);
   }
 
   const expectCollapsedGeometry = async () => {
@@ -612,7 +620,7 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
     });
     expect(compact.pane.width).toBeCloseTo(48, 0);
     expect(compact.heading).toEqual({
-      minHeight: '40px',
+      minHeight: '36px',
       marginBottom: '4px',
       padding: '0px',
     });
@@ -620,9 +628,9 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
     expect(compact.launcherCount).toBe(1);
     expect(compact.launcher).toEqual({ marginTop: '8px', paddingTop: '6px' });
     expect(compact.tiles).toHaveLength(4);
-    for (const tile of compact.tiles) {
+    for (const [index, tile] of compact.tiles.entries()) {
       expect(tile.width).toBeCloseTo(40, 0);
-      expect(tile.height).toBeCloseTo(40, 0);
+      expect(tile.height).toBeCloseTo(index === 0 ? 36 : 40, 0);
       expect(Math.abs(tile.centerX - compact.pane.centerX)).toBeLessThanOrEqual(1);
       expect(tile.targeted).toBe(true);
     }

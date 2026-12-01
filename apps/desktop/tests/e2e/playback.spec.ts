@@ -473,7 +473,7 @@ test('Auto Play advances while Built-in browsing keeps selection and page separa
   await page.getByRole('button', { name: 'Next page' }).click();
   await expect(page.getByRole('grid', { name: 'Built-in Songs, page 3' })).toBeVisible();
   await list.evaluate((element) => {
-    element.scrollTop = 48 * 46;
+    element.scrollTop = 48 * 40;
     element.dispatchEvent(new Event('scroll'));
   });
   const selectedRow = page.getByRole('row', { name: /Song 249/ });
@@ -506,7 +506,7 @@ test('Auto Play advances while Built-in browsing keeps selection and page separa
   await expect(nowPlayingRow).toHaveCount(0);
   await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(0);
   await list.evaluate((element) => {
-    element.scrollTop = 48 * 46;
+    element.scrollTop = 48 * 40;
     element.dispatchEvent(new Event('scroll'));
   });
   await expect(nowPlayingRow).toHaveAttribute('aria-current', 'true');
@@ -527,7 +527,7 @@ test('natural Auto Play preserves the Built-in page and selection while advancin
     await page.getByRole('button', { name: 'Next page' }).click();
     await expect(page.getByRole('grid', { name: 'Built-in Songs, page 3' })).toBeVisible();
     await list.evaluate((element) => {
-      element.scrollTop = 48 * 46;
+      element.scrollTop = 48 * 40;
       element.dispatchEvent(new Event('scroll'));
     });
     const selectedRow = page.getByRole('row', { name: /Song 249/ });
@@ -560,7 +560,7 @@ test('natural Auto Play preserves the Built-in page and selection while advancin
     await expect(nowPlayingRow).toHaveCount(0);
     await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(0);
     await list.evaluate((element) => {
-      element.scrollTop = 48 * 46;
+      element.scrollTop = 48 * 40;
       element.dispatchEvent(new Event('scroll'));
     });
     await expect(nowPlayingRow).toHaveAttribute('aria-current', 'true');

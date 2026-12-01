@@ -91,7 +91,7 @@ test('contrast rejects unsupported or malformed sRGB serialization', () => {
   }
 });
 
-test('Runtime tabs fill the available width and use one raised segmented indicator', async ({
+test('Inspector uses connected tabs and Runtime uses a compact line indicator', async ({
   page,
 }) => {
   await page.goto('/');
@@ -99,7 +99,7 @@ test('Runtime tabs fill the available width and use one raised segmented indicat
   const songDetails = page.getByRole('region', { name: 'Utility: Song Details' });
   await songDetails.getByRole('tab', { name: 'Runtime' }).click();
 
-  const assertColorsAndGeometry = async (mode: 'dark' | 'light') => {
+  const assertColorsAndGeometry = async () => {
     await expect
       .poll(() =>
         page.evaluate(() => {
@@ -108,7 +108,7 @@ test('Runtime tabs fill the available width and use one raised segmented indicat
           );
           const probe = document.createElement('span');
           document.body.append(probe);
-          probe.style.color = 'var(--foreground)';
+          probe.style.color = 'var(--accent-ink)';
           const expected = getComputedStyle(probe).color;
           probe.remove();
           return active ? getComputedStyle(active).color === expected : false;
@@ -116,27 +116,28 @@ test('Runtime tabs fill the available width and use one raised segmented indicat
       )
       .toBe(true);
     const result = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      const color = (role: string) => {
+        probe.style.color = `var(${role})`;
+        return getComputedStyle(probe).color;
+      };
       const measure = (label: string) => {
         const list = document.querySelector<HTMLElement>(
           `[data-slot="tabs-list"][aria-label="${label}"]`,
         );
         const indicator = list?.querySelector<HTMLElement>('[data-slot="tabs-indicator"]');
-        const active = list?.querySelector<HTMLElement>('[role="tab"][data-active]');
+        const active = list?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
         const triggers = Array.from(list?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []);
-        if (!list || !indicator || !active) return null;
+        if (!list || !active) return null;
         const listRect = list.getBoundingClientRect();
-        const indicatorRect = indicator.getBoundingClientRect();
+        const indicatorRect = indicator?.getBoundingClientRect() ?? null;
         const activeRect = active.getBoundingClientRect();
-        const probe = document.createElement('span');
-        document.body.append(probe);
-        const color = (role: string) => {
-          probe.style.color = `var(${role})`;
-          return getComputedStyle(probe).color;
-        };
-        const result = {
+        return {
           variant: list.dataset.variant,
           indicatorCount: list.querySelectorAll('[data-slot="tabs-indicator"]').length,
           listWidth: listRect.width,
+          listHeight: listRect.height,
           parentWidth: (() => {
             const parent = list.parentElement;
             if (!parent) return 0;
@@ -148,95 +149,78 @@ test('Runtime tabs fill the available width and use one raised segmented indicat
             );
           })(),
           track: getComputedStyle(list).backgroundColor,
-          indicator: getComputedStyle(indicator).backgroundColor,
-          indicatorBorder: getComputedStyle(indicator).borderTopColor,
-          indicatorHeight: indicatorRect.height,
-          indicatorTopDelta: indicatorRect.top - activeRect.top,
-          indicatorBottomDelta: activeRect.bottom - indicatorRect.bottom,
-          indicatorLeftDelta: indicatorRect.left - activeRect.left,
-          indicatorWidthDelta: indicatorRect.width - activeRect.width,
-          indicatorZ: Number.parseInt(getComputedStyle(indicator).zIndex, 10),
-          activeZ: Number.parseInt(getComputedStyle(active).zIndex, 10),
+          indicator: indicator ? getComputedStyle(indicator).backgroundColor : null,
+          indicatorHeight: indicatorRect?.height ?? null,
+          indicatorLeftDelta: indicatorRect ? indicatorRect.left - activeRect.left : null,
+          indicatorWidthDelta: indicatorRect ? indicatorRect.width - activeRect.width : null,
           activeBackground: getComputedStyle(active).backgroundColor,
           activeText: getComputedStyle(active).color,
           activeWeight: Number.parseInt(getComputedStyle(active).fontWeight, 10),
+          activeBorderTop: getComputedStyle(active).borderTopColor,
+          activeBorderBottomWidth: getComputedStyle(active).borderBottomWidth,
           triggerWidths: triggers.map((trigger) => trigger.getBoundingClientRect().width),
-          secondary: color('--secondary'),
-          controlActive: color('--control-active'),
+          card: color('--card'),
           foreground: color('--foreground'),
           border: color('--border'),
-          input: color('--input'),
           accentInk: color('--accent-ink'),
         };
-        probe.remove();
-        return result;
       };
-      return { line: measure('Utility views'), segmented: measure('Diagnostics views') };
+      const measured = {
+        connected: measure('Utility views'),
+        line: measure('Diagnostics views'),
+      };
+      probe.remove();
+      return measured;
     });
+    expect(result.connected).not.toBeNull();
     expect(result.line).not.toBeNull();
-    expect(result.segmented).not.toBeNull();
-    if (!result.line || !result.segmented) return;
+    if (!result.connected || !result.line) return;
+
+    expect(result.connected.variant).toBe('connected');
+    expect(result.connected.indicatorCount).toBe(0);
+    expect(result.connected.listHeight).toBe(36);
+    expect(result.connected.activeBackground).toBe(result.connected.card);
+    expect(result.connected.activeText).toBe(result.connected.foreground);
+    expect(result.connected.activeWeight).toBeGreaterThanOrEqual(600);
+    expect(result.connected.activeBorderTop).toBe(result.connected.border);
+    expect(result.connected.activeBorderBottomWidth).toBe('0px');
 
     expect(result.line.variant).toBe('line');
     expect(result.line.indicatorCount).toBe(1);
+    expect(result.line.listHeight).toBe(32);
     expect(result.line.listWidth).toBeCloseTo(result.line.parentWidth, 0);
     expect(result.line.track).toBe('rgba(0, 0, 0, 0)');
     expect(result.line.triggerWidths[0]).toBeCloseTo(result.line.triggerWidths[1] ?? 0, 0);
+    expect(result.line.triggerWidths[1]).toBeCloseTo(result.line.triggerWidths[2] ?? 0, 0);
     expect(result.line.indicator).toBe(result.line.accentInk);
     expect(result.line.indicatorHeight).toBeCloseTo(2, 0);
-    expect(Math.abs(result.line.indicatorLeftDelta)).toBeLessThanOrEqual(1);
+    expect(Math.abs(result.line.indicatorLeftDelta ?? 99)).toBeLessThanOrEqual(1);
     expect(result.line.indicatorWidthDelta).toBeCloseTo(0, 0);
-
-    expect(result.segmented.variant).toBe('segmented');
-    expect(result.segmented.indicatorCount).toBe(1);
-    expect(result.segmented.listWidth).toBeCloseTo(result.segmented.parentWidth, 0);
-    expect(result.segmented.triggerWidths[0]).toBeCloseTo(
-      result.segmented.triggerWidths[1] ?? 0,
-      0,
-    );
-    expect(result.segmented.triggerWidths[1]).toBeCloseTo(
-      result.segmented.triggerWidths[2] ?? 0,
-      0,
-    );
-    expect(result.segmented.track).toBe(result.segmented.secondary);
-    expect(result.segmented.indicator).toBe(result.segmented.controlActive);
-    expect(result.segmented.indicatorBorder).toBe(
-      mode === 'light' ? result.segmented.input : result.segmented.border,
-    );
-    expect(result.segmented.activeBackground).toBe('rgba(0, 0, 0, 0)');
-    expect(result.segmented.activeText).toBe(result.segmented.foreground);
-    expect(result.segmented.activeWeight).toBeGreaterThanOrEqual(600);
-    expect(result.segmented.indicatorZ).toBeLessThan(result.segmented.activeZ);
-    expect(Math.abs(result.segmented.indicatorLeftDelta)).toBeLessThanOrEqual(1);
-    expect(result.segmented.indicatorWidthDelta).toBeCloseTo(0, 0);
-    expect(Math.abs(result.segmented.indicatorTopDelta)).toBeLessThanOrEqual(1);
-    expect(Math.abs(result.segmented.indicatorBottomDelta)).toBeLessThanOrEqual(1);
+    expect(result.line.activeText).toBe(result.line.accentInk);
+    expect(result.line.activeWeight).toBeGreaterThanOrEqual(600);
   };
 
   for (const palette of palettes) {
     await selectPalette(page, palette);
-    await assertColorsAndGeometry('dark');
+    await assertColorsAndGeometry();
   }
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
-  await assertColorsAndGeometry('light');
+  await assertColorsAndGeometry();
   await page.emulateMedia({ forcedColors: 'active' });
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const indicator = document.querySelector<HTMLElement>(
-          '[data-slot="tabs-list"][aria-label="Diagnostics views"] [data-slot="tabs-indicator"]',
-        );
         const active = document.querySelector<HTMLElement>(
-          '[data-slot="tabs-list"][aria-label="Diagnostics views"] [role="tab"][aria-selected="true"]',
+          '[data-slot="tabs-list"][aria-label="Utility views"] [role="tab"][aria-selected="true"]',
         );
-        if (!indicator || !active) return false;
-        const indicatorBg = getComputedStyle(indicator).backgroundColor;
+        if (!active) return false;
+        const activeBg = getComputedStyle(active).backgroundColor;
         const activeColor = getComputedStyle(active).color;
         return (
-          indicatorBg !== 'rgba(0, 0, 0, 0)' &&
+          activeBg !== 'rgba(0, 0, 0, 0)' &&
           activeColor !== 'rgba(0, 0, 0, 0)' &&
-          activeColor !== indicatorBg
+          activeColor !== activeBg
         );
       }),
     )

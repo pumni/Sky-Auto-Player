@@ -89,11 +89,9 @@ async function readInspectorHeaderGeometry(page: Page) {
       '[role="region"][aria-label^="Utility:"]',
       '[data-slot="tabs-list"]',
       '[data-slot="utility-header"]',
-      '[data-slot="utility-header"] h2',
       '[data-slot="utility-header"] > button',
       '[data-slot="utility-header"] > button svg',
       '[role="tablist"][aria-label="Utility views"]',
-      '[role="tablist"][aria-label="Utility views"] [data-slot="tabs-indicator"]',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(1)',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(2)',
       '[data-slot="tabs-content"]',
@@ -303,7 +301,11 @@ test('Chromium fallback emulation keeps compact Inspector interactions usable', 
   const detailsTab = details.getByRole('tab', { name: 'Details' });
   await expect(detailsTab).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(details.getByRole('button', { name: 'Close utility' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(details.locator('[data-slot="tabs-content"][role="tabpanel"]')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(details.getByRole('button', { name: 'Close utility' })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(detailsTab).toBeFocused();
 
@@ -397,9 +399,9 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     const record = async (state: 'empty' | 'selected' | 'cleared' | 'runtime') => {
       const label = state === 'runtime' ? 'Runtime' : 'Details';
       const activeTab = inspector.getByRole('tab', { name: label });
-      const accentInk = await page.evaluate(() => {
+      const foreground = await page.evaluate(() => {
         const probe = document.createElement('span');
-        probe.style.color = 'var(--accent-ink)';
+        probe.style.color = 'var(--foreground)';
         document.body.append(probe);
         const color = getComputedStyle(probe).color;
         probe.remove();
@@ -407,23 +409,14 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       });
       await expect
         .poll(() => activeTab.evaluate((tab) => getComputedStyle(tab).color))
-        .toBe(accentInk);
+        .toBe(foreground);
       await expect
         .poll(() =>
           page.evaluate(() => {
             const list = document.querySelector('[role="tablist"][aria-label="Utility views"]');
             const active = list?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-            const indicator = list?.querySelector<HTMLElement>('[data-slot="tabs-indicator"]');
-            if (!active || !indicator) return false;
-            const tab = active.getBoundingClientRect();
-            const line = indicator.getBoundingClientRect();
-            return (
-              Math.abs(tab.x - line.x) <= 1 &&
-              Math.abs(tab.width - line.width) <= 1 &&
-              Math.abs(tab.bottom - line.bottom) <= 1 &&
-              Math.abs(line.height - 2) <= 0.1 &&
-              getComputedStyle(indicator).backgroundColor === getComputedStyle(active).color
-            );
+            if (!active) return false;
+            return getComputedStyle(active).borderBottomWidth === '0px';
           }),
         )
         .toBe(true);
@@ -473,11 +466,6 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     };
     const baselineHeader = geometryFor('empty', '[data-slot="utility-header"]');
     const baselineTabs = geometryFor('empty', '[role="tablist"][aria-label="Utility views"]');
-    const baselineIndicator = geometryFor(
-      'empty',
-      '[role="tablist"][aria-label="Utility views"] [data-slot="tabs-indicator"]',
-    );
-    const baselineTitle = geometryFor('empty', '[data-slot="utility-header"] h2');
     const baselineClose = geometryFor('empty', '[data-slot="utility-header"] > button');
     const baselineCloseIcon = geometryFor('empty', '[data-slot="utility-header"] > button svg');
     const baselineSurface = geometryFor('empty', '[role="region"][aria-label^="Utility:"]');
@@ -489,7 +477,8 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       'empty',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(2)',
     );
-    const expectOriginalTabs = (state: 'empty' | 'selected' | 'cleared' | 'runtime') => {
+    const expectConnectedTabs = (state: 'empty' | 'selected' | 'cleared' | 'runtime') => {
+      const header = geometryFor(state, '[data-slot="utility-header"]');
       const tabs = geometryFor(state, '[role="tablist"][aria-label="Utility views"]');
       const details = geometryFor(
         state,
@@ -499,16 +488,13 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
         state,
         '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(2)',
       );
-      const indicator = geometryFor(
-        state,
-        '[role="tablist"][aria-label="Utility views"] [data-slot="tabs-indicator"]',
-      );
-      expect(tabs.borderBottomWidth).toBe('1px');
-      expect(tabs.borderBottomStyle).toBe('solid');
-      expect(tabs.borderBottomColor).toBe('rgb(42, 43, 44)');
+      expect(header.height).toBe(36);
+      expect(header.borderBottomWidth).toBe('1px');
+      expect(header.borderBottomStyle).toBe('solid');
+      expect(header.borderBottomColor).toBe('rgb(42, 43, 44)');
       expect(
-        Math.abs(details.x - tabs.x),
-        `${state} first tab starts at the tablist left edge`,
+        Math.abs(details.x - (tabs.x + 6)),
+        `${state} first tab starts after the 6px concave shoulder inset`,
       ).toBeLessThanOrEqual(1);
       expect(details.x).toBeLessThan(runtime.x);
       expect(details.flex).toBe('0 0 auto');
@@ -519,13 +505,9 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       expect(Math.abs(details.y - runtime.y)).toBeLessThanOrEqual(1);
       const selectedTab = state === 'runtime' ? runtime : details;
       const inactiveTab = state === 'runtime' ? details : runtime;
-      expect(selectedTab.color).toBe('rgb(154, 168, 255)');
-      expect(inactiveTab.color).toBe('rgb(164, 166, 170)');
-      expect(indicator.backgroundColor).toBe('rgb(154, 168, 255)');
-      expect(Math.abs(indicator.x - selectedTab.x)).toBeLessThanOrEqual(1);
-      expect(Math.abs(indicator.width - selectedTab.width)).toBeLessThanOrEqual(1);
-      expect(Math.abs(indicator.height - 2)).toBeLessThanOrEqual(0.1);
-      expect(indicator.y + indicator.height).toBeLessThanOrEqual(tabs.y + tabs.height + 1);
+      expect(selectedTab.color).toBe('rgb(226, 228, 232)');
+      expect(inactiveTab.color).toBe('rgb(179, 181, 184)');
+      expect(selectedTab.borderBottomWidth).toBe('0px');
       const textAlignment = tabTextAlignment[state];
       expect(textAlignment).toHaveLength(2);
       for (const alignment of textAlignment ?? []) {
@@ -539,15 +521,10 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     await expect(
       inspector.getByRole('tablist', { name: 'Utility views' }).getByRole('tab'),
     ).toHaveText(['Details', 'Runtime']);
-    expectOriginalTabs('empty');
+    expectConnectedTabs('empty');
     for (const state of ['selected', 'cleared', 'runtime'] as const) {
       const header = geometryFor(state, '[data-slot="utility-header"]');
       const tabs = geometryFor(state, '[role="tablist"][aria-label="Utility views"]');
-      const indicator = geometryFor(
-        state,
-        '[role="tablist"][aria-label="Utility views"] [data-slot="tabs-indicator"]',
-      );
-      const headerTitle = geometryFor(state, '[data-slot="utility-header"] h2');
       const close = geometryFor(state, '[data-slot="utility-header"] > button');
       const closeIcon = geometryFor(state, '[data-slot="utility-header"] > button svg');
       const surface = geometryFor(state, '[role="region"][aria-label^="Utility:"]');
@@ -559,20 +536,17 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       expect(Math.abs(tabs.y - baselineTabs.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(tabs.height - baselineTabs.height)).toBeLessThanOrEqual(1);
       expect(Math.abs(tabs.width - baselineTabs.width)).toBeLessThanOrEqual(1);
-      expect(Math.abs(indicator.height - baselineIndicator.height)).toBeLessThanOrEqual(0.1);
-      expect(Math.abs(headerTitle.x - baselineTitle.x)).toBeLessThanOrEqual(1);
-      expect(Math.abs(headerTitle.width - baselineTitle.width)).toBeLessThanOrEqual(1);
       expect(Math.abs(close.x - baselineClose.x)).toBeLessThanOrEqual(1);
       expect(Math.abs(close.y - baselineClose.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(closeIcon.x - baselineCloseIcon.x)).toBeLessThanOrEqual(1);
       expect(Math.abs(closeIcon.y - baselineCloseIcon.y)).toBeLessThanOrEqual(1);
-      expect(Math.abs(close.width - 30)).toBeLessThanOrEqual(0.1);
-      expect(Math.abs(close.height - 30)).toBeLessThanOrEqual(0.1);
+      expect(Math.abs(close.width - 28)).toBeLessThanOrEqual(0.1);
+      expect(Math.abs(close.height - 28)).toBeLessThanOrEqual(0.1);
       expect(Math.abs(surface.width - baselineSurface.width)).toBeLessThanOrEqual(1);
-      expect(Math.abs(close.right - (header.right - 14))).toBeLessThanOrEqual(1);
-      expect(Math.abs(tabs.x - (header.x + 14))).toBeLessThanOrEqual(1);
-      expect(Math.abs(tabs.right - (header.right - 14))).toBeLessThanOrEqual(1);
-      expectOriginalTabs(state);
+      expect(Math.abs(close.right - (header.right - 4))).toBeLessThanOrEqual(1);
+      expect(Math.abs(tabs.x - (header.x + 4))).toBeLessThanOrEqual(1);
+      expect(tabs.right).toBeLessThanOrEqual(close.x);
+      expectConnectedTabs(state);
     }
     // The empty cue is centered; the populated Inspector starts at the top.
     expect(
@@ -597,7 +571,6 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       '[role="region"][aria-label^="Utility:"]',
       '[data-slot="tabs-list"]',
       '[data-slot="utility-header"]',
-      '[data-slot="utility-header"] h2',
       '[data-slot="utility-header"] > button',
       '[data-slot="utility-header"] > button svg',
       '[role="tablist"][aria-label="Utility views"]',
@@ -759,7 +732,7 @@ test('compact Player Dock presents one readable dry-run status without moving tr
       primary: getRect('[data-slot="player-transport"] [data-slot="primary-transport"]'),
     };
   });
-  expect(geometry.dock?.height).toBe(92);
+  expect(geometry.dock?.height).toBe(76);
   expect(geometry.title).not.toBeNull();
   expect(geometry.status).not.toBeNull();
   expect(geometry.transport).not.toBeNull();

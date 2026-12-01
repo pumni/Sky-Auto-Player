@@ -967,10 +967,10 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
         '[data-slot="track-row"][data-playing="true"]',
       );
       const indicator = document.querySelector<HTMLElement>(
-        '[data-variant="segmented"] [data-slot="tabs-indicator"]',
+        '[data-variant="line"] [data-slot="tabs-indicator"]',
       );
       const activeTab = document.querySelector<HTMLElement>(
-        '[data-variant="segmented"] [data-slot="tabs-trigger"][aria-selected="true"]',
+        '[data-variant="line"] [data-slot="tabs-trigger"][aria-selected="true"]',
       );
       const createBtn = document.querySelector<HTMLElement>(
         '[data-slot="library-empty-playlists-create"]',
@@ -979,9 +979,8 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
         idleHoverBg: idle ? getComputedStyle(idle).backgroundColor : null,
         selectedBg: selected ? getComputedStyle(selected).backgroundColor : null,
         playingBg: playing ? getComputedStyle(playing).backgroundColor : null,
-        segmentedIndicatorBg: indicator ? getComputedStyle(indicator).backgroundColor : null,
-        segmentedIndicatorBorder: indicator ? getComputedStyle(indicator).borderColor : null,
-        segmentedActiveText: activeTab ? getComputedStyle(activeTab).color : null,
+        diagnosticsIndicatorBg: indicator ? getComputedStyle(indicator).backgroundColor : null,
+        diagnosticsActiveText: activeTab ? getComputedStyle(activeTab).color : null,
         createButtonBg: createBtn ? getComputedStyle(createBtn).backgroundColor : null,
         createButtonBorder: createBtn ? getComputedStyle(createBtn).borderColor : null,
       };

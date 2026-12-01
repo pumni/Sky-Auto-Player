@@ -991,7 +991,7 @@ test('forced colors retain control feedback and reduced motion removes overlay m
   await page.keyboard.press('Escape');
 });
 
-test('Light row hover, segmented boundary, forced-colors segmented label, and nested Select border meet design contracts', async ({
+test('Light row hover, connected tab surface, forced-colors tab label, and nested Select border meet design contracts', async ({
   page,
 }) => {
   await page.goto('/?mockPlaybackDurationMs=120000&mockStartDelayMs=5');
@@ -1019,35 +1019,41 @@ test('Light row hover, segmented boundary, forced-colors segmented label, and ne
     contrast(lightTheme['--text-secondary'], lightTheme['--row-hover']),
   ).toBeGreaterThanOrEqual(4.5);
 
-  // Light segmented indicator boundary and contrast
+  // Light connected tab surface and Diagnostics compact line indicator contrast
   await page.locator('button[aria-label$="utility panel"]').click();
   const utility = page.getByRole('region', { name: 'Utility: Song Details' });
   await expect(utility).toBeVisible();
   await utility.getByRole('tab', { name: 'Runtime' }).click();
   const diagnostics = page.getByRole('region', { name: 'Utility: Diagnostics' });
   await expect(diagnostics).toBeVisible();
-  const segList = diagnostics.getByRole('tablist', { name: 'Diagnostics views' });
-  const segIndicator = segList.locator('[data-slot="tabs-indicator"]');
-  const activeTab = segList.getByRole('tab', { name: 'Performance' });
-  const segStyles = await Promise.all([
-    segIndicator.evaluate((el) => {
+  const connectedActiveTab = diagnostics
+    .getByRole('tablist', { name: 'Utility views' })
+    .getByRole('tab', { name: 'Runtime' });
+  const diagList = diagnostics.getByRole('tablist', { name: 'Diagnostics views' });
+  const diagIndicator = diagList.locator('[data-slot="tabs-indicator"]');
+  const activeTab = diagList.getByRole('tab', { name: 'Performance' });
+  const tabStyles = await Promise.all([
+    connectedActiveTab.evaluate((el) => {
       const s = getComputedStyle(el);
-      return { bg: s.backgroundColor, border: s.borderColor };
+      return { bg: s.backgroundColor, color: s.color, borderTop: s.borderTopColor };
     }),
+    diagIndicator.evaluate((el) => getComputedStyle(el).backgroundColor),
     activeTab.evaluate((el) => getComputedStyle(el).color),
   ]);
-  expect(segStyles[0].bg).toBe(computedRgb(lightTheme['--control-active']));
-  expect(segStyles[0].border).toBe(computedRgb(lightTheme['--input']));
-  expect(contrast(segStyles[1], segStyles[0].bg)).toBeGreaterThanOrEqual(4.5);
+  expect(tabStyles[0].bg).toBe(computedRgb(lightTheme['--card']));
+  expect(tabStyles[0].borderTop).toBe(computedRgb(lightTheme['--border']));
+  expect(contrast(tabStyles[0].color, tabStyles[0].bg)).toBeGreaterThanOrEqual(4.5);
+  expect(tabStyles[1]).toBe(computedRgb(lightTheme['--accent-ink']));
+  expect(contrast(tabStyles[2], lightTheme['--card'])).toBeGreaterThanOrEqual(4.5);
 
-  // Light + forced-colors segmented active tab readability (HighlightText on Highlight)
+  // Light + forced-colors connected active tab readability (HighlightText on Highlight)
   await page.emulateMedia({ colorScheme: 'light', forcedColors: 'active' });
-  const forcedSeg = await Promise.all([
-    segIndicator.evaluate((el) => getComputedStyle(el).backgroundColor),
-    activeTab.evaluate((el) => getComputedStyle(el).color),
-  ]);
-  expect(forcedSeg[0]).not.toBe('rgba(0, 0, 0, 0)');
-  expect(forcedSeg[1]).not.toBe(forcedSeg[0]);
+  const forcedConnected = await connectedActiveTab.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { bg: s.backgroundColor, color: s.color };
+  });
+  expect(forcedConnected.bg).not.toBe('rgba(0, 0, 0, 0)');
+  expect(forcedConnected.color).not.toBe(forcedConnected.bg);
 
   // Nested Select popup uses --overlay-border in Light and Graphite
   await page.emulateMedia({ colorScheme: 'light', forcedColors: 'none' });
@@ -1365,12 +1371,12 @@ test('rendered control contrast, Switch visual cues, M15 child instant switch, a
     expectGlobalSearchBoundary(searchStyles, '--border', theme, `${mode} workbench search`);
     expect(await expectRenderedTextContrast(page, `${mode} workbench`)).toBeGreaterThanOrEqual(4.5);
 
-    // TrackRow wide typography (14/20/46px)
+    // TrackRow wide typography (14/20/40px)
     const rowTypography = await firstRow.evaluate((el) => {
       const style = getComputedStyle(el);
       return { fontSize: style.fontSize, lineHeight: style.lineHeight, height: style.height };
     });
-    expect(rowTypography).toEqual({ fontSize: '14px', lineHeight: '20px', height: '46px' });
+    expect(rowTypography).toEqual({ fontSize: '14px', lineHeight: '20px', height: '40px' });
 
     // PlaylistCreateDialog uses elevated popover surface + overlay border + high-contrast Input
     await page.locator('[data-slot="library-add-button"]').click();
@@ -1516,9 +1522,10 @@ test('shared primitive motion durations, normal-motion overlay interruption, and
   ).toEqual({ prop: 'opacity', dur: '0.1s' });
   await page.mouse.move(0, 0);
 
-  // M05 TabsIndicator (150ms)
+  // M05 TabsIndicator (150ms on Runtime line tabs)
   const utilityToggle = page.locator('button[aria-label$="utility panel"]');
   await utilityToggle.click();
+  await page.getByRole('tab', { name: 'Runtime' }).click();
   expect(
     await page
       .locator('[data-slot="tabs-indicator"]')
