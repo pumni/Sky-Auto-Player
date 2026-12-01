@@ -18,9 +18,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     RegisterClassExW, SC_MAXIMIZE, SC_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
     SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, WM_CANCELMODE,
     WM_CAPTURECHANGED, WM_DESTROY, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_SIZE, WM_SYSCOMMAND, WNDCLASSEXW,
-    WS_CHILD, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_OVERLAPPED, WS_VISIBLE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_SIZE,
+    WM_SYSCOMMAND, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_OVERLAPPED, WS_VISIBLE,
 };
 
 const TITLEBAR_HEIGHT: u32 = 40;
@@ -566,7 +566,12 @@ fn point_in_rect(lparam: LPARAM, rect: &RECT) -> bool {
 }
 
 unsafe fn release_inside(hwnd: HWND, message: u32, lparam: LPARAM) -> bool {
-    let mut rect = RECT::default();
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
     // SAFETY: called synchronously with the overlay's live HWND and a writable
     // stack RECT; these APIs do not retain the pointer.
     let valid = unsafe {
@@ -779,9 +784,7 @@ mod tests {
             right: -54,
             bottom: 0,
         };
-        let point = |x: i16, y: i16| {
-            ((x as u16 as u32) | ((y as u16 as u32) << 16)) as isize
-        };
+        let point = |x: i16, y: i16| ((x as u16 as u32) | ((y as u16 as u32) << 16)) as isize;
         assert!(point_in_rect(point(-100, -40), &rect));
         assert!(point_in_rect(point(-55, -1), &rect));
         assert!(!point_in_rect(point(-101, -40), &rect));
