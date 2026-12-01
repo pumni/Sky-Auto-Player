@@ -1,6 +1,6 @@
 # VQC-R2 visual evidence
 
-Captured from desktop source [`a50ae1f6beb8`](https://github.com/pumni/Sky-Auto-Player/commit/a50ae1f6beb8956f427ac031ca26113c913c0781) (desktop tree `fda41c163aab27f133664c79cf30568f3fd4b485`) with Playwright Chromium and the deterministic browser mock bridge. These are rendered app states, not native Tauri or gameplay evidence. The Profile captures use 800x560; the compact Settings captures use 640x448 and 640x320.
+Captured from desktop source [`9432582b998f`](https://github.com/pumni/Sky-Auto-Player/commit/9432582b998f1422a710c0a5bd4575fadabe5fc7) (desktop tree `300176299a44c0223b68f69f3f14bea4c2117ca0`) with Playwright Chromium and the deterministic browser mock bridge. These are rendered app states, not native Tauri or gameplay evidence. The Profile captures use 800x560; the compact Settings captures use 640x448 and 640x320.
 
 | Capture | Rendered state |
 | --- | --- |
