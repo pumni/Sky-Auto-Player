@@ -491,6 +491,22 @@ html[data-color-mode='light'] {
   }
 }
 
+/* Reveal only the overflowing scrollbars in the hovered workbench pane. Base UI
+   still owns overflow, scrolling and drag state; no new visibility timers. */
+@media (hover: hover) {
+  [data-workbench-pane]:hover [data-slot='scroll-area-scrollbar'] {
+    opacity: 1;
+    pointer-events: auto;
+    transition-duration: var(--duration-micro);
+  }
+}
+
+/* The keyboard-focus owner is the grid, while the visible outline belongs to its viewport. */
+[data-track-table-viewport]:has([data-slot='track-table-frame']:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 /* Inset hover surfaces preserve tab hit targets and keep selection geometry independent. */
 [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']::before,
 [data-slot='tabs-list'][data-variant='connected']

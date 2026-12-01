@@ -1,10 +1,15 @@
 import { Heart } from 'lucide-react';
-import { TRACK_TABLE_GRID_CLASS, TRACK_TABLE_HEADER_PADDING_CLASS } from './trackTableGeometry';
+import {
+  TRACK_TABLE_GRID_CLASS,
+  TRACK_TABLE_HEADER_HEIGHT_PX,
+  TRACK_TABLE_HEADER_PADDING_CLASS,
+} from './trackTableGeometry';
 
 export function TrackTableHeader() {
   return (
     <div
-      className={`sticky top-0 z-[1] h-8 bg-surface text-[11px] font-semibold leading-4 text-text-tertiary after:absolute after:bottom-0 after:h-px after:bg-border after:content-[''] ${TRACK_TABLE_GRID_CLASS} ${TRACK_TABLE_HEADER_PADDING_CLASS}`}
+      className={`sticky top-0 z-[1] shrink-0 bg-surface text-[11px] font-semibold leading-4 text-text-tertiary after:absolute after:bottom-0 after:h-px after:bg-border after:content-[''] ${TRACK_TABLE_GRID_CLASS} ${TRACK_TABLE_HEADER_PADDING_CLASS}`}
+      style={{ height: TRACK_TABLE_HEADER_HEIGHT_PX }}
       role="row"
       aria-rowindex={1}
     >

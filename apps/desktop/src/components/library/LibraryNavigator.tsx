@@ -10,6 +10,7 @@ import {
   ScrollAreaViewport,
 } from '../ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import { RAIL_TOGGLE_CLASS } from '../workbench/workbenchGeometry';
 import { LibraryAddMenu } from './LibraryAddMenu';
 import { LibraryConfirmDialog } from './LibraryConfirmDialog';
 import { LibraryNavItem } from './LibraryNavItem';
@@ -186,7 +187,7 @@ export function LibraryNavigator({
           ref={toggleButtonRef}
           variant="ghost"
           size="icon-sm"
-          className="h-[var(--pane-header-height)] w-[var(--rail-item-size)] flex-none border-0 bg-transparent p-0 !text-text-secondary hover:bg-control-hover hover:!text-foreground"
+          className={`${RAIL_TOGGLE_CLASS} border-0 bg-transparent !text-text-secondary hover:bg-control-hover hover:!text-foreground`}
           type="button"
           aria-label={collapsed ? 'Expand library navigator' : 'Collapse library navigator'}
           title={collapsed ? 'Expand library navigator' : 'Collapse library navigator'}

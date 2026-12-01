@@ -124,12 +124,8 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
           : 'Import failed. Try again with supported Sky sheet files or a folder that contains them.'
     : null;
 
-  return (
-    <section
-      className="@container/track-browser flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface"
-      aria-labelledby="track-browser-title"
-      data-slot="track-browser"
-    >
+  const browserHeader = (
+    <>
       <header
         data-slot="track-browser-header"
         className="relative flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] flex-none items-center gap-2 bg-surface px-3 @max-[440px]/track-browser:px-2"
@@ -239,6 +235,16 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
           )}
         </div>
       )}
+    </>
+  );
+
+  return (
+    <section
+      className="@container/track-browser flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface"
+      aria-labelledby="track-browser-title"
+      data-slot="track-browser"
+    >
+      {resultTotal === 0 && browserHeader}
       {loading && resultTotal === 0 ? (
         <div
           data-slot="library-empty-state"
@@ -316,7 +322,7 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
         </div>
       ) : (
         <>
-          <TrackTable useStore={useStore} locateSelectedRef={trackTableRef} />
+          <TrackTable useStore={useStore} locateSelectedRef={trackTableRef} header={browserHeader} />
           {isBuiltinSearch && (
             <BuiltinPager
               useStore={useStore}

@@ -14,6 +14,7 @@ import type { DesktopStoreHook, UtilityView } from '../../state/store';
 import { Button } from '../ui/button';
 import { Tabs, TabsContent } from '../ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import { RAIL_TOGGLE_CLASS } from '../workbench/workbenchGeometry';
 import type { DiagnosticsTab } from './DiagnosticsView';
 import { SongDetailsView } from './SongDetailsView';
 import { UtilityHeader } from './UtilityHeader';
@@ -225,7 +226,7 @@ export function UtilityPane({
             variant="ghost"
             size="icon-sm"
             ref={expandButtonRef}
-            className="h-[var(--pane-header-height)] w-[var(--rail-item-size)] flex-none p-0 text-text-secondary hover:bg-control-hover hover:text-foreground"
+            className={`${RAIL_TOGGLE_CLASS} text-text-secondary hover:bg-control-hover hover:text-foreground`}
             type="button"
             aria-label="Expand Inspector"
             title="Expand Inspector"

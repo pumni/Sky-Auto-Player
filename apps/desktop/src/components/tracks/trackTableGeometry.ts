@@ -1,4 +1,5 @@
 export const TRACK_ROW_HEIGHT_PX = 40;
+export const TRACK_TABLE_HEADER_HEIGHT_PX = 32;
 
 export const TRACK_TABLE_GRID_CLASS =
   'grid min-w-0 grid-cols-[36px_minmax(0,1fr)_32px_72px_76px] items-center gap-2 @max-[520px]/track-browser:grid-cols-[30px_minmax(0,1fr)_32px_76px] @max-[440px]/track-browser:grid-cols-[26px_minmax(0,1fr)_32px_70px] @max-[440px]/track-browser:gap-[5px]';
