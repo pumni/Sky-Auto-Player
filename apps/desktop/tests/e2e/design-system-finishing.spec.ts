@@ -761,35 +761,57 @@ test('expanded Playback Profile fits at 800 by 560 and keeps Select inside the v
   }
 });
 
-test('Settings scrollbars stay hidden through hover, focus, and an open Select', async ({
-  page,
-}) => {
+test('Settings scrollbar hover and popup isolation', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 320 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Open settings' }).click();
   const settings = page.getByRole('dialog', { name: 'Settings' });
   await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
+
   const scrollbars = settings.locator('[data-slot="scroll-area-scrollbar"]');
-  await expect.poll(() => scrollbars.count()).toBeGreaterThan(0);
+  const region = settings.locator('[data-slot="settings-content-scroll-region"]');
+  const viewport = region.locator('[data-settings-content]');
+  const scrollbar = region.locator('[data-slot="scroll-area-scrollbar"]');
+  await expect
+    .poll(() => viewport.evaluate((element) => element.scrollHeight > element.clientHeight))
+    .toBe(true);
+  await expect(scrollbar).toHaveCount(1);
 
   const expectAllHidden = async () => {
-    for (const scrollbar of await scrollbars.all()) {
-      await expect
-        .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).opacity))
-        .toBe('0');
-      await expect
-        .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).pointerEvents))
-        .toBe('none');
+    for (const bar of await scrollbars.all()) {
+      await expect(bar).toHaveCSS('opacity', '0');
+      await expect(bar).toHaveCSS('pointer-events', 'none');
     }
   };
+
+  // Category selection leaves the pointer over navigation. Establish an idle
+  // baseline outside both scroll regions before asserting their visibility.
+  await page.mouse.move(0, 0);
   await expectAllHidden();
-  await settings.locator('[data-slot="settings-content-scroll-region"]').hover();
+  const before = await viewport.evaluate((element) => ({
+    top: element.scrollTop,
+    width: element.clientWidth,
+  }));
+  await viewport.hover();
+  await expect(scrollbar).toHaveCSS('opacity', '1');
+  await expect(scrollbar).toHaveCSS('pointer-events', 'auto');
+  expect(
+    await viewport.evaluate((element) => ({
+      top: element.scrollTop,
+      width: element.clientWidth,
+    })),
+  ).toEqual(before);
+
+  await page.mouse.move(0, 0);
   await expectAllHidden();
   const categoryNavigation = settings.getByRole('navigation', { name: 'Settings categories' });
   await categoryNavigation.focus();
   await expect(categoryNavigation).toBeFocused();
   await expectAllHidden();
-  await settings.getByRole('combobox', { name: 'Dark palette' }).click();
+
+  // Keyboard activation isolates popup/focus behavior from pointer hover.
+  const palette = settings.getByRole('combobox', { name: 'Dark palette' });
+  await palette.press('Enter');
   await expect(page.locator('[data-slot="select-content"]:visible')).toBeVisible();
   await expectAllHidden();
 });
