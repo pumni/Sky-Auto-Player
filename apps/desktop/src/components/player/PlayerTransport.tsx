@@ -60,6 +60,11 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
     operationPending || playback.resumeRequest !== null || confirmationPending || recoveryPending;
   const currentSnapshot =
     playback.snapshot?.session_id === playback.sessionId ? playback.snapshot : null;
+  const armedPreroll =
+    hasSession &&
+    playback.state === 'starting' &&
+    currentSnapshot !== null &&
+    currentSnapshot.pre_roll_remaining_us > 0;
   const resumePending = playback.resumeRequest !== null;
   const resumeWaitingForFocus =
     resumePending && currentSnapshot !== null && currentSnapshot.focus_state !== 'focused';
@@ -67,11 +72,13 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
     (operationPending && !resumePending) ||
     playback.startRequestId !== null ||
     recoveryPending ||
-    (hasSession && ['starting', 'stopping', 'finished', 'failed'].includes(playback.state));
+    (hasSession &&
+      ['starting', 'stopping', 'finished', 'failed'].includes(playback.state) &&
+      !armedPreroll);
   const primaryCanStartPrepared = playback.prepared?.admission === 'ready';
   const primaryIsPlaying = active && playback.state === 'playing';
   const primaryIsPaused = active && playback.state === 'paused';
-  const primaryActsAsPause = primaryIsPlaying || resumePending;
+  const primaryActsAsPause = primaryIsPlaying || resumePending || armedPreroll;
   const primaryCanPlay = Boolean(selectedSongId || (playback.hasCurrentSong && contextCurrent));
   const stopCanAct =
     hasSession && ['starting', 'playing', 'paused', 'stopping'].includes(playback.state);
@@ -213,8 +220,7 @@ export function PlayerTransport({ useStore }: PlayerTransportProps) {
                     (!primaryCanStartPrepared && !primaryCanPlay)))
               }
               onClick={() => {
-                if (resumePending) void pause();
-                else if (primaryIsPlaying) void pause();
+                if (resumePending || primaryIsPlaying || armedPreroll) void pause();
                 else if (primaryIsPaused) void resume();
                 else if (primaryCanStartPrepared) void start();
                 else void prepareAndMaybeStart(false);

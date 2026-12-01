@@ -212,6 +212,7 @@ pub struct StartupOrderingHook {
     focus_gate_rejected_count: AtomicU64,
     interrupted_wait_count: AtomicU64,
     interrupted_wait_evidence: std::sync::Mutex<Option<InterruptedWaitEvidence>>,
+    cleanup_focus_withheld_count: AtomicU64,
     prepared_schedule_executor_consumption_count: AtomicU64,
     watchdog_hold: AtomicBool,
     watchdog_waiting: AtomicBool,
@@ -276,6 +277,10 @@ pub enum StartupCheckpoint {
     DispatchWait = 17,
     #[cfg(any(test, feature = "test-support"))]
     ModifierTimeoutBoundary = 18,
+    #[cfg(any(test, feature = "test-support"))]
+    PauseCleanupAdmission = 19,
+    #[cfg(any(test, feature = "test-support"))]
+    PauseWait = 20,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -521,6 +526,17 @@ impl StartupOrderingHook {
 
     pub fn down_sender_attempt_count(&self) -> u64 {
         self.down_sender_attempt_count.load(Ordering::Acquire)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn record_cleanup_focus_withheld(&self) {
+        self.cleanup_focus_withheld_count
+            .fetch_add(1, Ordering::AcqRel);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cleanup_focus_withheld_count(&self) -> u64 {
+        self.cleanup_focus_withheld_count.load(Ordering::Acquire)
     }
 
     pub(crate) fn record_focus_gate_rejected(&self) {

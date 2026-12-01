@@ -1373,6 +1373,688 @@ fn production_worker_focus_return_cleanup_waits_for_explicit_resume_with_mock_se
     assert_eq!(send_call_count.load(Ordering::SeqCst), 4);
 }
 
+#[test]
+fn armed_preroll_focus_return_stays_paused_until_explicit_resume() {
+    struct ForegroundOverrideReset;
+    impl Drop for ForegroundOverrideReset {
+        fn drop(&mut self) {
+            sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+            sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
+        }
+    }
+
+    const TARGET_HWND: isize = 123;
+    const TARGET_PID: u32 = 77;
+    let startup_hook = Arc::new(StartupOrderingHook::default());
+    startup_hook.arm_startup_checkpoint(StartupCheckpoint::InitialWait, 1);
+    let send_calls = Arc::new(AtomicU64::new(0));
+    let mut fault_script = FaultInjectionScript::none();
+    fault_script.send_call_count = Some(Arc::clone(&send_calls));
+    let mut options = test_session_options(
+        startup_boundary_schedule(),
+        1,
+        BackendConfig::Mock {
+            latency_base_us: 0,
+            latency_per_key_us: 0,
+            fault_script,
+        },
+    );
+    options.focus.require_focus = true;
+    options.startup_ordering_hook = Some(Arc::clone(&startup_hook));
+
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundOverrideReset;
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    let session = NativeDispatchSession::new(options).expect("pre-roll focus session");
+    let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
+    session.bind_initial_target_for_test(TARGET_HWND);
+    session
+        .bind_window_identity_authority_for_test(
+            sky_dispatch_win32::focus::WindowIdentityAuthority::synthetic_for_test(
+                TARGET_HWND,
+                TARGET_PID,
+            ),
+            TARGET_PID,
+        )
+        .expect("bind mock focus owner");
+    session.set_focus_hint(true);
+    session.arm(1_000_000).expect("arm future pre-roll epoch");
+    assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+    assert_eq!(session.poll_state().status, EnginePollStatus::Preroll);
+    assert_eq!(send_calls.load(Ordering::Acquire), 0);
+
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(456));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(88)));
+    session.set_focus_hint(false);
+    startup_hook.release_startup_checkpoint();
+    let pause_deadline = Instant::now() + Duration::from_secs(3);
+    let paused = loop {
+        let snapshot = session.snapshot();
+        if snapshot.is_paused {
+            break snapshot;
+        }
+        assert!(
+            Instant::now() < pause_deadline,
+            "focus loss did not pause pre-roll: {snapshot:?}"
+        );
+        std::thread::yield_now();
+    };
+    assert_eq!(paused.status, EnginePollStatus::Paused.as_str());
+    assert!(paused.pre_roll_remaining_us > 0);
+    assert_eq!(send_calls.load(Ordering::Acquire), 0);
+
+    // Positively restore focus but withhold Resume. Stop at the worker's next
+    // stable paused wait to prove focus return alone cannot release the clock.
+    startup_hook.arm_startup_checkpoint(StartupCheckpoint::PauseCleanupAdmission, 1);
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    session.set_focus_hint(true);
+    assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+    startup_hook.arm_startup_checkpoint(StartupCheckpoint::PauseWait, 1);
+    startup_hook.release_startup_checkpoint();
+    assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+    assert!(session.snapshot().is_paused);
+    assert!(session.snapshot().pre_roll_remaining_us > 0);
+    assert_eq!(send_calls.load(Ordering::Acquire), 0);
+
+    let pause_generation = session.pause_control_projection().0;
+    startup_hook.arm_startup_checkpoint(StartupCheckpoint::FirstDownCommitted, 1);
+    session
+        .resume_for_generation(pause_generation)
+        .expect("explicit foreground Resume for current pause");
+    startup_hook.release_startup_checkpoint();
+    let preroll_deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let snapshot = session.snapshot();
+        if !snapshot.is_paused && snapshot.status == EnginePollStatus::Preroll.as_str() {
+            assert!(snapshot.pre_roll_remaining_us > 0);
+            break;
+        }
+        assert!(
+            Instant::now() < preroll_deadline,
+            "Resume did not restore pre-roll: {snapshot:?}"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(send_calls.load(Ordering::Acquire), 0);
+
+    // A second focus loss during the restored pre-roll accepts an explicit
+    // background Resume, but commits it only after the target returns.
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(456));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(88)));
+    session.set_focus_hint(false);
+    let second_pause_deadline = Instant::now() + Duration::from_secs(3);
+    let second_paused = loop {
+        let snapshot = session.snapshot();
+        if snapshot.is_paused {
+            break snapshot;
+        }
+        assert!(
+            Instant::now() < second_pause_deadline,
+            "second focus loss did not pause the retained pre-roll: {snapshot:?}"
+        );
+        std::thread::yield_now();
+    };
+    assert_eq!(second_paused.status, EnginePollStatus::Paused.as_str());
+    assert!(second_paused.pre_roll_remaining_us > 0);
+    assert_eq!(send_calls.load(Ordering::Acquire), 0);
+    let background_pause_generation = session.pause_control_projection().0;
+    session
+        .resume_for_generation(background_pause_generation)
+        .expect("explicit background Resume during pre-roll");
+    assert_eq!(
+        session.pause_control_projection(),
+        (background_pause_generation, true),
+        "background Resume is pending for the exact paused generation"
+    );
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    session.set_focus_hint(true);
+
+    assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+    assert_eq!(
+        send_calls.load(Ordering::Acquire),
+        1,
+        "one authored Down after the retained epoch"
+    );
+    startup_hook.release_startup_checkpoint();
+    assert!(session.join(Duration::from_secs(5)).expect("worker join"));
+    let final_snapshot = session.snapshot();
+    assert_eq!(final_snapshot.status, EnginePollStatus::Finished.as_str());
+    assert_eq!(final_snapshot.terminal_error, None);
+    assert_eq!(
+        send_calls.load(Ordering::Acquire),
+        2,
+        "no onset replay; one Down/Up pair"
+    );
+    assert_eq!(startup_hook.down_sender_attempt_count(), 1);
+}
+
+#[test]
+fn stop_and_system_suspend_remain_terminal_during_acknowledged_preroll_pause() {
+    for system_suspend in [false, true] {
+        let startup_hook = Arc::new(StartupOrderingHook::default());
+        startup_hook.arm_startup_checkpoint(StartupCheckpoint::InitialWait, 1);
+        let send_calls = Arc::new(AtomicU64::new(0));
+        let mut fault_script = FaultInjectionScript::none();
+        fault_script.send_call_count = Some(Arc::clone(&send_calls));
+        let mut options = test_session_options(
+            startup_boundary_schedule(),
+            1,
+            BackendConfig::Mock {
+                latency_base_us: 0,
+                latency_per_key_us: 0,
+                fault_script,
+            },
+        );
+        options.startup_ordering_hook = Some(Arc::clone(&startup_hook));
+        let session = NativeDispatchSession::new(options).expect("pre-roll terminal session");
+        let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
+        session.bind_initial_target_for_test(123);
+        session.arm(1_000_000).expect("arm future pre-roll epoch");
+        assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+        assert_eq!(session.poll_state().status, EnginePollStatus::Preroll);
+
+        let pause_token = session
+            .pause_with_timing_token()
+            .expect("pause before terminal control");
+        startup_hook.release_startup_checkpoint();
+        let pause_deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if session
+                .pause_timing_result(pause_token)
+                .expect("pause acknowledgment result")
+                .is_some()
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < pause_deadline,
+                "pre-roll Pause was not acknowledged before terminal control"
+            );
+            std::thread::yield_now();
+        }
+        let paused = session.snapshot();
+        assert_eq!(paused.status, EnginePollStatus::Paused.as_str());
+        assert!(paused.pre_roll_remaining_us > 0);
+        assert_eq!(send_calls.load(Ordering::Acquire), 0);
+
+        if system_suspend {
+            assert!(session.notify_system_power(true));
+        } else {
+            session.quit().expect("Stop during paused pre-roll");
+        }
+        assert!(
+            session
+                .join(Duration::from_secs(5))
+                .expect("terminal worker join")
+        );
+        let terminal = session.snapshot();
+        assert_eq!(
+            session.terminal_outcome(),
+            Some(if system_suspend {
+                "system_suspend"
+            } else {
+                "quit"
+            })
+        );
+        assert_eq!(terminal.final_release_obligation_mask, 0);
+        assert_eq!(terminal.active_count, 0);
+        assert_eq!(terminal.possibly_active_count, 0);
+        assert_eq!(
+            send_calls.load(Ordering::Acquire),
+            0,
+            "pre-roll terminal path sends no input"
+        );
+    }
+}
+
+#[test]
+fn production_worker_supersedes_resume_when_focus_is_lost_before_first_cleanup_up() {
+    struct ForegroundOverrideReset;
+    impl Drop for ForegroundOverrideReset {
+        fn drop(&mut self) {
+            sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+            sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
+        }
+    }
+
+    const TARGET_HWND: isize = 123;
+    const TARGET_PID: u32 = 77;
+    let schedule = sky_dispatch_core::plan::build_onset_plan(
+        &[OnsetChordInput {
+            source_action_index: 0,
+            scheduled_us: 0,
+            scan_codes: smallvec::smallvec![0x15],
+        }],
+        &[0x15],
+        100_000,
+    )
+    .expect("single onset cleanup schedule");
+    let startup_hook = Arc::new(StartupOrderingHook::default());
+    startup_hook.arm_startup_checkpoint(StartupCheckpoint::FirstDownCommitted, 1);
+    let send_calls = Arc::new(AtomicU64::new(0));
+    let mut fault_script = FaultInjectionScript::none();
+    fault_script.send_call_count = Some(Arc::clone(&send_calls));
+    let mut options = test_session_options(
+        schedule,
+        1,
+        BackendConfig::Mock {
+            latency_base_us: 0,
+            latency_per_key_us: 0,
+            fault_script,
+        },
+    );
+    options.focus.require_focus = true;
+    options.startup_ordering_hook = Some(Arc::clone(&startup_hook));
+
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundOverrideReset;
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    let session = NativeDispatchSession::new(options).expect("focus cleanup worker");
+    let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
+    session.bind_initial_target_for_test(TARGET_HWND);
+    session
+        .bind_window_identity_authority_for_test(
+            sky_dispatch_win32::focus::WindowIdentityAuthority::synthetic_for_test(
+                TARGET_HWND,
+                TARGET_PID,
+            ),
+            TARGET_PID,
+        )
+        .expect("bind target owner authority");
+    session.set_focus_hint(true);
+    session.arm(0).expect("arm production worker");
+    assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(456));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(88)));
+    session.set_focus_hint(false);
+    startup_hook.release_startup_checkpoint();
+    let pause_deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if session.snapshot_lite().is_paused {
+            break;
+        }
+        assert!(
+            Instant::now() < pause_deadline,
+            "focus pause was not acknowledged"
+        );
+        std::thread::yield_now();
+    }
+    let first_pause_generation = session.pause_control_projection().0;
+    session
+        .resume_for_generation(first_pause_generation)
+        .expect("explicit background Resume awaiting focus return");
+    assert_eq!(
+        session.pause_control_projection(),
+        (first_pause_generation, true),
+        "background Resume remains pending on its observed pause generation"
+    );
+
+    startup_hook.arm_startup_checkpoint(StartupCheckpoint::PauseCleanupAdmission, 1);
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    session.set_focus_hint(true);
+    assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+    assert_eq!(
+        send_calls.load(Ordering::Acquire),
+        1,
+        "no Up before the cleanup admission boundary"
+    );
+
+    // The worker already positively checked the exact target before reaching
+    // this checkpoint. A loss at the cleanup's first fresh authority sample
+    // is a new edge and must supersede that generation's pending Resume.
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(456));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(88)));
+    session.set_focus_hint(false);
+    startup_hook.release_startup_checkpoint();
+    let withheld_deadline = Instant::now() + Duration::from_secs(3);
+    while startup_hook.cleanup_focus_withheld_count() == 0 {
+        let snapshot = session.snapshot_lite();
+        assert!(
+            Instant::now() < withheld_deadline,
+            "pre-Up focus loss became terminal: {snapshot:?}"
+        );
+        assert!(!snapshot.has_terminal_error);
+        std::thread::yield_now();
+    }
+    assert_eq!(startup_hook.cleanup_focus_withheld_count(), 1);
+    assert_eq!(
+        session.resume_disposition(first_pause_generation),
+        crate::engine::ResumeDisposition::Superseded
+    );
+    assert!(session.snapshot_lite().is_paused);
+    assert!(!session.snapshot_lite().has_terminal_error);
+    assert_eq!(
+        send_calls.load(Ordering::Acquire),
+        1,
+        "NotForeground before Up invokes no sender"
+    );
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    session.set_focus_hint(true);
+    let cleanup_deadline = Instant::now() + Duration::from_secs(3);
+    while send_calls.load(Ordering::Acquire) < 2 {
+        assert!(
+            Instant::now() < cleanup_deadline,
+            "focus return did not retry the retained Up"
+        );
+        std::thread::yield_now();
+    }
+    assert!(
+        session.snapshot_lite().is_paused,
+        "focus return cannot auto-resume the superseded intent"
+    );
+    assert_eq!(
+        send_calls.load(Ordering::Acquire),
+        2,
+        "one Up resolves the original journal obligation"
+    );
+    assert_eq!(
+        startup_hook.down_sender_attempt_count(),
+        1,
+        "no committed onset is replayed"
+    );
+
+    let fresh_pause_generation = session.pause_control_projection().0;
+    session
+        .resume_for_generation(fresh_pause_generation)
+        .expect("fresh explicit Resume after verified cleanup");
+    assert!(session.join(Duration::from_secs(5)).expect("worker join"));
+    let snapshot = session.snapshot();
+    assert_eq!(snapshot.status, EnginePollStatus::Finished.as_str());
+    assert_eq!(snapshot.terminal_error, None);
+    assert_eq!(startup_hook.down_sender_attempt_count(), 1);
+    assert_eq!(send_calls.load(Ordering::Acquire), 2);
+}
+
+#[test]
+fn production_worker_defers_focus_loss_after_up_until_probe_is_reauthorized() {
+    struct ForegroundOverrideReset;
+
+    impl Drop for ForegroundOverrideReset {
+        fn drop(&mut self) {
+            sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+            sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
+        }
+    }
+
+    const TARGET_HWND: isize = 123;
+    const TARGET_PID: u32 = 77;
+    let chords = [OnsetChordInput {
+        source_action_index: 0,
+        scheduled_us: 0,
+        scan_codes: smallvec::smallvec![0x15],
+    }];
+    let schedule = sky_dispatch_core::plan::build_onset_plan(&chords, &[0x15], 100_000)
+        .expect("single onset cleanup schedule");
+    let startup_hook = Arc::new(StartupOrderingHook::default());
+    startup_hook.arm_startup_checkpoint(StartupCheckpoint::FirstDownCommitted, 1);
+    let send_calls = Arc::new(AtomicU64::new(0));
+    let cleanup_probe_calls = Arc::new(AtomicU64::new(0));
+    let (probe_entered_tx, probe_entered_rx) = std::sync::mpsc::channel();
+    let (release_probe_tx, release_probe_rx) = std::sync::mpsc::channel();
+    let mut fault_script = FaultInjectionScript::none();
+    fault_script.send_call_count = Some(Arc::clone(&send_calls));
+    fault_script.cleanup_probe_call_count = Some(Arc::clone(&cleanup_probe_calls));
+    fault_script.first_cleanup_probe_entered = Some(Arc::new(probe_entered_tx));
+    fault_script.release_first_cleanup_probe =
+        Some(Arc::new(std::sync::Mutex::new(release_probe_rx)));
+    let mut options = test_session_options(
+        schedule,
+        1,
+        BackendConfig::Mock {
+            latency_base_us: 0,
+            latency_per_key_us: 0,
+            fault_script,
+        },
+    );
+    options.focus.require_focus = true;
+    options.startup_ordering_hook = Some(Arc::clone(&startup_hook));
+
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundOverrideReset;
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    let session = NativeDispatchSession::new(options).expect("focus cleanup worker");
+    let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
+    session.bind_initial_target_for_test(TARGET_HWND);
+    session
+        .bind_window_identity_authority_for_test(
+            sky_dispatch_win32::focus::WindowIdentityAuthority::synthetic_for_test(
+                TARGET_HWND,
+                TARGET_PID,
+            ),
+            TARGET_PID,
+        )
+        .expect("bind target owner authority");
+    session.set_focus_hint(true);
+    session.arm(0).expect("arm production worker");
+    assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+    assert_eq!(send_calls.load(Ordering::Acquire), 1);
+
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(456));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(88)));
+    session.set_focus_hint(false);
+    startup_hook.release_startup_checkpoint();
+    let pause_deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let snapshot = session.snapshot_lite();
+        if snapshot.is_paused {
+            assert_eq!(snapshot.status, EnginePollStatus::Paused.as_str());
+            break;
+        }
+        assert!(
+            Instant::now() < pause_deadline,
+            "focus pause was not acknowledged: {snapshot:?}"
+        );
+        std::thread::yield_now();
+    }
+    let first_pause_generation = session.pause_control_projection().0;
+    session
+        .resume()
+        .expect("explicit Resume may wait for the first foreground return");
+    assert_eq!(
+        session.pause_control_projection(),
+        (first_pause_generation, true),
+        "background Resume remains generation-bound and pending"
+    );
+
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    session.set_focus_hint(true);
+    probe_entered_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("worker reached the cleanup probe after its verified Up");
+    assert_eq!(
+        send_calls.load(Ordering::Acquire),
+        2,
+        "Down and one safety Up"
+    );
+
+    // The probe is held after transport confirmation but before the worker's
+    // post-probe foreground authority check. Loss here must retain probe-only
+    // journal state and remain an acknowledged pause.
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(456));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(88)));
+    session.set_focus_hint(false);
+    release_probe_tx
+        .send(())
+        .expect("release deterministic cleanup probe gate");
+    let loss_deadline = Instant::now() + Duration::from_secs(3);
+    while startup_hook.cleanup_focus_withheld_count() == 0 {
+        let snapshot = session.snapshot_lite();
+        assert!(
+            Instant::now() < loss_deadline,
+            "cleanup focus loss became terminal: {snapshot:?}"
+        );
+        assert!(!snapshot.has_terminal_error);
+        std::thread::yield_now();
+    }
+    assert_eq!(startup_hook.cleanup_focus_withheld_count(), 1);
+    assert_eq!(
+        session.snapshot_lite().status,
+        EnginePollStatus::Paused.as_str()
+    );
+    assert_eq!(
+        session.resume_disposition(first_pause_generation),
+        crate::engine::ResumeDisposition::Superseded,
+        "fresh foreground followed by cleanup focus loss supersedes the affected Resume"
+    );
+    assert!(!session.snapshot_lite().has_terminal_error);
+    assert_eq!(send_calls.load(Ordering::Acquire), 2);
+
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    session.set_focus_hint(true);
+    let recheck_deadline = Instant::now() + Duration::from_secs(3);
+    while cleanup_probe_calls.load(Ordering::Acquire) < 2 {
+        assert!(
+            Instant::now() < recheck_deadline,
+            "probe-only obligation was not rechecked"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        send_calls.load(Ordering::Acquire),
+        2,
+        "probe-only recovery must not repeat Up"
+    );
+    assert!(
+        session.snapshot_lite().is_paused,
+        "focus return cannot auto-resume"
+    );
+    let fresh_pause_generation = session.pause_control_projection().0;
+    assert!(fresh_pause_generation > first_pause_generation);
+    assert!(!session.pause_control_projection().1);
+    assert_eq!(
+        startup_hook.down_sender_attempt_count(),
+        1,
+        "the committed onset is not replayed"
+    );
+
+    session
+        .resume_for_generation(fresh_pause_generation)
+        .expect("fresh explicit Resume after cleanup verification");
+    assert!(session.join(Duration::from_secs(5)).expect("worker join"));
+    let final_snapshot = session.snapshot();
+    assert_eq!(final_snapshot.status, EnginePollStatus::Finished.as_str());
+    assert_eq!(final_snapshot.terminal_error, None);
+    assert_eq!(startup_hook.down_sender_attempt_count(), 1);
+    assert_eq!(send_calls.load(Ordering::Acquire), 2);
+}
+
+#[test]
+fn production_worker_keeps_held_probe_terminal_when_focus_is_lost_after_probe() {
+    struct ForegroundOverrideReset;
+    impl Drop for ForegroundOverrideReset {
+        fn drop(&mut self) {
+            sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+            sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
+        }
+    }
+
+    const TARGET_HWND: isize = 123;
+    const TARGET_PID: u32 = 77;
+    let schedule = sky_dispatch_core::plan::build_onset_plan(
+        &[OnsetChordInput {
+            source_action_index: 0,
+            scheduled_us: 0,
+            scan_codes: smallvec::smallvec![0x15],
+        }],
+        &[0x15],
+        100_000,
+    )
+    .expect("single onset cleanup schedule");
+    let startup_hook = Arc::new(StartupOrderingHook::default());
+    startup_hook.arm_startup_checkpoint(StartupCheckpoint::FirstDownCommitted, 1);
+    let send_calls = Arc::new(AtomicU64::new(0));
+    let force_held_probe = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (probe_entered_tx, probe_entered_rx) = std::sync::mpsc::channel();
+    let (release_probe_tx, release_probe_rx) = std::sync::mpsc::channel();
+    let mut fault_script = FaultInjectionScript::none();
+    fault_script.send_call_count = Some(Arc::clone(&send_calls));
+    fault_script.force_held_probe = Some(Arc::clone(&force_held_probe));
+    fault_script.first_cleanup_probe_entered = Some(Arc::new(probe_entered_tx));
+    fault_script.release_first_cleanup_probe =
+        Some(Arc::new(std::sync::Mutex::new(release_probe_rx)));
+    let mut options = test_session_options(
+        schedule,
+        1,
+        BackendConfig::Mock {
+            latency_base_us: 0,
+            latency_per_key_us: 0,
+            fault_script,
+        },
+    );
+    options.focus.require_focus = true;
+    options.startup_ordering_hook = Some(Arc::clone(&startup_hook));
+
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundOverrideReset;
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    let session = NativeDispatchSession::new(options).expect("focus cleanup worker");
+    let _checkpoint_release = StartupCheckpointReleaseGuard(Arc::clone(&startup_hook));
+    session.bind_initial_target_for_test(TARGET_HWND);
+    session
+        .bind_window_identity_authority_for_test(
+            sky_dispatch_win32::focus::WindowIdentityAuthority::synthetic_for_test(
+                TARGET_HWND,
+                TARGET_PID,
+            ),
+            TARGET_PID,
+        )
+        .expect("bind target owner authority");
+    session.set_focus_hint(true);
+    session.arm(0).expect("arm production worker");
+    assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(456));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(88)));
+    session.set_focus_hint(false);
+    startup_hook.release_startup_checkpoint();
+    let pause_deadline = Instant::now() + Duration::from_secs(3);
+    while !session.snapshot_lite().is_paused {
+        assert!(
+            Instant::now() < pause_deadline,
+            "focus pause was not acknowledged"
+        );
+        std::thread::yield_now();
+    }
+
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+    session.set_focus_hint(true);
+    probe_entered_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("worker reached held cleanup probe");
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(456));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(88)));
+    session.set_focus_hint(false);
+    release_probe_tx.send(()).expect("release held probe gate");
+
+    assert!(
+        session
+            .join(Duration::from_secs(5))
+            .expect("terminal worker join")
+    );
+    let snapshot = session.snapshot();
+    assert_eq!(snapshot.status, EnginePollStatus::Error.as_str());
+    assert!(snapshot.terminal_error.is_some());
+    assert_eq!(startup_hook.cleanup_focus_withheld_count(), 0);
+    assert_eq!(
+        send_calls.load(Ordering::Acquire),
+        2,
+        "held probe does not trigger another Up"
+    );
+    assert_eq!(snapshot.final_release_obligation_mask, 1);
+}
+
 #[cfg(all(feature = "test-support", windows))]
 #[test]
 fn actual_worker_wait_path_drops_waitable_timer_after_session_exit() {

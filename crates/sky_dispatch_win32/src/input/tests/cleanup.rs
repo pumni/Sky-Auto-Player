@@ -42,6 +42,166 @@ fn focus_loss_probe_cannot_report_cleanup_success() {
     assert_eq!(state.release_obligation_mask(), 0x0001);
 }
 
+#[test]
+fn resumable_cleanup_records_positive_focus_loss_before_first_up() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const TARGET: isize = 311;
+    let send_calls = Arc::new(AtomicUsize::new(0));
+    let send_calls_for_emitter = Arc::clone(&send_calls);
+    let mut backend = TrackedKeyState::new();
+    backend.active_mask = 1;
+    backend.set_release_owner_proof_for_test(
+        1,
+        crate::input::ReleaseOwnerProof::new(TARGET, 31, None, None).expect("release owner proof"),
+    );
+    backend.set_emitter(move |codes, key_up| {
+        assert!(key_up);
+        send_calls_for_emitter.fetch_add(1, Ordering::AcqRel);
+        test_send_result(codes.len() as u8, codes.len() as u8, 0)
+    });
+    backend.set_probe(|_, _| InstrumentPhysicalState::AllUp);
+
+    let outcome = backend.release_tracked_with_attempt_admission_and_drain_control(
+        TARGET,
+        |_, _| Ok(()),
+        || {
+            Ok(crate::input::CleanupDrainDecision {
+                terminal_requested: false,
+                origin_foreground: false,
+            })
+        },
+    );
+
+    assert_eq!(send_calls.load(Ordering::Acquire), 0);
+    assert_eq!(outcome.needs_up_mask, 1);
+    assert_eq!(outcome.needs_probe_mask, 0);
+    assert_eq!(
+        outcome.focus_withheld,
+        Some(crate::input::CleanupFocusWithheld {
+            stage: crate::input::CleanupFocusWithheldStage::BeforeUp,
+            foreground_restored_before_loss: false,
+            probe_observation: None,
+        })
+    );
+    assert_eq!(backend.release_obligation_mask(), 1);
+}
+
+#[test]
+fn resumable_cleanup_preserves_probe_only_obligation_after_fresh_focus_loss() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const TARGET: isize = 312;
+    let send_calls = Arc::new(AtomicUsize::new(0));
+    let send_calls_for_emitter = Arc::clone(&send_calls);
+    let probe_calls = Arc::new(AtomicUsize::new(0));
+    let probe_calls_for_probe = Arc::clone(&probe_calls);
+    let mut backend = TrackedKeyState::new();
+    backend.active_mask = 1;
+    backend.set_release_owner_proof_for_test(
+        1,
+        crate::input::ReleaseOwnerProof::new(TARGET, 32, None, None).expect("release owner proof"),
+    );
+    backend.set_emitter(move |codes, key_up| {
+        assert!(key_up);
+        send_calls_for_emitter.fetch_add(1, Ordering::AcqRel);
+        test_send_result(codes.len() as u8, codes.len() as u8, 0)
+    });
+    backend.set_probe(move |_, _| {
+        probe_calls_for_probe.fetch_add(1, Ordering::AcqRel);
+        InstrumentPhysicalState::AllUp
+    });
+
+    let mut drain_sample = 0;
+    let deferred = backend.release_tracked_with_attempt_admission_and_drain_control(
+        TARGET,
+        |_, _| Ok(()),
+        || {
+            let sample = drain_sample;
+            drain_sample += 1;
+            Ok(crate::input::CleanupDrainDecision {
+                terminal_requested: false,
+                origin_foreground: sample != 3,
+            })
+        },
+    );
+    assert_eq!(
+        drain_sample, 4,
+        "the probe is checked before and after observation"
+    );
+    assert_eq!(send_calls.load(Ordering::Acquire), 1);
+    assert_eq!(probe_calls.load(Ordering::Acquire), 1);
+    assert_eq!(deferred.needs_up_mask, 0);
+    assert_eq!(deferred.needs_probe_mask, 1);
+    assert_eq!(
+        deferred.focus_withheld,
+        Some(crate::input::CleanupFocusWithheld {
+            stage: crate::input::CleanupFocusWithheldStage::AfterProbe,
+            foreground_restored_before_loss: true,
+            probe_observation: Some(crate::input::TerminalProbeVerdict::AllUp),
+        })
+    );
+    assert_eq!(backend.needs_probe_mask, 1);
+    assert_eq!(backend.needs_up_mask(), 0);
+
+    let recovered = backend.release_tracked_with_attempt_admission_and_drain_control(
+        TARGET,
+        |_, _| Ok(()),
+        || {
+            Ok(crate::input::CleanupDrainDecision {
+                terminal_requested: false,
+                origin_foreground: true,
+            })
+        },
+    );
+    assert!(recovered.release_outcome.released_successfully);
+    assert_eq!(
+        send_calls.load(Ordering::Acquire),
+        1,
+        "probe-only recovery never resends Up"
+    );
+    assert_eq!(probe_calls.load(Ordering::Acquire), 2);
+    assert_eq!(backend.release_obligation_mask(), 0);
+}
+
+#[test]
+fn resumable_cleanup_does_not_hide_held_probe_when_focus_is_lost_after_probe() {
+    const TARGET: isize = 313;
+    let mut backend = TrackedKeyState::new();
+    backend.active_mask = 1;
+    backend.set_release_owner_proof_for_test(
+        1,
+        crate::input::ReleaseOwnerProof::new(TARGET, 33, None, None).expect("release owner proof"),
+    );
+    backend.set_emitter(|codes, key_up| {
+        assert!(key_up);
+        test_send_result(codes.len() as u8, codes.len() as u8, 0)
+    });
+    backend.set_probe(|_, _| InstrumentPhysicalState::Held(vec![0x15].into()));
+
+    let mut drain_sample = 0;
+    let outcome = backend.release_tracked_with_attempt_admission_and_drain_control(
+        TARGET,
+        |_, _| Ok(()),
+        || {
+            let sample = drain_sample;
+            drain_sample += 1;
+            Ok(crate::input::CleanupDrainDecision {
+                terminal_requested: false,
+                origin_foreground: sample != 3,
+            })
+        },
+    );
+
+    assert_eq!(
+        outcome.focus_withheld.unwrap().probe_observation,
+        Some(crate::input::TerminalProbeVerdict::Held(1))
+    );
+    assert_eq!(outcome.needs_probe_mask, 1);
+    assert_eq!(backend.release_obligation_mask(), 1);
+    assert!(!outcome.release_outcome.released_successfully);
+}
+
 #[cfg(feature = "test-support")]
 #[test]
 fn foreground_change_after_cleanup_send_keeps_verified_release_unavailable() {

@@ -150,9 +150,13 @@ export function createPlaybackTransportActions(
       const sessionId = playback.sessionId;
       const cancelResume = playback.state === 'paused' && playback.resumeRequest !== null;
       const canceledResumeGeneration = playback.resumeRequest?.pauseGeneration;
+      const pausedArmedPreroll =
+        playback.state === 'starting' &&
+        playback.snapshot?.session_id === sessionId &&
+        (playback.snapshot?.pre_roll_remaining_us ?? 0) > 0;
       if (
         !sessionId ||
-        !(playback.state === 'playing' || cancelResume) ||
+        !(playback.state === 'playing' || pausedArmedPreroll || cancelResume) ||
         (playback.transportOperation !== null && !cancelResume)
       )
         return;

@@ -1686,8 +1686,8 @@ impl NativeDispatchSession {
             {
                 EnginePollStatus::Preparing
             }
-            LIFECYCLE_RUNNING if pre_roll_remaining_us > 0 => EnginePollStatus::Preroll,
             LIFECYCLE_RUNNING if paused => EnginePollStatus::Paused,
+            LIFECYCLE_RUNNING if pre_roll_remaining_us > 0 => EnginePollStatus::Preroll,
             LIFECYCLE_RUNNING => EnginePollStatus::Playing,
             LIFECYCLE_FINISHED => match self
                 .shared

@@ -409,6 +409,23 @@ fn record_resume_focus_loss_if_observed(
     Ok(false)
 }
 
+fn record_cleanup_focus_loss(
+    pause_control: &PauseControl,
+    expected_pause: PauseSnapshot,
+    foreground_restored_before_loss: bool,
+) -> Result<(), &'static str> {
+    if foreground_restored_before_loss
+        && pause_control.observe_resume_focus_loss(expected_pause, true)?
+    {
+        return Ok(());
+    }
+    // A fresh NotForeground sample before any positive foreground sample in
+    // this drain is the first return gate, not a new loss edge. Preserve a
+    // Resume that is waiting for that first return.
+    let _ = pause_control.observe_focus_loss_for_snapshot(expected_pause)?;
+    Ok(())
+}
+
 fn resume_preflight_focus_loss_requires_replan(
     pause_control: &PauseControl,
     expected_pause: PauseSnapshot,
@@ -465,6 +482,7 @@ fn suspend_live_input_for_dispatch(
     cleanup_target: super::cleanup::CleanupTarget<'_>,
 ) -> Result<(), String> {
     suspend_live_input_for_dispatch_with_control(backend, scheduler, cleanup_target, || false)
+        .map_err(|error| error.to_string())
 }
 
 fn suspend_live_input_for_dispatch_with_control(
@@ -472,7 +490,7 @@ fn suspend_live_input_for_dispatch_with_control(
     scheduler: &mut sky_dispatch_core::executor::DispatchExecutor,
     cleanup_target: super::cleanup::CleanupTarget<'_>,
     terminal_requested: impl Fn() -> bool,
-) -> Result<(), String> {
+) -> Result<(), super::cleanup::SchedulerCleanupError> {
     let session_release_owner = backend.session_release_owner_proof().cloned();
     let mut drain_control = || {
         let stamp = cleanup_target.expected_target.ok_or_else(|| {
@@ -590,6 +608,7 @@ pub(crate) fn apply_scheduler_resumable_lifecycle_transition_for_test(
         || Ok(sky_dispatch_win32::input::CleanupDrainDecision::default()),
     )
     .map(|_| ())
+    .map_err(|error| error.to_string())
 }
 
 #[derive(Debug)]
@@ -1705,6 +1724,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
             metrics.is_paused.store(paused, Ordering::Relaxed);
             if paused {
                 core.runtime.modifier_hold_started_ticks = None;
+                let mut cleanup_focus_withheld_generation = None;
 
                 // Retire pending scheduler and tracked-input obligations as
                 // soon as the exact target is foreground again. This is
@@ -1725,38 +1745,87 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                             resources.backend.release_obligation_mask(),
                         );
                     }
-                    if let Err(error) = suspend_live_input_for_dispatch_with_control(
+                    #[cfg(any(test, feature = "test-support"))]
+                    if let Some(hook) = core.runtime.startup_ordering_hook.as_ref() {
+                        hook.visit_startup_checkpoint(
+                            super::super::config::StartupCheckpoint::PauseCleanupAdmission,
+                        );
+                    }
+                    let cleanup_wake_generation = interrupt.signal_generation();
+                    match suspend_live_input_for_dispatch_with_control(
                         &mut resources.backend,
                         &mut resources.scheduler,
                         super::cleanup::CleanupTarget::for_session(
                             target,
                             Some(cleanup_target),
                             config.focus.require_focus,
-                        ),
+                        )
+                        .with_foreground_match_observed_before_drain(),
                         cleanup_terminal_requested,
                     ) {
-                        core.runtime.verified_target = None;
-                        core.runtime.terminal_error =
-                            Some(format!("paused input cleanup failed: {error}"));
-                        break;
+                        Ok(()) => {
+                            core.runtime.pause_cleanup_pending = false;
+                            core.runtime.production_forensics.observe_lifecycle(
+                                super::dispatch::observation::ObserverLifecycle::ResetAll,
+                            );
+                            if pause_snapshot.manual {
+                                *core.errors.abort_counts.entry("manual_pause").or_insert(0) += 1;
+                            }
+                            if pause_snapshot.focus {
+                                *core.errors.abort_counts.entry("focus_lost").or_insert(0) += 1;
+                            }
+                            publish_backend_metrics(
+                                &resources.backend,
+                                &mut core.metrics,
+                                metrics,
+                                &mut core.errors.last_published,
+                            );
+                            publish_lifecycle_metrics(
+                                &core.metrics,
+                                metrics,
+                                qpc_ticks_or_terminal!(),
+                            );
+                        }
+                        Err(super::cleanup::SchedulerCleanupError::FocusWithheld(observation)) => {
+                            if cleanup_terminal_requested() {
+                                continue;
+                            }
+                            if let Err(error) = record_cleanup_focus_loss(
+                                pause_control,
+                                pause_snapshot,
+                                observation.foreground_restored_before_loss,
+                            ) {
+                                core.runtime.terminal_error = Some(error.to_string());
+                                break;
+                            }
+                            core.runtime.verified_target = None;
+                            core.runtime.pause_cleanup_pending = true;
+                            cleanup_focus_withheld_generation = Some(cleanup_wake_generation);
+                            pause_snapshot = pause_control.snapshot();
+                            #[cfg(any(test, feature = "test-support"))]
+                            if let Some(hook) = core.runtime.startup_ordering_hook.as_ref() {
+                                hook.record_cleanup_focus_withheld();
+                            }
+                            publish_backend_metrics(
+                                &resources.backend,
+                                &mut core.metrics,
+                                metrics,
+                                &mut core.errors.last_published,
+                            );
+                            publish_lifecycle_metrics(
+                                &core.metrics,
+                                metrics,
+                                qpc_ticks_or_terminal!(),
+                            );
+                            publish_playback_progress_state(shared, &resources.playback);
+                        }
+                        Err(super::cleanup::SchedulerCleanupError::Failed(error)) => {
+                            core.runtime.verified_target = None;
+                            core.runtime.terminal_error =
+                                Some(format!("paused input cleanup failed: {error}"));
+                            break;
+                        }
                     }
-                    core.runtime.pause_cleanup_pending = false;
-                    core.runtime.production_forensics.observe_lifecycle(
-                        super::dispatch::observation::ObserverLifecycle::ResetAll,
-                    );
-                    if pause_snapshot.manual {
-                        *core.errors.abort_counts.entry("manual_pause").or_insert(0) += 1;
-                    }
-                    if pause_snapshot.focus {
-                        *core.errors.abort_counts.entry("focus_lost").or_insert(0) += 1;
-                    }
-                    publish_backend_metrics(
-                        &resources.backend,
-                        &mut core.metrics,
-                        metrics,
-                        &mut core.errors.last_published,
-                    );
-                    publish_lifecycle_metrics(&core.metrics, metrics, qpc_ticks_or_terminal!());
                 }
 
                 // Publish Pause once required foreground cleanup has completed.
@@ -1764,7 +1833,8 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                 // latched pause while retaining the cleanup obligation.
                 if resources.playback.is_paused()
                     && (!core.runtime.pause_cleanup_pending
-                        || !focus_matches(config.focus.require_focus, focus_active))
+                        || !focus_matches(config.focus.require_focus, focus_active)
+                        || cleanup_focus_withheld_generation.is_some())
                 {
                     publish_playback_progress_state(shared, &resources.playback);
                 }
@@ -1784,7 +1854,8 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                     command_timing.acknowledge_pause(acknowledged_ticks);
                 }
 
-                if pause_control.resume_intent_matches(pause_snapshot)
+                if cleanup_focus_withheld_generation.is_none()
+                    && pause_control.resume_intent_matches(pause_snapshot)
                     && focus_matches(config.focus.require_focus, focus_active)
                 {
                     let preflight_target = match resolve_resume_target_or_wait(
@@ -1843,116 +1914,199 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                             break;
                         }
                     }
-                    if resources.backend.release_obligation_mask() != 0
-                        && let Err(error) = suspend_live_input_for_dispatch_with_control(
+                    if resources.backend.release_obligation_mask() != 0 {
+                        let cleanup_wake_generation = interrupt.signal_generation();
+                        match suspend_live_input_for_dispatch_with_control(
                             &mut resources.backend,
                             &mut resources.scheduler,
                             super::cleanup::CleanupTarget::for_session(
                                 target,
                                 Some(preflight_target),
                                 config.focus.require_focus,
-                            ),
+                            )
+                            .with_foreground_match_observed_before_drain(),
                             cleanup_terminal_requested,
-                        )
-                    {
-                        core.runtime.verified_target = None;
-                        core.runtime.terminal_error =
-                            Some(format!("resume journal cleanup failed: {error}"));
-                        break;
-                    }
-                    match record_resume_focus_loss_if_observed(
-                        pause_control,
-                        focus_active,
-                        config.focus.require_focus,
-                        preflight_target.hwnd,
-                        pause_snapshot,
-                        true,
-                    ) {
-                        Ok(true) => {}
-                        Ok(false) => continue,
-                        Err(error) => {
-                            core.runtime.terminal_error = Some(error.to_string());
-                            break;
+                        ) {
+                            Ok(()) => {}
+                            Err(super::cleanup::SchedulerCleanupError::FocusWithheld(
+                                observation,
+                            )) => {
+                                if cleanup_terminal_requested() {
+                                    continue;
+                                }
+                                if let Err(error) = record_cleanup_focus_loss(
+                                    pause_control,
+                                    pause_snapshot,
+                                    observation.foreground_restored_before_loss,
+                                ) {
+                                    core.runtime.terminal_error = Some(error.to_string());
+                                    break;
+                                }
+                                core.runtime.verified_target = None;
+                                core.runtime.pause_cleanup_pending = true;
+                                cleanup_focus_withheld_generation = Some(cleanup_wake_generation);
+                                pause_snapshot = pause_control.snapshot();
+                                #[cfg(any(test, feature = "test-support"))]
+                                if let Some(hook) = core.runtime.startup_ordering_hook.as_ref() {
+                                    hook.record_cleanup_focus_withheld();
+                                }
+                                publish_backend_metrics(
+                                    &resources.backend,
+                                    &mut core.metrics,
+                                    metrics,
+                                    &mut core.errors.last_published,
+                                );
+                                publish_lifecycle_metrics(
+                                    &core.metrics,
+                                    metrics,
+                                    qpc_ticks_or_terminal!(),
+                                );
+                                publish_playback_progress_state(shared, &resources.playback);
+                            }
+                            Err(super::cleanup::SchedulerCleanupError::Failed(error)) => {
+                                core.runtime.verified_target = None;
+                                core.runtime.terminal_error =
+                                    Some(format!("resume journal cleanup failed: {error}"));
+                                break;
+                            }
                         }
                     }
-                    if let Err(error) = ensure_preflight_for_target(
-                        &resources.backend,
-                        preflight_target,
-                        &mut core.runtime.verified_target,
-                    ) {
-                        core.runtime.verified_target = None;
-                        match resume_preflight_focus_loss_requires_replan(
+                    if cleanup_focus_withheld_generation.is_none() {
+                        match record_resume_focus_loss_if_observed(
                             pause_control,
-                            pause_snapshot,
+                            focus_active,
                             config.focus.require_focus,
-                            &error,
+                            preflight_target.hwnd,
+                            pause_snapshot,
+                            true,
                         ) {
-                            Ok(true) => continue,
-                            Ok(false) => {}
+                            Ok(true) => {}
+                            Ok(false) => continue,
                             Err(error) => {
                                 core.runtime.terminal_error = Some(error.to_string());
                                 break;
                             }
                         }
-                        core.runtime.terminal_error = Some(format!(
-                            "instrument key preflight failed on resume; release the 15 instrument keys before playback: {error}"
-                        ));
-                        break;
-                    }
-                    match record_resume_focus_loss_if_observed(
-                        pause_control,
-                        focus_active,
-                        config.focus.require_focus,
-                        preflight_target.hwnd,
-                        pause_snapshot,
-                        true,
-                    ) {
-                        Ok(true) => {}
-                        Ok(false) => continue,
-                        Err(error) => {
-                            core.runtime.terminal_error = Some(error.to_string());
+                        if let Err(error) = ensure_preflight_for_target(
+                            &resources.backend,
+                            preflight_target,
+                            &mut core.runtime.verified_target,
+                        ) {
+                            core.runtime.verified_target = None;
+                            match resume_preflight_focus_loss_requires_replan(
+                                pause_control,
+                                pause_snapshot,
+                                config.focus.require_focus,
+                                &error,
+                            ) {
+                                Ok(true) => continue,
+                                Ok(false) => {}
+                                Err(error) => {
+                                    core.runtime.terminal_error = Some(error.to_string());
+                                    break;
+                                }
+                            }
+                            core.runtime.terminal_error = Some(format!(
+                                "instrument key preflight failed on resume; release the 15 instrument keys before playback: {error}"
+                            ));
                             break;
                         }
-                    }
-                    let resumed_ticks = match complete_pause_exit(
-                        PauseExitContext {
+                        match record_resume_focus_loss_if_observed(
                             pause_control,
-                            expected_pause: pause_snapshot,
-                            qpc_clock,
-                            supervisor_expired,
+                            focus_active,
+                            config.focus.require_focus,
+                            preflight_target.hwnd,
+                            pause_snapshot,
+                            true,
+                        ) {
+                            Ok(true) => {}
+                            Ok(false) => continue,
+                            Err(error) => {
+                                core.runtime.terminal_error = Some(error.to_string());
+                                break;
+                            }
+                        }
+                        let resumed_ticks = match complete_pause_exit(
+                            PauseExitContext {
+                                pause_control,
+                                expected_pause: pause_snapshot,
+                                qpc_clock,
+                                supervisor_expired,
+                                quit_requested,
+                                skip_requested,
+                                panic_requested,
+                                system_power,
+                                lease_timeout_ticks: timing.lease_timeout_ticks,
+                                target,
+                                expected_target: preflight_target,
+                                focus_active,
+                                require_focus: config.focus.require_focus,
+                                backend: &resources.backend,
+                            },
+                            &mut resources.playback,
+                            &mut core.runtime,
+                        ) {
+                            Ok(Some(ticks)) => ticks,
+                            Ok(None) => continue,
+                            Err(()) => break,
+                        };
+                        #[cfg(any(test, feature = "test-support"))]
+                        if let Ok(elapsed_ticks) = resources.playback.get_elapsed(resumed_ticks) {
+                            command_timing
+                                .record_manual_resume_commit(resumed_ticks, elapsed_ticks.as_u64());
+                        }
+                        publish_playback_progress_state(shared, &resources.playback);
+                        publish_backend_metrics(
+                            &resources.backend,
+                            &mut core.metrics,
+                            metrics,
+                            &mut core.errors.last_published,
+                        );
+                        publish_lifecycle_metrics(&core.metrics, metrics, resumed_ticks);
+                        // Re-enter with a fresh QPC and pause snapshot before any
+                        // scheduler action can be admitted.
+                        continue;
+                    }
+                }
+
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(hook) = core.runtime.startup_ordering_hook.as_ref() {
+                    hook.visit_startup_checkpoint(
+                        super::super::config::StartupCheckpoint::PauseWait,
+                    );
+                }
+
+                if let Some(cleanup_wake_generation) = cleanup_focus_withheld_generation {
+                    if interrupt.signal_generation() == cleanup_wake_generation {
+                        let target_snapshot = target.load_stable();
+                        let focus_snapshot =
+                            focus_matches(config.focus.require_focus, focus_active);
+                        let wake_generation = interrupt.signal_generation();
+                        if paused_wait_state_is_stable(
+                            pause_control,
+                            pause_snapshot,
+                            focus_active,
+                            focus_snapshot,
+                            config.focus.require_focus,
                             quit_requested,
                             skip_requested,
                             panic_requested,
+                            supervisor_expired,
                             system_power,
-                            lease_timeout_ticks: timing.lease_timeout_ticks,
                             target,
-                            expected_target: preflight_target,
-                            focus_active,
-                            require_focus: config.focus.require_focus,
-                            backend: &resources.backend,
-                        },
-                        &mut resources.playback,
-                        &mut core.runtime,
-                    ) {
-                        Ok(Some(ticks)) => ticks,
-                        Ok(None) => continue,
-                        Err(()) => break,
-                    };
-                    #[cfg(any(test, feature = "test-support"))]
-                    if let Ok(elapsed_ticks) = resources.playback.get_elapsed(resumed_ticks) {
-                        command_timing
-                            .record_manual_resume_commit(resumed_ticks, elapsed_ticks.as_u64());
+                            target_snapshot,
+                            interrupt,
+                            wake_generation,
+                        ) && let Err(win32_error) = interrupt.wait_indefinitely()
+                        {
+                            core.runtime.terminal_error = Some(format!(
+                                "paused worker event wait failed (Win32 error {win32_error})"
+                            ));
+                            break;
+                        }
                     }
-                    publish_playback_progress_state(shared, &resources.playback);
-                    publish_backend_metrics(
-                        &resources.backend,
-                        &mut core.metrics,
-                        metrics,
-                        &mut core.errors.last_published,
-                    );
-                    publish_lifecycle_metrics(&core.metrics, metrics, resumed_ticks);
-                    // Re-enter with a fresh QPC and pause snapshot before any
-                    // scheduler action can be admitted.
+                    // A signal during cleanup or the interruptible wait owns
+                    // the next state reduction, including Stop and Resume.
                     continue;
                 }
 

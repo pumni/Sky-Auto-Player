@@ -827,73 +827,76 @@ fn manual_pause_verifies_active_cleanup_before_immediate_same_key_resume() {
 
 #[test]
 fn preroll_manual_pause_retains_countdown_and_resumes_without_error() {
-    let chords = [OnsetChordInput {
-        source_action_index: 0,
-        scheduled_us: 100_000,
-        scan_codes: smallvec::smallvec![0x15],
-    }];
-    let schedule = sky_dispatch_core::plan::build_onset_plan(&chords, &[0x15], 100_000)
-        .expect("compile schedule");
+    struct ReleaseInitialWait(Arc<StartupOrderingHook>);
+    impl Drop for ReleaseInitialWait {
+        fn drop(&mut self) {
+            self.0.release_startup_checkpoint();
+        }
+    }
+
+    let mut fault_script = FaultInjectionScript::none();
+    let send_calls = Arc::new(AtomicU64::new(0));
+    fault_script.send_call_count = Some(Arc::clone(&send_calls));
     let mut options = support::test_session_options(
-        schedule,
+        support::startup_boundary_schedule(),
         1,
         BackendConfig::Mock {
             latency_base_us: 0,
             latency_per_key_us: 0,
-            fault_script: FaultInjectionScript::none(),
+            fault_script,
         },
     );
+    options.profile = DispatchProfile::MockTest;
     options.telemetry.mode = TelemetryMode::Off;
+    let hook = Arc::new(StartupOrderingHook::default());
+    hook.arm_startup_checkpoint(StartupCheckpoint::InitialWait, 1);
+    options.startup_ordering_hook = Some(Arc::clone(&hook));
 
     let session = NativeDispatchSession::new(options).expect("test session admission");
+    let _release_initial_wait = ReleaseInitialWait(Arc::clone(&hook));
     session.bind_initial_target_for_test(123);
-    session.set_focus_hint(true);
-    // Arm with 300ms pre-roll.
-    session.arm(300_000).expect("arm request");
+    session.arm(1_000_000).expect("arm request");
+    assert!(
+        hook.wait_for_startup_checkpoint(Duration::from_secs(5)),
+        "worker did not reach the post-Armed initial wait"
+    );
+    assert_eq!(session.poll_state().status, EnginePollStatus::Preroll);
+    assert_eq!(send_calls.load(Ordering::Acquire), 0);
 
-    // Wait until preroll is active.
-    let preroll_deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let snapshot = session.snapshot_lite();
-        if snapshot.is_running && snapshot.status == EnginePollStatus::Preroll.as_str() {
-            break;
-        }
-        assert!(
-            Instant::now() < preroll_deadline,
-            "preroll did not start: {snapshot:?}"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
-
-    // Pause during preroll.
-    session.pause().expect("pause during preroll");
+    let pause_token = session
+        .pause_with_timing_token()
+        .expect("pause during armed preroll");
+    hook.release_startup_checkpoint();
     let pause_deadline = Instant::now() + Duration::from_secs(2);
-    let paused_remaining = loop {
-        let snapshot = session.snapshot_lite();
-        if snapshot.is_paused {
-            break snapshot.pre_roll_remaining_us;
+    let pause_ack = loop {
+        if let Some(result) = session
+            .pause_timing_result(pause_token)
+            .expect("pause timing acknowledgment")
+        {
+            break result;
         }
         assert!(
             Instant::now() < pause_deadline,
-            "preroll pause not acknowledged: {snapshot:?}"
+            "pre-roll pause was not acknowledged: {:?}",
+            session.snapshot_lite()
         );
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::yield_now();
     };
-    assert!(
-        paused_remaining > 50_000,
-        "pre_roll_remaining_us should reflect retained countdown: {paused_remaining}"
-    );
+    let paused = session.snapshot();
+    assert_eq!(paused.status, EnginePollStatus::Paused.as_str());
+    assert!(paused.is_paused);
+    assert!(paused.pre_roll_remaining_us > 50_000);
+    assert_eq!(pause_ack.cleanup_obligation_mask, 0);
+    assert_eq!(send_calls.load(Ordering::Acquire), 0);
 
-    // Sleep 100ms while paused.
-    std::thread::sleep(Duration::from_millis(100));
-    let after_sleep_remaining = session.snapshot_lite().pre_roll_remaining_us;
+    std::thread::sleep(Duration::from_millis(30));
     assert_eq!(
-        paused_remaining, after_sleep_remaining,
-        "pre_roll_remaining_us must retain its countdown while paused"
+        session.snapshot().pre_roll_remaining_us,
+        paused.pre_roll_remaining_us,
+        "acknowledged pause freezes the positive pre-roll remainder"
     );
 
-    // Resume playback.
-    session.resume().expect("resume after preroll pause");
+    session.resume().expect("explicit resume during pre-roll");
     let resume_deadline = Instant::now() + Duration::from_secs(2);
     let post_resume = loop {
         let snapshot = session.snapshot();
@@ -902,28 +905,24 @@ fn preroll_manual_pause_retains_countdown_and_resumes_without_error() {
         }
         assert!(
             Instant::now() < resume_deadline,
-            "session did not unpause: {snapshot:?}"
+            "explicit resume did not commit: {:?}",
+            session.snapshot_lite()
         );
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::yield_now();
     };
-    assert!(
-        post_resume.pre_roll_remaining_us > 0,
-        "pre_roll_remaining_us must remain non-zero upon resume while still in preroll: {post_resume:?}"
-    );
-    assert_eq!(
-        post_resume.status,
-        EnginePollStatus::Preroll.as_str(),
-        "status must remain Preroll after resuming while countdown is active: {post_resume:?}"
-    );
+    assert_eq!(post_resume.status, EnginePollStatus::Preroll.as_str());
+    assert!(post_resume.pre_roll_remaining_us > 0);
+    assert_eq!(send_calls.load(Ordering::Acquire), 0);
 
-    // Worker must finish successfully without terminal error.
-    assert!(
-        session.join(Duration::from_secs(5)).expect("worker join"),
-        "worker must join after resume"
-    );
+    assert!(session.join(Duration::from_secs(5)).expect("worker join"));
     let final_snapshot = session.snapshot();
     assert_eq!(final_snapshot.terminal_error, None);
     assert_eq!(final_snapshot.status, EnginePollStatus::Finished.as_str());
+    assert_eq!(
+        send_calls.load(Ordering::Acquire),
+        2,
+        "one Down/Up pair only"
+    );
 }
 
 fn preroll_test_options(scheduled_down_us: u64, scheduled_up_us: u64) -> NativeSessionOptions {

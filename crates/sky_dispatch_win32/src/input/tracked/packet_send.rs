@@ -23,6 +23,9 @@ pub(super) struct CleanupSendContext<'a, 'b> {
     pub(super) admission: Option<&'a mut CleanupAttemptAdmission<'b>>,
     pub(super) drain_control:
         &'a mut dyn FnMut() -> Result<super::super::outcome::CleanupDrainDecision, String>,
+    pub(super) foreground_match_observed: &'a mut bool,
+    pub(super) focus_withheld: &'a mut Option<super::super::outcome::CleanupFocusWithheld>,
+    pub(super) last_probe_observation: Option<super::super::outcome::TerminalProbeVerdict>,
     pub(super) background_terminal_drain: &'a mut bool,
     pub(super) background_terminal_attempt: &'a mut bool,
     pub(super) raw_up_invocations: u8,
@@ -196,7 +199,17 @@ impl TrackedKeyState {
             && drain_decision.terminal_requested
             && !drain_decision.origin_foreground;
         if !drain_decision.origin_foreground && !background_terminal {
+            if !drain_decision.terminal_requested {
+                *context.focus_withheld = Some(super::super::outcome::CleanupFocusWithheld {
+                    stage: super::super::outcome::CleanupFocusWithheldStage::BeforeUp,
+                    foreground_restored_before_loss: *context.foreground_match_observed,
+                    probe_observation: context.last_probe_observation,
+                });
+            }
             return Err("tracked cleanup origin is not foreground".into());
+        }
+        if drain_decision.origin_foreground {
+            *context.foreground_match_observed = true;
         }
         if background_terminal && context.raw_up_invocations != 0 {
             return Err("background terminal Up budget already used".into());

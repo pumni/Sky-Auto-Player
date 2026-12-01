@@ -79,6 +79,13 @@ pub struct FaultInjectionScript {
     /// Optional bounded first-packet send gates for deterministic in-flight tests.
     pub first_packet_send_entered: Option<Arc<Sender<()>>>,
     pub release_first_packet_send: Option<Arc<Mutex<Receiver<()>>>>,
+    /// Optional one-shot gate inside the mock cleanup probe. Tests use it to
+    /// make foreground loss after a successful Up but before its probe proof
+    /// deterministic; it cannot reach the production sender.
+    pub first_cleanup_probe_entered: Option<Arc<Sender<()>>>,
+    pub release_first_cleanup_probe: Option<Arc<Mutex<Receiver<()>>>>,
+    /// Shared test-only count of mock cleanup probe calls.
+    pub cleanup_probe_call_count: Option<Arc<AtomicU64>>,
     /// Optional one-shot barriers for the first physical Up. Tests use these
     /// to place Stop or origin drift inside a live worker Pause drain.
     pub first_release_send_entered: Option<Arc<std::sync::mpsc::Sender<()>>>,

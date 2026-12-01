@@ -1696,7 +1696,14 @@ impl NativePlaybackService {
                         Some("already_paused".into()),
                     );
                 }
-                if current != PlaybackSessionState::Playing {
+                let armed_preroll = current == PlaybackSessionState::Starting
+                    && active.player.as_ref().is_some_and(|player| {
+                        matches!(
+                            player.poll_state().status,
+                            EnginePollStatus::Preroll | EnginePollStatus::Playing
+                        )
+                    });
+                if current != PlaybackSessionState::Playing && !armed_preroll {
                     drop(pending);
                     return Err("pause requires a playing or resuming session".into());
                 }

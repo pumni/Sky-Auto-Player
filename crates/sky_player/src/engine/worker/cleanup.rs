@@ -16,9 +16,9 @@ use sky_dispatch_core::accounting::GenerationAccounting;
 use sky_dispatch_core::clock::PlaybackClockState;
 use sky_dispatch_core::executor::DispatchExecutor;
 use sky_dispatch_win32::clock::QpcClock;
-use sky_dispatch_win32::input::ReleaseAllOutcome;
 #[cfg(any(test, feature = "test-support"))]
 use sky_dispatch_win32::input::TerminalReleaseEvidence;
+use sky_dispatch_win32::input::{CleanupFocusWithheld, ReleaseAllOutcome, TerminalProbeVerdict};
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,6 +30,27 @@ pub(crate) struct CleanupTarget<'a> {
     pub(crate) expected_target: Option<TargetStamp>,
     pub(crate) require_owner_identity: bool,
     pub(crate) verification_hwnd: isize,
+    pub(crate) foreground_match_observed_before_drain: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum SchedulerCleanupError {
+    FocusWithheld(CleanupFocusWithheld),
+    Failed(String),
+}
+
+impl std::fmt::Display for SchedulerCleanupError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FocusWithheld(observation) => {
+                write!(
+                    formatter,
+                    "foreground-only cleanup deferred: {observation:?}"
+                )
+            }
+            Self::Failed(reason) => formatter.write_str(reason),
+        }
+    }
 }
 
 impl<'a> CleanupTarget<'a> {
@@ -46,7 +67,13 @@ impl<'a> CleanupTarget<'a> {
             expected_target,
             require_owner_identity,
             verification_hwnd,
+            foreground_match_observed_before_drain: false,
         }
+    }
+
+    pub(crate) fn with_foreground_match_observed_before_drain(mut self) -> Self {
+        self.foreground_match_observed_before_drain = true;
+        self
     }
 }
 
@@ -195,7 +222,7 @@ pub(crate) fn suspend_scheduler_input(
     scheduler: &mut DispatchExecutor,
     cleanup_target: CleanupTarget<'_>,
     drain_control: impl FnMut() -> Result<sky_dispatch_win32::input::CleanupDrainDecision, String>,
-) -> Result<usize, String> {
+) -> Result<usize, SchedulerCleanupError> {
     let mut release = backend.release_tracked_with_attempt_admission_and_drain_control(
         cleanup_target.verification_hwnd,
         |_, release_owner| {
@@ -211,29 +238,47 @@ pub(crate) fn suspend_scheduler_input(
         },
         drain_control,
     );
+    if let Some(mut observation) = release.focus_withheld
+        && !release.release_outcome.transport_anomaly
+        && release
+            .send_attempts
+            .iter()
+            .all(|attempt| attempt.qpc_error.is_none())
+        && observation
+            .probe_observation
+            .is_none_or(|verdict| verdict == TerminalProbeVerdict::AllUp)
+        && release.release_outcome.stuck_mask == (release.needs_up_mask | release.needs_probe_mask)
+        && backend.release_obligation_mask() == (release.needs_up_mask | release.needs_probe_mask)
+    {
+        observation.foreground_restored_before_loss |=
+            cleanup_target.foreground_match_observed_before_drain;
+        return Err(SchedulerCleanupError::FocusWithheld(observation));
+    }
     if let Some(reason) = release.withheld_reason.take() {
-        return Err(format!(
+        return Err(SchedulerCleanupError::Failed(format!(
             "tracked safety cleanup admission withheld: {reason}; outcome={:?}; send_attempts={:?}; probe={:?}",
             release.release_outcome, release.send_attempts, release.probe_verdict
-        ));
+        )));
     }
     if release
         .send_attempts
         .iter()
         .any(|attempt| attempt.qpc_error.is_some())
     {
-        return Err(format!(
+        return Err(SchedulerCleanupError::Failed(format!(
             "tracked safety cleanup lost QPC evidence; Resume admission is withheld: {:?}",
             release.send_attempts
-        ));
+        )));
     }
     if !release_state_verified(backend, &release.release_outcome) {
         let summary = describe_release_outcome(backend, &release.release_outcome);
         let evidence = release.terminal_evidence();
-        return Err(format!(
+        return Err(SchedulerCleanupError::Failed(format!(
             "release verification failed: {summary}; evidence={evidence:?}"
-        ));
+        )));
     }
-    let cancelled = scheduler.on_verified_cleanup()?;
+    let cancelled = scheduler
+        .on_verified_cleanup()
+        .map_err(SchedulerCleanupError::Failed)?;
     Ok(cancelled as usize)
 }

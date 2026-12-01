@@ -2,6 +2,93 @@ use super::*;
 
 #[cfg(feature = "tauri-test")]
 #[test]
+fn armed_preroll_pause_projects_paused_and_accepts_explicit_resume() {
+    use sky_player::engine::{
+        EnginePollStatus, ResumeDisposition, StartupCheckpoint, StartupOrderingHook,
+    };
+
+    let hook = Arc::new(StartupOrderingHook::default());
+    hook.arm_startup_checkpoint(StartupCheckpoint::InitialWait, 1);
+    let player = terminal_projection_session(0, 5_100_000, Some(Arc::clone(&hook)));
+    player.arm(350_000).expect("start armed pre-roll");
+    assert!(hook.wait_for_startup_checkpoint(Duration::from_secs(5)));
+    assert_eq!(player.poll_state().status, EnginePollStatus::Preroll);
+
+    let active = Arc::new(terminal_projection_active(Arc::clone(&player)));
+    *active.state.lock().expect("native playback state") = PlaybackSessionState::Starting;
+    let service = NativePlaybackService::new(ActivityCoordinator::default());
+    *service.active.lock().expect("active playback") = Some(active.clone());
+    let events = Arc::new(Mutex::new(NativeEventHub::default()));
+
+    let pause = service
+        .command(
+            "playback.pause",
+            active.session_id.clone(),
+            0,
+            Arc::clone(&events),
+        )
+        .expect("Pause is admitted for armed pre-roll");
+    assert!(pause.accepted);
+    assert_eq!(pause.pending_command, Some(PlaybackPendingControl::Pause));
+    hook.release_startup_checkpoint();
+
+    let paused_deadline = Instant::now() + Duration::from_secs(2);
+    let paused = loop {
+        let poll = player.poll_state();
+        if poll.status == EnginePollStatus::Paused {
+            break poll;
+        }
+        assert!(
+            Instant::now() < paused_deadline,
+            "Pause was not acknowledged: {poll:?}"
+        );
+        thread::yield_now();
+    };
+    assert!(paused.pre_roll_remaining_us > 0);
+    assert!(player.pause_request_is_acknowledged(pause.control.pause_generation));
+
+    *active.state.lock().expect("native playback state") = PlaybackSessionState::Paused;
+    let pause_pending = active.pending.lock().expect("pending control").unwrap();
+    assert_eq!(pause_pending.command, PlaybackPendingControl::Pause);
+    assert!(clear_pending_if_matches(&active.pending, pause_pending));
+
+    let resume = service
+        .command(
+            "playback.resume",
+            active.session_id.clone(),
+            pause.control.pause_generation,
+            Arc::clone(&events),
+        )
+        .expect("Resume is admitted for acknowledged pre-roll pause");
+    assert!(resume.accepted);
+    assert_eq!(resume.pending_command, Some(PlaybackPendingControl::Resume));
+
+    let resumed_deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let poll = player.poll_state();
+        if player.resume_disposition(resume.control.pause_generation)
+            == ResumeDisposition::Committed
+            && poll.status == EnginePollStatus::Preroll
+        {
+            assert!(poll.pre_roll_remaining_us > 0);
+            break;
+        }
+        assert!(
+            Instant::now() < resumed_deadline,
+            "Resume did not commit: {poll:?}"
+        );
+        thread::yield_now();
+    }
+
+    let resume_pending = active.pending.lock().expect("pending control").unwrap();
+    assert_eq!(resume_pending.command, PlaybackPendingControl::Resume);
+    assert!(clear_pending_if_matches(&active.pending, resume_pending));
+    player.quit().expect("stop resumed test session");
+    assert!(player.join(Duration::from_secs(5)).expect("worker join"));
+}
+
+#[cfg(feature = "tauri-test")]
+#[test]
 fn native_startup_projection_keeps_ready_worker_starting_until_armed_publication() {
     use sky_player::engine::{EnginePollStatus, StartupCheckpoint, StartupOrderingHook};
 

@@ -230,7 +230,29 @@ pub(crate) fn create_mock_backend(
     // emitter itself.
     let probe_control = script.force_inconclusive_probe.clone();
     let held_probe_control = script.force_held_probe.clone();
+    let first_cleanup_probe_entered = script.first_cleanup_probe_entered.clone();
+    let release_first_cleanup_probe = script.release_first_cleanup_probe.clone();
+    let cleanup_probe_call_count = script.cleanup_probe_call_count.clone();
+    let cleanup_probe_gate_used = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cleanup_probe_gate_used_probe = Arc::clone(&cleanup_probe_gate_used);
     backend.set_probe(move |unresolved_mask, confirmed_mask| {
+        if let Some(counter) = &cleanup_probe_call_count {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
+        if !cleanup_probe_gate_used_probe.swap(true, Ordering::AcqRel) {
+            if let Some(entered) = &first_cleanup_probe_entered {
+                let _ = entered.send(());
+            }
+            if let Some(release) = &release_first_cleanup_probe {
+                release
+                    .lock()
+                    .expect("cleanup probe gate receiver lock")
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect(
+                        "test must release first cleanup probe within the bounded gate timeout",
+                    );
+            }
+        }
         if probe_control
             .as_ref()
             .is_some_and(|force| force.load(Ordering::Acquire))

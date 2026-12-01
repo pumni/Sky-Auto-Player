@@ -72,6 +72,50 @@ describe('PlayerTransport', () => {
     ).toBeInTheDocument();
   });
 
+  it('allows Pause during an armed native pre-roll and reconciles the acknowledgement', async () => {
+    const { bridge, setPlayback, sessionId, currentSong } = await setupTransport();
+    let pauseRequest: { sessionId: string; pauseGeneration: number } | null = null;
+    bridge.pausePlayback = async (request) => {
+      pauseRequest = request;
+      return {
+        accepted: true,
+        session_id: request.sessionId,
+        state: 'paused',
+        pending_command: null,
+        control: { pause_generation: request.pauseGeneration + 1, resume_pending: false },
+        reason: null,
+      };
+    };
+    act(() =>
+      setPlayback({
+        state: 'starting',
+        sessionId,
+        currentSong,
+        snapshot: {
+          session_id: sessionId,
+          seq: 1,
+          control: { pause_generation: 0, resume_pending: false },
+          state: 'starting',
+          song_id: currentSong.songId,
+          title: currentSong.title,
+          current_us: 0,
+          total_us: currentSong.durationUs ?? 0,
+          pre_roll_remaining_us: 80_000,
+          focus_state: 'focused',
+          health: 'healthy',
+          input_path_degraded: false,
+          message: null,
+        },
+      }),
+    );
+
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
+    await act(async () => screen.getByRole('button', { name: 'Pause' }).click());
+
+    expect(pauseRequest).toEqual({ sessionId, pauseGeneration: 0 });
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
+  });
+
   it('shows all five controls while starting before a session id exists', async () => {
     const { setPlayback } = await setupTransport();
     act(() => setPlayback({ startRequestId: 7, transportOperation: 'starting' }));
