@@ -17,7 +17,7 @@ sky_dispatch_win32.workspace = true
 thiserror.workspace = true
 smallvec = { workspace = true, features = ["serde", "union"] }
 crossbeam-queue = "0.3"
-parking_lot = "0.12"
+parking_lot = "0.13"
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 
