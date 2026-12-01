@@ -209,11 +209,6 @@ fn timing_policy_cases_match_the_authored_timing_contract() {
             "{case}"
         );
         assert_eq!(
-            policy.focus_restore_grace_us,
-            case["focus_restore_grace_us"].as_u64().unwrap(),
-            "{case}"
-        );
-        assert_eq!(
             policy.timing_margin_us,
             case["timing_margin_us"].as_u64().unwrap()
         );

@@ -2,8 +2,8 @@ use super::super::{PlaybackClockState, QpcClock};
 use super::dispatch::DispatchStep;
 use super::{TrackedKeyState, WorkerRuntime, focus_gate_matches};
 use crate::engine::shared::{
-    SessionTarget, SharedProgressClock, SupervisorLeaseAdmission, SupervisorLeaseAgeProof,
-    SupervisorLeaseState,
+    PauseControl, SessionTarget, SharedProgressClock, SupervisorLeaseAdmission,
+    SupervisorLeaseAgeProof, SupervisorLeaseState,
 };
 use crate::engine::target::OwnerIdentityStatus;
 use crate::engine::telemetry::WorkerMetricsLocal;
@@ -199,14 +199,13 @@ pub(crate) struct FinalControlSignals<'a> {
     pub(crate) quit_requested: &'a AtomicBool,
     pub(crate) skip_requested: &'a AtomicBool,
     pub(crate) panic_requested: &'a AtomicBool,
-    pub(crate) desired_pause: &'a AtomicBool,
+    pub(crate) pause_control: &'a PauseControl,
     pub(crate) supervisor_expired: &'a SupervisorLeaseState,
     pub(crate) system_power: Option<&'a super::super::shared::SystemPowerState>,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct FinalTargetSignals<'a> {
-    pub(crate) expected: TargetStamp,
     pub(crate) require_focus: bool,
     pub(crate) focus_active: &'a AtomicBool,
     pub(crate) target: &'a SessionTarget,
@@ -242,28 +241,18 @@ pub(crate) fn final_control_precheck(signals: FinalControlSignals<'_>) -> FinalC
     }
     #[cfg(all(test, feature = "qpc-read-counting"))]
     record_final_admission_atomic_reads(1);
-    if signals.desired_pause.load(Ordering::Acquire) {
+    if signals.pause_control.is_paused() {
         return FinalControlAdmission::PauseRequested;
     }
     FinalControlAdmission::Allowed
 }
 
-#[inline(always)]
-pub(crate) fn final_down_control_verdict(signals: FinalControlSignals<'_>) -> FinalDownVerdict {
-    match final_control_precheck(signals) {
-        FinalControlAdmission::Allowed => FinalDownVerdict::Allowed,
-        FinalControlAdmission::PanicRequested
-        | FinalControlAdmission::QuitRequested
-        | FinalControlAdmission::SkipRequested
-        | FinalControlAdmission::PauseRequested
-        | FinalControlAdmission::SystemSuspendRequested => FinalDownVerdict::ControlRejected,
-    }
-}
-
 /// Cheap target and published-focus hints used before modifier observation.
 #[inline(always)]
 pub(crate) fn final_down_target_hint(target: &FinalTargetSignals<'_>) -> FinalDownVerdict {
-    if !target_stamp_still_current(target.target, target.expected) {
+    // The armed target stamp is immutable. Only the independent invalidation
+    // latches can change while this worker owns the session.
+    if !target.target.is_valid() {
         return FinalDownVerdict::TargetChanged;
     }
     if !focus_matches(target.require_focus, target.focus_active) {
@@ -275,11 +264,10 @@ pub(crate) fn final_down_target_hint(target: &FinalTargetSignals<'_>) -> FinalDo
 #[inline(always)]
 pub(crate) fn final_down_atomic_revalidation(
     target: &SessionTarget,
-    expected: TargetStamp,
     require_focus: bool,
     focus_active: &AtomicBool,
 ) -> FinalDownVerdict {
-    if !target.is_valid() || !target.is_current(expected.hwnd, expected.generation) {
+    if !target.is_valid() {
         return FinalDownVerdict::TargetChanged;
     }
     if !focus_matches(require_focus, focus_active) {
@@ -356,15 +344,9 @@ fn fresh_final_release_owner_proof(
     require_focus: bool,
     release_owner: &ReleaseOwnerProof,
 ) -> Result<(), FinalDownVerdict> {
-    if release_owner.target_hwnd() != expected.hwnd
-        || release_owner.target_generation() != expected.generation
-    {
-        return Err(FinalDownVerdict::TargetChanged);
-    }
-
     // Reject an already-invalidated immutable session before querying the
-    // foreground or retained process. Keep the final proof check below too,
-    // because the target may still be invalidated while those reads run.
+    // foreground or retained process. A second invalidation-latch read after
+    // those external checks remains at the final atomic admission boundary.
     if !target.is_valid() {
         return Err(FinalDownVerdict::TargetChanged);
     }
@@ -436,9 +418,10 @@ fn fresh_final_release_owner_proof(
             ));
         }
     }
-    if !target.release_owner_proof_is_current(release_owner) {
-        return Err(FinalDownVerdict::TargetChanged);
-    }
+    // The backend proof is a clone of the target's OnceLock-bound proof,
+    // installed before Armed. Its HWND, generation, PID, and authority cannot
+    // change while the worker owns the backend. The final target invalidation
+    // check follows immediately after this external foreground observation.
     Ok(())
 }
 
@@ -449,7 +432,7 @@ pub(crate) fn enter_focus_pause(
     progress_clock: &SharedProgressClock,
 ) -> Result<bool, String> {
     runtime.verified_target = None;
-    runtime.focus_restore_started_ticks = None;
+    runtime.pause_cleanup_pending = true;
     if clock_state.has_pause_reason(PauseReason::Focus) {
         return Ok(false);
     }
@@ -465,10 +448,14 @@ pub(crate) fn enter_focus_pause(
 #[inline(never)]
 pub(crate) fn handle_final_focus_loss(
     qpc_clock: QpcClock,
+    pause_control: &PauseControl,
     clock_state: &mut PlaybackClockState,
     runtime: &mut super::WorkerRuntime,
     progress_clock: &SharedProgressClock,
 ) -> Result<(), DispatchStep> {
+    pause_control
+        .observe_focus_loss()
+        .map_err(|error| DispatchStep::Terminate(error.to_string()))?;
     let focus_ticks = qpc_clock
         .now()
         .map_err(|error| DispatchStep::Terminate(format!("QPC failure: {error:?}")))?;
@@ -678,14 +665,13 @@ pub(crate) fn verify_final_packet_admission(
 ) -> FinalDownAdmissionResult {
     // 1. Control check: Down-bearing callers check early before target/modifier.
     if packet_kind.has_down()
-        && final_down_control_verdict(control_signals) != FinalDownVerdict::Allowed
+        && final_control_precheck(control_signals) != FinalControlAdmission::Allowed
     {
         return FinalDownAdmissionResult::Replan;
     }
 
     // 2. Cheap target and published-focus hint.
     let target_hint = final_down_target_hint(&FinalTargetSignals {
-        expected,
         require_focus,
         focus_active,
         target,
@@ -693,7 +679,13 @@ pub(crate) fn verify_final_packet_admission(
     if target_hint != FinalDownVerdict::Allowed {
         apply_final_down_rejection(target_hint, runtime, metrics);
         if target_hint == FinalDownVerdict::FocusLost
-            && let Err(step) = handle_final_focus_loss(qpc_clock, playback, runtime, progress_clock)
+            && let Err(step) = handle_final_focus_loss(
+                qpc_clock,
+                control_signals.pause_control,
+                playback,
+                runtime,
+                progress_clock,
+            )
         {
             return match step {
                 DispatchStep::Terminate(err) => FinalDownAdmissionResult::Terminal(err),
@@ -766,7 +758,7 @@ pub(crate) fn verify_final_packet_admission(
             control_signals.quit_requested,
             control_signals.skip_requested,
             control_signals.panic_requested,
-            control_signals.desired_pause,
+            control_signals.pause_control,
             system_power,
         );
     }
@@ -782,8 +774,13 @@ pub(crate) fn verify_final_packet_admission(
         {
             apply_final_down_rejection(verdict, runtime, metrics);
             if verdict == FinalDownVerdict::FocusLost
-                && let Err(step) =
-                    handle_final_focus_loss(qpc_clock, playback, runtime, progress_clock)
+                && let Err(step) = handle_final_focus_loss(
+                    qpc_clock,
+                    control_signals.pause_control,
+                    playback,
+                    runtime,
+                    progress_clock,
+                )
             {
                 return match step {
                     DispatchStep::Terminate(err) => FinalDownAdmissionResult::Terminal(err),
@@ -812,17 +809,22 @@ pub(crate) fn verify_final_packet_admission(
             control_signals.quit_requested,
             control_signals.skip_requested,
             control_signals.panic_requested,
-            control_signals.desired_pause,
+            control_signals.pause_control,
             system_power,
         );
     }
 
-    let final_target_verdict =
-        final_down_atomic_revalidation(target, expected, require_focus, focus_active);
+    let final_target_verdict = final_down_atomic_revalidation(target, require_focus, focus_active);
     if final_target_verdict != FinalDownVerdict::Allowed {
         apply_final_down_rejection(final_target_verdict, runtime, metrics);
         if final_target_verdict == FinalDownVerdict::FocusLost
-            && let Err(step) = handle_final_focus_loss(qpc_clock, playback, runtime, progress_clock)
+            && let Err(step) = handle_final_focus_loss(
+                qpc_clock,
+                control_signals.pause_control,
+                playback,
+                runtime,
+                progress_clock,
+            )
         {
             return match step {
                 DispatchStep::Terminate(error) => FinalDownAdmissionResult::Terminal(error),
@@ -835,9 +837,8 @@ pub(crate) fn verify_final_packet_admission(
     }
 
     // 6. Final control state check immediately before raw send.
-    let final_control_verdict = final_down_control_verdict(control_signals);
-    if final_control_verdict != FinalDownVerdict::Allowed {
-        apply_final_down_rejection(final_control_verdict, runtime, metrics);
+    if final_control_precheck(control_signals) != FinalControlAdmission::Allowed {
+        apply_final_down_rejection(FinalDownVerdict::ControlRejected, runtime, metrics);
         return FinalDownAdmissionResult::Replan;
     }
 

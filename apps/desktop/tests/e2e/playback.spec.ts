@@ -1279,3 +1279,30 @@ test('Player Bar keeps transport geometry stable through its lifecycle', async (
   await page.getByRole('button', { name: 'Stop' }).click();
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 });
+
+test('pending Resume stays visible beyond the operation timeout and can be canceled then retried', async ({
+  page,
+}) => {
+  test.setTimeout(45_000);
+  await page.goto('/?mockPlaybackDurationMs=120000&mockStartDelayMs=10&mockResumePendingCount=1');
+  const player = page.getByRole('contentinfo', { name: 'Player controls' });
+  const status = player.locator('[data-slot="player-transport"] [role="status"]');
+  await page.getByRole('row', { name: /Blue Bird/ }).click();
+  await player.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(player.locator('[data-slot="player-track-status"]')).toHaveText('Playing');
+
+  await player.getByRole('button', { name: 'Pause' }).click();
+  await player.getByRole('button', { name: 'Resume' }).click();
+  await expect(status).toHaveText('Waiting for Sky');
+  await expect(player.getByRole('button', { name: 'Pause' })).toBeEnabled();
+  await page.waitForTimeout(15_100);
+  await expect(status).toHaveText('Waiting for Sky');
+  await expect(player.getByRole('button', { name: 'Pause' })).toBeEnabled();
+
+  await player.getByRole('button', { name: 'Pause' }).click();
+  await expect(player.getByRole('button', { name: 'Resume' })).toBeEnabled();
+  await player.getByRole('button', { name: 'Resume' }).click();
+  await expect(player.locator('[data-slot="player-track-status"]')).toHaveText('Playing');
+  await player.getByRole('button', { name: 'Stop' }).click();
+  await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+});

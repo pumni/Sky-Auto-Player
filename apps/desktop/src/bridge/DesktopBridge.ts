@@ -20,6 +20,7 @@ import type {
   NativeBuildDto,
   PlaybackConfigDto,
   PlaybackCommandAckDto,
+  PlaybackControlProjectionDto as GeneratedPlaybackControlProjectionDto,
   PlaybackDecision,
   PlaybackDecisionAcceptanceDto,
   PlaybackPrepareRequest,
@@ -167,6 +168,7 @@ export type SongRow = Omit<CatalogRowDto, 'risk_level' | 'metadata_state'> & {
 
 export type UiEvent = GeneratedUiEvent;
 export type PlaybackConfig = PlaybackConfigDto;
+export type PlaybackControlProjectionDto = GeneratedPlaybackControlProjectionDto;
 export type PlaybackCommandAck = PlaybackCommandAckDto;
 export type PlaybackPrepare = PlaybackPrepareRequest;
 export type PlaybackDecisionAcceptance = PlaybackDecisionAcceptanceDto;

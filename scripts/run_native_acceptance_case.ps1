@@ -1,8 +1,8 @@
 param(
-    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'ChordWidthPilotV1')]
+    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1')]
     [string]$QualificationProfile = 'DispatchCore',
     [Parameter(Mandatory)]
-[ValidateSet('canonical-single', 'canonical-chord', 'canonical-max-chord', 'hold', 'long-single-sequence', 'dense-alternating', 'chord-sweep', 'near-minimum-retrigger', 'rapid-retrigger', 'short-up-gap-stress', 'mixed-up-down', 'ambiguous-packet', 'preflight-user-held', 'modifier-held-final-boundary', 'modifier-held-after-owned', 'cleanup-full-release', 'focus-loss', 'target-hwnd-change', 'owner-mismatch', 'owner-query-failure', 'owner-process-termination', 'pause-resume', 'pause-resume-active-cleanup', 'suspend-resume', 'stop-cleanup', 'skip-cleanup', 'supervisor-lease-expiry', 'lease-age-watchdog-delayed', 'noncanonical-profile', 'timing-margin-sweep', 'long-idle', 'hol-interleaved', 'chord-width-pilot-v1')]
+[ValidateSet('canonical-single', 'canonical-chord', 'canonical-max-chord', 'hold', 'long-single-sequence', 'dense-alternating', 'chord-sweep', 'near-minimum-retrigger', 'rapid-retrigger', 'short-up-gap-stress', 'mixed-up-down', 'ambiguous-packet', 'preflight-user-held', 'modifier-held-final-boundary', 'modifier-held-after-owned', 'cleanup-full-release', 'focus-loss', 'focus-return-no-resume', 'focus-loss-background-resume', 'target-hwnd-change', 'owner-mismatch', 'owner-query-failure', 'owner-process-termination', 'pause-resume', 'pause-resume-active-cleanup', 'suspend-resume', 'stop-cleanup', 'skip-cleanup', 'supervisor-lease-expiry', 'lease-age-watchdog-delayed', 'noncanonical-profile', 'timing-margin-sweep', 'long-idle', 'hol-interleaved', 'chord-width-pilot-v1')]
     [string]$Scenario,
     [ValidateSet('canonical-single', 'safety-smoke', 'dense-alternating', 'mixed-up-down', 'canonical-max-chord', 'near-minimum-retrigger', 'long-idle', 'boundary-60fps-margin-0', 'boundary-120fps-margin-500', 'chord-width-pilot-v1')]
     [string]$Workload,
@@ -33,7 +33,30 @@ param(
     [string]$ExpectedApprovedSourceTree,
     [string]$ExpectedApprovedManifestSha256,
     [string]$ExpectedApprovedBinarySha256,
-    [string]$ExpectedApprovedPreflightPlanSha256
+    [string]$ExpectedApprovedPreflightPlanSha256,
+    [string]$Wp1Row,
+    [string]$ExpectedApprovedMinimalReceiverSha256,
+    [string]$ExpectedApprovedWinFormsScriptSha256,
+    [string]$ExpectedApprovedWinFormsHostSha256,
+    [string]$ConfirmedImeState,
+    [switch]$Wp4bObservedInner,
+    [string]$Wp4bRowId,
+    [string]$Wp4bRunId,
+    [string]$Wp4bPlanPath,
+    [string]$Wp4bAttemptPath,
+    [string]$Wp4bExpectedPlanSha256,
+    [string]$Wp4bExpectedSourceRevision,
+    [string]$Wp4bExpectedSourceTree,
+    [string]$Wp4bExpectedCargoLockSha256,
+    [string]$Wp4bExpectedManifestSha256,
+    [string]$Wp4bExpectedSenderSha256,
+    [string]$Wp4bExpectedMinimalReceiverSha256,
+    [string]$Wp4bExpectedWinFormsScriptSha256,
+    [string]$Wp4bExpectedWinFormsHostPath,
+    [string]$Wp4bExpectedWinFormsHostSha256,
+    [string]$Wp4bExpectedFixtureSha256,
+    [string]$Wp4bExpectedProvenanceSha256,
+    [string]$Wp4bExpectedMachineContextSha256
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,21 +70,41 @@ Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_profiles.psm1') -
 Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_report.psm1') -Force
 $isDispatchCleanupM3 = $QualificationProfile -eq 'DispatchCleanupM3'
 $isSessionRedesignProfile = $QualificationProfile -eq 'DispatchSessionRedesignM3'
-$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')
+$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')
+$isPlaybackCoreLifecycleV4 = $QualificationProfile -eq 'PlaybackCoreLifecycleV4'
+$isOperatorFocusScenario = $isPlaybackCoreLifecycleV4 -and $Scenario -in @('focus-return-no-resume', 'focus-loss-background-resume')
+$isManualForegroundOnly = $isPlaybackCoreLifecycleV4
+$isWp4TimingRow = $isPlaybackCoreLifecycleV4 -and $Scenario -eq 'chord-width-pilot-v1' -and $Workload -eq 'chord-width-pilot-v1'
 $isChordWidthPilotV1 = $QualificationProfile -eq 'ChordWidthPilotV1'
-if ($PreflightOnly -and -not ($isPlaybackCoreLifecycle -or $isChordWidthPilotV1)) {
+$isLeanWp1 = $QualificationProfile -eq 'LeanNativePlaybackWp1V1'
+if ($Wp4bObservedInner -and -not $isPlaybackCoreLifecycleV4) {
+    throw 'WP4B observed-inner parameters are valid only for PlaybackCoreLifecycleV4'
+}
+if (-not $isLeanWp1 -and -not ($isPlaybackCoreLifecycleV4 -and $Wp4bObservedInner) -and ($Wp1Row -or $ExpectedApprovedMinimalReceiverSha256 -or
+    $ExpectedApprovedWinFormsScriptSha256 -or $ExpectedApprovedWinFormsHostSha256 -or $ConfirmedImeState)) {
+    throw 'WP1-only parameters require LeanNativePlaybackWp1V1'
+}
+if (-not $Wp4bObservedInner -and (@($Wp4bRowId, $Wp4bRunId, $Wp4bPlanPath, $Wp4bAttemptPath, $Wp4bExpectedPlanSha256,
+    $Wp4bExpectedSourceRevision, $Wp4bExpectedSourceTree, $Wp4bExpectedCargoLockSha256, $Wp4bExpectedManifestSha256,
+    $Wp4bExpectedSenderSha256, $Wp4bExpectedMinimalReceiverSha256, $Wp4bExpectedWinFormsScriptSha256,
+    $Wp4bExpectedWinFormsHostPath, $Wp4bExpectedWinFormsHostSha256, $Wp4bExpectedFixtureSha256,
+    $Wp4bExpectedProvenanceSha256, $Wp4bExpectedMachineContextSha256) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
+    throw 'WP4B exact binding parameters require the WP4B observed campaign entry switch'
+}
+if ($PreflightOnly -and $Wp4bObservedInner) { throw '-PreflightOnly cannot enter the WP4B observed native campaign path' }
+if ($PreflightOnly -and -not ($isPlaybackCoreLifecycle -or $isChordWidthPilotV1 -or $isLeanWp1)) {
     throw '-PreflightOnly is restricted to PlaybackCoreLifecycle and ChordWidthPilotV1 profiles'
 }
 if ($PreflightOnly -and $OwnerApprovedReceiveOnlyRun) {
     throw '-PreflightOnly cannot be combined with -OwnerApprovedReceiveOnlyRun'
 }
-if ($isChordWidthPilotV1) {
+if ($isChordWidthPilotV1 -or $isLeanWp1 -or $isWp4TimingRow) {
     if ($Scenario -ne 'chord-width-pilot-v1' -or $Workload -ne 'chord-width-pilot-v1' -or
         $PilotChordWidth -notin @(1, 5, 15) -or $GameFps -ne 60 -or $TimingMarginUs -ne 500 -or
         $SampleSeconds -ne 15 -or
         -not $TimingObserverForQualification -or $AdmissionVariant -ne 'control-a' -or
         $CpuContention -or $HolStallUs -ne 0 -or $HolCycles -ne 0) {
-        throw 'ChordWidthPilotV1 requires scenario/workload chord-width-pilot-v1, PilotChordWidth in {1,5,15}, 60 FPS, 500 us margin (H=17167), 15s sample, TimingObserverForQualification, control-a, quiet-only, and no HOL overrides'
+        throw 'Chord-width timing rows require scenario/workload chord-width-pilot-v1, PilotChordWidth in {1,5,15}, 60 FPS, 500 us margin (H=17167), 15s sample, TimingObserverForQualification, control-a, quiet-only, and no HOL overrides'
     }
 } elseif ($PilotChordWidth -ne 0 -or $Scenario -eq 'chord-width-pilot-v1' -or $Workload -eq 'chord-width-pilot-v1' -or
     -not [string]::IsNullOrWhiteSpace($ApprovedPreflightPlanPath) -or
@@ -70,7 +113,7 @@ if ($isChordWidthPilotV1) {
     -not [string]::IsNullOrWhiteSpace($ExpectedApprovedManifestSha256) -or
     -not [string]::IsNullOrWhiteSpace($ExpectedApprovedBinarySha256) -or
     -not [string]::IsNullOrWhiteSpace($ExpectedApprovedPreflightPlanSha256)) {
-    throw 'chord-width-pilot-v1, -PilotChordWidth, and pilot entry-gate approval parameters are valid only with -QualificationProfile ChordWidthPilotV1'
+    throw 'chord-width-pilot-v1 and -PilotChordWidth are valid only with ChordWidthPilotV1 or the locked PlaybackCoreLifecycleV4 PlanOnly profile'
 }
 $usesSessionQualificationContracts = $isDispatchCleanupM3 -or $isSessionRedesignProfile -or $isPlaybackCoreLifecycle -or $isChordWidthPilotV1
 $dispatchCleanupM3 = if ($isDispatchCleanupM3) { Get-DispatchCleanupM3Profile } else { $null }
@@ -107,7 +150,7 @@ if ($usesSessionQualificationContracts) {
     }
 }
 $sinkScript = Join-Path $root 'scripts\native_acceptance_sink.ps1'
-$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'ChordWidthPilotV1')
+$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'ChordWidthPilotV1')
 $receiveOnlyObserverVersion = if ($qualifiedProfile) {
     'scheduler-receiveonly-queue-v3-compat3'
 } else {
@@ -115,14 +158,15 @@ $receiveOnlyObserverVersion = if ($qualifiedProfile) {
 }
 $pwshPath = (Get-Command pwsh.exe).Source
 $pwshExecutablePath = (Get-Process -Id $PID).Path
-$runId = 'native-case-' + (Get-Date -Format 'yyyyMMddTHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+$runId = if ($Wp4bObservedInner) { $Wp4bRunId } elseif ($isPlaybackCoreLifecycleV4 -and $Scenario -eq 'chord-width-pilot-v1') { [guid]::NewGuid().ToString('N') } else { 'native-case-' + (Get-Date -Format 'yyyyMMddTHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) }
 $evidenceRoot = if ($OutputRoot) {
     [System.IO.Path]::GetFullPath($OutputRoot)
 } else {
     Join-Path $root '.benchmarks\physical-native-cases'
 }
-$runDir = Join-Path $evidenceRoot $runId
+$runDir = if ($Wp4bObservedInner) { Join-Path $evidenceRoot $Wp4bRowId } else { Join-Path $evidenceRoot $runId }
 $readyPath = Join-Path $runDir 'sink-ready.json'
+$wp4bAdmissionPath = Join-Path $runDir 'receiver-admission.json'
 $eventsPath = Join-Path $runDir 'sink-events.jsonl'
 $sinkObserverSummaryPath = Join-Path $runDir 'sink-observer-summary.json'
 $stdoutPath = Join-Path $runDir 'harness-output.log'
@@ -132,7 +176,7 @@ $invocationPath = Join-Path $runDir 'invocation.json'
 $windowPath = Join-Path $runDir 'sink-event-window.json'
 $probeReadyPath = Join-Path $runDir 'focus-probe-ready.json'
 $probeEventsPath = Join-Path $runDir 'focus-probe-events.jsonl'
-$focusRestoreRequestPath = Join-Path $runDir 'focus-restore.request'
+$focusActivationRequestPath = Join-Path $runDir 'focus-activation.request'
 $harness = if ($HarnessPath) {
     [System.IO.Path]::GetFullPath($HarnessPath)
 } else {
@@ -156,13 +200,19 @@ $pilotSinkSha = $null
 $pilotAnalyzerSha = $null
 $pilotCaseRunnerSha = $null
 $pilotPrepareSha = $null
-$profileBaseRevision = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineRevision } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineRevision } elseif ($QualificationProfile -eq 'FrameSnapshot') { '8a800ff07a5dc362a5ee3aaa59204ff40b6ae327' } else { 'b9ed666e3ddddc4952831626f1654e1cc9071a10' }
-$profileBaseTree = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineTree } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineTree } elseif ($QualificationProfile -eq 'FrameSnapshot') { '48eec424c155e98fa1a81ad018bc832b6e6b964f' } else { 'f554c41b23a3969d02ed29842d4178f6143c9d86' }
-$profileBranch = if ($isDispatchCleanupM3) { $dispatchCleanupM3.CandidateLineageBranch } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.CandidateLineageBranch } elseif ($QualificationProfile -eq 'FrameSnapshot') { 'refactor/frame-snapshot-dispatch' } else { 'refactor/scheduler-single-owner-20261112' }
+$profileBaseRevision = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineRevision } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineRevision } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.BaselineRevision } elseif ($QualificationProfile -eq 'FrameSnapshot') { '8a800ff07a5dc362a5ee3aaa59204ff40b6ae327' } else { 'b9ed666e3ddddc4952831626f1654e1cc9071a10' }
+$profileBaseTree = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineTree } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineTree } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.BaselineTree } elseif ($QualificationProfile -eq 'FrameSnapshot') { '48eec424c155e98fa1a81ad018bc832b6e6b964f' } else { 'f554c41b23a3969d02ed29842d4178f6143c9d86' }
+$profileBranch = if ($isDispatchCleanupM3) { $dispatchCleanupM3.CandidateLineageBranch } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.CandidateLineageBranch } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.CandidateLineageBranch } elseif ($QualificationProfile -eq 'FrameSnapshot') { 'refactor/frame-snapshot-dispatch' } else { 'refactor/scheduler-single-owner-20261112' }
+$wp4bContext = $null
+if ($isPlaybackCoreLifecycleV4 -and $Wp4bObservedInner) {
+    Import-Module (Join-Path $PSScriptRoot 'lib\lean_native_playback_wp4b.psm1') -Force
+    . (Join-Path $PSScriptRoot 'lean_playback_wp4b.ps1')
+}
 
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class NativeAcceptanceForegroundPermission {
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -170,6 +220,41 @@ public static class NativeAcceptanceForegroundPermission {
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int length);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetKeyboardLayout(uint thread);
+
+    public sealed class Wp1WindowObservation {
+        public long ForegroundHwnd { get; set; }
+        public uint OwnerPid { get; set; }
+        public uint ThreadId { get; set; }
+        public string WindowClass { get; set; }
+        public string Layout { get; set; }
+    }
+
+    public static Wp1WindowObservation ObserveWp1Window(IntPtr hwnd, uint expectedPid) {
+        uint pid;
+        uint thread = GetWindowThreadProcessId(hwnd, out pid);
+        var observation = new Wp1WindowObservation {
+            OwnerPid = pid, ThreadId = thread, WindowClass = "", Layout = ""
+        };
+        if (thread != 0 && pid == expectedPid) {
+            var name = new StringBuilder(256);
+            if (GetClassName(hwnd, name, name.Capacity) != 0)
+                observation.WindowClass = name.ToString();
+            var layout = GetKeyboardLayout(thread);
+            if (layout != IntPtr.Zero)
+                observation.Layout = unchecked((uint)layout.ToInt64()).ToString("x8");
+        }
+        observation.ForegroundHwnd = GetForegroundWindow().ToInt64();
+        return observation;
+    }
 }
 "@
 
@@ -549,7 +634,20 @@ function Assert-ChordWidthPilotV1ExecutionEntryGate {
     $actualPlanSha
 }
 
+if ($isLeanWp1) {
+    . (Join-Path $PSScriptRoot 'lean_playback_wp1.ps1')
+    Invoke-Wp1Case
+    exit 0
+}
+
 try {
+    if ($isPlaybackCoreLifecycleV4 -and -not $PreflightOnly) {
+        if (-not $Wp4bObservedInner) {
+            throw 'PlaybackCoreLifecycleV4 execution is locked to the WP4B ordered campaign entry; direct or legacy-profile execution is rejected'
+        }
+        $wp4bContext = Assert-Wp4bCaseEntry -PlanPath $Wp4bPlanPath -ManifestPath $HarnessManifestPath `
+            -OutputRoot $OutputRoot -RowId $Wp4bRowId -RunId $Wp4bRunId -AttemptPath $Wp4bAttemptPath
+    }
     if ($isPlaybackCoreLifecycle -and -not $OwnerApprovedReceiveOnlyRun -and -not $PreflightOnly) {
         throw 'PlaybackCoreLifecycle native case requires -OwnerApprovedReceiveOnlyRun after explicit owner approval of this Windows machine and project-owned receiver'
     }
@@ -636,7 +734,11 @@ try {
             $expectedRole = [string]$harnessManifest.source_role
             if ($expectedRole -notin @('Baseline', 'Candidate')) { throw 'PlaybackCoreLifecycle manifest source role is invalid' }
             Assert-PlaybackCoreLifecycleManifestIdentity -Manifest $harnessManifest -ExpectedRole $expectedRole -RepositoryRoot $root | Out-Null
-            $runnerCheckoutIdentity = Get-PlaybackCoreLifecycleRunnerIdentity -RunnerRoot $root -ProfileVersion $playbackCoreProfile.Version
+            $runnerCheckoutIdentity = if ($isPlaybackCoreLifecycleV4 -and $wp4bContext) {
+                $wp4bContext.runner_identity
+            } else {
+                Get-PlaybackCoreLifecycleRunnerIdentity -RunnerRoot $root -ProfileVersion $playbackCoreProfile.Version
+            }
             if ($runnerCheckoutIdentity.revision -ne $head -or $runnerCheckoutIdentity.tree -ne $sourceTree) {
                 throw 'PlaybackCoreLifecycle runner identity changed during native case preflight'
             }
@@ -645,7 +747,8 @@ try {
             if (-not (Test-DispatchM3PathOutside -Path $evidenceRoot -RepositoryRoot $manifestSourceRoot)) {
                 throw 'PlaybackCoreLifecycle native evidence output must be outside the immutable source checkout'
             }
-            $manifestSourceIdentity = Assert-PlaybackCoreLifecycleSourceCheckout -SourceRoot $manifestSourceRoot -SourceRole $expectedRole -RunnerRoot $root -ProfileVersion $playbackCoreProfile.Version
+            $manifestSourceIdentity = Assert-PlaybackCoreLifecycleSourceCheckout -SourceRoot $manifestSourceRoot -SourceRole $expectedRole `
+                -RunnerRoot $root -RunnerIdentity $runnerCheckoutIdentity -ProfileVersion $playbackCoreProfile.Version
             if ($manifestSourceIdentity.revision -ne $harnessManifest.source_revision -or
                 $manifestSourceIdentity.tree -ne $harnessManifest.source_tree_sha -or
                 $manifestSourceIdentity.checkout.git_dir -ne [string]$harnessManifest.source_checkout_identity.git_dir -or
@@ -770,9 +873,12 @@ try {
         }
         $harnessManifestHash = Get-Sha256 $HarnessManifestPath
         $manifestFeatures = @($harnessManifest.cargo_features)
-        $expectedManifestFeatures = if ($QpcReadCountingEvidenceOnly) { @('real-input-acceptance', 'qpc-read-counting') } else { @('real-input-acceptance') }
+        $expectedManifestFeatures = if ($isPlaybackCoreLifecycle) { @($playbackCoreProfile.RequiredFeatures) } else { @('real-input-acceptance') }
+        if ($QpcReadCountingEvidenceOnly) { $expectedManifestFeatures += 'qpc-read-counting' }
         $manifestBinaryPath = [System.IO.Path]::GetFullPath([string]$harnessManifest.binary_path)
-        $expectedObserverMode = if ($TimingObserverForQualification) { 'qualification-on' } else { 'off' }
+        # V4 binds the built-in qualification observer as an artifact capability;
+        # per-row timing collection remains opt-in through the runner switch.
+        $expectedObserverMode = if ($TimingObserverForQualification -or $isPlaybackCoreLifecycleV4) { 'qualification-on' } else { 'off' }
         $rustcVersion = (& rustc -Vv) -join [Environment]::NewLine
         if ($LASTEXITCODE -ne 0) { throw 'could not identify active rustc version' }
         $sourceRevisionMatches = $harnessManifest.source_revision -eq $head -and $harnessManifest.source_tree_sha -eq $sourceTree
@@ -846,7 +952,7 @@ try {
             $verifiedPlanSha = Assert-ChordWidthPilotV1ExecutionEntryGate
             $pilotGateStatus = ' entry_gate_binding=VERIFIED plan_sha256=' + $verifiedPlanSha
         }
-        $pilotExtra = if ($isChordWidthPilotV1) { ' pilot_chord_width=' + $PilotChordWidth + ' observer_mode=SchedulerQueuedV3Compat3 event_schema=3 manifest_hash_verified_only=true manifest_build_provenance=' + [string]$harnessManifest.build_provenance + $pilotGateStatus } else { '' }
+        $pilotExtra = if ($isChordWidthPilotV1) { ' pilot_chord_width=' + $PilotChordWidth + ' observer_mode=SchedulerQueuedV3Compat3 event_schema=3 manifest_hash_verified_only=true manifest_build_provenance=' + [string]$harnessManifest.build_provenance + $pilotGateStatus } elseif ($isWp4TimingRow) { ' pilot_chord_width=' + $PilotChordWidth + ' planned_timing_receiver=lean-receive-only-v1 execution=LOCKED_WP4B' } else { '' }
         Write-Output ('CASE_PREFLIGHT_ONLY PASS profile=' + $QualificationProfile + ' role=' + $harnessManifest.source_role +
             ' schema=' + $harnessManifest.schema_version + ' scenario=' + $Scenario + ' workload=' + $Workload + $pilotExtra +
             ' manifest_sha256=' + $harnessManifestHash + ' binary_sha256=' + $harnessManifest.binary_sha256 +
@@ -854,27 +960,62 @@ try {
         $resultCode = 0
         return
     }
+    if ($wp4bContext -and $isWp4TimingRow) {
+        Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null
+        exit (Invoke-Wp4bMinimalTimingCase -Context $wp4bContext)
+    }
     if ($isChordWidthPilotV1) {
         $verifiedPlanSha = Assert-ChordWidthPilotV1ExecutionEntryGate
         $pilotEntryGateVerified = $true
     }
+    if ($wp4bContext) { Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null }
     New-Item -ItemType Directory -Force -Path $runDir | Out-Null
     $sessionId = (Get-Process -Id $PID).SessionId
-    $sinkArgv = @('-NoProfile', '-File', $sinkScript, '-Mode', 'ReceiveOnly', '-RunId', $runId, '-ReadyFile', $readyPath, '-EventLog', $eventsPath, '-ActivateRequestFile', $focusRestoreRequestPath)
+    $sinkArgv = @('-NoProfile', '-File', $sinkScript, '-Mode', 'ReceiveOnly', '-RunId', $runId, '-ReadyFile', $readyPath, '-EventLog', $eventsPath)
+    if ($isManualForegroundOnly) { $sinkArgv += '-ManualFocusOnly' } else { $sinkArgv += @('-ActivateRequestFile', $focusActivationRequestPath) }
     if ($receiveOnlyObserverVersion) {
         $sinkArgv += @('-ObserverMode', 'SchedulerQueuedV3Compat3', '-ObserverSummaryFile', $sinkObserverSummaryPath)
     }
     $sinkProcess = Start-Process -FilePath $pwshPath -ArgumentList $sinkArgv -PassThru -WindowStyle Normal -RedirectStandardOutput (Join-Path $runDir 'sink.stdout.log') -RedirectStandardError (Join-Path $runDir 'sink.stderr.log')
     $sink = Wait-ReadyRecord $readyPath $sinkProcess
     Assert-SinkIdentity $sink $sessionId $receiveOnlyObserverVersion
-    $foregroundPermissionGranted = [NativeAcceptanceForegroundPermission]::AllowSetForegroundWindow([uint32]$sink.pid)
+    $foregroundPermissionGranted = if ($isManualForegroundOnly) { $false } else { [NativeAcceptanceForegroundPermission]::AllowSetForegroundWindow([uint32]$sink.pid) }
+    $wp4bOperatorWait = $null
+    $wp4bReceiverIdentity = $null
+    if ($wp4bContext) {
+        $wp4bReceiverSha256 = [string]$Wp4bExpectedWinFormsScriptSha256
+        $wp4bReceiverStartFiletime = [string]$sink.process_start_time_filetime
+        $wp4bOperatorWait = Wait-Wp4bReceiverAdmission -Process $sinkProcess -Ready $sink -Receiver 'WinForms' `
+            -ExpectedImagePath $pwshExecutablePath -ExpectedProcessStartFiletime $wp4bReceiverStartFiletime `
+            -ExpectedSessionId $sessionId -ExpectedReceiverSha256 $wp4bReceiverSha256 -ImeState $ConfirmedImeState `
+            -EvidencePath $wp4bAdmissionPath
+        $wp4bReceiverIdentity = [ordered]@{
+            receiver = 'WinForms'; run_id = [string]$sink.run_id; role = [string]$sink.role
+            sink_kind = [string]$sink.sink_kind; target_class = [string]$sink.target_class
+            game_target = [bool]$sink.game_target; event_log_id = [string]$sink.event_log_id
+            pid = [int]$sink.pid; hwnd = [string]$sink.hwnd
+            process_start_filetime = $wp4bReceiverStartFiletime
+            process_image_path = $pwshExecutablePath; session_id = $sessionId
+            receiver_sha256 = $wp4bReceiverSha256; window_class = [string]$wp4bOperatorWait.window_class
+        }
+    }
 
-    if ($Scenario -eq 'focus-loss') {
+    if ($Scenario -in @('focus-loss', 'focus-return-no-resume', 'focus-loss-background-resume')) {
         $probeArgv = @('-NoProfile', '-File', $sinkScript, '-Mode', 'InertFocusProbe', '-RunId', $runId, '-ReadyFile', $probeReadyPath, '-EventLog', $probeEventsPath)
-        $probeProcess = Start-Process -FilePath $pwshPath -ArgumentList $probeArgv -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runDir 'focus-probe.stdout.log') -RedirectStandardError (Join-Path $runDir 'focus-probe.stderr.log')
+        if ($isOperatorFocusScenario) { $probeArgv += '-ManualFocusOnly' }
+        $probeWindowStyle = if ($isOperatorFocusScenario) { 'Normal' } else { 'Hidden' }
+        $probeProcess = Start-Process -FilePath $pwshPath -ArgumentList $probeArgv -PassThru -WindowStyle $probeWindowStyle -RedirectStandardOutput (Join-Path $runDir 'focus-probe.stdout.log') -RedirectStandardError (Join-Path $runDir 'focus-probe.stderr.log')
         $probe = Wait-ReadyRecord $probeReadyPath $probeProcess
-        Write-Output 'The visible inert probe does not activate on show. Focus the exact ReceiveOnly sink; the focus-loss control starts in 15 seconds.'
-        Start-Sleep -Seconds 15
+        if ($isOperatorFocusScenario) {
+            if ($Scenario -eq 'focus-loss-background-resume') {
+                Write-Host "Focus only this run's inert probe when prompted; the harness will issue Resume while it is foreground. Do not press Resume in the desktop UI or focus another application."
+            } else {
+                Write-Host "This WP4 scenario uses manual focus changes between this run's ReceiveOnly sink and inert probe. Do not focus another application."
+            }
+        } else {
+            Write-Output 'The visible inert probe does not activate on show. Focus the exact ReceiveOnly sink; the focus-loss control starts in 15 seconds.'
+            Start-Sleep -Seconds 15
+        }
     }
 
     if ($CpuContention) {
@@ -887,6 +1028,7 @@ try {
     }
 
     $harnessHash = Get-Sha256 $harness
+    if ($wp4bContext) { Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null }
     $runnerHash = Get-Sha256 $PSCommandPath
     $operatingSystem = Get-CimInstance Win32_OperatingSystem
     $processor = Get-CimInstance Win32_Processor | Select-Object -First 1
@@ -957,7 +1099,7 @@ try {
         power_scheme = (& powercfg /getactivescheme | Out-String).Trim()
         sink_ready_path = 'sink-ready.json'
         sink_event_path = 'sink-events.jsonl'
-        sink_observer_summary_path = if ($receiveOnlyObserverVersion) { 'sink-observer-summary.json' } else { $null }
+        sink_observer_summary_path = if ($receiveOnlyObserverVersion -and $Scenario -ne 'owner-process-termination') { 'sink-observer-summary.json' } else { $null }
         receiveonly_observer_mode = if ($receiveOnlyObserverVersion) { 'SchedulerQueuedV3Compat3' } else { 'LegacyInline' }
         receiveonly_observer_version = $receiveOnlyObserverVersion
         sink_pid = [int]$sink.pid
@@ -993,7 +1135,7 @@ try {
         '--game-fps', [string]$GameFps
     )
     if ($SampleSeconds) { $harnessArgs += @('--sample-seconds', [string]$SampleSeconds) }
-    if ($isChordWidthPilotV1) { $harnessArgs += @('--pilot-chord-width', [string]$PilotChordWidth) }
+    if ($isChordWidthPilotV1 -or $isWp4TimingRow) { $harnessArgs += @('--pilot-chord-width', [string]$PilotChordWidth) }
     if ($TimingObserverForQualification) { $harnessArgs += '--timing-observer-for-qualification' }
     if ($HolStallUs -gt 0) {
         $harnessArgs += @('--hol-stall-us', [string]$HolStallUs)
@@ -1007,9 +1149,12 @@ try {
     if ($AdmissionVariant -ne 'control-a') {
         $harnessArgs += @('--admission-variant', $AdmissionVariant)
     }
-    if ($Scenario -eq 'focus-loss') {
-        $harnessArgs += @('--focus-probe-ready', $probeReadyPath, '--focus-probe-events', $probeEventsPath, '--focus-probe-hwnd', ([long]$probe.hwnd).ToString([System.Globalization.CultureInfo]::InvariantCulture), '--focus-restore-request', $focusRestoreRequestPath)
+    if ($Scenario -in @('focus-loss', 'focus-return-no-resume', 'focus-loss-background-resume')) {
+        $harnessArgs += @('--focus-probe-ready', $probeReadyPath, '--focus-probe-events', $probeEventsPath, '--focus-probe-hwnd', ([long]$probe.hwnd).ToString([System.Globalization.CultureInfo]::InvariantCulture))
+        if (-not $isOperatorFocusScenario) { $harnessArgs += @('--focus-activation-request', $focusActivationRequestPath) }
     }
+    if ($isPlaybackCoreLifecycleV4) { $harnessArgs += '--operator-foreground-only' }
+    if ($wp4bContext) { Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null }
     if ($harnessManifest -and (Get-Sha256 $HarnessManifestPath) -ne $harnessManifestHash) {
         throw 'immutable harness manifest changed after identity validation'
     }
@@ -1029,33 +1174,51 @@ try {
         }
     }
 
-    # Signal the sink process to bring itself to the foreground via the existing ActivateRequestFile mechanism
-    if ($focusRestoreRequestPath) {
-        New-Item -ItemType File -Path $focusRestoreRequestPath -Force | Out-Null
-    }
-
-    # Bounded foreground handshake: ensure the exact ReceiveOnly sink window is in the foreground.
-    # Background processes on Windows 11 cannot unconditionally steal foreground focus.
-    # Verify GetForegroundWindow matches the sink HWND. If not, prompt the operator to click it.
-    $targetHwnd = [IntPtr][long]$sink.hwnd
-    $foregroundDeadline = (Get-Date).AddSeconds(15)
-    $foregroundConfirmed = $false
-    while ((Get-Date) -lt $foregroundDeadline) {
-        $fg = [NativeAcceptanceForegroundPermission]::GetForegroundWindow()
-        if ($fg -eq $targetHwnd) {
-            $foregroundConfirmed = $true
-            break
+    if ($wp4bContext) {
+        $env:SKY_WP4B_TARGET_HWND = ([long]$sink.hwnd).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+        # This is the last complete source/artifact check. Repeat PID, HWND,
+        # process incarnation/path/session, actual window class, owner PID,
+        # foreground HWND, HKL and independent IME state after it.
+        Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null
+        $wp4bFinalAdmission = Get-Wp4bReceiverAdmission -Process $sinkProcess -Ready $sink -Receiver 'WinForms' `
+            -Phase 'before_sender_launch' -ExpectedImagePath $pwshExecutablePath `
+            -ExpectedProcessStartFiletime $wp4bReceiverStartFiletime -ExpectedSessionId $sessionId `
+            -ExpectedReceiverSha256 $wp4bReceiverSha256 -ImeState $ConfirmedImeState
+        $wp4bAdmission = New-Wp4bReceiverAdmissionReceipt -Receiver 'WinForms' -RunId $runId `
+            -Identity $wp4bReceiverIdentity -OperatorWait $wp4bOperatorWait -BeforeSenderLaunch $wp4bFinalAdmission `
+            -ImeState $ConfirmedImeState
+        $wp4bAdmission | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $wp4bAdmissionPath -Encoding UTF8
+        if ($wp4bFinalAdmission.failures.Count) {
+            throw ('WP4B final WinForms receiver admission failed: ' + ($wp4bFinalAdmission.failures -join ', '))
         }
-        Write-Host "Waiting for ReceiveOnly Sink window (HWND: $targetHwnd) to acquire foreground. Please click it if needed..."
-        Start-Sleep -Milliseconds 500
+    } else {
+        # Ask the non-WP4B sink to activate through its existing bounded handshake.
+        if (-not $isManualForegroundOnly -and $focusActivationRequestPath) {
+            New-Item -ItemType File -Path $focusActivationRequestPath -Force | Out-Null
+        }
+        $targetHwnd = [IntPtr][long]$sink.hwnd
+        $foregroundDeadline = (Get-Date).AddSeconds(15)
+        $foregroundConfirmed = $false
+        while ((Get-Date) -lt $foregroundDeadline) {
+            $fg = [NativeAcceptanceForegroundPermission]::GetForegroundWindow()
+            if ($fg -eq $targetHwnd) { $foregroundConfirmed = $true; break }
+            Write-Host "Waiting for ReceiveOnly Sink window (HWND: $targetHwnd) to acquire foreground. Please click this exact project-owned window if needed..."
+            Start-Sleep -Milliseconds 500
+        }
+        if (-not $foregroundConfirmed) {
+            $lastFg = [NativeAcceptanceForegroundPermission]::GetForegroundWindow()
+            throw "Failed to bring ReceiveOnly sink (HWND: $targetHwnd) to foreground within 15 seconds (Current foreground HWND: $lastFg). Failing closed to ensure 0 physical sends."
+        }
     }
-    if (-not $foregroundConfirmed) {
-        $lastFg = [NativeAcceptanceForegroundPermission]::GetForegroundWindow()
-        throw "Failed to bring ReceiveOnly sink (HWND: $targetHwnd) to foreground within 15 seconds (Current foreground HWND: $lastFg). Failing closed to ensure 0 physical sends."
+    # For WP4B the structured final admission and receipt are immediately
+    # adjacent to the sender launch; no foreground activation is requested.
+    if ($isManualForegroundOnly) {
+        & $harness @harnessArgs 2>&1 | Tee-Object -FilePath $stdoutPath
+        $nativeExit = $LASTEXITCODE
+    } else {
+        $captured = @(& $harness @harnessArgs 2>&1)
+        $nativeExit = $LASTEXITCODE
     }
-
-    $captured = @(& $harness @harnessArgs 2>&1)
-    $nativeExit = $LASTEXITCODE
     if ($harnessManifest -and (Get-Sha256 $harness) -ne $harnessManifest.binary_sha256) {
         throw 'immutable harness binary changed during acceptance run'
     }
@@ -1063,8 +1226,10 @@ try {
         throw 'immutable harness manifest changed during acceptance run'
     }
     $endedUtc = [DateTimeOffset]::UtcNow.ToString('O')
-    $capturedText = ($captured | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
-    Set-Content -LiteralPath $stdoutPath -Value $capturedText -Encoding UTF8
+    if (-not $isManualForegroundOnly) {
+        $capturedText = ($captured | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+        Set-Content -LiteralPath $stdoutPath -Value $capturedText -Encoding UTF8
+    }
 
     if ($receiveOnlyObserverVersion -and $Scenario -ne 'owner-process-termination') {
         $sinkProcess.Refresh()
@@ -1082,6 +1247,7 @@ try {
             throw 'Scheduler ReceiveOnly observer summary was not written after consumer shutdown'
         }
     }
+    if ($wp4bContext) { Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null }
 
     $reportLines = @(Get-Content -LiteralPath $reportPath)
     if ($reportLines.Count -ne 1) { throw 'native harness did not emit exactly one report' }
@@ -1177,6 +1343,66 @@ try {
         raw_events = $observedWindow
     }
     $window | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $windowPath -Encoding UTF8
+    if ($Scenario -eq 'owner-process-termination') {
+        $terminationHeader = if ($sinkRecords.Count -gt 0) { $sinkRecords[0] } else { $null }
+        $terminationExitCode = if ($sinkProcess.HasExited) { [int]$sinkProcess.ExitCode } else { $null }
+        $terminationEvidence = [ordered]@{
+            schema = 1
+            contract = 'wp4b-owner-process-termination-evidence-v1'
+            run_id = $runId
+            receiver = 'WinForms'
+            expected_exit_code = 0x646
+            observed_exit_code = $terminationExitCode
+            process_exited = [bool]$sinkProcess.HasExited
+            process_termination_verified = [bool]$ownerProcessTerminationVerified
+            identity = [ordered]@{
+                pid = [int]$sink.pid; hwnd = [string]$sink.hwnd
+                process_start_filetime = [string]$sink.process_start_time_filetime
+                process_image_path = $pwshExecutablePath
+                process_image_basename = [System.IO.Path]::GetFileName($pwshExecutablePath)
+                session_id = $sessionId; event_log_id = [string]$sink.event_log_id
+                receiver_sha256 = [string]$Wp4bExpectedWinFormsScriptSha256
+            }
+            fixture = $report.details.owner_process_termination_fixture
+            receiver_stream = [ordered]@{
+                path = 'sink-events.jsonl'; record_count = $sinkRecords.Count
+                header_only = $sinkRecords.Count -eq 1 -and $terminationHeader.kind -eq 'stream_start' -and
+                    $terminationHeader.sequence -eq 0 -and $terminationHeader.run_id -eq $runId -and
+                    $terminationHeader.event_log_id -eq $sink.event_log_id
+                header = $terminationHeader
+                events_after_header = [Math]::Max(0, $sinkRecords.Count - 1)
+            }
+            observer_summary = [ordered]@{
+                path = 'sink-observer-summary.json'
+                intentionally_absent_after_owner_termination = -not (Test-Path -LiteralPath $sinkObserverSummaryPath -PathType Leaf)
+            }
+            native_report = [ordered]@{
+                status = [string]$report.status
+                outcome = [string]$details.outcome
+                terminal_error = [string]$details.terminal_error
+                terminal_trigger_reason = [string]$details.terminal_trigger_reason
+                owner_identity_failure_case = [bool]$details.owner_identity_failure_case
+                down_sender_attempt_count = $details.down_sender_attempt_count
+                owner_process_terminated_at_first_down_checkpoint = [bool]$details.control_actions.owner_process_terminated_at_first_down_checkpoint
+                active_count = [long]$details.active_count
+                possibly_active_count = [long]$details.possibly_active_count
+                failed_release_count = [long]$details.failed_release_count
+                final_release_obligation_mask = [long]$details.final_release_obligation_mask
+                sendinput_partial_events = [long]$details.sendinput_partial_events
+                sendinput_zero_progress_failures = [long]$details.sendinput_zero_progress_failures
+                release_attempts_total = [long]$details.release_attempts_total
+                release_outcome = $details.release_outcome
+                lifecycle_measurement = $details.lifecycle_measurement
+                sink_event_log_id = [string]$details.sink_event_log_id
+                sink_cursor_sequence_before_arm = [long]$details.sink_cursor_sequence_before_arm
+                expected_sink_event_count = [long]$details.expected_sink_event_count
+                observed_sink_event_count = [long]$details.observed_sink_event_count
+                sink_event_count = [long]$details.sink_event_count
+            }
+            window_report_match = [bool]$windowIntegrity
+        }
+        $terminationEvidence | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $runDir 'owner-process-termination.json') -Encoding UTF8
+    }
     $invocation = [ordered]@{
         run_id = $runId
         qualification_profile = $QualificationProfile
@@ -1241,6 +1467,31 @@ try {
             process_start_time_filetime = [long]$sink.process_start_time_filetime
             event_log_id = [string]$sink.event_log_id
         }
+        receiver_admission_path = if ($wp4bContext) { 'receiver-admission.json' } else { $null }
+        owner_process_termination_path = if ($wp4bContext -and $Scenario -eq 'owner-process-termination') { 'owner-process-termination.json' } else { $null }
+        wp4b = if ($wp4bContext) { [ordered]@{
+            contract = 'lean-native-playback-wp4b-execution-v1'
+            row_id = [string]$wp4bContext.row.row_id
+            row_index = [int]$wp4bContext.row_index
+            receiver = [string]$wp4bContext.row.receiver
+            receiver_sha256 = [string]$(if ($wp4bContext.row.receiver -eq 'WinForms') { $Wp4bExpectedWinFormsScriptSha256 } else { $Wp4bExpectedMinimalReceiverSha256 })
+            plan_sha256 = [string]$Wp4bExpectedPlanSha256
+            manifest_sha256 = [string]$Wp4bExpectedManifestSha256
+            fixture_sha256 = [string]$Wp4bExpectedFixtureSha256
+            runner_provenance_sha256 = [string]$Wp4bExpectedProvenanceSha256
+            machine_context_sha256 = [string]$Wp4bExpectedMachineContextSha256
+            attempt_path = [IO.Path]::GetFileName($Wp4bAttemptPath)
+            operator_foreground_only = [bool]$isPlaybackCoreLifecycleV4
+            foreground_activation_policy = if ($isPlaybackCoreLifecycleV4) { 'operator-only-fail-closed' } else { $null }
+            operator_foreground_contract = if ($isOperatorFocusScenario) { 'sampled-20ms-exact-sink-probe-third-party-fail-closed-transient-edges-may-be-unobserved' } else { $null }
+        } } else { $null }
+        focus_probe_identity = if ($probe) { [ordered]@{
+            pid = [int]$probe.pid
+            hwnd = [long]$probe.hwnd
+            process_start_time_filetime = [string]$probe.process_start_time_filetime
+            event_log_id = [string]$probe.event_log_id
+            role = [string]$probe.role
+        } } else { $null }
         machine_name = [Environment]::MachineName
         os_boot_time_utc = $operatingSystem.LastBootUpTime.ToUniversalTime().ToString('O')
         foreground_permission_granted_to_sink = [bool]$foregroundPermissionGranted
@@ -1272,7 +1523,20 @@ try {
         owner_process_termination_verified = $ownerProcessTerminationVerified
         report_path = 'rt-native-acceptance.jsonl'
     }
+    if ($wp4bContext) {
+        $invocation = New-Wp4bInvocationRecord -Base $invocation -Context $wp4bContext `
+            -ReceiverSha256 ([string]$Wp4bExpectedWinFormsScriptSha256) `
+            -Hkl ([string]$wp4bFinalAdmission.hkl) -ImeState $ConfirmedImeState `
+            -OperatorFocusScenario:$isOperatorFocusScenario
+    }
     $invocation | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $invocationPath -Encoding UTF8
+    if ($wp4bContext) {
+        Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null
+        & node (Join-Path $PSScriptRoot 'report_lean_playback_wp4b.mjs') case `
+            $Wp4bPlanPath $Wp4bExpectedPlanSha256 $HarnessManifestPath $Wp4bExpectedManifestSha256 `
+            $OutputRoot ([string]$wp4bContext.row.row_id)
+        if ($LASTEXITCODE -ne 0) { throw ('WP4B independent row analyzer rejected ' + $wp4bContext.row.row_id) }
+    }
     if ($nativeExit -ne 0 -or $report.status -ne 'PASS' -or -not $windowIntegrity) {
         Write-Output ('QUALIFICATION ' + $report.status + ': ' + $report.reason)
         Write-Output ('EVIDENCE ' + $runDir)

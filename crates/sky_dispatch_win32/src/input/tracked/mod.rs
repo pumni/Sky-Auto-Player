@@ -146,6 +146,8 @@ pub struct TrackedKeyState {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) force_preflight_failure: Option<Arc<AtomicBool>>,
     #[cfg(any(test, feature = "test-support"))]
+    pub(crate) force_preflight_focus_loss: Option<Arc<AtomicBool>>,
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) force_preflight_user_held_mask: Option<u16>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) prepared_packet_ambiguity_mask: Option<u16>,

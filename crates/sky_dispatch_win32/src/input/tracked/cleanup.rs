@@ -1,8 +1,8 @@
 #[cfg(test)]
 use super::super::outcome::TerminalReleaseEvidence;
 use super::super::outcome::{
-    GuardedReleaseOutcome, PhysicalPacket, ReleaseAllOutcome, TerminalProbeVerdict,
-    TerminalSendAttemptEvidence,
+    CleanupFocusWithheld, CleanupFocusWithheldStage, GuardedReleaseOutcome, PhysicalPacket,
+    ReleaseAllOutcome, TerminalProbeVerdict, TerminalSendAttemptEvidence,
 };
 use super::super::packet::PreparedPhysicalPacket;
 use super::super::physical::{ReconciledRelease, reconcile_logical_release_observation};
@@ -14,15 +14,39 @@ fn verify_cleanup_probe_authority(
     drain_control: &mut Option<
         &mut dyn FnMut() -> Result<super::super::outcome::CleanupDrainDecision, String>,
     >,
+    foreground_match_observed: &mut bool,
+    focus_withheld: &mut Option<CleanupFocusWithheld>,
+    stage: CleanupFocusWithheldStage,
+    probe_observation: Option<TerminalProbeVerdict>,
 ) -> Result<(), String> {
     let Some(control) = drain_control.as_mut() else {
         return Ok(());
     };
     let decision = control()?;
     if !decision.origin_foreground {
+        if !decision.terminal_requested {
+            *focus_withheld = Some(CleanupFocusWithheld {
+                stage,
+                foreground_restored_before_loss: *foreground_match_observed,
+                probe_observation,
+            });
+        }
         return Err("tracked cleanup origin is not foreground for physical probe".into());
     }
+    *foreground_match_observed = true;
     Ok(())
+}
+
+fn probe_verdict(reconciled: ReconciledRelease, unresolved_mask: u16) -> TerminalProbeVerdict {
+    match reconciled {
+        ReconciledRelease::VerifiedAllUp => TerminalProbeVerdict::AllUp,
+        ReconciledRelease::Held(mask) if mask != 0 && mask & !unresolved_mask == 0 => {
+            TerminalProbeVerdict::Held(mask)
+        }
+        ReconciledRelease::Held(_) | ReconciledRelease::Inconclusive(_) => {
+            TerminalProbeVerdict::Inconclusive(unresolved_mask)
+        }
+    }
 }
 
 impl TrackedKeyState {
@@ -154,6 +178,7 @@ impl TrackedKeyState {
                 send_attempts,
                 probe_verdict: TerminalProbeVerdict::NotRequired,
                 withheld_reason: None,
+                focus_withheld: None,
                 needs_up_mask: 0,
                 needs_probe_mask: 0,
             };
@@ -184,6 +209,7 @@ impl TrackedKeyState {
                 send_attempts: SmallVec::new(),
                 probe_verdict: TerminalProbeVerdict::Inconclusive(needs_up | needs_probe),
                 withheld_reason: Some("tracked Up packet preparation failed".into()),
+                focus_withheld: None,
                 needs_up_mask: needs_up,
                 needs_probe_mask: needs_probe,
             };
@@ -201,6 +227,10 @@ impl TrackedKeyState {
         };
         let mut terminal_send_attempts = SmallVec::<[TerminalSendAttemptEvidence; 4]>::new();
         let mut withheld_reason = None;
+        let mut focus_withheld = None;
+        let mut probe_authority_failure_observed = false;
+        let mut foreground_match_observed = false;
+        let mut last_probe_observation = None;
         let mut attempted_mask = 0u16;
         let mut attempts = 0u8;
         let mut raw_up_invocations = 0u8;
@@ -227,8 +257,29 @@ impl TrackedKeyState {
                 && drain_decision.terminal_requested
                 && !drain_decision.origin_foreground;
             if !drain_decision.origin_foreground && !background_terminal {
+                if probe_authority_failure_observed {
+                    // A later NotForeground sample cannot erase an earlier
+                    // non-focus authority failure from this bounded probe
+                    // drain and turn the mixed evidence into a resumable
+                    // focus-only deferral.
+                    break;
+                }
                 withheld_reason = Some("tracked cleanup origin is not foreground".into());
+                if !drain_decision.terminal_requested {
+                    focus_withheld = Some(CleanupFocusWithheld {
+                        stage: if needs_up != 0 {
+                            CleanupFocusWithheldStage::BeforeUp
+                        } else {
+                            CleanupFocusWithheldStage::BeforeProbe
+                        },
+                        foreground_restored_before_loss: foreground_match_observed,
+                        probe_observation: last_probe_observation,
+                    });
+                }
                 break;
+            }
+            if drain_decision.origin_foreground {
+                foreground_match_observed = true;
             }
             let cumulative_raw_calls = if is_worker_terminal {
                 if background_terminal {
@@ -306,6 +357,9 @@ impl TrackedKeyState {
                         allow_background_terminal_up,
                         admission: attempt_admission,
                         drain_control: drain_control_callback,
+                        foreground_match_observed: &mut foreground_match_observed,
+                        focus_withheld: &mut focus_withheld,
+                        last_probe_observation,
                         background_terminal_drain: &mut background_terminal_drain,
                         background_terminal_attempt: &mut background_terminal_attempt,
                         raw_up_invocations: cumulative_raw_calls,
@@ -393,10 +447,31 @@ impl TrackedKeyState {
             }
 
             if needs_probe != 0 {
-                match verify_cleanup_probe_authority(&mut drain_control) {
+                match verify_cleanup_probe_authority(
+                    &mut drain_control,
+                    &mut foreground_match_observed,
+                    &mut focus_withheld,
+                    CleanupFocusWithheldStage::BeforeProbe,
+                    last_probe_observation,
+                ) {
                     Err(reason) => {
-                        withheld_reason = Some(reason);
+                        let focus_loss_observed = focus_withheld.is_some();
+                        if focus_loss_observed && probe_authority_failure_observed {
+                            // Mixed authority evidence is fail-stop at every
+                            // probe boundary. Keep the first non-focus reason.
+                            focus_withheld = None;
+                        } else if focus_loss_observed {
+                            withheld_reason = Some(reason);
+                        } else {
+                            probe_authority_failure_observed = true;
+                            if withheld_reason.is_none() {
+                                withheld_reason = Some(reason);
+                            }
+                        }
                         final_probe_verdict = TerminalProbeVerdict::Inconclusive(needs_probe);
+                        if focus_loss_observed {
+                            break;
+                        }
                     }
                     Ok(()) => {
                         let physical_state =
@@ -406,11 +481,34 @@ impl TrackedKeyState {
                             needs_probe,
                             physical_state,
                         );
-                        match verify_cleanup_probe_authority(&mut drain_control) {
+                        let observed_probe = probe_verdict(reconciled, needs_probe);
+                        last_probe_observation = Some(observed_probe);
+                        match verify_cleanup_probe_authority(
+                            &mut drain_control,
+                            &mut foreground_match_observed,
+                            &mut focus_withheld,
+                            CleanupFocusWithheldStage::AfterProbe,
+                            Some(observed_probe),
+                        ) {
                             Err(reason) => {
-                                withheld_reason = Some(reason);
+                                let focus_loss_observed = focus_withheld.is_some();
+                                if focus_loss_observed && probe_authority_failure_observed {
+                                    // The post-probe observation cannot
+                                    // downgrade an earlier authority failure.
+                                    focus_withheld = None;
+                                } else if focus_loss_observed {
+                                    withheld_reason = Some(reason);
+                                } else {
+                                    probe_authority_failure_observed = true;
+                                    if withheld_reason.is_none() {
+                                        withheld_reason = Some(reason);
+                                    }
+                                }
                                 final_probe_verdict =
                                     TerminalProbeVerdict::Inconclusive(needs_probe);
+                                if focus_loss_observed {
+                                    break;
+                                }
                             }
                             Ok(()) => match reconciled {
                                 ReconciledRelease::VerifiedAllUp => {
@@ -471,6 +569,7 @@ impl TrackedKeyState {
                         final_probe_verdict
                     },
                     withheld_reason: None,
+                    focus_withheld: None,
                     needs_up_mask: 0,
                     needs_probe_mask: 0,
                 };
@@ -517,6 +616,7 @@ impl TrackedKeyState {
             send_attempts,
             probe_verdict: final_probe_verdict,
             withheld_reason,
+            focus_withheld,
             needs_up_mask: needs_up,
             needs_probe_mask: needs_probe,
         }

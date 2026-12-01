@@ -245,6 +245,26 @@ pub enum TerminalProbeVerdict {
     Inconclusive(u16),
 }
 
+/// Positive foreground-loss observation made while a resumable cleanup drain
+/// was otherwise valid. The physical probe result is retained when loss was
+/// observed after probing so callers cannot downgrade Held/Inconclusive proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CleanupFocusWithheldStage {
+    BeforeUp,
+    BeforeProbe,
+    AfterProbe,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CleanupFocusWithheld {
+    pub stage: CleanupFocusWithheldStage,
+    /// True only when this drain positively observed the origin foreground
+    /// before the later NotForeground result.
+    pub foreground_restored_before_loss: bool,
+    /// The actual independent probe result, if a probe ran before the loss.
+    pub probe_observation: Option<TerminalProbeVerdict>,
+}
+
 /// State sampled by the worker-owned cleanup drain after each delay and at
 /// the final sender boundary. A terminal drain in the background is limited
 /// to one best-effort Up and retains the resulting journal residual.
@@ -284,6 +304,7 @@ pub struct GuardedReleaseOutcome {
     pub send_attempts: SmallVec<[TerminalSendAttemptEvidence; 4]>,
     pub probe_verdict: TerminalProbeVerdict,
     pub withheld_reason: Option<String>,
+    pub focus_withheld: Option<CleanupFocusWithheld>,
     pub needs_up_mask: u16,
     pub needs_probe_mask: u16,
 }
@@ -324,6 +345,7 @@ impl ReleaseAllOutcome {
 pub enum PhysicalKeyPreflightError {
     UserHeld(Vec<u16>),
     VerificationInconclusive,
+    FocusLostDuringProbe,
 }
 
 impl fmt::Display for PhysicalKeyPreflightError {
@@ -335,6 +357,9 @@ impl fmt::Display for PhysicalKeyPreflightError {
             ),
             Self::VerificationInconclusive => {
                 f.write_str("instrument key physical-state verification was inconclusive")
+            }
+            Self::FocusLostDuringProbe => {
+                f.write_str("Sky lost foreground focus during instrument key preflight")
             }
         }
     }

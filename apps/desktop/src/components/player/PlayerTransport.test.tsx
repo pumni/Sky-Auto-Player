@@ -5,7 +5,8 @@ import { createDesktopStore, selectRowAtIndex, type DesktopStore } from '../../s
 import { PlayerTransport } from './PlayerTransport';
 
 async function setupTransport() {
-  const store = createDesktopStore(createMockBridge());
+  const bridge = createMockBridge();
+  const store = createDesktopStore(bridge);
   await act(async () => store.getState().initialize());
   const row = selectRowAtIndex(store.getState().library, 0);
   if (!row) throw new Error('mock Library is empty');
@@ -37,7 +38,7 @@ async function setupTransport() {
     store.setState({ playback: { ...store.getState().playback, ...patch } });
   };
   const view = render(<PlayerTransport useStore={store} />);
-  return { store, currentSong, context, sessionId, setPlayback, ...view };
+  return { bridge, store, currentSong, context, sessionId, setPlayback, ...view };
 }
 
 function expectFiveTransportButtons(primaryName: string) {
@@ -69,6 +70,50 @@ describe('PlayerTransport', () => {
     expect(
       screen.getByRole('button', { name: 'Stop' }).querySelector('svg.lucide-square'),
     ).toBeInTheDocument();
+  });
+
+  it('allows Pause during an armed native pre-roll and reconciles the acknowledgement', async () => {
+    const { bridge, setPlayback, sessionId, currentSong } = await setupTransport();
+    let pauseRequest: { sessionId: string; pauseGeneration: number } | null = null;
+    bridge.pausePlayback = async (request) => {
+      pauseRequest = request;
+      return {
+        accepted: true,
+        session_id: request.sessionId,
+        state: 'paused',
+        pending_command: null,
+        control: { pause_generation: request.pauseGeneration + 1, resume_pending: false },
+        reason: null,
+      };
+    };
+    act(() =>
+      setPlayback({
+        state: 'starting',
+        sessionId,
+        currentSong,
+        snapshot: {
+          session_id: sessionId,
+          seq: 1,
+          control: { pause_generation: 0, resume_pending: false },
+          state: 'starting',
+          song_id: currentSong.songId,
+          title: currentSong.title,
+          current_us: 0,
+          total_us: currentSong.durationUs ?? 0,
+          pre_roll_remaining_us: 80_000,
+          focus_state: 'focused',
+          health: 'healthy',
+          input_path_degraded: false,
+          message: null,
+        },
+      }),
+    );
+
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
+    await act(async () => screen.getByRole('button', { name: 'Pause' }).click());
+
+    expect(pauseRequest).toEqual({ sessionId, pauseGeneration: 0 });
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
   });
 
   it('shows all five controls while starting before a session id exists', async () => {
@@ -127,6 +172,107 @@ describe('PlayerTransport', () => {
     expect(screen.getByRole('button', { name: 'Playback transition pending' })).toBeDisabled();
     expectFiveTransportButtons('Playback transition pending');
     expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  });
+
+  it('keeps Pause available while Resume waits for Sky to regain focus', async () => {
+    const { bridge, setPlayback, sessionId, currentSong } = await setupTransport();
+    const pauseRequests: string[] = [];
+    bridge.pausePlayback = async (request) => {
+      pauseRequests.push(request.sessionId);
+      return {
+        accepted: true,
+        session_id: request.sessionId,
+        state: 'paused',
+        pending_command: null,
+        control: { pause_generation: request.pauseGeneration + 1, resume_pending: false },
+        reason: null,
+      };
+    };
+    act(() =>
+      setPlayback({
+        state: 'paused',
+        sessionId,
+        currentSong,
+        transportOperation: 'resuming',
+        control: { pause_generation: 4, resume_pending: true },
+        resumeRequest: { pauseGeneration: 4, operationEpoch: 7, phase: 'pending' },
+        snapshot: {
+          session_id: sessionId,
+          seq: 1,
+          control: { pause_generation: 4, resume_pending: true },
+          state: 'paused',
+          song_id: currentSong.songId,
+          title: currentSong.title,
+          current_us: 1,
+          total_us: 10_000,
+          pre_roll_remaining_us: 0,
+          focus_state: 'unfocused',
+          health: 'healthy',
+          input_path_degraded: false,
+          message: null,
+        },
+      }),
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for Sky');
+    const pauseButton = screen.getByRole('button', { name: 'Pause' });
+    expect(pauseButton).toBeEnabled();
+    expectFiveTransportButtons('Pause');
+
+    await act(async () => pauseButton.click());
+
+    expect(pauseRequests).toEqual([sessionId]);
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
+  });
+
+  it('keeps Pause available until a pending Resume is acknowledged after focus returns', async () => {
+    const { bridge, setPlayback, sessionId, currentSong } = await setupTransport();
+    const pauseRequests: string[] = [];
+    bridge.pausePlayback = async (request) => {
+      pauseRequests.push(request.sessionId);
+      return {
+        accepted: true,
+        session_id: request.sessionId,
+        state: 'paused',
+        pending_command: null,
+        control: { pause_generation: request.pauseGeneration + 1, resume_pending: false },
+        reason: null,
+      };
+    };
+    act(() =>
+      setPlayback({
+        state: 'paused',
+        sessionId,
+        currentSong,
+        transportOperation: 'resuming',
+        control: { pause_generation: 4, resume_pending: true },
+        resumeRequest: { pauseGeneration: 4, operationEpoch: 7, phase: 'pending' },
+        snapshot: {
+          session_id: sessionId,
+          seq: 2,
+          control: { pause_generation: 4, resume_pending: true },
+          state: 'paused',
+          song_id: currentSong.songId,
+          title: currentSong.title,
+          current_us: 1,
+          total_us: 10_000,
+          pre_roll_remaining_us: 0,
+          focus_state: 'focused',
+          health: 'healthy',
+          input_path_degraded: false,
+          message: null,
+        },
+      }),
+    );
+
+    const pauseButton = screen.getByRole('button', { name: 'Pause' });
+    expect(screen.queryByRole('status', { name: 'Waiting for Sky' })).not.toBeInTheDocument();
+    expect(pauseButton).toBeEnabled();
+
+    await act(async () => pauseButton.click());
+
+    expect(pauseRequests).toEqual([sessionId]);
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
   });
 
   it('keeps the five-button layout in idle, failed, and stopping-operation states', async () => {
@@ -208,6 +354,7 @@ describe('PlayerTransport', () => {
       current_us: currentUs,
       total_us: 10_000_000,
       pre_roll_remaining_us: 0,
+      control: { pause_generation: 0, resume_pending: false },
       focus_state: 'focused' as const,
       health: 'healthy' as const,
       input_path_degraded: false,

@@ -96,6 +96,15 @@ lease proof to Up-only packets as well as Down-bearing packets. An expired or
 unproven lease is terminal for either packet kind. Up-only packets remain
 independent of modifier state; this lease behavior is retained intentionally.
 
+At the successful `Armed` boundary, worker-owned resources retain the
+immutable HWND/generation binding used by every prepared musical packet.
+`SessionTarget` keeps the independent one-way target and owner invalidation
+latches. Dispatch may reuse the captured binding, but it checks those latches
+before admission and again after external process/foreground verification;
+the raw sender boundary also verifies that the packet binding matches the
+session release proof. The captured binding never replaces a fresh foreground
+query, retained process-liveness proof, lease proof, or final control check.
+
 ### Modifier hold and replan policy
 
 - When a modifier key is detected as `Held`, the worker enters a soft wait
@@ -218,11 +227,85 @@ ownership transfer.
 
 ## Pause, Resume, and Journal
 
-When the engine is paused with a clean journal (all obligations reconciled),
-the worker performs zero periodic waitable-timer wakes and sleeps indefinitely
-on the lifecycle interrupt event (`interrupt.wait_indefinitely()`).
+An observed focus-loss edge latches Pause for the active session, even if the
+foreground watcher coalesces A→B→A before its latest HWND is sampled. The
+watcher callback only records the loss and signals the worker; it never grants
+sender authority. Exact foreground HWND/PID, target identity, process
+continuity, lease, modifier, and final control checks remain at their existing
+admission boundaries.
 
-Before resuming dispatch (`exit_pause`), the worker revalidates all authority
+Manual Pause and focus loss use the same pause state and Resume path. Their
+reason bits are attribution only: the playback clock opens one continuous
+pause interval at the first worker-observed reason and closes it once, at a
+generation-fenced Resume commit. Focus returning by itself leaves playback
+paused. While focus is away, an explicit Resume may wait for the exact target;
+a later observed loss after focus returns invalidates that intent. A manual
+Pause also revokes a pending Resume. Neither path steals focus or rewinds the
+current cursor.
+
+After `Armed`, a positive pre-roll does not mask an acknowledged pause: the
+worker projects `Paused` before projecting the remaining countdown as
+`Preroll`. The countdown is frozen at the pause boundary and resumes with its
+remaining time after explicit Resume. The shell still presents pre-roll as
+Starting, but it admits Pause only when a live native snapshot proves the
+session is armed; preparation before `Armed` remains non-controllable. Resume
+is admitted only after the worker publishes Paused. The UI keeps the Pause
+control available during observed pre-roll and reconciles both commands from
+the worker's generation-bound acknowledgment.
+
+An outstanding start-like UI operation is settled by a Paused observation only
+when the same bound session has positive pre-roll snapshot evidence and the
+pause generation advanced. A pre-arm Starting observation cannot settle Start.
+
+The worker stores pause reasons, the checked pause generation, Resume intent,
+and its tokenized disposition in one atomic state word. The desktop receives a
+coherent control projection containing the current generation and whether that
+generation has a pending Resume. Playback events and active status share the
+increasing session sequence, so startup reconciliation can discard delayed
+pre-reload events without overwriting newer control state.
+Every desktop playback command carries its observed `pauseGeneration`; Resume
+is rejected if that generation is missing or stale. A Resume request remains
+visible while the native worker waits for foreground, including after the
+generic operation timeout. A same-generation Paused snapshot does not
+acknowledge it. A same-session observation with an advanced generation and no
+pending Resume resolves the request when state returns to Starting/Playing, or
+supersedes it when a newer Paused state arrives. Stale sequences and
+observations that do not advance the generation leave both request and
+operation ownership intact. On frontend reload, startup status reconciliation
+restores a native pending Resume from this projection without treating an
+ordinary Paused state as an acknowledgment.
+
+Pause cleanup may run after the original target is foreground again without a
+Resume. It uses the retained session authority, verifies journal cleanup and
+preflight, and emits no musical Down. Manual Pause is published as acknowledged
+after required in-focus cleanup completes. When focus is away, Pause is
+acknowledged while the cleanup obligation remains pending; cleanup runs after
+the exact target returns. Resume revalidates the authority prerequisites below
+after cleanup, then shifts the epoch at one checked QPC sample.
+
+If a resumable cleanup drain positively observes only that the immutable
+origin is no longer foreground, it retains the exact `needs_up` or
+`needs_probe` residual and returns to the paused wait. The worker carries this
+typed observation from the fresh cleanup authority check; unrelated authority,
+transport, QPC, mapping, and probe failures remain terminal. A foreground
+match followed by a fresh loss during the same drain supersedes only the
+affected pending Resume generation. A first loss sample before any positive
+foreground observation preserves a Resume waiting for its first return. A
+probe-only residual is retried by probing after the target returns and never
+emits another Up. No deferred cleanup commits scheduler cancellation or sends
+a musical Down before a later explicit Resume. A non-focus probe-authority
+failure remains attached to that drain; later NotForeground evidence cannot
+replace it with a resumable focus-only deferral.
+
+When the engine is paused with a clean journal (all obligations reconciled),
+the worker performs zero periodic waitable-timer wakes and waits indefinitely
+on its lifecycle interrupt. The desktop supervisor uses a bounded event-driven
+wait for command, focus, and worker-completion notifications while preserving
+its 20 ms lease heartbeat and 100 ms snapshot, focus, and identity maintenance. A failed watcher
+uses bounded polling; a failed supervisor event takes the existing safe-stop
+path before its polling fallback.
+
+At the Resume commit boundary, the worker revalidates all authority
 prerequisites via `validate_resume_prerequisites`:
 1. Supervisor lease freshness (`!is_expired()` and `!check_expired()`).
 2. Target window identity validity and generation match.
@@ -230,6 +313,12 @@ prerequisites via `validate_resume_prerequisites`:
 4. Target window foreground match (`focus_matches_hwnd`).
 5. Release-owner proof currency (matching exact target HWND, generation, and
    continuous owner PID).
+
+If instrument preflight or resumable cleanup itself positively observes the
+exact target lose foreground, the worker records the focus edge against the
+current pause generation and returns to the paused wait. Held-key, genuinely
+inconclusive probe, identity, cleanup, lease, QPC, and transport failures
+retain their existing terminal handling.
 
 If uncommitted obligations exist in the journal upon resume, they are drained
 via `suspend_live_input_for_dispatch_with_control` before re-establishing the

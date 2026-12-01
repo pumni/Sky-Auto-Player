@@ -824,8 +824,7 @@
       "timing_margin_us": 500,
       "frame_us": 8334,
       "frame_base_hold_us": 10418,
-      "min_hold_us": 10918,
-      "focus_restore_grace_us": 100000
+      "min_hold_us": 10918
     },
     {
       "name": "valid_device_cache",
@@ -834,8 +833,7 @@
       "timing_margin_us": 1300,
       "frame_us": 8334,
       "frame_base_hold_us": 10418,
-      "min_hold_us": 11718,
-      "focus_restore_grace_us": 100000
+      "min_hold_us": 11718
     },
     {
       "name": "user_selected_margin",
@@ -844,8 +842,7 @@
       "timing_margin_us": 800,
       "frame_us": 8334,
       "frame_base_hold_us": 10418,
-      "min_hold_us": 11218,
-      "focus_restore_grace_us": 100000
+      "min_hold_us": 11218
     },
     {
       "name": "stale_cache_fallback",
@@ -854,8 +851,7 @@
       "timing_margin_us": 800,
       "frame_us": 8334,
       "frame_base_hold_us": 10418,
-      "min_hold_us": 11218,
-      "focus_restore_grace_us": 100000
+      "min_hold_us": 11218
     }
   ],
   "detail_tempo_cases": [

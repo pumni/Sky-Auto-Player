@@ -1,4 +1,3 @@
-const UNSTABLE_TARGET_REPLAN_INTERVAL_US: u64 = 1_000;
 const MODIFIER_REPLAN_INTERVAL_US: u64 = 1_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -188,50 +187,6 @@ pub(crate) fn scheduler_evaluation_count_for_test() -> u64 {
     SCHEDULER_EVALUATION_COUNT.with(std::cell::Cell::get)
 }
 
-fn wait_after_unstable_target(
-    now_qpc: sky_dispatch_win32::clock::QpcTicks,
-    packet_not_before_qpc: sky_dispatch_win32::clock::QpcTicks,
-    qpc_clock: sky_dispatch_win32::clock::QpcClock,
-    waiter: &sky_dispatch_win32::wait::HybridWaiter,
-    interrupt: &sky_dispatch_win32::event::OwnedEvent,
-    local_metrics: &mut super::WorkerMetricsLocal,
-    terminal_error: &mut Option<String>,
-) -> WaitBoundary {
-    let retry_deadline = if packet_not_before_qpc > now_qpc {
-        packet_not_before_qpc
-    } else {
-        let interval = match qpc_clock.duration_from_us(UNSTABLE_TARGET_REPLAN_INTERVAL_US) {
-            Ok(interval) => interval,
-            Err(error) => {
-                *terminal_error = Some(format!(
-                    "target replan interval conversion failed: {error:?}"
-                ));
-                return WaitBoundary::Exit;
-            }
-        };
-        match now_qpc.checked_add_duration(interval) {
-            Ok(deadline) => deadline,
-            Err(error) => {
-                *terminal_error = Some(format!("target replan deadline overflow: {error}"));
-                return WaitBoundary::Exit;
-            }
-        }
-    };
-
-    wait_for_next_boundary(WaitBoundaryInput {
-        deadline: WaitDeadline {
-            physical_target_qpc: Some(retry_deadline),
-            spin_threshold_ticks: DurationTicks::ZERO,
-            qpc_clock,
-        },
-        signals: WaitSignals { waiter, interrupt },
-        mutable: WaitMutable {
-            local_metrics,
-            terminal_error,
-        },
-    })
-}
-
 fn evaluate_scheduler_action(
     executor: &sky_dispatch_core::executor::DispatchExecutor,
     now_qpc: sky_dispatch_win32::clock::QpcTicks,
@@ -286,25 +241,12 @@ pub(crate) fn pre_wait_admission(
     control_signals: FinalControlSignals<'_>,
     runtime: &mut super::WorkerRuntime,
 ) -> PreWaitAdmission {
-    let Some(expected) = load_target_stamp(target) else {
+    // WorkerResources carries the target stamp captured at Armed. At this
+    // pre-wait boundary only the one-way invalidation latches can change.
+    if !target.is_valid() {
         runtime.verified_target = None;
         runtime.terminal_error.get_or_insert_with(|| {
-            if target.is_valid() {
-                "pre-wait admission rejected the immutable session target".to_string()
-            } else {
-                "immutable session target or owner identity was invalidated".to_string()
-            }
-        });
-        return PreWaitAdmission::Exit;
-    };
-    if !target_stamp_still_current(target, expected) {
-        runtime.verified_target = None;
-        runtime.terminal_error.get_or_insert_with(|| {
-            if target.is_valid() {
-                "target stamp no longer matches its immutable session binding".to_string()
-            } else {
-                "immutable session target or owner identity was invalidated".to_string()
-            }
+            "immutable session target or owner identity was invalidated".to_string()
         });
         return PreWaitAdmission::Exit;
     }

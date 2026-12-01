@@ -13,10 +13,11 @@ mod startup;
 mod timing;
 mod wait;
 
+#[cfg(test)]
+pub(crate) use admission::enter_focus_pause;
 pub(crate) use admission::{
     FinalControlSignals, FinalDownAdmissionResult, TargetStamp, ensure_preflight_for_target,
-    enter_focus_pause, focus_matches, focus_matches_hwnd, load_target_stamp,
-    target_stamp_still_current,
+    focus_matches, focus_matches_hwnd, load_target_stamp, target_stamp_still_current,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use cleanup::FinalizeTestObservation;
@@ -315,7 +316,11 @@ pub(crate) struct WorkerRuntime {
     pub(crate) precision_gate_qpc_sample_count_for_test: u8,
     #[cfg(test)]
     pub(crate) precision_gate_qpc_sample_failure_index_for_test: Option<u8>,
-    focus_restore_started_ticks: Option<QpcTicks>,
+    /// A pause creates a lifecycle cleanup obligation even when the tracked
+    /// key mask is empty: scheduler state and a partially admitted packet
+    /// must be retired under the original target authority before Resume.
+    /// This remains true while background focus withholds cleanup.
+    pause_cleanup_pending: bool,
     pub(crate) modifier_hold_started_ticks: Option<QpcTicks>,
     last_dispatch_deadline_wake_qpc: Option<QpcTicks>,
     pub(crate) pending_wait_observation: Option<WaitObservation>,
@@ -325,7 +330,6 @@ pub(crate) struct WorkerRuntime {
     last_dispatch_deadline_target_qpc: Option<QpcTicks>,
     pub(crate) terminal_error: Option<String>,
     pub(crate) terminal_trigger: Option<TerminalTrigger>,
-    pub(crate) manual_pause_suspension_pending: bool,
     /// True only after the first successful authored musical commit. A
     /// syscall attempt crosses the pre-roll boundary even when its transport
     /// evidence is anomalous; that onset is reconciled and never replayed.
@@ -452,7 +456,6 @@ pub(crate) struct WorkerTimingState {
     pub(super) strict_timing: bool,
     pub(super) strict_down_completion_late_ticks: DurationTicks,
     pub(super) strict_up_completion_late_ticks: DurationTicks,
-    pub(super) focus_restore_grace_ticks: DurationTicks,
     pub(crate) modifier_hold_timeout_ticks: DurationTicks,
     pub(crate) lease_timeout_ticks: DurationTicks,
     pub(crate) effective_spin_threshold_ticks: DurationTicks,
@@ -482,7 +485,6 @@ impl WorkerTimingState {
             strict_timing: false,
             strict_down_completion_late_ticks: DurationTicks::ZERO,
             strict_up_completion_late_ticks: DurationTicks::ZERO,
-            focus_restore_grace_ticks: DurationTicks::ZERO,
             modifier_hold_timeout_ticks: DurationTicks::from_raw(20_000_000),
             lease_timeout_ticks: DurationTicks::ZERO,
             effective_spin_threshold_ticks: DurationTicks::ZERO,
@@ -529,6 +531,10 @@ impl WorkerHealthState {
 }
 
 pub(crate) struct WorkerResources {
+    /// Immutable target binding captured at the successful Armed boundary.
+    /// Runtime invalidation remains on `SessionTarget`; this stamp does not
+    /// change for the lifetime of these worker-owned resources.
+    pub(super) target_stamp: TargetStamp,
     pub(super) clock: QpcClock,
     pub(super) waiter: HybridWaiter,
     pub(super) backend: TrackedKeyState,

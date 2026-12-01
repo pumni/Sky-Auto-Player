@@ -505,16 +505,12 @@ fn direct_post_wake_evaluation_handles_multiple_ups_timely_wake_early_wake_and_m
 
     // Manual pause -> Replan
     let c3_pause = stage_c3(&mut harness);
-    harness
-        .desired_pause
-        .store(true, std::sync::atomic::Ordering::Release);
+    harness.set_pause_requested_for_test(true);
     assert_eq!(
         harness.dispatch_candidate_for_test(c3_pause, false),
         DispatchOutcome::Replan
     );
-    harness
-        .desired_pause
-        .store(false, std::sync::atomic::Ordering::Release);
+    harness.set_pause_requested_for_test(false);
 
     // Quit, Skip, Panic -> Exit with no new Down
     for kind in ["quit", "skip", "panic"] {
@@ -707,7 +703,7 @@ fn direct_post_wake_with_observer_preserves_original_wait_and_fresh_dispatch_evi
             quit_requested: &harness.quit_requested,
             skip_requested: &harness.skip_requested,
             panic_requested: &harness.panic_requested,
-            desired_pause: &harness.desired_pause,
+            pause_control: &harness.pause_control,
             supervisor_expired: &harness.supervisor_expired,
             system_power: &harness.system_power,
         },

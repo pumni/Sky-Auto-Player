@@ -31,6 +31,7 @@ export interface PlaybackReconciliation {
     epoch: number,
     expectedSessionId: string | null,
     expectedStartRequestId: number | null,
+    startupOnly?: boolean,
   ) => Promise<void>;
   clearOperationFromEvent: () => void;
   armTerminalReconciliationTimer: (sessionId: string, startRequestId: number | null) => void;
@@ -63,7 +64,7 @@ export function createPlaybackReconciliation(
     if (sessionLedger.isRetired(terminal.session_id)) return;
     if (terminal.state === 'failed') {
       get().applyEvent({
-        v: 1,
+        v: 2,
         name: 'playback.failed',
         payload: {
           session_id: terminal.session_id,
@@ -77,7 +78,7 @@ export function createPlaybackReconciliation(
     } else {
       const outcome = terminal.outcome ?? 'quit';
       get().applyEvent({
-        v: 1,
+        v: 2,
         name: 'playback.finished',
         payload: {
           session_id: terminal.session_id,
@@ -113,14 +114,20 @@ export function createPlaybackReconciliation(
     epoch: number,
     expectedSessionId: string | null,
     expectedStartRequestId: number | null,
+    startupOnly = false,
   ): Promise<void> => {
+    const requestPlayback = get().playback;
+    const requestSequence = requestPlayback.lastEventSequence;
+    const requestTransportEpoch = transportOperationEpoch;
     const canApply = () => {
       if (playbackReconciliationEpoch !== token) return false;
       const current = get().playback;
       return (
-        (current.sessionId === expectedSessionId &&
-          current.startRequestId === expectedStartRequestId) ||
-        (current.transportOperation === operation && transportOperationEpoch === epoch)
+        current.lastEventSequence === requestSequence &&
+        ((current.sessionId === expectedSessionId &&
+          current.startRequestId === expectedStartRequestId &&
+          transportOperationEpoch === requestTransportEpoch) ||
+          (current.transportOperation === operation && transportOperationEpoch === epoch))
       );
     };
 
@@ -134,6 +141,18 @@ export function createPlaybackReconciliation(
 
       if (status.active) {
         const nativeSession = status.active;
+        const sameSession = current.sessionId === nativeSession.session_id;
+        if (
+          sameSession &&
+          (nativeSession.seq < current.lastEventSequence ||
+            nativeSession.control.pause_generation < current.control.pause_generation ||
+            (current.resumeRequest !== null &&
+              nativeSession.state === 'playing' &&
+              (nativeSession.control.pause_generation <= current.resumeRequest.pauseGeneration ||
+                nativeSession.control.resume_pending)))
+        ) {
+          return;
+        }
         const library = getLibrary();
         const row = selectSongById(library, nativeSession.song_id);
         const identity =
@@ -155,6 +174,24 @@ export function createPlaybackReconciliation(
         const playbackContext =
           pending?.context ??
           (current.currentSong?.songId === nativeSession.song_id ? current.context : null);
+        const control = nativeSession.control;
+        const resumeRequest = (() => {
+          const currentRequest = sameSession ? current.resumeRequest : null;
+          if (currentRequest !== null) {
+            if (control.pause_generation > currentRequest.pauseGeneration) return null;
+            // A same-generation status observation does not resolve Resume.
+            return { ...currentRequest, phase: 'pending' as const };
+          }
+          if (control.resume_pending) {
+            return {
+              pauseGeneration: control.pause_generation,
+              operationEpoch: transportOperationEpoch + 1,
+              phase: 'pending' as const,
+            };
+          }
+          return null;
+        })();
+        const keepResumeRequest = resumeRequest !== null;
         const conflict =
           (current.sessionId !== null && current.sessionId !== nativeSession.session_id) ||
           (current.startRequestId !== null && current.startRequestId !== pending?.epoch);
@@ -175,13 +212,20 @@ export function createPlaybackReconciliation(
             startRequestId: null,
             transportOperation: null,
             state: nativeSession.state,
+            control,
+            resumeRequest,
+            lastEventSequence: sameSession
+              ? Math.max(current.lastEventSequence, nativeSession.seq)
+              : nativeSession.seq,
             snapshot:
               current.snapshot?.session_id === nativeSession.session_id ? current.snapshot : null,
             error: conflict
               ? 'A different native playback session is active. Stop it before starting another song.'
-              : ['starting', 'stopping'].includes(nativeSession.state)
-                ? 'The app could not confirm the current session state.'
-                : null,
+              : keepResumeRequest
+                ? null
+                : ['starting', 'stopping'].includes(nativeSession.state)
+                  ? 'The app could not confirm the current session state.'
+                  : null,
             statusRetryPending: false,
           },
         });
@@ -214,7 +258,7 @@ export function createPlaybackReconciliation(
       if (current.sessionId !== null) {
         clearTerminalReconciliationTimer();
         get().applyEvent({
-          v: 1,
+          v: 2,
           name: 'playback.failed',
           payload: {
             session_id: current.sessionId,
@@ -225,6 +269,8 @@ export function createPlaybackReconciliation(
         });
         return;
       }
+
+      if (startupOnly && current.startRequestId === null) return;
 
       clearTransportTimer();
       clearTerminalReconciliationTimer();
@@ -258,6 +304,7 @@ export function createPlaybackReconciliation(
       }
     } catch (error) {
       if (!canApply()) return;
+      if (startupOnly) return;
       clearTransportTimer();
       clearTerminalReconciliationTimer();
       transportOperationEpoch += 1;
@@ -311,15 +358,26 @@ export function createPlaybackReconciliation(
     preemptTransport = false,
   ): number | null => {
     const current = get().playback;
-    if (current.transportOperation !== null && !(preemptTransport && operation === 'stopping'))
-      return null;
+    const canPreempt =
+      preemptTransport &&
+      (operation === 'stopping' ||
+        (operation === 'pausing' && current.transportOperation === 'resuming'));
+    if (current.transportOperation !== null && !canPreempt) return null;
     clearTransportTimer();
     const epoch = ++transportOperationEpoch;
     playbackReconciliationEpoch += 1;
+    const resumeRequest = current.resumeRequest
+      ? {
+          ...current.resumeRequest,
+          operationEpoch: epoch,
+          phase: 'pending' as const,
+        }
+      : null;
     set({
       playback: {
         ...current,
         transportOperation: operation,
+        resumeRequest,
         error: operation === 'stopping' ? current.error : null,
       },
     });

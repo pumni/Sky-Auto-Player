@@ -1,5 +1,5 @@
 use super::{
-    ACCEPTANCE_FOCUS_RESTORE_GRACE_US, ACCEPTANCE_HOLD_FRAMES,
+    ACCEPTANCE_HOLD_FRAMES,
     ACCEPTANCE_INPUT_PATH_WARN_US, PhysicalExpectation, Scenario, ScenarioPlan,
     generation_stress_scenario_plan,
 };
@@ -252,6 +252,13 @@ pub(super) fn scenario_plan_for_settings_with_pilot(
             ),
             Scenario::FocusLoss => (
                 vec![onset(0, 500_000, &[0]), onset(1, 3_000_000, &[1])],
+                None,
+                vec![0, 1],
+                vec![0, 1],
+                true,
+            ),
+            Scenario::FocusReturnNoResume | Scenario::FocusLossBackgroundResume => (
+                vec![onset(0, 500_000, &[0]), onset(1, 5_000_000, &[1])],
                 None,
                 vec![0, 1],
                 vec![0, 1],
@@ -599,7 +606,6 @@ pub(super) fn production_options_for_fps(
         timing,
         focus: FocusOptions {
             require_focus: true,
-            focus_restore_grace_us: ACCEPTANCE_FOCUS_RESTORE_GRACE_US,
         },
         wait: WaitOptions {
             enable_waitable_timer: true,

@@ -5,8 +5,6 @@
 
 use crate::song::SongError;
 
-pub const DEFAULT_FOCUS_RESTORE_GRACE_US: u64 = 100_000;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaterializedTimingPolicy {
     pub fps: u16,
@@ -15,7 +13,6 @@ pub struct MaterializedTimingPolicy {
     pub frame_base_hold_us: u64,
     pub timing_margin_us: u64,
     pub min_hold_us: u64,
-    pub focus_restore_grace_us: u64,
 }
 
 impl MaterializedTimingPolicy {
@@ -46,7 +43,6 @@ impl MaterializedTimingPolicy {
             frame_base_hold_us,
             timing_margin_us,
             min_hold_us,
-            focus_restore_grace_us: DEFAULT_FOCUS_RESTORE_GRACE_US,
         })
     }
 }

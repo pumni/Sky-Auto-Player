@@ -12,6 +12,7 @@ fn playback_command_ack_is_typed_and_rejects_unknown_fields() {
         "session_id": "a".repeat(32),
         "state": "playing",
         "pending_command": "pause",
+        "control": { "pause_generation": 4, "resume_pending": false },
         "reason": null,
     }))
     .expect("valid playback acknowledgement");
@@ -22,10 +23,28 @@ fn playback_command_ack_is_typed_and_rejects_unknown_fields() {
         "session_id": "a".repeat(32),
         "state": "playing",
         "pending_command": null,
+        "control": { "pause_generation": 4, "resume_pending": false },
         "reason": null,
         "extra": true,
     }));
     assert!(unknown.is_err());
+}
+
+#[test]
+fn playback_session_command_requires_an_explicit_pause_generation() {
+    use super::PlaybackSessionCommandRequest;
+
+    let request = serde_json::from_value::<PlaybackSessionCommandRequest>(json!({
+        "sessionId": "a".repeat(32),
+        "pauseGeneration": 7,
+    }))
+    .expect("generation-bound command request");
+    assert_eq!(request.pause_generation, 7);
+
+    let missing_generation = serde_json::from_value::<PlaybackSessionCommandRequest>(json!({
+        "sessionId": "a".repeat(32),
+    }));
+    assert!(missing_generation.is_err());
 }
 
 #[test]

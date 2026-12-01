@@ -216,20 +216,11 @@ fn production_worker_modifier_replan_backoff_preserves_due_up_and_fresh_chord_ga
         "focus-loss pause during modifier hold",
     );
     let checks_at_modifier_release = admission_checks.load(Ordering::Acquire);
-    let manual_focus_rejections_at_modifier_release =
-        focus_hook.focus_gate_with_manual_pause_count();
     held.store(false, Ordering::Release);
     session
         .pause()
         .expect("manual pause checkpoint after modifier release");
-    wait_until(
-        Duration::from_secs(2),
-        || {
-            focus_hook.focus_gate_with_manual_pause_count()
-                > manual_focus_rejections_at_modifier_release
-        },
-        "worker processes a focus-gated decision after modifier release",
-    );
+    assert!(session.snapshot_lite().is_paused);
     assert_eq!(
         captured_packets(&captures).len(),
         2,
@@ -729,16 +720,10 @@ fn overlapping_manual_pause_and_focus_loss_resumes_cleanly() {
     // 3. Restore focus while manual pause is still active
     install_foreground(TARGET_HWND, TARGET_PID);
     session.set_focus_hint(true);
-    wait_until(
-        Duration::from_secs(2),
-        || startup_hook.focus_restore_observed_count() > 0,
-        "worker observed focus restoration while manual pause remained active",
-    );
-
-    // Session must remain paused because manual pause is still active!
+    // The observed focus loss remains latched until the explicit Resume.
     assert!(
         session.snapshot_lite().is_paused,
-        "session must remain paused due to manual pause"
+        "session must remain paused after focus returns"
     );
 
     // 4. Resume manual pause

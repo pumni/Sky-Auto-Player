@@ -552,40 +552,6 @@ fn invalidated_session_target_does_not_send_origin_up() {
 }
 
 #[test]
-fn unstable_target_retry_wait_is_interruptible_before_deadline() {
-    use sky_dispatch_win32::clock::QpcClock;
-    use sky_dispatch_win32::event::OwnedEvent;
-    use sky_dispatch_win32::wait::HybridWaiter;
-
-    let qpc = QpcClock::initialize().expect("retry wait QPC");
-    let now = qpc.now().expect("retry wait start");
-    let deadline = now
-        .checked_add_duration(qpc.duration_from_us(5_000_000).expect("retry deadline"))
-        .expect("retry deadline arithmetic");
-    let waiter = HybridWaiter::new();
-    let interrupt = OwnedEvent::new_auto_reset().expect("retry interrupt event");
-    assert!(interrupt.signal(), "pre-wait target/control event signal");
-    let mut metrics = crate::engine::telemetry::WorkerMetricsLocal::default();
-    let mut terminal_error = None;
-
-    let result = super::super::wait_after_unstable_target(
-        now,
-        deadline,
-        qpc,
-        &waiter,
-        &interrupt,
-        &mut metrics,
-        &mut terminal_error,
-    );
-
-    assert!(matches!(
-        result,
-        super::super::WaitBoundary::Interrupted(..)
-    ));
-    assert!(terminal_error.is_none());
-}
-
-#[test]
 fn suspend_after_sender_return_up_only_commits_without_phantom_up() {
     use std::sync::Arc;
 

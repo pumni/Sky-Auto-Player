@@ -377,6 +377,14 @@ impl TrackedKeyState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn set_force_preflight_focus_loss(
+        &mut self,
+        flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        self.force_preflight_focus_loss = Some(flag);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_force_preflight_user_held_mask(&mut self, mask: u16) {
         self.force_preflight_user_held_mask = Some(mask);
     }

@@ -1029,7 +1029,7 @@ fn validate_source_contract(dispatch: &str, admission: &str) -> Result<()> {
         "pub(crate) fn verify_final_packet_admission(",
     )?;
     for required in [
-        "final_down_control_verdict(",
+        "final_control_precheck(",
         "final_down_target_hint(",
         "final_down_modifier_verdict(",
         "final_packet_lease_age_proof(",
@@ -1043,6 +1043,36 @@ fn validate_source_contract(dispatch: &str, admission: &str) -> Result<()> {
                 format!("production verify_final_packet_admission lost '{required}'").into(),
             );
         }
+    }
+    let control_prechecks = gate_body.matches("final_control_precheck(").count();
+    if control_prechecks != 2 {
+        return Err(format!(
+            "production verify_final_packet_admission must retain early and final control checks, found {control_prechecks}"
+        )
+        .into());
+    }
+    let ordered = [
+        "final_control_precheck(",
+        "final_down_target_hint(",
+        "final_down_modifier_verdict(",
+        "final_packet_lease_age_proof(",
+        "fresh_final_release_owner_proof(",
+        "final_down_atomic_revalidation(",
+    ];
+    let mut previous = None;
+    for required in ordered {
+        let Some(index) = gate_body.find(required) else {
+            return Err(format!(
+                "production verify_final_packet_admission lost ordered gate '{required}'"
+            )
+            .into());
+        };
+        if previous.is_some_and(|previous| index <= previous) {
+            return Err(
+                "production admission order must retain early control, target, modifier, lease, external owner proof, and final target revalidation".into(),
+            );
+        }
+        previous = Some(index);
     }
 
     let owner_start = admission_prod
@@ -1058,12 +1088,46 @@ fn validate_source_contract(dispatch: &str, admission: &str) -> Result<()> {
     for required in [
         "verify_final_process_identity(",
         "foreground_window_owner_matches(",
-        "release_owner_proof_is_current(",
+        "target.is_valid()",
     ] {
         if !owner_body.contains(required) {
             return Err(
                 format!("production fresh_final_release_owner_proof lost '{required}'").into(),
             );
+        }
+    }
+    if owner_body.contains("release_owner_proof_is_current(")
+        || owner_body.contains("target_stamp_still_current(")
+    {
+        return Err(
+            "production fresh_final_release_owner_proof must reuse its immutable Armed binding and leave final invalidation to the post-query gate".into(),
+        );
+    }
+
+    for (signature, required) in [
+        (
+            "pub(crate) fn final_down_target_hint(",
+            "target.target.is_valid()",
+        ),
+        (
+            "pub(crate) fn final_down_atomic_revalidation(",
+            "target.is_valid()",
+        ),
+    ] {
+        let helper_body = extract_brace_balanced_fn_body(admission_prod, signature)?;
+        if !helper_body.contains(required) || !helper_body.contains("focus_matches(") {
+            return Err(format!(
+                "production target gate '{signature}' must retain invalidation and focus checks"
+            )
+            .into());
+        }
+        if helper_body.contains("target_stamp_still_current(")
+            || helper_body.contains(".is_current(")
+        {
+            return Err(format!(
+                "production target gate '{signature}' must use the immutable Armed binding and live invalidation latches"
+            )
+            .into());
         }
     }
     Ok(())
@@ -1518,19 +1582,22 @@ mod tests {
             }\n\
             pub(super) fn dispatch() {}\n";
         let valid_admission = "\
+            pub(crate) fn final_down_target_hint() { if !target.target.is_valid() { return; } focus_matches(); }\n\
+            pub(crate) fn final_down_atomic_revalidation() { if !target.is_valid() { return; } focus_matches(); }\n\
             fn fresh_final_release_owner_proof() {\n\
+                if !target.is_valid() { return; }\n\
                 authority.verify_final_process_identity();\n\
                 foreground_window_owner_matches();\n\
-                target.release_owner_proof_is_current();\n\
             }\n\
             pub(crate) fn enter_focus_pause() {}\n\
             pub(crate) fn verify_final_packet_admission(lease_timeout_ticks: u64, system_power: u64) {\n\
-                final_down_control_verdict();\n\
+                final_control_precheck();\n\
                 final_down_target_hint();\n\
                 final_down_modifier_verdict();\n\
                 final_packet_lease_age_proof();\n\
                 fresh_final_release_owner_proof();\n\
                 final_down_atomic_revalidation();\n\
+                final_control_precheck();\n\
             }\n";
         assert!(validate_source_contract(valid_dispatch, valid_admission).is_ok());
 
@@ -1556,7 +1623,10 @@ mod tests {
         let missing_owner_proof = valid_admission.replace("foreground_window_owner_matches();", "");
         assert!(validate_source_contract(valid_dispatch, &missing_owner_proof).is_err());
 
-        let test_only_admission = format!("#[cfg(test)]\n{valid_admission}");
+        let test_only_admission = valid_admission.replace(
+            "fn fresh_final_release_owner_proof()",
+            "#[cfg(test)]\nfn fresh_final_release_owner_proof()",
+        );
         assert!(validate_source_contract(valid_dispatch, &test_only_admission).is_err());
 
         // Reject comment-only tokens masquerading as live calls.
@@ -1565,6 +1635,18 @@ mod tests {
             "// foreground_window_owner_matches();",
         );
         assert!(validate_source_contract(valid_dispatch, &commented_owner).is_err());
+
+        // Reject reintroduction of the redundant owner-proof reload in the
+        // per-packet external owner verification helper.
+        let redundant_owner_reload = valid_admission.replace(
+            "foreground_window_owner_matches();",
+            "foreground_window_owner_matches();\n target.release_owner_proof_is_current();",
+        );
+        assert!(validate_source_contract(valid_dispatch, &redundant_owner_reload).is_err());
+
+        // Early and final control checks are both required in the live gate.
+        let missing_final_control = valid_admission.replacen("final_control_precheck();", "", 1);
+        assert!(validate_source_contract(valid_dispatch, &missing_final_control).is_err());
     }
 
     #[test]

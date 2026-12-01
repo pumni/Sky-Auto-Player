@@ -26,9 +26,18 @@ pub(crate) fn create_mock_backend(
     let first_release_send_entered = script.first_release_send_entered.clone();
     let release_first_release_send = script.release_first_release_send.clone();
     let release_send_barrier_used = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cleanup_owner_results_after_release_up =
+        script.cleanup_owner_results_after_release_up.clone();
+    let successful_cleanup_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cleanup_owner_result_after_up_used = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let script_emitter = Arc::clone(&script);
     let call_index_emitter = Arc::clone(&call_index);
     let release_send_barrier_used_emitter = Arc::clone(&release_send_barrier_used);
+    let cleanup_owner_results_after_release_up_emitter =
+        cleanup_owner_results_after_release_up.clone();
+    let cleanup_owner_result_after_up_used_emitter =
+        Arc::clone(&cleanup_owner_result_after_up_used);
+    let successful_cleanup_up_emitter = Arc::clone(&successful_cleanup_up);
     let mut backend =
         TrackedKeyState::with_qpc_clock_and_profile(qpc_clock, instrument_key_profile);
     backend.set_emitter(move |codes, key_up| {
@@ -72,7 +81,7 @@ pub(crate) fn create_mock_backend(
             std::thread::sleep(Duration::from_micros(base_latency_us));
         }
 
-        match script_emitter.resolve(idx) {
+        let result = match script_emitter.resolve(idx) {
             None | Some(InjectedSendOutcome::Full { latency_ticks: 0 }) => {
                 mock_platform_send_result_from_started_ticks(
                     qpc_clock,
@@ -166,7 +175,21 @@ pub(crate) fn create_mock_backend(
                 ));
                 result
             }
+        };
+        if key_up && result.inserted == result.requested {
+            successful_cleanup_up_emitter.store(true, Ordering::Release);
         }
+        if key_up
+            && cleanup_owner_result_after_up_used_emitter
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            && let Some(results) = &cleanup_owner_results_after_release_up_emitter
+        {
+            sky_dispatch_win32::focus::set_foreground_owner_match_results_for_test(Some(
+                results.as_slice(),
+            ));
+        }
+        result
     });
     if let Some(flag) = script.force_preflight_failure.clone() {
         backend.set_force_preflight_failure(flag);
@@ -230,8 +253,35 @@ pub(crate) fn create_mock_backend(
     // emitter itself.
     let probe_control = script.force_inconclusive_probe.clone();
     let held_probe_control = script.force_held_probe.clone();
+    let first_cleanup_probe_entered = script.first_cleanup_probe_entered.clone();
+    let release_first_cleanup_probe = script.release_first_cleanup_probe.clone();
+    let cleanup_probe_call_count = script.cleanup_probe_call_count.clone();
+    let cleanup_owner_results_after_probe = script.cleanup_owner_results_after_probe.clone();
+    let cleanup_probe_gate_used = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cleanup_probe_gate_used_probe = Arc::clone(&cleanup_probe_gate_used);
+    let cleanup_owner_result_after_probe_used = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cleanup_owner_result_after_probe_used_probe =
+        Arc::clone(&cleanup_owner_result_after_probe_used);
+    let successful_cleanup_up_probe = Arc::clone(&successful_cleanup_up);
     backend.set_probe(move |unresolved_mask, confirmed_mask| {
-        if probe_control
+        if let Some(counter) = &cleanup_probe_call_count {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
+        if !cleanup_probe_gate_used_probe.swap(true, Ordering::AcqRel) {
+            if let Some(entered) = &first_cleanup_probe_entered {
+                let _ = entered.send(());
+            }
+            if let Some(release) = &release_first_cleanup_probe {
+                release
+                    .lock()
+                    .expect("cleanup probe gate receiver lock")
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect(
+                        "test must release first cleanup probe within the bounded gate timeout",
+                    );
+            }
+        }
+        let result = if probe_control
             .as_ref()
             .is_some_and(|force| force.load(Ordering::Acquire))
         {
@@ -245,7 +295,20 @@ pub(crate) fn create_mock_backend(
             InstrumentPhysicalState::AllUp
         } else {
             InstrumentPhysicalState::Held(scan_codes_from_mask(unresolved_mask & !confirmed_mask))
+        };
+        if successful_cleanup_up_probe.load(Ordering::Acquire)
+            && unresolved_mask != 0
+            && unresolved_mask == confirmed_mask
+            && cleanup_owner_result_after_probe_used_probe
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            && let Some(results) = &cleanup_owner_results_after_probe
+        {
+            sky_dispatch_win32::focus::set_foreground_owner_match_results_for_test(Some(
+                results.as_slice(),
+            ));
         }
+        result
     });
     backend
 }

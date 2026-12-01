@@ -1,5 +1,6 @@
 #![cfg(any(test, feature = "test-support"))]
 
+use sky_dispatch_win32::focus::ForegroundOwnerMatch;
 use sky_dispatch_win32::input::PhysicalPacket;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -79,6 +80,18 @@ pub struct FaultInjectionScript {
     /// Optional bounded first-packet send gates for deterministic in-flight tests.
     pub first_packet_send_entered: Option<Arc<Sender<()>>>,
     pub release_first_packet_send: Option<Arc<Mutex<Receiver<()>>>>,
+    /// Optional one-shot gate inside the mock cleanup probe. Tests use it to
+    /// make foreground loss after a successful Up but before its probe proof
+    /// deterministic; it cannot reach the production sender.
+    pub first_cleanup_probe_entered: Option<Arc<Sender<()>>>,
+    pub release_first_cleanup_probe: Option<Arc<Mutex<Receiver<()>>>>,
+    /// Shared test-only count of mock cleanup probe calls.
+    pub cleanup_probe_call_count: Option<Arc<AtomicU64>>,
+    /// Install fresh foreground-owner results immediately after a successful
+    /// mock cleanup Up, on the worker thread that will perform probe checks.
+    pub cleanup_owner_results_after_release_up: Option<Box<Vec<ForegroundOwnerMatch>>>,
+    /// Install fresh foreground-owner results after a mock cleanup probe.
+    pub cleanup_owner_results_after_probe: Option<Box<Vec<ForegroundOwnerMatch>>>,
     /// Optional one-shot barriers for the first physical Up. Tests use these
     /// to place Stop or origin drift inside a live worker Pause drain.
     pub first_release_send_entered: Option<Arc<std::sync::mpsc::Sender<()>>>,

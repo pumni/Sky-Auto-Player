@@ -60,7 +60,6 @@ fn native_monitor_runtime_stall_expires_lease_and_resumption_cannot_heal_it() {
                 timing,
                 focus: FocusOptions {
                     require_focus: false,
-                    focus_restore_grace_us: 100_000,
                 },
                 wait: WaitOptions {
                     enable_waitable_timer: true,
@@ -115,7 +114,12 @@ fn native_monitor_runtime_stall_expires_lease_and_resumption_cannot_heal_it() {
             target_hwnd: Some(0),
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
+            dry_run_pause_generation: AtomicU64::new(0),
             player: Some(player.clone()),
+            supervisor_wake: Arc::new(
+                sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
+                    .expect("test supervisor event"),
+            ),
             terminal_result: Mutex::new(None),
             power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
             power_request: Mutex::new(None),
@@ -315,7 +319,7 @@ fn blocked_snapshot_projection_past_lease_keeps_supervisor_live() {
     );
     assert!(
         progress_advanced >= 160,
-        "safety supervision kept progressing"
+        "safety supervision published only {progress_advanced} progress ticks"
     );
     assert_ne!(
         player.snapshot().terminal_trigger_reason.as_deref(),
@@ -336,6 +340,7 @@ fn blocked_snapshot_projection_past_lease_keeps_supervisor_live() {
         .command(
             "playback.skip",
             active.session_id.clone(),
+            active.control_projection().pause_generation,
             Arc::clone(&events),
         )
         .expect("skip remains available while snapshot projection is blocked");
@@ -442,7 +447,10 @@ fn blocked_diagnostics_gate_past_lease_does_not_block_safety_progress() {
             .load(Ordering::Acquire)
             .saturating_sub(progress_at_entry)
             >= 160,
-        "safety supervision must not take the diagnostics gate"
+        "safety supervision published only {} progress ticks while diagnostics were blocked",
+        progress
+            .load(Ordering::Acquire)
+            .saturating_sub(progress_at_entry)
     );
     assert_ne!(
         player.snapshot().terminal_trigger_reason.as_deref(),
@@ -656,7 +664,6 @@ fn native_monitor_real_unwind_drops_guard_and_signals_panic_release_once() {
                 timing,
                 focus: FocusOptions {
                     require_focus: false,
-                    focus_restore_grace_us: 100_000,
                 },
                 wait: WaitOptions {
                     enable_waitable_timer: true,
@@ -711,7 +718,12 @@ fn native_monitor_real_unwind_drops_guard_and_signals_panic_release_once() {
             target_hwnd: Some(0),
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
+            dry_run_pause_generation: AtomicU64::new(0),
             player: Some(player.clone()),
+            supervisor_wake: Arc::new(
+                sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
+                    .expect("test supervisor event"),
+            ),
             terminal_result: Mutex::new(None),
             power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
             power_request: Mutex::new(None),
@@ -834,7 +846,6 @@ fn native_monitor_intentional_stop_disarms_guard_without_unwind_signal() {
                 timing,
                 focus: FocusOptions {
                     require_focus: false,
-                    focus_restore_grace_us: 100_000,
                 },
                 wait: WaitOptions {
                     enable_waitable_timer: true,
@@ -890,7 +901,12 @@ fn native_monitor_intentional_stop_disarms_guard_without_unwind_signal() {
             target_hwnd: Some(0),
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
+            dry_run_pause_generation: AtomicU64::new(0),
             player: Some(player.clone()),
+            supervisor_wake: Arc::new(
+                sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
+                    .expect("test supervisor event"),
+            ),
             terminal_result: Mutex::new(None),
             power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
             power_request: Mutex::new(None),
@@ -934,7 +950,12 @@ fn native_monitor_intentional_stop_disarms_guard_without_unwind_signal() {
     }
 
     let ack = service
-        .command("playback.stop", session_id, events.clone())
+        .command(
+            "playback.stop",
+            session_id,
+            active.control_projection().pause_generation,
+            events.clone(),
+        )
         .expect("stop command");
     assert!(ack.accepted);
 
@@ -977,7 +998,12 @@ fn native_monitor_activation_failure_does_not_arm_guard() {
             target_hwnd: Some(0),
             state: Mutex::new(PlaybackSessionState::Starting),
             pending: Mutex::new(None),
+            dry_run_pause_generation: AtomicU64::new(0),
             player: None,
+            supervisor_wake: Arc::new(
+                sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
+                    .expect("test supervisor event"),
+            ),
             terminal_result: Mutex::new(None),
             power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
             power_request: Mutex::new(None),

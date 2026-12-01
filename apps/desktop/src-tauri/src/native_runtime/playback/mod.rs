@@ -41,6 +41,10 @@ pub(super) use retirement::{
     reset_recovery_test_raw_sends, terminal_publication_after_worker, terminal_release_evidence,
     terminal_release_evidence_after_startup,
 };
+#[cfg(test)]
+pub(super) use session::active_command_ack_with_checkpoint;
+#[cfg(test)]
+pub(super) use session::clear_pending_if_matches;
 pub(super) use session::{
     cleanup_failed_event_delivery, is_failure_status, opaque_native_id, playback_event_state,
     settings_fingerprint, terminal_success_outcome, validate_playback_start_request,
@@ -209,6 +213,7 @@ pub(super) enum PlaybackPresentationStage {
 #[derive(Clone, Copy)]
 pub(super) struct PlaybackPresentationFrame {
     pub(super) order: u64,
+    pub(super) control: PlaybackControlProjectionDto,
     pub(super) elapsed_us: u64,
     pub(super) pre_roll_remaining_us: u64,
     pub(super) status: EnginePollStatus,
@@ -217,12 +222,14 @@ pub(super) struct PlaybackPresentationFrame {
 pub(super) enum PlaybackPresentationMessage {
     State {
         order: u64,
+        control: PlaybackControlProjectionDto,
         state: PlaybackEventState,
         message: Option<String>,
         outcome: Option<String>,
     },
     Finalize {
         order: u64,
+        control: PlaybackControlProjectionDto,
         finalization: PlaybackPresentationFinalization,
         completed: PlaybackPresentationCompletion,
     },
@@ -259,6 +266,14 @@ pub(super) struct NativePlaybackPresentation {
     pub(super) worker: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PendingPlaybackControl {
+    pub(super) command: PlaybackPendingControl,
+    /// Pause generation captured for this command. A stale monitor observation
+    /// may clear only the exact lifecycle it inspected.
+    pub(super) generation: u64,
+}
+
 pub(super) struct NativeActivePlayback {
     pub(super) activity: ActivityCoordinator,
     pub(super) session_id: String,
@@ -273,8 +288,14 @@ pub(super) struct NativeActivePlayback {
     pub(super) activity_lease: Mutex<Option<PhysicalActivityLease>>,
     pub(super) target_hwnd: Option<isize>,
     pub(super) state: Mutex<PlaybackSessionState>,
-    pub(super) pending: Mutex<Option<PlaybackPendingControl>>,
+    pub(super) pending: Mutex<Option<PendingPlaybackControl>>,
+    /// Dry-run sessions have no player-owned pause word; keep their projected
+    /// control generation for the same shell acknowledgment contract.
+    pub(super) dry_run_pause_generation: AtomicU64,
     pub(super) player: Option<Arc<NativeDispatchSession>>,
+    /// Per-session event used by the supervisor to combine worker/control
+    /// notifications with its independent bounded maintenance deadlines.
+    pub(super) supervisor_wake: Arc<sky_dispatch_win32::event::OwnedEvent>,
     /// Typed terminal result captured after join. It is retained with this
     /// session until terminal status and any release residual are committed.
     pub(super) terminal_result: Mutex<Option<WorkerTerminalResult>>,
@@ -319,6 +340,7 @@ pub(super) struct NativePlaybackStartRequest {
 #[serde(deny_unknown_fields)]
 pub(super) struct NativePlaybackSessionRequest {
     pub(super) session_id: String,
+    pub(super) pause_generation: u64,
 }
 
 impl NativePlaybackPrepareRequest {

@@ -2,6 +2,142 @@ use super::*;
 
 #[cfg(feature = "tauri-test")]
 #[test]
+fn presentation_snapshot_keeps_its_observed_control_and_sequence_while_consumer_is_blocked() {
+    let activity = ActivityCoordinator::default();
+    let player = presentation_projection_session(0, 30_100_000, 30_200_000);
+    let events = Arc::new(Mutex::new(NativeEventHub::default()));
+    let diagnostics_gate = Arc::new(DiagnosticsPublicationGate::default());
+    let (test_hook, projection_entered, gate) =
+        blocked_presentation_hook(PlaybackPresentationStage::SnapshotProjection);
+    let active = attach_test_presentation(
+        tracked_test_active(Arc::clone(&player), activity.clone()),
+        &events,
+        Arc::clone(&diagnostics_gate),
+        Some(test_hook),
+    );
+    let mut service = NativePlaybackService::new(activity);
+    service.diagnostics_gate = Arc::clone(&diagnostics_gate);
+    *service.active.lock().expect("active playback slot") = Some(Arc::clone(&active));
+    let service = Arc::new(service);
+    let monitor_active = Arc::clone(&active);
+    let monitor_events = Arc::clone(&events);
+    let monitor_service = Arc::clone(&service);
+    let (activation_sender, activation_receiver) = mpsc::channel();
+    let (monitor_done_sender, monitor_done_receiver) = mpsc::channel();
+    let monitor = thread::spawn(move || {
+        monitor_service.monitor(monitor_active, monitor_events, activation_receiver);
+        let _ = monitor_done_sender.send(());
+    });
+
+    let observed_control = active.control_projection();
+    let presentation = active.presentation.get().expect("presentation");
+    assert!(presentation.publish_snapshot(&active, 123_456, 0, EnginePollStatus::Playing,));
+    projection_entered
+        .recv_timeout(Duration::from_secs(2))
+        .expect("consumer held after selecting the old Playing snapshot");
+    let queued_sequence = active.sequence.load(Ordering::Acquire);
+
+    player.arm(500_000).expect("arm dispatch worker");
+    activation_sender
+        .send(PlaybackActivation::Started)
+        .expect("monitor activation receiver");
+    let active_deadline = Instant::now() + Duration::from_secs(2);
+    while player.worker_progress() != sky_player::engine::WorkerProgressState::Active
+        && Instant::now() < active_deadline
+    {
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        player.worker_progress(),
+        sky_player::engine::WorkerProgressState::Active,
+        "worker must be active before Pause is requested"
+    );
+
+    let pause_generation = player
+        .pause_for_generation(observed_control.pause_generation)
+        .expect("request a new Pause generation");
+    let paused_deadline = Instant::now() + Duration::from_secs(2);
+    while player.worker_progress() != sky_player::engine::WorkerProgressState::Paused
+        && Instant::now() < paused_deadline
+    {
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        player.worker_progress(),
+        sky_player::engine::WorkerProgressState::Paused,
+        "Pause must reach the worker before Resume"
+    );
+    let resume_generation = player
+        .resume_for_generation(pause_generation)
+        .expect("queue explicit Resume against that generation");
+    assert_eq!(resume_generation, pause_generation);
+    let resumed_deadline = Instant::now() + Duration::from_secs(2);
+    while player.worker_progress() != sky_player::engine::WorkerProgressState::Active
+        && Instant::now() < resumed_deadline
+    {
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        player.worker_progress(),
+        sky_player::engine::WorkerProgressState::Active,
+        "Resume must commit before the current observation is queued"
+    );
+    let pending_control = active.control_projection();
+    assert_ne!(pending_control, observed_control);
+    presentation
+        .publish_state(&active, PlaybackEventState::Playing, None, None)
+        .expect("queue the newer Playing control observation");
+    assert!(active.sequence.load(Ordering::Acquire) > queued_sequence);
+    release_test_gate(&gate);
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let delivered = loop {
+        let buffered = events.lock().expect("event hub").buffered_for_test();
+        let captured = buffered.iter().find_map(|event| match event {
+            UiEvent::PlaybackSnapshot { payload, .. } if payload.current_us == 123_456 => {
+                Some((payload.seq, payload.control, payload.state))
+            }
+            _ => None,
+        });
+        let newer_state = buffered.iter().find_map(|event| match event {
+            UiEvent::PlaybackStateChanged { payload, .. }
+                if payload.state == PlaybackEventState::Playing
+                    && payload.control != observed_control =>
+            {
+                Some((payload.seq, payload.control))
+            }
+            _ => None,
+        });
+        if let (Some(captured), Some(newer_state)) = (captured, newer_state) {
+            break (captured, newer_state);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "captured presentation events were not delivered"
+        );
+        thread::sleep(Duration::from_millis(1));
+    };
+
+    assert_eq!(delivered.0.0, queued_sequence);
+    assert_eq!(delivered.0.1, observed_control);
+    assert_eq!(delivered.0.2, PlaybackEventState::Playing);
+    assert!(delivered.1.0 > delivered.0.0);
+    assert_eq!(delivered.1.1, pending_control);
+
+    player.quit().expect("stop dispatch worker");
+    assert!(
+        monitor_done_receiver
+            .recv_timeout(Duration::from_secs(3))
+            .is_ok(),
+        "monitor must finish after the worker is stopped"
+    );
+    monitor.join().expect("monitor thread");
+    assert!(player.join(Duration::from_secs(2)).expect("worker join"));
+    events.lock().expect("event hub").close();
+}
+
+#[cfg(feature = "tauri-test")]
+#[test]
 fn presentation_critical_queue_overflow_fails_closed_and_releases() {
     let activity = ActivityCoordinator::default();
     let player = presentation_projection_session(0, 30_100_000, 30_200_000);
@@ -637,7 +773,12 @@ fn stop_paths_publish_stopping_finished_then_finished_event() {
         let active = active_for_control_with_physical(initial_state, None, true);
         *service.active.lock().expect("active") = Some(active.clone());
         service
-            .command("playback.stop", active.session_id.clone(), events.clone())
+            .command(
+                "playback.stop",
+                active.session_id.clone(),
+                active.control_projection().pause_generation,
+                events.clone(),
+            )
             .expect("stop");
         publish_playback_state(&events, &active, PlaybackEventState::Stopping, None, None)
             .expect("monitor queues stopping state");

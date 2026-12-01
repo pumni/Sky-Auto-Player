@@ -1,5 +1,6 @@
 use super::{
     ACCEPTANCE_FRAME_US, ACCEPTANCE_TIMING_MARGIN_US, AdmissionVariantChoice,
+    background_resume_request_evidence,
     active_cleanup_resume_evidence_is_ordered, active_cleanup_resumed_down_identity,
     active_cleanup_resumed_down_sender_qpc_ticks,
     DRAIN_DEADLINE_MS, DrainClock, DrainMode, DrainResult, EVENT_SCHEMA_VERSION, EventRecord,
@@ -21,6 +22,71 @@ use super::generation_stress::{
     strict_physical_forensics_qualification, SHORT_UP_GAP_STRESS_MIN_HOLD_SAMPLES,
 };
 use sky_dispatch_core::{accounting::GenerationAccounting, model::MAX_KEYS};
+
+#[test]
+fn rust_background_resume_serializer_matches_wp4b_node_evidence_contract() {
+    use serde_json::json;
+    use std::process::Command;
+
+    const PROBE_HWND: isize = 8429112;
+    let request = background_resume_request_evidence(
+        Some(PROBE_HWND),
+        Some(PROBE_HWND),
+        true,
+        Some(1000),
+        Some(1001),
+        Some(1010),
+    );
+    let fixture = json!({
+        "details": {
+            "focus_gate_observed": true,
+            "background_resume_request": request,
+            "control_actions": {
+                "pause_observed": true,
+                "resume_requested": true,
+                "background_resume_request_foreground_hwnd": PROBE_HWND,
+                "resume_requested_qpc_ticks": 1000,
+                "resume_call_completed_qpc_ticks": 1001,
+                "resume_worker_commit_qpc_ticks": 1010,
+            },
+        },
+        "probeReady": { "hwnd": PROBE_HWND },
+    });
+
+    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|path| path.parent())
+        .expect("repo root")
+        .to_path_buf();
+    let reporter = repo_root.join("scripts/report_lean_playback_wp4b.mjs");
+    let temp_path = std::env::temp_dir().join(format!(
+        "sky-wp4b-resume-serializer-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos(),
+    ));
+    std::fs::write(&temp_path, serde_json::to_vec(&fixture).expect("serialize fixture"))
+        .expect("write serializer fixture");
+    let script = "import fs from 'node:fs'; import { pathToFileURL } from 'node:url'; const report = await import(pathToFileURL(process.argv[2])); const fixture = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')); report.validateBackgroundResumeEvidence(fixture.details, fixture.probeReady);";
+    let result = Command::new("node")
+        .arg("--input-type=module")
+        .arg("-e")
+        .arg(script)
+        .arg("wp4b-contract-test")
+        .arg(&reporter)
+        .arg(&temp_path)
+        .output()
+        .expect("run WP4B Node evidence contract");
+    let _ = std::fs::remove_file(&temp_path);
+    assert!(
+        result.status.success(),
+        "Rust serializer to Node evidence contract failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr),
+    );
+}
 
 #[test]
 fn active_cleanup_resume_ordering_uses_worker_commit_and_down_sender_qpc() {
@@ -351,6 +417,8 @@ fn canonical_and_noncanonical_expectations_are_physical() {
         "preflight-user-held",
         "modifier-held-final-boundary",
         "modifier-held-after-owned",
+        "focus-return-no-resume",
+        "focus-loss-background-resume",
         "target-hwnd-change",
         "owner-mismatch",
         "owner-query-failure",
@@ -369,6 +437,22 @@ fn canonical_and_noncanonical_expectations_are_physical() {
             "scenario {name}"
         );
     }
+}
+
+#[test]
+fn wp4_manual_focus_plans_keep_the_original_note_and_bound_the_resume_window() {
+    for scenario in [Scenario::FocusReturnNoResume, Scenario::FocusLossBackgroundResume] {
+        let plan = scenario_plan(scenario, ACCEPTANCE_TIMING_MARGIN_US).unwrap();
+        assert_eq!(plan.schedule.chords().len(), 2);
+        assert_eq!(plan.schedule.chords()[0].scheduled_us, 500_000);
+        assert_eq!(plan.schedule.chords()[1].scheduled_us, 5_000_000);
+        assert_eq!(plan.expected_down_slots, vec![0, 1]);
+        assert_eq!(plan.expected_up_slots, vec![0, 1]);
+        assert!(scenario.needs_focus_probe());
+        assert!(scenario.uses_operator_focus());
+    }
+    let historical = scenario_plan(Scenario::FocusLoss, ACCEPTANCE_TIMING_MARGIN_US).unwrap();
+    assert_eq!(historical.schedule.chords()[1].scheduled_us, 3_000_000);
 }
 #[test]
 fn ownership_scoped_lifecycle_scenarios_expect_only_owned_cleanup_keys() {
@@ -840,8 +924,8 @@ fn authorization_and_timing_contracts_remain_bounded() {
             "e",
             "--focus-probe-hwnd",
             "0x43",
-            "--focus-restore-request",
-            "restore.request",
+            "--focus-activation-request",
+            "focus-activation.request",
         ]
         .into_iter()
         .map(str::to_owned),
@@ -850,6 +934,10 @@ fn authorization_and_timing_contracts_remain_bounded() {
         panic!("expected run command")
     };
     assert_eq!(args.timing_margin_us, ACCEPTANCE_TIMING_MARGIN_US);
+    assert_eq!(
+        args.focus_activation_request.as_deref(),
+        Some(std::path::Path::new("focus-activation.request"))
+    );
     assert_eq!(acceptance_min_hold_us(800), 17_467);
     assert_eq!(acceptance_min_hold_us(0), 16_667);
     assert!(focus_evidence_clean(true, 1, 0, true, true));

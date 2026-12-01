@@ -47,7 +47,7 @@ function Get-DispatchSessionRedesignM3Profile {
 }
 
 function Get-PlaybackCoreLifecycleProfile {
-    param([ValidateSet(1, 2, 3)] [int]$Version = 1)
+    param([ValidateSet(1, 2, 3, 4)] [int]$Version = 1)
     $performanceWorkloads = @(
         'mixed-up-down',
         'dense-alternating',
@@ -66,13 +66,43 @@ function Get-PlaybackCoreLifecycleProfile {
         'supervisor-lease-expiry'
     )
     if ($Version -ge 2) { $safetyScenarios += @('short-up-gap-stress', 'pause-resume-active-cleanup') }
+    if ($Version -eq 4) {
+        $safetyScenarios = @(
+            'canonical-single', 'canonical-chord', 'canonical-max-chord', 'dense-alternating', 'mixed-up-down', 'short-up-gap-stress',
+            'focus-return-no-resume', 'focus-loss-background-resume', 'owner-mismatch', 'owner-query-failure',
+            'owner-process-termination', 'preflight-user-held', 'target-hwnd-change', 'pause-resume', 'pause-resume-active-cleanup', 'suspend-resume', 'stop-cleanup',
+            'skip-cleanup', 'cleanup-full-release', 'supervisor-lease-expiry', 'modifier-held-final-boundary',
+            'modifier-held-after-owned', 'ambiguous-packet'
+        )
+    }
+    $runnerProvenancePaths = @(
+        'scripts/build_dispatch_core_harness.ps1',
+        'scripts/dispatch_harness_manifest.psm1',
+        'scripts/dispatch_qualification_profiles.psm1',
+        'scripts/qualify_dispatch_core.ps1',
+        'scripts/run_native_acceptance_case.ps1',
+        'scripts/dispatch_qualification_report.psm1',
+        'scripts/dispatch_qualification_orchestration.psm1',
+        'scripts/dispatch_pair_screen.psm1',
+        'scripts/native_acceptance_sink.ps1',
+        'scripts/lib/playback_core_lifecycle_collector.psm1',
+        'scripts/test_qualify_dispatch_core_contracts.ps1',
+        'docs/playback-verification.md'
+    )
+    if ($Version -eq 4) {
+        $runnerProvenancePaths += @(
+            'scripts/prepare_lean_playback_wp4a_v1.ps1',
+            'scripts/fixtures/lean-native-playback-wp4a-v1.json',
+            'docs/evidence/lean-native-playback/wp4a.md'
+        )
+    }
     [pscustomobject]@{
         Version = $Version
-        Name = switch ($Version) { 1 { 'PlaybackCoreLifecycle' } 2 { 'PlaybackCoreLifecycleV2' } 3 { 'PlaybackCoreLifecycleV3' } }
-        WorkloadVersion = switch ($Version) { 1 { 'playback-core-lifecycle-v1' } 2 { 'playback-core-lifecycle-v2' } 3 { 'playback-core-lifecycle-v3-cookie-0183-v1' } }
-        HarnessManifestSchemaVersion = $Version
-        BaselineRevision = switch ($Version) { 1 { '2544daa13eb23fdf03bd922e65b96fcffaba421c' } 2 { '1d00c3b71fbf1f94003865bad6c4eba6d8dcd902' } 3 { '4bc4a8409d3250da012be6e92f6681e721c17f3a' } }
-        BaselineTree = switch ($Version) { 1 { '155882714df131ddc9b9985133a1f0611736b7cd' } 2 { '25a20291b9cf84b1283804f451b33e3c4605507c' } 3 { '8e2ce7c115458d95b9e13aa144b3d6cc16c083a4' } }
+        Name = switch ($Version) { 1 { 'PlaybackCoreLifecycle' } 2 { 'PlaybackCoreLifecycleV2' } 3 { 'PlaybackCoreLifecycleV3' } 4 { 'PlaybackCoreLifecycleV4' } }
+        WorkloadVersion = switch ($Version) { 1 { 'playback-core-lifecycle-v1' } 2 { 'playback-core-lifecycle-v2' } 3 { 'playback-core-lifecycle-v3-cookie-0183-v1' } 4 { 'lean-native-playback-wp4-explicit-resume-v1' } }
+        HarnessManifestSchemaVersion = if ($Version -eq 4) { 5 } else { $Version }
+        BaselineRevision = switch ($Version) { 1 { '2544daa13eb23fdf03bd922e65b96fcffaba421c' } 2 { '1d00c3b71fbf1f94003865bad6c4eba6d8dcd902' } 3 { '4bc4a8409d3250da012be6e92f6681e721c17f3a' } 4 { '7eacf87d01220a11efec14bc22fcd0bd652c99bb' } }
+        BaselineTree = switch ($Version) { 1 { '155882714df131ddc9b9985133a1f0611736b7cd' } 2 { '25a20291b9cf84b1283804f451b33e3c4605507c' } 3 { '8e2ce7c115458d95b9e13aa144b3d6cc16c083a4' } 4 { '2d4e5868f606b14a0424ce9f9a224f95353e184b' } }
         LineageAnchorRevision = if ($Version -eq 3) { '1d00c3b71fbf1f94003865bad6c4eba6d8dcd902' } else { $null }
         BaselineSuccessorRevision = if ($Version -eq 3) { '4bc4a8409d3250da012be6e92f6681e721c17f3a' } else { $null }
         BaselineSuccessorTree = if ($Version -eq 3) { '8e2ce7c115458d95b9e13aa144b3d6cc16c083a4' } else { $null }
@@ -80,10 +110,10 @@ function Get-PlaybackCoreLifecycleProfile {
         BaselineSuccessorRef = if ($Version -eq 3) { 'refs/heads/qualification/playback-core-lifecycle-v3-baseline' } else { $null }
         BaselineSuccessorLockSha256 = if ($Version -eq 3) { 'baaf6e57419a1f28d9a880d655a48863676fe2fe0ddcd9a1467153912af13b68' } else { $null }
         AuthoredPrefixParityContract = if ($Version -ge 2) { 'timestamp-kind-scan-mask-v1' } else { $null }
-        CandidateLineageBranch = if ($Version -eq 1) { 'refactor/playback-core-lifecycle' } else { 'refactor/playback-remove-release-gap' }
+        CandidateLineageBranch = if ($Version -eq 1) { 'refactor/playback-core-lifecycle' } elseif ($Version -eq 4) { 'refactor/lean-native-playback-core' } else { 'refactor/playback-remove-release-gap' }
         Target = 'x86_64-pc-windows-msvc'
         CargoProfile = 'dist'
-        RequiredFeatures = @('real-input-acceptance')
+        RequiredFeatures = if ($Version -eq 4) { @('real-input-acceptance', 'playback-core-lifecycle-v4-entry') } else { @('real-input-acceptance') }
         RustVersion = '1.99.1'
         CargoVersion = '1.99.1'
         ObserverMode = 'SchedulerQueuedV3Compat3'
@@ -92,11 +122,19 @@ function Get-PlaybackCoreLifecycleProfile {
         ObserverEventSchemaVersion = 3
         PerformanceTimingMarginUs = 500
         SafetyTimingMarginUs = 500
-        PairCount = 6
+        PairCount = if ($Version -eq 4) { 3 } else { 6 }
         SampleSeconds = 15
-        PairOrder = 'AB/BA alternating'
-        LoadCells = @('Quiet', 'Contention')
-        PerformanceWorkloads = $performanceWorkloads
+        PairOrder = if ($Version -eq 4) { 'counterbalanced width blocks: 1,5,15 / 5,15,1 / 15,1,5; 3 independent runs per width' } else { 'AB/BA alternating' }
+        LoadCells = if ($Version -eq 4) { @('Quiet') } else { @('Quiet', 'Contention') }
+        PerformanceWorkloads = if ($Version -eq 4) { @('chord-width-pilot-v1') } else { $performanceWorkloads }
+        CharacterizationWidths = if ($Version -eq 4) { @(1, 5, 15) } else { @() }
+        CharacterizationRunsPerWidth = if ($Version -eq 4) { 3 } else { 0 }
+        CharacterizationWidthOrder = if ($Version -eq 4) { @('1,5,15', '5,15,1', '15,1,5') } else { @() }
+        CharacterizationOnsetCount = if ($Version -eq 4) { 150 } else { 0 }
+        CharacterizationCadenceUs = if ($Version -eq 4) { 100000 } else { 0 }
+        TimingObserverForQualification = $true
+        TimingReceiver = if ($Version -eq 4) { 'lean-receive-only-v1' } else { $null }
+        PreflightOnly = ($Version -eq 4)
         SafetyScenarios = $safetyScenarios
         Statistics = @('p50', 'p95', 'p99', 'max')
         Metrics = @(
@@ -116,26 +154,13 @@ function Get-PlaybackCoreLifecycleProfile {
             capture_status = 'NOT_RUN'
             required_at_run = 'owner-approved exact project-owned ReceiveOnly HWND, PID, and retained process identity'
         }
-        RunnerProvenancePaths = @(
-            'scripts/build_dispatch_core_harness.ps1',
-            'scripts/dispatch_harness_manifest.psm1',
-            'scripts/dispatch_qualification_profiles.psm1',
-            'scripts/qualify_dispatch_core.ps1',
-            'scripts/run_native_acceptance_case.ps1',
-            'scripts/dispatch_qualification_report.psm1',
-            'scripts/dispatch_qualification_orchestration.psm1',
-            'scripts/dispatch_pair_screen.psm1',
-            'scripts/native_acceptance_sink.ps1',
-            'scripts/lib/playback_core_lifecycle_collector.psm1',
-            'scripts/test_qualify_dispatch_core_contracts.ps1',
-            'docs/playback-verification.md'
-        )
+        RunnerProvenancePaths = $runnerProvenancePaths
     }
 }
 
 function Get-PlaybackCoreLifecycleProfileForName {
-    param([Parameter(Mandatory)] [ValidateSet('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')] [string]$Name)
-    $version = switch ($Name) { 'PlaybackCoreLifecycle' { 1 } 'PlaybackCoreLifecycleV2' { 2 } 'PlaybackCoreLifecycleV3' { 3 } }
+    param([Parameter(Mandatory)] [ValidateSet('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')] [string]$Name)
+    $version = switch ($Name) { 'PlaybackCoreLifecycle' { 1 } 'PlaybackCoreLifecycleV2' { 2 } 'PlaybackCoreLifecycleV3' { 3 } 'PlaybackCoreLifecycleV4' { 4 } }
     Get-PlaybackCoreLifecycleProfile -Version $version
 }
 
@@ -486,7 +511,7 @@ function Assert-PlaybackCoreLifecycleV3LockfileBytes {
 }
 
 function Get-PlaybackCoreLifecycleRunnerIdentity {
-    param([Parameter(Mandatory)] [string]$RunnerRoot, [ValidateSet(1, 2, 3)] [int]$ProfileVersion = 1)
+    param([Parameter(Mandatory)] [string]$RunnerRoot, [ValidateSet(1, 2, 3, 4)] [int]$ProfileVersion = 1)
     $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
     if ($ProfileVersion -eq 3) {
         Assert-PlaybackCoreLifecycleV3LockfileBytes -RepositoryRoot $RunnerRoot -SourceRole Candidate | Out-Null
@@ -497,8 +522,13 @@ function Get-PlaybackCoreLifecycleRunnerIdentity {
         $identity.branch -ne $profile.CandidateLineageBranch) {
         throw ('PlaybackCoreLifecycle runner must be a clean checkout on ' + $profile.CandidateLineageBranch)
     }
-    $remoteLine = @(& git -C $identity.root ls-remote origin ('refs/heads/' + $profile.CandidateLineageBranch) 2>&1)
-    $remoteExit = $LASTEXITCODE
+    if ($ProfileVersion -eq 4) {
+        $remoteLine = @(Invoke-PlaybackCoreLifecycleV4RemoteTip -RepositoryRoot $identity.root -Branch $profile.CandidateLineageBranch)
+        $remoteExit = 0
+    } else {
+        $remoteLine = @(& git -C $identity.root ls-remote origin ('refs/heads/' + $profile.CandidateLineageBranch) 2>&1)
+        $remoteExit = $LASTEXITCODE
+    }
     if ($remoteExit -ne 0) { throw ('could not verify PlaybackCoreLifecycle candidate against origin: ' + ($remoteLine -join ' ')) }
     $remoteRows = @($remoteLine | ForEach-Object { [string]$_ } | Where-Object { $_ -match ('^([0-9a-f]{40})\s+refs/heads/' + [regex]::Escape($profile.CandidateLineageBranch) + '$') })
     if ($remoteRows.Count -ne 1) { throw 'origin does not advertise exactly one PlaybackCoreLifecycle candidate branch tip' }
@@ -513,7 +543,7 @@ function Get-PlaybackCoreLifecycleRunnerIdentity {
             throw 'PlaybackCoreLifecycleV3 pinned baseline successor ref is missing or does not point to the exact B1 commit'
         }
     } else {
-        if ($identity.revision -ne $lineageTip) { throw 'PlaybackCoreLifecycle runner must match the pushed candidate branch tip' }
+    if ($identity.revision -ne $lineageTip) { throw 'PlaybackCoreLifecycle runner must match the pushed candidate branch tip' }
         & git -C $identity.root merge-base --is-ancestor $profile.BaselineRevision $lineageTip
         if ($LASTEXITCODE -ne 0) { throw 'PlaybackCoreLifecycle candidate is not descended from the pinned redesign baseline' }
     }
@@ -538,19 +568,233 @@ function Get-PlaybackCoreLifecycleRunnerIdentity {
     }
 }
 
+function Get-PlaybackCoreLifecycleLocalRunnerIdentity {
+    param(
+        [Parameter(Mandatory)] [string]$RunnerRoot,
+        [Parameter(Mandatory)] [ValidateSet(4)] [int]$ProfileVersion,
+        [Parameter(Mandatory)] [ValidatePattern('^[0-9a-f]{40}$')] [string]$ExpectedRemoteTip
+    )
+    $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
+    $identity = Get-DispatchM3GitCheckoutIdentity $RunnerRoot
+    if (-not $identity.clean -or $identity.checkout.top_level -ne $identity.root -or
+        $identity.branch -ne $profile.CandidateLineageBranch -or
+        $identity.revision -ne $ExpectedRemoteTip) {
+        throw 'PlaybackCoreLifecycleV4 local runner identity differs from the independently admitted remote tip or clean branch'
+    }
+    & git -C $identity.root merge-base --is-ancestor $profile.BaselineRevision $ExpectedRemoteTip
+    if ($LASTEXITCODE -ne 0) { throw 'PlaybackCoreLifecycleV4 local runner is not descended from the pinned accepted WP3 baseline' }
+    [pscustomobject]@{
+        root = $identity.root
+        revision = $identity.revision
+        tree = $identity.tree
+        branch = $identity.branch
+        clean = $identity.clean
+        checkout = $identity.checkout
+        baseline_revision = $profile.BaselineRevision
+        baseline_tree = $profile.BaselineTree
+        candidate_lineage_branch = $profile.CandidateLineageBranch
+        candidate_lineage_tip_revision = $ExpectedRemoteTip
+        candidate_lineage_verified = $true
+        lineage_anchor_revision = $null
+        baseline_successor_revision = $null
+        baseline_successor_tree_sha = $null
+        baseline_successor_parent_revision = $null
+        baseline_successor_ref = $null
+        baseline_successor_lock_sha256 = $null
+    }
+}
+
+function Invoke-PlaybackCoreLifecycleV4RemoteTip {
+    param([Parameter(Mandatory)] [string]$RepositoryRoot, [Parameter(Mandatory)] [string]$Branch)
+    $proof = Get-PlaybackCoreLifecycleV4RemoteTipProof -RepositoryRoot $RepositoryRoot -Branch $Branch
+    if ($proof.status -ne 'VERIFIED') {
+        throw ('PlaybackCoreLifecycleV4 bounded remote proof failed: ' + ($proof | ConvertTo-Json -Compress -Depth 4))
+    }
+    @($proof.observed_tip + ' refs/heads/' + $Branch)
+}
+
+function Get-PlaybackCoreLifecycleV4RemoteTipProof {
+    param(
+        [Parameter(Mandatory)] [string]$RepositoryRoot,
+        [Parameter(Mandatory)] [string]$Branch,
+        [string]$ExpectedTip
+    )
+    $gitPath = (Get-Command git.exe -ErrorAction Stop).Source
+    $start = [System.Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $gitPath
+    $start.ArgumentList.Add('-C')
+    $start.ArgumentList.Add([System.IO.Path]::GetFullPath($RepositoryRoot))
+    foreach ($argument in @('-c', 'core.askpass=', '-c', 'credential.helper=', '-c', 'credential.interactive=never',
+            '-c', 'core.sshCommand=ssh -o BatchMode=yes', 'ls-remote', '--exit-code', 'origin', ('refs/heads/' + $Branch))) {
+        $start.ArgumentList.Add($argument)
+    }
+    $start.WorkingDirectory = [System.IO.Path]::GetFullPath($RepositoryRoot)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.Environment['GIT_TERMINAL_PROMPT'] = '0'
+    $start.Environment['GCM_INTERACTIVE'] = 'Never'
+    $start.Environment['SSH_ASKPASS_REQUIRE'] = 'never'
+    $start.Environment['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
+    [void]$start.Environment.Remove('GIT_ASKPASS')
+    [void]$start.Environment.Remove('SSH_ASKPASS')
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $startedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+    $remoteStartedUtc = $startedUtc
+    $remoteCompletedUtc = $null
+    $observedTip = $null
+    $failure = $null
+    $stdoutTask = $null
+    $stderrTask = $null
+    try {
+        if (-not $process.Start()) { throw 'git_start_failed' }
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $remaining = [Math]::Max(0, 30000 - [int]$clock.ElapsedMilliseconds)
+        if (-not $process.WaitForExit($remaining)) {
+            $failure = 'git_timeout'
+            try { $process.Kill() } catch { $failure = 'git_kill_failed' }
+            try { $process.StandardOutput.Close() } catch { }
+            try { $process.StandardError.Close() } catch { }
+        } else {
+            $remoteCompletedUtc = [DateTimeOffset]::UtcNow.ToString('O')
+            $remaining = [Math]::Max(0, 30000 - [int]$clock.ElapsedMilliseconds)
+            $drainTasks = [System.Threading.Tasks.Task[]]::new(2)
+            $drainTasks[0] = $stdoutTask
+            $drainTasks[1] = $stderrTask
+            $drained = $false
+            if ($remaining -gt 0) {
+                try { $drained = [System.Threading.Tasks.Task]::WaitAll($drainTasks, $remaining) }
+                catch { $failure = 'git_pipe_drain_failed' }
+            }
+            if (-not $drained) {
+                if (-not $failure) { $failure = 'git_pipe_drain_timeout' }
+                try { $process.StandardOutput.Close() } catch { }
+                try { $process.StandardError.Close() } catch { }
+            } else {
+                $stdout = $stdoutTask.GetAwaiter().GetResult()
+                $stderr = $stderrTask.GetAwaiter().GetResult()
+                if ($process.ExitCode -ne 0) {
+                    $failure = 'git_exit_nonzero'
+                } else {
+                    $rows = @($stdout -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                    $expectedPattern = '^([0-9a-f]{40})\s+refs/heads/' + [regex]::Escape($Branch) + '$'
+                    if ($rows.Count -ne 1 -or $rows[0] -notmatch $expectedPattern) {
+                        $failure = 'git_response_invalid'
+                    } else {
+                        $observedTip = $Matches[1]
+                    }
+                }
+                [void]$stderr
+            }
+        }
+    } catch {
+        if (-not $failure) { $failure = 'git_start_or_read_failed' }
+    } finally {
+        $process.Dispose()
+    }
+    if (-not $failure -and -not $observedTip) { $failure = 'git_response_invalid' }
+    if (-not $failure -and $ExpectedTip -and $observedTip -cne $ExpectedTip) { $failure = 'remote_tip_mismatch' }
+    [pscustomobject][ordered]@{
+        contract = 'playback-core-lifecycle-v4-remote-tip-proof-v1'
+        expected_tip = $ExpectedTip
+        observed_tip = $observedTip
+        branch = $Branch
+        started_utc = $startedUtc
+        remote_query_started_utc = $remoteStartedUtc
+        remote_query_completed_utc = $remoteCompletedUtc
+        completed_utc = [DateTimeOffset]::UtcNow.ToString('O')
+        timeout_ms = 30000
+        status = if ($failure) { 'INCOMPLETE' } else { 'VERIFIED' }
+        failure = $failure
+    }
+}
+
+function Assert-PlaybackCoreLifecycleV4RemoteTipProof {
+    param(
+        [Parameter(Mandatory)] [AllowNull()] [object]$Proof,
+        [Parameter(Mandatory)] [ValidatePattern('^[0-9a-f]{40}$')] [string]$ExpectedTip,
+        [Parameter(Mandatory)] [ValidateNotNullOrEmpty()] [string]$ExpectedBranch,
+        [Parameter(Mandatory)] [ValidateSet('campaign-admission', 'persisted-case-entry', 'campaign-close', 'attempt-builder')] [string]$Stage
+    )
+    $label = 'WP4B ' + $Stage + ' remote proof'
+    if ($null -eq $Proof -or $Proof -is [System.Array] -or $Proof -is [System.Collections.IDictionary] -or
+        $Proof -is [bool] -or $Proof -isnot [pscustomobject]) {
+        throw ($label + ' must be exactly one structured proof object; arrays and collections are rejected')
+    }
+    $required = @(
+        'contract', 'expected_tip', 'observed_tip', 'branch', 'started_utc',
+        'remote_query_started_utc', 'remote_query_completed_utc', 'completed_utc',
+        'timeout_ms', 'status', 'failure'
+    )
+    foreach ($name in $required) {
+        if ($null -eq $Proof.PSObject.Properties[$name]) { throw ($label + ' omitted ' + $name) }
+    }
+    if ($Proof.contract -isnot [string] -or $Proof.contract -cne 'playback-core-lifecycle-v4-remote-tip-proof-v1' -or
+        $Proof.expected_tip -isnot [string] -or $Proof.expected_tip -cne $ExpectedTip -or
+        $Proof.observed_tip -isnot [string] -or $Proof.observed_tip -cne $ExpectedTip -or
+        $Proof.branch -isnot [string] -or $Proof.branch -cne $ExpectedBranch -or
+        $Proof.status -isnot [string] -or $Proof.status -cne 'VERIFIED' -or
+        $null -ne $Proof.failure -or
+        ($Proof.timeout_ms -isnot [int] -and $Proof.timeout_ms -isnot [long] -and $Proof.timeout_ms -isnot [short]) -or
+        [long]$Proof.timeout_ms -ne 30000) {
+        throw ($label + ' contract, expected/observed source, branch, timeout or VERIFIED status mismatched')
+    }
+    $parsedTimes = [ordered]@{}
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $styles = [Globalization.DateTimeStyles]::None
+    foreach ($name in @('started_utc', 'remote_query_started_utc', 'remote_query_completed_utc', 'completed_utc')) {
+        $timestamp = $Proof.$name
+        if ($timestamp -is [string]) {
+            if ($timestamp -notmatch '(?:Z|[+-][0-9]{2}:[0-9]{2})$') {
+                throw ($label + ' has a missing or non-offset ' + $name + ' timestamp')
+            }
+            $parsed = [DateTimeOffset]::MinValue
+            if (-not [DateTimeOffset]::TryParse($timestamp, $culture, $styles, [ref]$parsed)) {
+                throw ($label + ' contains an invalid ' + $name + ' timestamp')
+            }
+            $parsedTimes[$name] = $parsed
+        } elseif ($timestamp -is [DateTime] -and $timestamp.Kind -in @([DateTimeKind]::Utc, [DateTimeKind]::Local)) {
+            # ConvertFrom-Json materializes offset-bearing ISO-8601 strings as
+            # UTC or Local DateTime values, depending on the original offset.
+            # Zone-less strings become Unspecified and are rejected below.
+            $parsedTimes[$name] = [DateTimeOffset]$timestamp
+        } elseif ($timestamp -is [DateTimeOffset]) {
+            $parsedTimes[$name] = $timestamp
+        } else {
+            throw ($label + ' has a missing or non-offset ' + $name + ' timestamp')
+        }
+    }
+    $startedUtc = $parsedTimes.started_utc
+    $remoteStartedUtc = $parsedTimes.remote_query_started_utc
+    $remoteCompletedUtc = $parsedTimes.remote_query_completed_utc
+    $completedUtc = $parsedTimes.completed_utc
+    if ($startedUtc -gt $remoteStartedUtc -or $remoteStartedUtc -gt $remoteCompletedUtc -or
+        $remoteCompletedUtc -gt $completedUtc -or ($completedUtc - $startedUtc).TotalMilliseconds -gt 30000) {
+        throw ($label + ' timestamps are out of order or exceed the existing 30000 ms bound')
+    }
+    $Proof
+}
+
 function Assert-PlaybackCoreLifecycleSourceCheckout {
     param(
         [Parameter(Mandatory)] [string]$SourceRoot,
         [Parameter(Mandatory)] [ValidateSet('Baseline', 'Candidate')] [string]$SourceRole,
         [Parameter(Mandatory)] [string]$RunnerRoot,
-        [ValidateSet(1, 2, 3)] [int]$ProfileVersion = 1
+        [AllowNull()] [object]$RunnerIdentity = $null,
+        [ValidateSet(1, 2, 3, 4)] [int]$ProfileVersion = 1
     )
     $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
     if ($ProfileVersion -eq 3) {
         Assert-PlaybackCoreLifecycleV3LockfileBytes -RepositoryRoot $SourceRoot -SourceRole $SourceRole | Out-Null
     }
     $identity = Get-DispatchM3GitCheckoutIdentity $SourceRoot
-    $runnerIdentity = Get-PlaybackCoreLifecycleRunnerIdentity -RunnerRoot $RunnerRoot -ProfileVersion $ProfileVersion
+    $runnerIdentity = if ($null -ne $RunnerIdentity) { $RunnerIdentity } else {
+        Get-PlaybackCoreLifecycleRunnerIdentity -RunnerRoot $RunnerRoot -ProfileVersion $ProfileVersion
+    }
     $expectedRevision = if ($SourceRole -eq 'Baseline') { $profile.BaselineRevision } else { $runnerIdentity.revision }
     $expectedTree = if ($SourceRole -eq 'Baseline') { $profile.BaselineTree } else { $runnerIdentity.tree }
     $expectedBranch = if ($SourceRole -eq 'Baseline') { '' } else { $profile.CandidateLineageBranch }
@@ -561,7 +805,8 @@ function Assert-PlaybackCoreLifecycleSourceCheckout {
         ($SourceRole -eq 'Candidate' -and $identity.root -ne $runnerIdentity.root)) {
         throw ('PlaybackCoreLifecycle ' + $SourceRole + ' must match its exact clean source identity and role')
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $identity.root 'rust\Cargo.toml') -PathType Leaf)) {
+    $workspaceManifest = if ($ProfileVersion -eq 4) { 'Cargo.toml' } else { 'rust\Cargo.toml' }
+    if (-not (Test-Path -LiteralPath (Join-Path $identity.root $workspaceManifest) -PathType Leaf)) {
         throw ('PlaybackCoreLifecycle ' + $SourceRole + ' source root is missing the Rust workspace')
     }
     $identity
@@ -634,11 +879,11 @@ function Get-CompletionAnchoredPulseV1Profile {
         }
         SafetyScenarios = @(
             (New-CompletionAnchoredPulseV1SafetyRow -Id 'focus-loss' -EffectiveHoldUs 17167 -HoldSource 'acceptance-floor' -EvidenceClass 'planned native' `
-                -Trigger 'After the first Down/Up pair is observed, a project-owned probe window takes foreground and a foreground hint reports target focus loss; the sink is then restored and a focused hint is published' `
+                -Trigger 'After the first Down/Up pair is observed, a project-owned probe window takes foreground and a foreground hint reports target focus loss; the sink is restored and an explicit Resume is issued only after the exact foreground check' `
                 -ObligationAtTrigger 'zero: first note pair already released; the session is idle until the 3 s second onset' `
                 -Mask 'zero_at_trigger_idle_between_notes' `
-                -Verdict 'Pass when focus_evidence_clean holds (gate observed, focus-loss and target-change counters, probe and sink windows clean) and the common cleanup checks are clean; Inconclusive when a focus transition cannot be established or does not resume within the bounded proof deadline; Fail otherwise' `
-                -Proof 'Session pauses on focus loss, resumes after restoration, no probe-window key events, no residue' `
+                -Verdict 'Pass when focus_evidence_clean holds (gate observed, focus-loss and target-change counters, probe and sink windows clean) and the common cleanup checks are clean; Inconclusive when a focus transition or explicit Resume cannot be established within the bounded proof deadline; Fail otherwise' `
+                -Proof 'Session stays paused after focus return until explicit Resume; no probe-window key events or residue' `
                 -RustRef 'scenarios.rs FocusLoss; rt_native_acceptance.rs needs_focus_probe branch and focus_evidence_clean'),
             (New-CompletionAnchoredPulseV1SafetyRow -Id 'owner-mismatch' -EffectiveHoldUs 17167 -HoldSource 'acceptance-floor-unused-no-down' -EvidenceClass 'controlled mock' -PreDownFailClosed `
                 -Trigger 'Test-only owner identity override makes the prepared Down fail window-owner verification before the sender' `
@@ -1088,4 +1333,4 @@ function New-CompletionAnchoredPulseV1NonphysicalPlan {
     }
 }
 
-Export-ModuleMember -Function Get-DispatchSessionRedesignM3Profile, Get-DispatchCleanupM3Profile, Get-PlaybackCoreLifecycleProfile, Get-PlaybackCoreLifecycleProfileForName, Test-DispatchGitAncestor, Assert-PlaybackCoreLifecycleV3BaselineSuccessor, Assert-PlaybackCoreLifecycleV3CandidateLineage, Assert-PlaybackCoreLifecyclePairLineage, Assert-PlaybackCoreLifecycleV3LockfileBytes, Get-DispatchM3PathIdentity, Test-DispatchM3PathOutside, Get-DispatchM3GitCheckoutIdentity, Assert-DispatchCleanupM3SourceCheckout, Get-DispatchCleanupM3RunnerIdentity, Get-DispatchSessionRedesignM3RunnerIdentity, Assert-DispatchSessionRedesignM3SourceCheckout, Get-PlaybackCoreLifecycleRunnerIdentity, Assert-PlaybackCoreLifecycleSourceCheckout, Get-CompletionAnchoredPulseV1Profile, Assert-CompletionAnchoredPulseV1LockfileBytes, Assert-CompletionAnchoredPulseV1Lineage, New-CompletionAnchoredPulseV1NonphysicalPlan
+Export-ModuleMember -Function Get-DispatchSessionRedesignM3Profile, Get-DispatchCleanupM3Profile, Get-PlaybackCoreLifecycleProfile, Get-PlaybackCoreLifecycleProfileForName, Test-DispatchGitAncestor, Assert-PlaybackCoreLifecycleV3BaselineSuccessor, Assert-PlaybackCoreLifecycleV3CandidateLineage, Assert-PlaybackCoreLifecyclePairLineage, Assert-PlaybackCoreLifecycleV3LockfileBytes, Get-DispatchM3PathIdentity, Test-DispatchM3PathOutside, Get-DispatchM3GitCheckoutIdentity, Assert-DispatchCleanupM3SourceCheckout, Get-DispatchCleanupM3RunnerIdentity, Get-DispatchSessionRedesignM3RunnerIdentity, Assert-DispatchSessionRedesignM3SourceCheckout, Get-PlaybackCoreLifecycleRunnerIdentity, Get-PlaybackCoreLifecycleLocalRunnerIdentity, Get-PlaybackCoreLifecycleV4RemoteTipProof, Assert-PlaybackCoreLifecycleV4RemoteTipProof, Assert-PlaybackCoreLifecycleSourceCheckout, Get-CompletionAnchoredPulseV1Profile, Assert-CompletionAnchoredPulseV1LockfileBytes, Assert-CompletionAnchoredPulseV1Lineage, New-CompletionAnchoredPulseV1NonphysicalPlan

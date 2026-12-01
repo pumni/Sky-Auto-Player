@@ -4,10 +4,11 @@ use super::{
     MaterializedTimingPolicy, NativeActivePlayback, NativeDesktopRuntime, NativeDiagnosticsSample,
     NativeEventHub, NativeEventSnapshotMetrics, NativePlaybackPresentation, NativePlaybackService,
     NativePlaybackStartRequest, NativePreparedInput, PLAYBACK_PRESENTATION_CRITICAL_CAPACITY,
-    PlaybackActivation, PlaybackActiveStatusDto, PlaybackHandoffDecision, PlaybackPendingControl,
-    PlaybackPresentationFinalization, PlaybackPresentationMetrics, PlaybackTerminalPublication,
-    PlaybackTerminalStatusDto, SENDER_TRACE_CAPTURE_CAPACITY, SenderTraceState,
-    TerminalReleaseEvidence, TerminalRetirement, WorkerQuiescenceProof,
+    PendingPlaybackControl, PlaybackActivation, PlaybackActiveStatusDto, PlaybackHandoffDecision,
+    PlaybackPendingControl, PlaybackPresentationFinalization, PlaybackPresentationMetrics,
+    PlaybackTerminalPublication, PlaybackTerminalStatusDto, SENDER_TRACE_CAPTURE_CAPACITY,
+    SenderTraceState, TerminalReleaseEvidence, TerminalRetirement, WorkerQuiescenceProof,
+    active_command_ack_with_checkpoint, clear_pending_if_matches,
     compute_catalog_source_fingerprint, compute_catalog_source_static_fingerprint,
     decide_playback_handoff, diagnostics_backend_status, opaque_native_id, percentile_ms,
     physical_startup_failure, plan_fingerprint, population_sigma_ms,
@@ -33,7 +34,9 @@ use super::{
     set_recovery_test_probe_hook, set_recovery_test_probe_result,
 };
 use crate::app_state::ActivityCoordinator;
-use crate::commands::{PlaybackConfigDto, PlaybackSessionState, PlaybackStartRequest};
+use crate::commands::{
+    PlaybackConfigDto, PlaybackControlProjectionDto, PlaybackSessionState, PlaybackStartRequest,
+};
 
 fn prepare_test_schedule(
     schedule: &sky_player::adapter_support::OnsetPlan,
@@ -156,7 +159,6 @@ fn projection_session_with_down(
                 timing,
                 focus: FocusOptions {
                     require_focus: false,
-                    focus_restore_grace_us: 100_000,
                 },
                 wait: WaitOptions {
                     enable_waitable_timer: true,
@@ -218,7 +220,11 @@ fn terminal_projection_active(player: Arc<NativeDispatchSession>) -> NativeActiv
         target_hwnd: None,
         state: Mutex::new(PlaybackSessionState::Playing),
         pending: Mutex::new(None),
+        dry_run_pause_generation: AtomicU64::new(0),
         player: Some(player),
+        supervisor_wake: Arc::new(
+            sky_dispatch_win32::event::OwnedEvent::new_auto_reset().expect("test supervisor event"),
+        ),
         terminal_result: Mutex::new(None),
         power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
         power_request: Mutex::new(None),
@@ -491,8 +497,15 @@ fn active_for_control_with_physical(
         activity_lease: Mutex::new(None),
         target_hwnd: None,
         state: Mutex::new(state),
-        pending: Mutex::new(pending),
+        pending: Mutex::new(pending.map(|command| PendingPlaybackControl {
+            command,
+            generation: 1,
+        })),
+        dry_run_pause_generation: AtomicU64::new(u64::from(state == PlaybackSessionState::Paused)),
         player: None,
+        supervisor_wake: Arc::new(
+            sky_dispatch_win32::event::OwnedEvent::new_auto_reset().expect("test supervisor event"),
+        ),
         terminal_result: Mutex::new(None),
         power_lifecycle: Arc::new(PowerLifecycleDiagnostics::default()),
         power_request: Mutex::new(None),
@@ -707,10 +720,7 @@ fn native_handoff_test_player_with_focus(
                 },
                 profile: DispatchProfile::MockTest,
                 timing,
-                focus: FocusOptions {
-                    require_focus,
-                    focus_restore_grace_us: 100_000,
-                },
+                focus: FocusOptions { require_focus },
                 wait: WaitOptions {
                     enable_waitable_timer: true,
                     enable_event_wait: true,
@@ -764,6 +774,10 @@ fn snapshot(session_id: &str, seq: u64) -> UiEvent {
             session_id: session_id.into(),
             seq,
             state: PlaybackEventState::Playing,
+            control: PlaybackControlProjectionDto {
+                pause_generation: 0,
+                resume_pending: false,
+            },
             song_id: "0123456789abcdef0123456789abcdef".into(),
             title: "demo".into(),
             current_us: seq,

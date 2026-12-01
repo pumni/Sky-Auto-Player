@@ -186,6 +186,9 @@ export function createDesktopStore(bridge: DesktopBridge) {
         preparedContext: null,
         startRequestId: null,
         transportOperation: null,
+        control: { pause_generation: 0, resume_pending: false },
+        resumeRequest: null,
+        lastEventSequence: 0,
         prepared: null,
         snapshot: null,
         error: null,
@@ -227,6 +230,7 @@ export function createDesktopStore(bridge: DesktopBridge) {
           if (bootstrap.catalog_state === 'ready' || get().library.generation > 0) {
             await librarySlice.reconcileCatalog();
           }
+          playbackSlice.restorePlaybackStatus();
           void get().checkForUpdate('background');
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);

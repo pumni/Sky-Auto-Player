@@ -1,6 +1,7 @@
 import type {
   DesktopBridge,
   LibrarySource,
+  PlaybackControlProjectionDto,
   PlaybackDecisionAcceptance,
   PlaybackDecisionId,
   SearchResult,
@@ -67,6 +68,7 @@ export interface PlaybackSlice {
   cancelStaleAutoAdvanceHandoff: (state: DesktopStore) => void;
   handleEvent: (event: UiEvent) => boolean;
   onAutoPlayChanged: () => void;
+  restorePlaybackStatus: () => void;
 }
 
 export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlice {
@@ -113,6 +115,39 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
 
   const errorMessage = (error: unknown): string =>
     error instanceof Error ? error.message : String(error);
+
+  const resumeRequestAfterObservation = (
+    request: DesktopStore['playback']['resumeRequest'],
+    state: PlaybackUiState,
+    control: PlaybackControlProjectionDto,
+  ) => {
+    if (request === null) return null;
+    if (state === 'finished' || state === 'failed') return null;
+    return resumeTransitionObserved(request, state, control) ? null : request;
+  };
+
+  const resumeTransitionObserved = (
+    request: DesktopStore['playback']['resumeRequest'],
+    state: PlaybackUiState,
+    control: PlaybackControlProjectionDto,
+  ) =>
+    request !== null &&
+    ['starting', 'playing', 'paused'].includes(state) &&
+    control.pause_generation > request.pauseGeneration &&
+    !control.resume_pending;
+
+  const playbackObservationIsStale = (
+    current: DesktopStore['playback'],
+    seq: number,
+    control: PlaybackControlProjectionDto,
+    state: PlaybackUiState,
+  ) =>
+    seq <= current.lastEventSequence ||
+    control.pause_generation < current.control.pause_generation ||
+    (current.resumeRequest !== null &&
+      state === 'playing' &&
+      (control.pause_generation <= current.resumeRequest.pauseGeneration ||
+        control.resume_pending));
 
   const invalidatePlaybackMembershipContext = (source: LibrarySource): void => {
     const key = sourceKey(source);
@@ -194,6 +229,43 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
       current.sessionId === sessionId &&
       current.currentSong?.songId === songId &&
       current.context?.currentSongId === songId
+    );
+  };
+
+  const confirmsArmedPrerollPause = (
+    current: DesktopStore['playback'],
+    sessionId: string,
+    songId: string,
+    pending: PendingPlaybackStart | null,
+    state: PlaybackUiState,
+    control: PlaybackControlProjectionDto,
+    observationSequence: number,
+    snapshot: DesktopStore['playback']['snapshot'],
+  ): boolean => {
+    const ownsStart =
+      current.sessionId === sessionId ||
+      (pending !== null && current.startRequestId === pending.epoch);
+    if (
+      state !== 'paused' ||
+      !['starting', 'advancing', 'restarting'].includes(current.transportOperation ?? '') ||
+      !ownsStart ||
+      control.pause_generation === 0 ||
+      control.resume_pending ||
+      snapshot?.session_id !== sessionId ||
+      snapshot.song_id !== songId ||
+      snapshot.pre_roll_remaining_us <= 0 ||
+      snapshot.seq > observationSequence
+    ) {
+      return false;
+    }
+
+    if (snapshot.state === 'paused') {
+      return control.pause_generation === snapshot.control.pause_generation;
+    }
+    return (
+      snapshot.state === 'starting' &&
+      snapshot.seq < observationSequence &&
+      control.pause_generation > snapshot.control.pause_generation
     );
   };
 
@@ -289,18 +361,29 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
             preparedContext: null,
             startRequestId: ownsRequest ? null : current.startRequestId,
             state: 'starting',
+            control: { pause_generation: 0, resume_pending: false },
+            resumeRequest: null,
+            lastEventSequence: 0,
             snapshot: null,
           },
         });
         const stopEpoch = beginOperation('stopping');
         try {
-          await bridge.stopPlayback({ sessionId: session.session_id });
+          await bridge.stopPlayback({
+            sessionId: session.session_id,
+            pauseGeneration: get().playback.control.pause_generation,
+          });
         } catch (error) {
           if (stopEpoch !== null) finishOperation(stopEpoch, errorMessage(error));
         }
       } else {
         if (ownsRequest) set({ playback: { ...current, startRequestId: null } });
-        void bridge.stopPlayback({ sessionId: session.session_id }).catch(() => undefined);
+        void bridge
+          .stopPlayback({
+            sessionId: session.session_id,
+            pauseGeneration: get().playback.control.pause_generation,
+          })
+          .catch(() => undefined);
       }
       return;
     }
@@ -310,7 +393,12 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
       if (current.startRequestId === startEpoch) {
         set({ playback: { ...current, startRequestId: null } });
       }
-      void bridge.stopPlayback({ sessionId: session.session_id }).catch(() => undefined);
+      void bridge
+        .stopPlayback({
+          sessionId: session.session_id,
+          pauseGeneration: get().playback.control.pause_generation,
+        })
+        .catch(() => undefined);
       throw new Error('The Library source changed while playback was starting.');
     }
     const current = get().playback;
@@ -318,7 +406,12 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
       if (current.startRequestId === startEpoch) {
         set({ playback: { ...current, startRequestId: null } });
       }
-      void bridge.stopPlayback({ sessionId: session.session_id }).catch(() => undefined);
+      void bridge
+        .stopPlayback({
+          sessionId: session.session_id,
+          pauseGeneration: get().playback.control.pause_generation,
+        })
+        .catch(() => undefined);
       return;
     }
     const earlyEventBound = current.sessionId === session.session_id;
@@ -333,6 +426,9 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
         currentSong: identity,
         context: playbackContext,
         state: earlyEventBound ? current.state : 'starting',
+        control: earlyEventBound ? current.control : { pause_generation: 0, resume_pending: false },
+        resumeRequest: earlyEventBound ? current.resumeRequest : null,
+        lastEventSequence: earlyEventBound ? current.lastEventSequence : 0,
         snapshot: earlyEventBound ? current.snapshot : null,
         error: null,
       },
@@ -360,6 +456,7 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
     set,
     beginOperation,
     finishOperation,
+    operationIsCurrent,
     getTransportOperationEpoch,
     nextReconciliationToken,
     reconcilePlaybackAfterTimeout,
@@ -367,6 +464,18 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
     transitionContextPlayback: sourceTraversal.transitionContextPlayback,
     nextShuffleTraversalSequence: () => ++shuffleTraversalSequence,
   });
+
+  const restorePlaybackStatus = (): void => {
+    const token = nextReconciliationToken();
+    void reconcilePlaybackAfterTimeout(
+      token,
+      'starting',
+      getTransportOperationEpoch(),
+      null,
+      null,
+      true,
+    );
+  };
 
   const handleEvent = (event: UiEvent): boolean => {
     if (
@@ -380,6 +489,26 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
     if (event.name === 'playback.state_changed') {
       const current = get().playback;
       if (!acceptsSessionEvent(event.payload.session_id, event.payload.song_id)) return true;
+      const sameSession = current.sessionId === event.payload.session_id;
+      if (
+        sameSession &&
+        playbackObservationIsStale(
+          current,
+          event.payload.seq,
+          event.payload.control,
+          event.payload.state,
+        )
+      ) {
+        if (event.payload.seq > current.lastEventSequence) {
+          set({ playback: { ...current, lastEventSequence: event.payload.seq } });
+        }
+        return true;
+      }
+      const committedResume = resumeTransitionObserved(
+        current.resumeRequest,
+        event.payload.state,
+        event.payload.control,
+      );
       const pending = sessionLedger.pendingStartForSong(event.payload.song_id);
       const identity = bindSessionIdentity(event.payload.session_id, event.payload.song_id);
       const playbackContext = pending?.context ?? current.context;
@@ -391,14 +520,25 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
           pending,
           event.payload.state,
         ) ||
+        confirmsArmedPrerollPause(
+          current,
+          event.payload.session_id,
+          event.payload.song_id,
+          pending,
+          event.payload.state,
+          event.payload.control,
+          event.payload.seq,
+          current.snapshot,
+        ) ||
         (current.transportOperation === 'pausing' && event.payload.state === 'paused') ||
-        (current.transportOperation === 'resuming' && event.payload.state === 'playing');
+        (current.transportOperation === 'resuming' && committedResume);
       if (confirmsOperation) clearOperationFromEvent();
       if (pending) sessionLedger.removePendingStart(pending.epoch);
       const startRequestId =
         current.sessionId === event.payload.session_id || current.startRequestId === pending?.epoch
           ? null
           : current.startRequestId;
+      const control = event.payload.control;
       set({
         playback: {
           ...current,
@@ -408,6 +548,13 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
           transportOperation: confirmsOperation ? null : current.transportOperation,
           startRequestId,
           snapshot: current.sessionId === event.payload.session_id ? current.snapshot : null,
+          control,
+          resumeRequest: resumeRequestAfterObservation(
+            current.resumeRequest,
+            event.payload.state,
+            control,
+          ),
+          lastEventSequence: event.payload.seq,
           state:
             event.payload.state === 'failed' ? 'failed' : (event.payload.state as PlaybackUiState),
           error: event.payload.state === 'failed' ? event.payload.message : null,
@@ -423,6 +570,26 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
     if (event.name === 'playback.snapshot') {
       const current = get().playback;
       if (!acceptsSessionEvent(event.payload.session_id, event.payload.song_id)) return true;
+      const sameSession = current.sessionId === event.payload.session_id;
+      if (
+        sameSession &&
+        playbackObservationIsStale(
+          current,
+          event.payload.seq,
+          event.payload.control,
+          event.payload.state,
+        )
+      ) {
+        if (event.payload.seq > current.lastEventSequence) {
+          set({ playback: { ...current, lastEventSequence: event.payload.seq } });
+        }
+        return true;
+      }
+      const committedResume = resumeTransitionObserved(
+        current.resumeRequest,
+        event.payload.state,
+        event.payload.control,
+      );
       const pending = sessionLedger.pendingStartForSong(event.payload.song_id);
       const identity = bindSessionIdentity(event.payload.session_id, event.payload.song_id);
       const playbackContext = pending?.context ?? current.context;
@@ -434,10 +601,21 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
           pending,
           event.payload.state,
         ) ||
+        confirmsArmedPrerollPause(
+          current,
+          event.payload.session_id,
+          event.payload.song_id,
+          pending,
+          event.payload.state,
+          event.payload.control,
+          event.payload.seq,
+          event.payload,
+        ) ||
         (current.transportOperation === 'pausing' && event.payload.state === 'paused') ||
-        (current.transportOperation === 'resuming' && event.payload.state === 'playing');
+        (current.transportOperation === 'resuming' && committedResume);
       if (confirmsOperation) clearOperationFromEvent();
       if (pending) sessionLedger.removePendingStart(pending.epoch);
+      const control = event.payload.control;
       set({
         playback: {
           ...current,
@@ -452,6 +630,13 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
               : current.startRequestId,
           state: event.payload.state as PlaybackUiState,
           snapshot: event.payload,
+          control,
+          resumeRequest: resumeRequestAfterObservation(
+            current.resumeRequest,
+            event.payload.state,
+            control,
+          ),
+          lastEventSequence: event.payload.seq,
           error: null,
         },
       });
@@ -498,6 +683,7 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
           transportOperation: continueOperation ? current.transportOperation : null,
           state: 'idle',
           snapshot: null,
+          resumeRequest: null,
           error: null,
         },
       });
@@ -539,6 +725,7 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
         transportOperation: null,
         state: 'failed',
         snapshot: null,
+        resumeRequest: null,
         error: `${event.payload.code}: ${event.payload.message}`,
       },
     });
@@ -745,5 +932,6 @@ export function createPlaybackSlice(context: PlaybackSliceContext): PlaybackSlic
     cancelStaleAutoAdvanceHandoff: sourceTraversal.cancelStaleAutoAdvanceHandoff,
     handleEvent,
     onAutoPlayChanged: sourceTraversal.onAutoPlayChanged,
+    restorePlaybackStatus,
   };
 }

@@ -48,6 +48,8 @@ pub(super) enum Scenario {
     ModifierHeldAfterOwned,
     CleanupFullRelease,
     FocusLoss,
+    FocusReturnNoResume,
+    FocusLossBackgroundResume,
     TargetHwndChange,
     OwnerMismatch,
     OwnerQueryFailure,
@@ -86,6 +88,8 @@ impl Scenario {
             "modifier-held-after-owned" => Ok(Self::ModifierHeldAfterOwned),
             "cleanup-full-release" => Ok(Self::CleanupFullRelease),
             "focus-loss" => Ok(Self::FocusLoss),
+            "focus-return-no-resume" => Ok(Self::FocusReturnNoResume),
+            "focus-loss-background-resume" => Ok(Self::FocusLossBackgroundResume),
             "target-hwnd-change" => Ok(Self::TargetHwndChange),
             "owner-mismatch" => Ok(Self::OwnerMismatch),
             "owner-query-failure" => Ok(Self::OwnerQueryFailure),
@@ -125,6 +129,8 @@ impl Scenario {
             Self::ModifierHeldAfterOwned => "modifier-held-after-owned",
             Self::CleanupFullRelease => "cleanup-full-release",
             Self::FocusLoss => "focus-loss",
+            Self::FocusReturnNoResume => "focus-return-no-resume",
+            Self::FocusLossBackgroundResume => "focus-loss-background-resume",
             Self::TargetHwndChange => "target-hwnd-change",
             Self::OwnerMismatch => "owner-mismatch",
             Self::OwnerQueryFailure => "owner-query-failure",
@@ -145,7 +151,14 @@ impl Scenario {
     }
 
     pub(super) const fn needs_focus_probe(self) -> bool {
-        matches!(self, Self::FocusLoss)
+        matches!(
+            self,
+            Self::FocusLoss | Self::FocusReturnNoResume | Self::FocusLossBackgroundResume
+        )
+    }
+
+    pub(super) const fn uses_operator_focus(self) -> bool {
+        matches!(self, Self::FocusReturnNoResume | Self::FocusLossBackgroundResume)
     }
 
     pub(super) const fn supports_timed_sample(self) -> bool {
@@ -167,6 +180,7 @@ pub(super) struct RunArgs {
     pub(super) run_id: String,
     pub(super) sink_ready: PathBuf,
     pub(super) sink_events: PathBuf,
+    pub(super) minimal_receiver_image: Option<PathBuf>,
     pub(super) target_hwnd: isize,
     pub(super) scenario: Scenario,
     pub(super) pilot_chord_width: Option<u8>,
@@ -179,7 +193,8 @@ pub(super) struct RunArgs {
     pub(super) focus_probe_ready: Option<PathBuf>,
     pub(super) focus_probe_events: Option<PathBuf>,
     pub(super) focus_probe_hwnd: Option<isize>,
-    pub(super) focus_restore_request: Option<PathBuf>,
+    pub(super) focus_activation_request: Option<PathBuf>,
+    pub(super) operator_foreground_only: bool,
     pub(super) hol_stall_us: u64,
     pub(super) hol_cycles: Option<u32>,
 }
@@ -263,6 +278,7 @@ where
     let mut target_hwnd = None;
     let mut scenario = None;
     let mut pilot_chord_width = None;
+    let mut minimal_receiver_image = None;
     let mut admission_variant = None;
     let mut timing_observer_for_qualification = false;
     let mut evidence = None;
@@ -272,7 +288,8 @@ where
     let mut focus_probe_ready = None;
     let mut focus_probe_events = None;
     let mut focus_probe_hwnd = None;
-    let mut focus_restore_request = None;
+    let mut focus_activation_request = None;
+    let mut operator_foreground_only = false;
     let mut hol_stall_us = 0u64;
     let mut hol_cycles = None;
     let mut guard_mode = None;
@@ -306,6 +323,13 @@ where
             timing_observer_for_qualification = true;
             continue;
         }
+        if flag == "--operator-foreground-only" {
+            if operator_foreground_only {
+                return Err("duplicate --operator-foreground-only".to_string());
+            }
+            operator_foreground_only = true;
+            continue;
+        }
         match flag.as_str() {
             "--run-id" => {
                 unique!(run_id, "--run-id");
@@ -328,6 +352,13 @@ where
             "--scenario" => {
                 unique!(scenario, "--scenario");
                 scenario = Some(Scenario::parse(&next_value!("--scenario"))?);
+            }
+            "--minimal-receiver-image" => {
+                unique!(minimal_receiver_image, "--minimal-receiver-image");
+                minimal_receiver_image = Some(bounded_path(
+                    &next_value!("--minimal-receiver-image"),
+                    "--minimal-receiver-image",
+                )?);
             }
             "--pilot-chord-width" => {
                 unique!(pilot_chord_width, "--pilot-chord-width");
@@ -356,9 +387,8 @@ where
             }
             "--timing-margin-us" => {
                 unique!(timing_margin_us, "--timing-margin-us");
-                timing_margin_us = Some(parse_timing_margin_us(&next_value!(
-                    "--timing-margin-us"
-                ))?);
+                timing_margin_us =
+                    Some(parse_timing_margin_us(&next_value!("--timing-margin-us"))?);
             }
             "--sample-seconds" => {
                 unique!(sample_seconds, "--sample-seconds");
@@ -368,7 +398,7 @@ where
                 })?;
                 if parsed != 15 {
                     return Err(
-                        "--sample-seconds must be 15 for timed benchmark workloads".to_string(),
+                        "--sample-seconds must be 15 for timed benchmark workloads".to_string()
                     );
                 }
                 sample_seconds = Some(parsed);
@@ -398,10 +428,10 @@ where
                 unique!(focus_probe_hwnd, "--focus-probe-hwnd");
                 focus_probe_hwnd = Some(parse_hwnd(&next_value!("--focus-probe-hwnd"))?);
             }
-            "--focus-restore-request" => {
-                unique!(focus_restore_request, "--focus-restore-request");
-                let value = next_value!("--focus-restore-request");
-                focus_restore_request = Some(bounded_path(&value, "--focus-restore-request")?);
+            "--focus-activation-request" => {
+                unique!(focus_activation_request, "--focus-activation-request");
+                let value = next_value!("--focus-activation-request");
+                focus_activation_request = Some(bounded_path(&value, "--focus-activation-request")?);
             }
             "--hol-stall-us" => {
                 let value = next_value!("--hol-stall-us");
@@ -444,6 +474,7 @@ where
         run_id: run_id.ok_or_else(|| "--run-id is required".to_string())?,
         sink_ready: sink_ready.ok_or_else(|| "--sink-ready is required".to_string())?,
         sink_events: sink_events.ok_or_else(|| "--sink-events is required".to_string())?,
+        minimal_receiver_image,
         target_hwnd: target_hwnd.ok_or_else(|| "--target-hwnd is required".to_string())?,
         scenario,
         pilot_chord_width,
@@ -456,10 +487,14 @@ where
         focus_probe_ready,
         focus_probe_events,
         focus_probe_hwnd,
-        focus_restore_request,
+        focus_activation_request,
+        operator_foreground_only,
         hol_stall_us,
         hol_cycles,
     };
+    if run.minimal_receiver_image.is_some() && run.scenario != Scenario::ChordWidthPilotV1 {
+        return Err("minimal receiver is restricted to chord-width-pilot-v1".into());
+    }
     let probe_count = [
         run.focus_probe_ready.is_some(),
         run.focus_probe_events.is_some(),
@@ -474,14 +509,27 @@ where
                 .to_string(),
         );
     }
-    if run.scenario.needs_focus_probe() != run.focus_restore_request.is_some() {
+    let activation_request_expected = run.scenario.needs_focus_probe() && !run.scenario.uses_operator_focus();
+    if activation_request_expected != run.focus_activation_request.is_some() {
         return Err(
-            "focus-loss requires --focus-restore-request and other scenarios may not use it"
+            "automated focus-loss requires --focus-activation-request; operator focus scenarios forbid it"
+                .to_string(),
+        );
+    }
+    if run.scenario.uses_operator_focus() && !run.operator_foreground_only {
+        return Err(
+            "--operator-foreground-only is required for the operator-driven focus scenarios"
+                .to_string(),
+        );
+    }
+    if run.operator_foreground_only && run.scenario == Scenario::FocusLoss {
+        return Err(
+            "operator-only foreground admission cannot be combined with automated focus-loss"
                 .to_string(),
         );
     }
     if !run.scenario.needs_focus_probe() && probe_count != 0 {
-        return Err("focus-probe arguments are valid only for focus-loss".to_string());
+        return Err("focus-probe arguments are valid only for focus-loss scenarios".to_string());
     }
     if run.sample_seconds.is_some() && !run.scenario.supports_timed_sample() {
         return Err(
@@ -556,7 +604,10 @@ mod tests {
 
     #[test]
     fn frozen_guard_cli_input_remains_accepted_for_harness_compatibility() {
-        assert!(matches!(parse_args(args("frozen")), Ok(ParsedCommand::Run(_))));
+        assert!(matches!(
+            parse_args(args("frozen")),
+            Ok(ParsedCommand::Run(_))
+        ));
     }
 
     #[test]
@@ -607,6 +658,82 @@ mod tests {
         out
     }
 
+    fn operator_focus_args(scenario: &str) -> Vec<String> {
+        [
+            "run",
+            "--allow-real-input",
+            "--run-id",
+            "wp4-manual-focus-check",
+            "--sink-ready",
+            "sink-ready.json",
+            "--sink-events",
+            "sink-events.jsonl",
+            "--target-hwnd",
+            "123",
+            "--scenario",
+            scenario,
+            "--evidence",
+            "evidence.json",
+            "--focus-probe-ready",
+            "focus-ready.json",
+            "--focus-probe-events",
+            "focus-events.jsonl",
+            "--focus-probe-hwnd",
+            "456",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+    }
+
+    #[test]
+    fn wp4_operator_focus_scenarios_require_only_exact_probe_identity_arguments() {
+        for scenario in ["focus-return-no-resume", "focus-loss-background-resume"] {
+            assert!(parse_args(operator_focus_args(scenario)).is_err());
+            let mut manual_foreground = operator_focus_args(scenario);
+            manual_foreground.push("--operator-foreground-only".to_string());
+            let ParsedCommand::Run(run) =
+                parse_args(manual_foreground).expect("valid manual focus args")
+            else {
+                panic!("expected run");
+            };
+            assert!(run.scenario.needs_focus_probe());
+            assert!(run.scenario.uses_operator_focus());
+            assert!(run.focus_activation_request.is_none());
+            assert!(run.operator_foreground_only);
+
+            let mut with_automation = operator_focus_args(scenario);
+            with_automation.extend([
+                "--focus-activation-request".to_string(),
+                "activate.request".to_string(),
+            ]);
+            assert!(parse_args(with_automation).is_err());
+        }
+
+        let ParsedCommand::Run(normal) = parse_args(args("frozen"))
+            .expect("ordinary scenario does not require a focus activation request")
+        else {
+            panic!("expected run");
+        };
+        assert!(!normal.operator_foreground_only);
+
+        let mut v4_row = args("frozen");
+        v4_row.push("--operator-foreground-only".to_string());
+        let ParsedCommand::Run(v4_row) =
+            parse_args(v4_row).expect("ordinary V4 rows can forbid focus activation")
+        else {
+            panic!("expected run");
+        };
+        assert!(v4_row.operator_foreground_only);
+
+        let mut historical = operator_focus_args("focus-loss");
+        historical.extend([
+            "--focus-activation-request".to_string(),
+            "activate.request".to_string(),
+        ]);
+        assert!(parse_args(historical).is_ok());
+    }
+
     #[test]
     fn chord_width_pilot_v1_accepts_only_bounded_widths_and_fixed_settings() {
         for width in ["1", "5", "15"] {
@@ -623,9 +750,7 @@ mod tests {
             assert!(run.timing_observer_for_qualification);
         }
         for bad_width in ["0", "2", "3", "8", "16"] {
-            assert!(
-                parse_args(pilot_args(bad_width, "60", "500", Some("15"), true)).is_err()
-            );
+            assert!(parse_args(pilot_args(bad_width, "60", "500", Some("15"), true)).is_err());
         }
         assert!(parse_args(pilot_args("5", "120", "500", Some("15"), true)).is_err());
         assert!(parse_args(pilot_args("5", "60", "0", Some("15"), true)).is_err());

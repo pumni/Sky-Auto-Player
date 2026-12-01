@@ -1295,20 +1295,13 @@ fn overlapping_focus_and_manual_pause_focus_restored_first_remains_paused() {
     );
     assert_eq!(session.worker_progress(), WorkerProgressState::Paused);
 
-    // 3. Restore focus FIRST:
-    let restored_before = focus_hook.focus_restore_observed_count();
+    // 3. Restore focus FIRST. The focus pause remains latched until an
+    // explicit Resume is requested.
     session.set_focus_hint(true);
-    // Worker loop processes focus restoration, but manual pause is still active!
-    // Worker progress MUST remain Paused, NOT Active!
-    wait_until(
-        Duration::from_secs(2),
-        || focus_hook.focus_restore_observed_count() > restored_before,
-        "worker processed focus restoration while manual pause remained active",
-    );
     assert_eq!(
         session.worker_progress(),
         WorkerProgressState::Paused,
-        "worker_progress must remain Paused when focus restores while manual pause is still active"
+        "worker_progress remains Paused after focus returns"
     );
     assert!(session.snapshot().is_paused);
 
@@ -1397,20 +1390,13 @@ fn overlapping_focus_and_manual_pause_manual_resumed_first_remains_paused() {
     );
     assert_eq!(session.worker_progress(), WorkerProgressState::Paused);
 
-    // 3. Resume manual pause FIRST:
-    let no_manual_pause_before_resume = focus_hook.focus_gate_without_manual_pause_count();
+    // 3. Resume while focus is still lost. The explicit intent waits for
+    // exact focus recovery before the worker can commit it.
     session.resume().expect("manual resume");
-    // Worker loop processes manual resume, but focus is still lost!
-    // Worker progress MUST remain Paused, NOT Active!
-    wait_until(
-        Duration::from_secs(2),
-        || focus_hook.focus_gate_without_manual_pause_count() > no_manual_pause_before_resume,
-        "worker observed the manual resume while focus remained lost",
-    );
     assert_eq!(
         session.worker_progress(),
         WorkerProgressState::Paused,
-        "worker_progress must remain Paused when manual resumes while focus is still lost"
+        "worker_progress remains Paused until the target returns"
     );
     assert!(session.snapshot().is_paused);
 
@@ -1546,7 +1532,7 @@ fn fresh_lease_check_at_resume_decision_fails_closed_when_expired_during_cleanup
     // Resume worker:
     session.resume().expect("manual resume");
 
-    // The fresh lease check with resumed_ticks immediately before exit_pause
+    // The fresh lease check with resumed_ticks immediately before Resume commit
     // must catch the expired lease and terminate the worker fail-closed!
     assert!(
         session.join(Duration::from_secs(3)).expect("worker join"),

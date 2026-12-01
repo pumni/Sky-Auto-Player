@@ -101,6 +101,17 @@ pub enum PlaybackPendingControl {
     Resume,
 }
 
+/// Native pause/Resume state sampled from one worker control word. The
+/// generation binds an explicit Resume request; `resume_pending` acknowledges
+/// only a Resume intent for that same generation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS, PartialEq, Eq)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybackControlProjectionDto {
+    pub pause_generation: u64,
+    pub resume_pending: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -116,6 +127,7 @@ pub struct PlaybackStartRequest {
 #[serde(deny_unknown_fields)]
 pub struct PlaybackSessionCommandRequest {
     pub session_id: String,
+    pub pause_generation: u64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -241,10 +253,12 @@ pub struct PlaybackSessionDto {
 #[serde(deny_unknown_fields)]
 pub struct PlaybackActiveStatusDto {
     pub session_id: String,
+    pub seq: u64,
     pub prepared_id: String,
     pub song_id: String,
     pub title: String,
     pub state: PlaybackSessionState,
+    pub control: PlaybackControlProjectionDto,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -278,5 +292,6 @@ pub struct PlaybackCommandAckDto {
     pub session_id: String,
     pub state: PlaybackSessionState,
     pub pending_command: Option<PlaybackPendingControl>,
+    pub control: PlaybackControlProjectionDto,
     pub reason: Option<String>,
 }

@@ -173,11 +173,12 @@ describe('Wave C controlled UI profile', () => {
     if (scenario.playing) {
       for (let seq = 1; seq <= 10; seq += 1) {
         const event: UiEvent = {
-          v: 1,
+          v: 2,
           name: 'playback.snapshot',
           payload: {
             session_id: sessionId,
             seq,
+            control: { pause_generation: 0, resume_pending: false },
             state: 'playing',
             song_id: currentSong.songId,
             title: currentSong.title,

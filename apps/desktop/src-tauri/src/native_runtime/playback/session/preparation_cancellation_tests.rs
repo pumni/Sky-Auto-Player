@@ -345,7 +345,6 @@ fn prepared_mock_player_factory(
             },
             focus: FocusOptions {
                 require_focus: false,
-                focus_restore_grace_us: policy.focus_restore_grace_us,
             },
             wait: WaitOptions {
                 enable_waitable_timer: true,

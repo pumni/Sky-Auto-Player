@@ -1,6 +1,9 @@
 //! Owned auto-reset event used to interrupt the dispatch worker.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+#[cfg(not(windows))]
+use std::time::Instant;
 
 #[cfg(not(windows))]
 use std::sync::atomic::AtomicBool;
@@ -99,6 +102,48 @@ impl OwnedEvent {
         }
     }
 
+    /// Wait for the auto-reset event with a finite ceiling. Event-driven
+    /// supervisors use this to combine prompt notifications with independent
+    /// maintenance deadlines.
+    pub fn wait_timeout(&self, timeout: Duration) -> Result<bool, u32> {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::{GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT};
+            use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+            let millis = timeout
+                .as_millis()
+                .saturating_add(u128::from(
+                    !timeout.subsec_nanos().is_multiple_of(1_000_000),
+                ))
+                .min(u128::from(u32::MAX)) as u32;
+            // SAFETY: the live auto-reset handle remains owned by self for the
+            // duration of this bounded wait.
+            match unsafe { WaitForSingleObject(self.raw_handle(), millis) } {
+                WAIT_OBJECT_0 => Ok(true),
+                WAIT_TIMEOUT => Ok(false),
+                _ => {
+                    // SAFETY: reads the calling thread's last error without pointer arguments.
+                    Err(unsafe { GetLastError() })
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let started = Instant::now();
+            loop {
+                if self.try_take() {
+                    return Ok(true);
+                }
+                let remaining = timeout.saturating_sub(started.elapsed());
+                if remaining.is_zero() {
+                    return Ok(false);
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(1)));
+            }
+        }
+    }
+
     /// Block until this auto-reset event is signalled. Native playback uses
     /// this only while paused with no active deadline; all state publishers
     /// pair a state update with this event.
@@ -156,6 +201,77 @@ impl Drop for OwnedEvent {
     }
 }
 
+/// Separate rendezvous for the test-only minimal receiver and acceptance harness.
+#[cfg(all(feature = "test-support", windows))]
+pub mod receive_only_completion {
+    use std::io;
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use std::ptr::null;
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, EVENT_MODIFY_STATE, OpenEventW, SetEvent,
+    };
+
+    fn name(run_id: &str) -> io::Result<Vec<u16>> {
+        if run_id.len() != 32 || !run_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid receiver run nonce",
+            ));
+        }
+        Ok(format!("Local\\SkyAutoPlayer.LeanReceiveOnlyV1.{run_id}")
+            .encode_utf16()
+            .chain([0])
+            .collect())
+    }
+
+    pub fn create(run_id: &str) -> io::Result<OwnedHandle> {
+        let name = name(run_id)?;
+        // SAFETY: the name is terminated, and null selects the process default security descriptor.
+        let handle = unsafe { CreateEventW(null(), 0, 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the preceding API reports name collisions via this thread's last error.
+        let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        // SAFETY: CreateEventW transferred ownership of a non-null handle.
+        let owned = unsafe { OwnedHandle::from_raw_handle(handle) };
+        if exists {
+            return Err(io::Error::from_raw_os_error(ERROR_ALREADY_EXISTS as i32));
+        }
+        Ok(owned)
+    }
+
+    pub fn signal(run_id: &str) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        let name = name(run_id)?;
+        // SAFETY: the name is terminated, and the handle requests only signal access.
+        let handle = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: OpenEventW transferred ownership of a non-null handle.
+        let owned = unsafe { OwnedHandle::from_raw_handle(handle) };
+        // SAFETY: owned retains a live signal-capable handle until this call returns.
+        if unsafe { SetEvent(owned.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub fn has_minimal_window_class(hwnd: isize) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
+        let mut buffer = [0; 128];
+        // SAFETY: GetClassNameW only reads the borrowed HWND and writes into buffer.
+        let count = unsafe { GetClassNameW(hwnd as _, buffer.as_mut_ptr(), buffer.len() as i32) };
+        count > 0
+            && buffer[..count as usize]
+                .iter()
+                .copied()
+                .eq("Sky Auto Player Minimal ReceiveOnly V1".encode_utf16())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::OwnedEvent;
@@ -204,5 +320,22 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
         signaler.join().expect("signaler thread");
         assert!(!event.try_take());
+    }
+
+    #[test]
+    fn bounded_wait_observes_presignals_during_wait_and_timeout() {
+        let before = OwnedEvent::new_auto_reset().expect("event");
+        assert!(before.signal());
+        assert_eq!(before.wait_timeout(Duration::ZERO), Ok(true));
+        assert_eq!(before.wait_timeout(Duration::from_millis(1)), Ok(false));
+
+        let during = std::sync::Arc::new(OwnedEvent::new_auto_reset().expect("event"));
+        let signaler = std::sync::Arc::clone(&during);
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            assert!(signaler.signal());
+        });
+        assert_eq!(during.wait_timeout(Duration::from_secs(1)), Ok(true));
+        thread.join().expect("event signaler");
     }
 }

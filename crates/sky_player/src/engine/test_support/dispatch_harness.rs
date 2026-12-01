@@ -5,7 +5,9 @@
 
 use crate::engine::SystemPowerState;
 use crate::engine::config::WorkerConfig;
-use crate::engine::shared::{SessionTarget, SharedProgressClock, SupervisorLeaseState};
+use crate::engine::shared::{
+    PauseControl, SessionTarget, SharedProgressClock, SupervisorLeaseState,
+};
 use crate::engine::telemetry::{
     SharedMetrics, TelemetryCollector, TelemetryMode, WorkerMetricsLocal,
 };
@@ -86,7 +88,7 @@ pub struct ProductionDispatchTestHarness {
     pub(crate) skip_requested: Arc<AtomicBool>,
     pub(crate) panic_requested: AtomicBool,
     pub(crate) supervisor_expired: Arc<SupervisorLeaseState>,
-    pub(crate) desired_pause: AtomicBool,
+    pub(crate) pause_control: PauseControl,
     pub(crate) system_power: Arc<SystemPowerState>,
     pub(crate) metrics: SharedMetrics,
     pub(crate) progress_clock: SharedProgressClock,
@@ -186,10 +188,13 @@ impl ProductionDispatchTestHarness {
             .map_err(|error| format!("test QPC sample failed: {error:?}"))?
             .checked_add_duration(test_epoch_margin)
             .map_err(|error| format!("test epoch overflow: {error}"))?;
-        let playback = PlaybackClockState::new(epoch, DurationTicks::ZERO)
-            .map_err(|error| format!("test playback clock: {error}"))?;
+        let playback = PlaybackClockState::new(epoch);
         let telemetry = TelemetryCollector::new(TelemetryMode::Ring, 64);
         let mut resources = WorkerResources {
+            target_stamp: crate::engine::worker::TargetStamp {
+                hwnd: 1,
+                generation: 0,
+            },
             clock,
             waiter: HybridWaiter::new(),
             backend,
@@ -235,7 +240,7 @@ impl ProductionDispatchTestHarness {
             skip_requested: Arc::new(AtomicBool::new(false)),
             panic_requested: AtomicBool::new(false),
             supervisor_expired: Arc::new(SupervisorLeaseState::new(QpcTicks::from_raw(1))),
-            desired_pause: AtomicBool::new(false),
+            pause_control: PauseControl::default(),
             system_power: Arc::new(SystemPowerState::default()),
             metrics: SharedMetrics::default(),
             progress_clock,
@@ -447,7 +452,7 @@ impl ProductionDispatchTestHarness {
                 quit_requested: &self.quit_requested,
                 skip_requested: &self.skip_requested,
                 panic_requested: &self.panic_requested,
-                desired_pause: &self.desired_pause,
+                pause_control: &self.pause_control,
                 supervisor_expired: &self.supervisor_expired,
                 system_power: &self.system_power,
             },
@@ -476,7 +481,7 @@ impl ProductionDispatchTestHarness {
                 quit_requested: &self.quit_requested,
                 skip_requested: &self.skip_requested,
                 panic_requested: &self.panic_requested,
-                desired_pause: &self.desired_pause,
+                pause_control: &self.pause_control,
                 supervisor_expired: &self.supervisor_expired,
                 system_power: Some(&self.system_power),
             },
@@ -489,7 +494,6 @@ impl ProductionDispatchTestHarness {
     }
 
     pub fn reanchor_playback_clock_for_test(&mut self, epoch: QpcTicks) -> Result<(), String> {
-        self.resources.playback.start_perf = epoch;
         self.resources.playback.epoch = epoch;
         self.progress_clock.publish(&self.resources.playback);
         Ok(())
@@ -508,14 +512,11 @@ impl ProductionDispatchTestHarness {
         Ok(())
     }
 
-    pub fn commit_resume_for_test(
-        &mut self,
-        reason: sky_dispatch_core::clock::PauseReason,
-        now: QpcTicks,
-    ) -> Result<QpcTicks, String> {
-        self.resources
+    pub fn commit_resume_for_test(&mut self, now: QpcTicks) -> Result<QpcTicks, String> {
+        let _closed_interval = self
+            .resources
             .playback
-            .exit_pause(reason, now)
+            .resume_pause(now)
             .map_err(|error| format!("test Resume control: {error}"))?;
         self.progress_clock.publish(&self.resources.playback);
         Ok(self.resources.playback.epoch)
@@ -613,7 +614,22 @@ impl ProductionDispatchTestHarness {
     }
 
     pub fn set_pause_requested_for_test(&self, requested: bool) {
-        self.desired_pause.store(requested, Ordering::Release);
+        if requested {
+            let expected_generation = self.pause_control.snapshot().generation;
+            self.pause_control
+                .request_manual_pause_for_generation(expected_generation)
+                .expect("test pause generation fits");
+        } else {
+            let snapshot = self.pause_control.snapshot();
+            if snapshot.is_paused() {
+                self.pause_control
+                    .request_resume(self.pause_control.snapshot().generation)
+                    .expect("test pause is latched");
+                self.pause_control
+                    .try_commit_resume(snapshot)
+                    .expect("test resume generation fits");
+            }
+        }
         self.interrupt.signal();
     }
 
@@ -680,7 +696,8 @@ impl ProductionDispatchTestHarness {
             .set_preflight_physical_mask_probe(probe);
     }
 
-    pub fn set_post_focus_revalidation_race_hook<F>(&mut self, hook: F)
+    #[cfg(test)]
+    pub(crate) fn set_post_focus_revalidation_race_hook<F>(&mut self, hook: F)
     where
         F: Fn(
                 &AtomicBool,
@@ -688,7 +705,7 @@ impl ProductionDispatchTestHarness {
                 &AtomicBool,
                 &AtomicBool,
                 &AtomicBool,
-                &AtomicBool,
+                &PauseControl,
                 &SystemPowerState,
             ) + Send
             + Sync

@@ -146,7 +146,7 @@ impl ProgressClockSnapshot {
 pub(super) struct SessionCommands {
     pub(super) interrupt: Arc<OwnedEvent>,
     pub(super) system_power: Arc<SystemPowerState>,
-    pub(super) desired_pause: AtomicBool,
+    pub(super) pause_control: Arc<PauseControl>,
     pub(super) quit_requested: AtomicBool,
     pub(super) skip_requested: AtomicBool,
     pub(super) panic_requested: AtomicBool,
@@ -156,6 +156,359 @@ pub(super) struct SessionCommands {
     pub(super) focus_active: AtomicBool,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) command_timing: CommandTimingState,
+}
+
+const PAUSE_MANUAL: u64 = 1;
+const PAUSE_FOCUS: u64 = 2;
+const PAUSE_REASONS_MASK: u64 = PAUSE_MANUAL | PAUSE_FOCUS;
+const RESUME_DISPOSITION_SHIFT: u32 = 2;
+const RESUME_DISPOSITION_MASK: u64 = 0b111 << RESUME_DISPOSITION_SHIFT;
+const PAUSE_GENERATION_SHIFT: u32 = 5;
+const PAUSE_GENERATION_BITS: u32 = 29;
+const PAUSE_GENERATION_MAX: u64 = (1 << PAUSE_GENERATION_BITS) - 1;
+const RESUME_TOKEN_SHIFT: u32 = PAUSE_GENERATION_SHIFT + PAUSE_GENERATION_BITS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ResumeDisposition {
+    None = 0,
+    Pending = 1,
+    Committed = 2,
+    Canceled = 3,
+    Superseded = 4,
+}
+
+impl ResumeDisposition {
+    fn from_bits(bits: u64) -> Self {
+        match bits {
+            1 => Self::Pending,
+            2 => Self::Committed,
+            3 => Self::Canceled,
+            4 => Self::Superseded,
+            _ => Self::None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PauseSnapshot {
+    pub(crate) generation: u64,
+    pub(crate) manual: bool,
+    pub(crate) focus: bool,
+    disposition: ResumeDisposition,
+    resume_token: u64,
+}
+
+impl PauseSnapshot {
+    pub(crate) fn is_paused(self) -> bool {
+        self.manual || self.focus
+    }
+}
+
+/// Cross-thread pause state, Resume intent and its acknowledgment share one
+/// atomic word so commands cannot overwrite newer pause generations.
+pub(crate) struct PauseControl {
+    state: AtomicU64,
+}
+
+impl Default for PauseControl {
+    fn default() -> Self {
+        Self {
+            state: AtomicU64::new(0),
+        }
+    }
+}
+
+impl PauseControl {
+    fn encode(
+        generation: u64,
+        reasons: u64,
+        disposition: ResumeDisposition,
+        resume_token: u64,
+    ) -> u64 {
+        (resume_token << RESUME_TOKEN_SHIFT)
+            | (generation << PAUSE_GENERATION_SHIFT)
+            | ((disposition as u64) << RESUME_DISPOSITION_SHIFT)
+            | (reasons & PAUSE_REASONS_MASK)
+    }
+
+    fn decode(encoded: u64) -> PauseSnapshot {
+        let reasons = encoded & PAUSE_REASONS_MASK;
+        PauseSnapshot {
+            generation: (encoded >> PAUSE_GENERATION_SHIFT) & PAUSE_GENERATION_MAX,
+            manual: reasons & PAUSE_MANUAL != 0,
+            focus: reasons & PAUSE_FOCUS != 0,
+            disposition: ResumeDisposition::from_bits(
+                (encoded & RESUME_DISPOSITION_MASK) >> RESUME_DISPOSITION_SHIFT,
+            ),
+            resume_token: encoded >> RESUME_TOKEN_SHIFT,
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> PauseSnapshot {
+        Self::decode(self.state.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        self.state.load(Ordering::Acquire) & PAUSE_REASONS_MASK != 0
+    }
+
+    pub(crate) fn request_manual_pause_for_generation(
+        &self,
+        expected_generation: u64,
+    ) -> Result<u64, &'static str> {
+        let mut current = self.state.load(Ordering::Acquire);
+        loop {
+            let snapshot = Self::decode(current);
+            if snapshot.generation != expected_generation {
+                return Err("pause generation is stale");
+            }
+            let generation = next_pause_generation(snapshot.generation)?;
+            let disposition = if snapshot.disposition == ResumeDisposition::Pending {
+                ResumeDisposition::Canceled
+            } else {
+                snapshot.disposition
+            };
+            let next = Self::encode(
+                generation,
+                current | PAUSE_MANUAL,
+                disposition,
+                snapshot.resume_token,
+            );
+            match self.state.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(generation),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    pub(crate) fn observe_focus_loss(&self) -> Result<u64, &'static str> {
+        let mut current = self.state.load(Ordering::Acquire);
+        loop {
+            let snapshot = Self::decode(current);
+            let generation = next_pause_generation(snapshot.generation)?;
+            let disposition = if snapshot.disposition == ResumeDisposition::Pending {
+                ResumeDisposition::Superseded
+            } else {
+                snapshot.disposition
+            };
+            let next = Self::encode(
+                generation,
+                current | PAUSE_FOCUS,
+                disposition,
+                snapshot.resume_token,
+            );
+            match self.state.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(generation),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    /// Record a worker-observed focus loss against the generation it sampled.
+    /// A newer Resume request wins the race and remains queued for the first
+    /// foreground return instead of being rebound or superseded by an old
+    /// observation.
+    pub(crate) fn observe_focus_loss_for_snapshot(
+        &self,
+        expected: PauseSnapshot,
+    ) -> Result<bool, &'static str> {
+        let mut current = self.state.load(Ordering::Acquire);
+        loop {
+            let snapshot = Self::decode(current);
+            if snapshot.generation != expected.generation || snapshot.focus {
+                return Ok(false);
+            }
+            if snapshot.disposition == ResumeDisposition::Pending
+                && snapshot.resume_token == snapshot.generation
+            {
+                return Ok(false);
+            }
+            let generation = next_pause_generation(snapshot.generation)?;
+            let next = Self::encode(
+                generation,
+                current | PAUSE_FOCUS,
+                snapshot.disposition,
+                snapshot.resume_token,
+            );
+            match self.state.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(true),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    /// Supersede only the still-current generation-bound Resume intent after
+    /// the worker positively observes a foreground loss. `confirmed_new_edge`
+    /// distinguishes loss during a preflight that just verified foreground
+    /// from another sample of an already-background target.
+    pub(crate) fn observe_resume_focus_loss(
+        &self,
+        expected: PauseSnapshot,
+        confirmed_new_edge: bool,
+    ) -> Result<bool, &'static str> {
+        let mut current = self.state.load(Ordering::Acquire);
+        loop {
+            let snapshot = Self::decode(current);
+            if snapshot.generation != expected.generation
+                || !snapshot.is_paused()
+                || snapshot.disposition != ResumeDisposition::Pending
+                || snapshot.resume_token != expected.generation
+            {
+                return Ok(false);
+            }
+            if snapshot.focus && !confirmed_new_edge {
+                return Ok(false);
+            }
+            let generation = next_pause_generation(snapshot.generation)?;
+            let next = Self::encode(
+                generation,
+                current | PAUSE_FOCUS,
+                ResumeDisposition::Superseded,
+                expected.generation,
+            );
+            match self.state.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(true),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    pub(crate) fn request_resume(&self, expected_generation: u64) -> Result<u64, &'static str> {
+        let mut current = self.state.load(Ordering::Acquire);
+        loop {
+            let snapshot = Self::decode(current);
+            if snapshot.generation != expected_generation {
+                return Err("resume pause generation is stale");
+            }
+            if !snapshot.is_paused() {
+                return Err("resume requires an acknowledged pause");
+            }
+            if snapshot.disposition == ResumeDisposition::Pending
+                && snapshot.resume_token == expected_generation
+            {
+                return Ok(expected_generation);
+            }
+            let next = Self::encode(
+                snapshot.generation,
+                current & PAUSE_REASONS_MASK,
+                ResumeDisposition::Pending,
+                expected_generation,
+            );
+            match self.state.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(expected_generation),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    pub(crate) fn resume_intent_matches(&self, snapshot: PauseSnapshot) -> bool {
+        let current = Self::decode(self.state.load(Ordering::Acquire));
+        current.generation == snapshot.generation
+            && current.is_paused()
+            && current.disposition == ResumeDisposition::Pending
+            && current.resume_token == snapshot.generation
+    }
+
+    pub(crate) fn try_commit_resume(&self, snapshot: PauseSnapshot) -> Result<bool, &'static str> {
+        let current = self.state.load(Ordering::Acquire);
+        let current_snapshot = Self::decode(current);
+        if current_snapshot.generation != snapshot.generation
+            || !current_snapshot.is_paused()
+            || current_snapshot.disposition != ResumeDisposition::Pending
+            || current_snapshot.resume_token != snapshot.generation
+        {
+            return Ok(false);
+        }
+        let next_generation = next_pause_generation(current_snapshot.generation)?;
+        if self
+            .state
+            .compare_exchange(
+                current,
+                Self::encode(
+                    next_generation,
+                    0,
+                    ResumeDisposition::Committed,
+                    snapshot.generation,
+                ),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub(crate) fn resume_disposition(&self, token: u64) -> ResumeDisposition {
+        let snapshot = self.snapshot();
+        if snapshot.resume_token == token {
+            snapshot.disposition
+        } else if snapshot.generation > token {
+            ResumeDisposition::Superseded
+        } else {
+            ResumeDisposition::None
+        }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        Self::decode(self.state.load(Ordering::Acquire)).generation
+    }
+
+    pub(crate) fn projection(&self) -> (u64, bool) {
+        let snapshot = Self::decode(self.state.load(Ordering::Acquire));
+        (
+            snapshot.generation,
+            snapshot.is_paused()
+                && snapshot.disposition == ResumeDisposition::Pending
+                && snapshot.resume_token == snapshot.generation,
+        )
+    }
+
+    pub(crate) fn pause_request_is_acknowledged(&self, token: u64) -> bool {
+        self.generation() >= token
+    }
+
+    pub(crate) fn resume_intent_pending(&self) -> bool {
+        let snapshot = self.snapshot();
+        snapshot.is_paused()
+            && snapshot.disposition == ResumeDisposition::Pending
+            && snapshot.resume_token == snapshot.generation
+    }
+}
+
+fn next_pause_generation(generation: u64) -> Result<u64, &'static str> {
+    generation
+        .checked_add(1)
+        .filter(|next| *next <= PAUSE_GENERATION_MAX)
+        .ok_or("playback pause generation overflow")
 }
 
 pub(crate) const SUPERVISOR_EXPIRY_REASON_LEASE_EXPIRED: u8 = 1;
@@ -895,6 +1248,7 @@ pub(super) struct SessionPublication {
     pub(super) startup_ready_ticks: AtomicU64,
     pub(super) startup_latency_us: AtomicU64,
     pub(super) worker_progress: AtomicU8,
+    pub(super) supervisor_wake: Mutex<Option<std::sync::Weak<OwnedEvent>>>,
 }
 
 pub(super) struct SessionShared {

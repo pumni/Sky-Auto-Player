@@ -278,13 +278,23 @@ fn stop_skip_and_shutdown_cancel_the_published_pre_arm_session() {
         match control {
             PendingControl::Stop => {
                 let ack = service
-                    .command("playback.stop", session_id.clone(), Arc::clone(&events))
+                    .command(
+                        "playback.stop",
+                        session_id.clone(),
+                        active.control_projection().pause_generation,
+                        Arc::clone(&events),
+                    )
                     .expect("pre-arm Stop must be acknowledged");
                 assert!(ack.accepted);
             }
             PendingControl::Skip => {
                 let ack = service
-                    .command("playback.skip", session_id.clone(), Arc::clone(&events))
+                    .command(
+                        "playback.skip",
+                        session_id.clone(),
+                        active.control_projection().pause_generation,
+                        Arc::clone(&events),
+                    )
                     .expect("pre-arm Skip must be acknowledged");
                 assert!(ack.accepted);
             }
@@ -397,6 +407,7 @@ fn native_worker_cleanup_barrier_keeps_session_exclusive_until_join_and_release(
         .command(
             "playback.stop",
             active.session_id.clone(),
+            active.control_projection().pause_generation,
             Arc::clone(&events),
         )
         .expect("session A Stop");
@@ -543,6 +554,7 @@ fn native_worker_release_error_after_stop_quarantines_successor_admission() {
         .command(
             "playback.stop",
             active.session_id.clone(),
+            active.control_projection().pause_generation,
             Arc::clone(&events),
         )
         .expect("session A Stop");
@@ -791,7 +803,8 @@ fn physical_startup_target_failure_retires_without_reentrant_active_lock() {
     let retired_session_id = first_terminal.session_id.clone();
     let (sender, receiver) = mpsc::channel();
     let stop_worker = thread::spawn(move || {
-        let result = service_for_stop.command("playback.stop", retired_session_id, events_for_stop);
+        let result =
+            service_for_stop.command("playback.stop", retired_session_id, 0, events_for_stop);
         sender.send(result).expect("stop result receiver");
     });
     let stop = receiver
@@ -1162,6 +1175,7 @@ fn monitor_starts_post_join_recovery_after_stop_retirement_and_later_focus_retur
         .command(
             "playback.stop",
             active.session_id.clone(),
+            active.control_projection().pause_generation,
             Arc::clone(&events),
         )
         .expect("Stop active physical session");
@@ -1931,10 +1945,20 @@ fn join_timeout_keeps_session_exclusive_until_delayed_terminal_cleanup() {
     *service.active.lock().expect("active session slot") = Some(active.clone());
 
     service
-        .command("playback.stop", active.session_id.clone(), events.clone())
+        .command(
+            "playback.stop",
+            active.session_id.clone(),
+            active.control_projection().pause_generation,
+            events.clone(),
+        )
         .expect("first Stop request");
     let repeated = service
-        .command("playback.stop", active.session_id.clone(), events.clone())
+        .command(
+            "playback.stop",
+            active.session_id.clone(),
+            active.control_projection().pause_generation,
+            events.clone(),
+        )
         .expect("repeated Stop is idempotent while stopping");
     assert!(repeated.accepted);
 

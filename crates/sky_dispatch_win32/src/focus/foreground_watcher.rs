@@ -7,16 +7,28 @@ use std::sync::{Arc, Condvar, Mutex, atomic::AtomicPtr, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::event::OwnedEvent;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ForegroundHint {
     pub sequence: u64,
     pub hwnd: Option<isize>,
 }
 
+/// Narrow callback for an observed transition away from the bound target.
+/// Implementations may latch a pause and wake their owner; this is never
+/// admission evidence for a physical input operation.
+pub trait ForegroundLossSink: Send + Sync {
+    fn observed_focus_loss(&self);
+}
+
 #[derive(Default)]
 struct ForegroundWatcherState {
     hwnd: AtomicIsize,
     sequence: AtomicU64,
+    target_hwnd: Option<isize>,
+    loss_sink: Option<Arc<dyn ForegroundLossSink>>,
+    supervisor_wake: Option<Arc<OwnedEvent>>,
     closed: AtomicBool,
     message_loop_failed: AtomicBool,
     thread_id: AtomicU64,
@@ -36,13 +48,38 @@ impl ForegroundWatcher {
     /// Start the one process-wide foreground hint watcher. Failure is normal:
     /// the caller must retain its periodic GetForegroundWindow fallback.
     pub fn start() -> Result<Self, String> {
+        Self::start_state(Arc::new(ForegroundWatcherState::default()))
+    }
+
+    /// Start the same narrow watcher for a session target. Each observed edge
+    /// away from that target is delivered directly to the session's pause
+    /// latch before the coalesced HWND hint can overwrite it.
+    pub fn start_for_target(
+        target_hwnd: isize,
+        loss_sink: Arc<dyn ForegroundLossSink>,
+        supervisor_wake: Arc<OwnedEvent>,
+    ) -> Result<Self, String> {
+        if target_hwnd == 0 {
+            return Err("foreground watcher target HWND must be non-zero".into());
+        }
+        Self::start_state(Arc::new(ForegroundWatcherState {
+            hwnd: AtomicIsize::new(target_hwnd),
+            sequence: AtomicU64::new(0),
+            target_hwnd: Some(target_hwnd),
+            loss_sink: Some(loss_sink),
+            supervisor_wake: Some(supervisor_wake),
+            ..ForegroundWatcherState::default()
+        }))
+    }
+
+    fn start_state(state: Arc<ForegroundWatcherState>) -> Result<Self, String> {
         #[cfg(not(windows))]
         {
+            let _ = state;
             Err("foreground WinEvent hooks are available only on Windows".into())
         }
         #[cfg(windows)]
         {
-            let state = Arc::new(ForegroundWatcherState::default());
             let worker_state = Arc::clone(&state);
             let (ready_tx, ready_rx) = mpsc::sync_channel(1);
             let worker = thread::Builder::new()
@@ -273,19 +310,46 @@ unsafe extern "system" fn foreground_event_callback(
     }
     // SAFETY: the out-of-context hook dispatches on its registering message
     // thread. The owner retains this Arc until after UnhookWinEvent and joins
-    // that thread before dropping the state; callback touches only atomics.
+    // that thread before dropping the state; callback updates atomics and
+    // signals the pre-bound pause and supervisor events without locking.
     let state = unsafe { &*state_pointer };
-    state.hwnd.store(hwnd as isize, Ordering::Relaxed);
+    record_foreground_event(state, hwnd as isize);
+}
+
+fn record_foreground_event(state: &ForegroundWatcherState, hwnd: isize) {
+    let previous = state.hwnd.swap(hwnd, Ordering::AcqRel);
     state.sequence.fetch_add(1, Ordering::Release);
+    if state.target_hwnd == Some(previous)
+        && state.target_hwnd != Some(hwnd)
+        && let Some(sink) = &state.loss_sink
+    {
+        sink.observed_focus_loss();
+    }
+    if let Some(wake) = &state.supervisor_wake {
+        let _ = wake.signal();
+    }
     state.wake.notify_one();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ForegroundHint, ForegroundWatcher, ForegroundWatcherState};
+    use super::{
+        ForegroundHint, ForegroundLossSink, ForegroundWatcher, ForegroundWatcherState,
+        record_foreground_event,
+    };
+    use crate::event::OwnedEvent;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
+
+    #[derive(Default)]
+    struct LossCounter(AtomicU64);
+
+    impl ForegroundLossSink for LossCounter {
+        fn observed_focus_loss(&self) {
+            self.0.fetch_add(1, Ordering::AcqRel);
+        }
+    }
 
     #[test]
     fn event_hint_is_a_coalesced_value_not_an_admission_token() {
@@ -335,5 +399,27 @@ mod tests {
                 hwnd: Some(41),
             })
         );
+    }
+
+    #[test]
+    fn target_loss_edge_survives_a_to_b_to_a_hint_coalescing() {
+        let loss = Arc::new(LossCounter::default());
+        let wake = Arc::new(OwnedEvent::new_auto_reset().expect("supervisor wake"));
+        let state = ForegroundWatcherState {
+            hwnd: std::sync::atomic::AtomicIsize::new(17),
+            target_hwnd: Some(17),
+            loss_sink: Some(loss.clone()),
+            supervisor_wake: Some(Arc::clone(&wake)),
+            ..ForegroundWatcherState::default()
+        };
+
+        record_foreground_event(&state, 41);
+        record_foreground_event(&state, 17);
+
+        assert_eq!(loss.0.load(Ordering::Acquire), 1);
+        assert_eq!(state.hwnd.load(Ordering::Acquire), 17);
+        assert_eq!(state.sequence.load(Ordering::Acquire), 2);
+        assert!(wake.try_take());
+        assert!(!wake.try_take());
     }
 }

@@ -724,6 +724,7 @@ mod acceptance_raw_up_count_tests {
             send_attempts: SmallVec::from_vec(send_attempts),
             probe_verdict: TerminalProbeVerdict::Inconclusive(1),
             withheld_reason: withheld_reason.map(str::to_owned),
+            focus_withheld: None,
             needs_up_mask: 1,
             needs_probe_mask: 0,
         }

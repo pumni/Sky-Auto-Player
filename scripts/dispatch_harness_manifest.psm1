@@ -384,8 +384,7 @@ function Assert-PlaybackCoreLifecycleManifestIdentity {
         -not [bool](Get-ManifestProperty $Manifest 'candidate_lineage_verified') -or
         -not [bool](Get-ManifestProperty $Manifest 'runner_source_clean') -or
         (Get-ManifestProperty $Manifest 'cargo_profile') -ne $profile.CargoProfile -or
-        @((Get-ManifestProperty $Manifest 'cargo_features')).Count -ne 1 -or
-        @((Get-ManifestProperty $Manifest 'cargo_features'))[0] -ne $profile.RequiredFeatures[0] -or
+        (@((Get-ManifestProperty $Manifest 'cargo_features')) -join ',') -ne (@($profile.RequiredFeatures) -join ',') -or
         [bool](Get-ManifestProperty $Manifest 'qpc_read_counting') -or
         (Get-ManifestProperty $Manifest 'observer_mode') -ne 'qualification-on' -or
         (Get-ManifestProperty $Manifest 'receiveonly_observer_mode') -ne $profile.ObserverMode -or
@@ -500,6 +499,31 @@ function Assert-PlaybackCoreLifecycleManifestIdentity {
         throw 'V1/V2 PlaybackCoreLifecycle manifests must not carry V3 successor-lineage fields'
     }
 
+    if ($profile.Version -eq 4) {
+        $widths = @((Get-ManifestProperty $qualificationPlan 'characterization_widths'))
+        $widthOrders = @((Get-ManifestProperty $qualificationPlan 'characterization_width_order'))
+        $minimalPath = [string](Get-ManifestProperty $Manifest 'minimal_receiver_path')
+        $minimalSha = [string](Get-ManifestProperty $Manifest 'minimal_receiver_sha256')
+        $expectedWidths = @($profile.CharacterizationWidths)
+        $expectedOrders = @($profile.CharacterizationWidthOrder)
+        if ($widths.Count -ne $expectedWidths.Count -or
+            (@(Compare-Object -ReferenceObject $expectedWidths -DifferenceObject $widths -SyncWindow 0)).Count -ne 0 -or
+            $widthOrders.Count -ne $expectedOrders.Count -or
+            (@(Compare-Object -ReferenceObject $expectedOrders -DifferenceObject $widthOrders -SyncWindow 0)).Count -ne 0 -or
+            (Get-ManifestProperty $qualificationPlan 'characterization_runs_per_width') -ne 3 -or
+            (Get-ManifestProperty $qualificationPlan 'characterization_onset_count') -ne 150 -or
+            (Get-ManifestProperty $qualificationPlan 'characterization_cadence_us') -ne 100000 -or
+            (Get-ManifestProperty $qualificationPlan 'timing_receiver') -ne 'lean-receive-only-v1' -or
+            (Get-ManifestProperty $qualificationPlan 'physical_execution_status') -ne 'LOCKED_WP4B_AUTHORIZATION_REQUIRED' -or
+            (Get-ManifestProperty $Manifest 'minimal_receiver_feature') -ne 'test-support' -or
+            (Get-ManifestProperty $Manifest 'minimal_receiver_build_exit_code') -ne 0 -or
+            [string]::IsNullOrWhiteSpace($minimalPath) -or -not [System.IO.Path]::IsPathRooted($minimalPath) -or
+            -not (Test-Path -LiteralPath $minimalPath -PathType Leaf) -or
+            $minimalSha -notmatch '^[0-9a-f]{64}$' -or (Get-FileSha256 $minimalPath) -ne $minimalSha) {
+            throw 'PlaybackCoreLifecycleV4 minimal receiver artifact or counterbalanced characterization plan is invalid'
+        }
+    }
+
     foreach ($checkout in @($sourceCheckout, $runnerCheckout)) {
         foreach ($key in @('root', 'top_level', 'git_dir', 'git_common_dir', 'revision', 'tree', 'branch', 'clean')) {
             if ($null -eq (Get-ManifestProperty $checkout $key)) { throw ('PlaybackCoreLifecycle checkout identity omitted ' + $key) }
@@ -518,7 +542,7 @@ function Assert-PlaybackCoreLifecycleManifestIdentity {
     if ($ExpectedRole -eq 'Candidate' -and $sourceRoot -ne $runnerRoot) {
         throw 'PlaybackCoreLifecycle candidate source must be the exact runner checkout'
     }
-    $expectedCargoLockPath = [System.IO.Path]::GetFullPath((Join-Path $sourceRoot 'rust\Cargo.lock'))
+    $expectedCargoLockPath = [System.IO.Path]::GetFullPath((Join-Path $sourceRoot $(if ($profile.Version -eq 4) { 'Cargo.lock' } else { 'rust\Cargo.lock' })))
     if ($profile.Version -eq 3) {
         Assert-PlaybackCoreLifecycleV3LockfileBytes -RepositoryRoot $sourceRoot -SourceRole $ExpectedRole | Out-Null
     }
@@ -690,6 +714,19 @@ function Assert-ImmutableHarnessManifestIntegrity {
         'build.log' = Get-FileSha256 (Join-Path $manifestRoot 'build.log')
         'clean.log' = Get-FileSha256 (Join-Path $manifestRoot 'clean.log')
     }
+    if ((Get-ManifestProperty $Manifest 'qualification_profile') -eq 'PlaybackCoreLifecycleV4') {
+        $minimalReceiverPath = Join-Path $manifestRoot 'lean-receive-only.exe'
+        $minimalBuildLogPath = Join-Path $manifestRoot 'minimal-receiver-build.log'
+        $declaredMinimalSha = [string](Get-ManifestProperty $Manifest 'minimal_receiver_sha256')
+        if (-not (Test-Path -LiteralPath $minimalReceiverPath -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $minimalBuildLogPath -PathType Leaf) -or
+            $declaredMinimalSha -notmatch '^[0-9a-f]{64}$' -or
+            (Get-FileSha256 $minimalReceiverPath) -ne $declaredMinimalSha) {
+            throw 'PlaybackCoreLifecycleV4 minimal receiver or build log is missing or differs from its manifest digest'
+        }
+        $expected['lean-receive-only.exe'] = $declaredMinimalSha
+        $expected['minimal-receiver-build.log'] = Get-FileSha256 $minimalBuildLogPath
+    }
     if ((Get-ManifestProperty $Manifest 'qualification_profile') -eq 'DispatchCleanupM3') {
         Assert-DispatchCleanupM3ManifestIdentity -Manifest $Manifest -ExpectedRole ([string](Get-ManifestProperty $Manifest 'source_role')) | Out-Null
         $manifestOutputRoot = [System.IO.Path]::GetFullPath([string](Get-ManifestProperty $Manifest 'output_root'))
@@ -752,7 +789,7 @@ function Assert-ImmutableHarnessManifestIntegrity {
             }
         }
     }
-    if ((Get-ManifestProperty $Manifest 'qualification_profile') -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')) {
+    if ((Get-ManifestProperty $Manifest 'qualification_profile') -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')) {
         Assert-PlaybackCoreLifecycleManifestIdentity -Manifest $Manifest -ExpectedRole ([string](Get-ManifestProperty $Manifest 'source_role')) | Out-Null
         $manifestOutputRoot = [System.IO.Path]::GetFullPath([string](Get-ManifestProperty $Manifest 'output_root'))
         if (-not [string]::Equals($manifestOutputRoot, [System.IO.Path]::GetDirectoryName($manifestFullPath), [System.StringComparison]::OrdinalIgnoreCase)) {

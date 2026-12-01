@@ -1,7 +1,7 @@
 use super::config::{AdmittedNativeSessionOptions, EffectiveRuntimePolicy, NativeSessionOptions};
 use super::shared::{
-    SessionCommands, SessionLifecycle, SessionPublication, SessionShared, SessionTarget,
-    StartupAbortReason, StartupPhase, SupervisorLeaseState, SystemPowerEndpoint,
+    PauseControl, SessionCommands, SessionLifecycle, SessionPublication, SessionShared,
+    SessionTarget, StartupAbortReason, StartupPhase, SupervisorLeaseState, SystemPowerEndpoint,
 };
 use super::worker::Worker;
 use super::*;
@@ -10,6 +10,7 @@ use crate::engine::target::OwnerIdentityFailure;
 use crate::engine::{EnginePollSnapshot, EnginePollStatus, WorkerProgressState};
 #[cfg(any(test, feature = "test-support", feature = "real-input-acceptance"))]
 use sky_dispatch_core::accounting::GenerationAccounting;
+use sky_dispatch_win32::focus::foreground_watcher::ForegroundLossSink;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -64,9 +65,35 @@ fn join_thread_until(
     }
 }
 
-fn publish_focus_hint(focus_active: &AtomicBool, interrupt: &OwnedEvent, active: bool) {
-    if focus_active.swap(active, Ordering::AcqRel) != active {
+fn publish_focus_hint(
+    focus_active: &AtomicBool,
+    pause_control: &PauseControl,
+    interrupt: &OwnedEvent,
+    focus_required: bool,
+    active: bool,
+    loss_already_recorded: bool,
+) {
+    let previous = focus_active.swap(active, Ordering::AcqRel);
+    if focus_required && previous && !active && !loss_already_recorded {
+        let _ = pause_control.observe_focus_loss();
+    }
+    if previous != active || (focus_required && previous && !active && loss_already_recorded) {
         let _ = interrupt.signal();
+    }
+}
+
+struct SessionFocusLossSink {
+    pause_control: Arc<PauseControl>,
+    interrupt: Arc<OwnedEvent>,
+    focus_required: bool,
+}
+
+impl ForegroundLossSink for SessionFocusLossSink {
+    fn observed_focus_loss(&self) {
+        if self.focus_required {
+            let _ = self.pause_control.observe_focus_loss();
+            let _ = self.interrupt.signal();
+        }
     }
 }
 
@@ -108,6 +135,15 @@ pub(crate) fn signal_supervisor_expiry_with_reason(
         .store(true, Ordering::Release);
     // Prompt one-winner safety wake occurs BEFORE any lock acquisition or formatting:
     let _ = shared.commands.interrupt.signal();
+    if let Some(wake) = shared
+        .publication
+        .supervisor_wake
+        .lock()
+        .as_ref()
+        .and_then(std::sync::Weak::upgrade)
+    {
+        let _ = wake.signal();
+    }
 
     // Publication of diagnostic metrics occurs after the safety interrupt has unblocked the worker:
     let metrics = &shared.publication.metrics;
@@ -422,7 +458,7 @@ impl NativeDispatchSession {
             commands: SessionCommands {
                 interrupt,
                 system_power: power_endpoint.state(),
-                desired_pause: AtomicBool::new(false),
+                pause_control: Arc::new(PauseControl::default()),
                 quit_requested: AtomicBool::new(false),
                 skip_requested: AtomicBool::new(false),
                 panic_requested: AtomicBool::new(false),
@@ -454,6 +490,7 @@ impl NativeDispatchSession {
                 startup_ready_ticks: AtomicU64::new(0),
                 startup_latency_us: AtomicU64::new(0),
                 worker_progress: AtomicU8::new(WorkerProgressState::Starting as u8),
+                supervisor_wake: Mutex::new(None),
             },
         });
         let admitted_options = AdmittedNativeSessionOptions {
@@ -916,6 +953,15 @@ impl NativeDispatchSession {
                 *done = true;
                 done_cv.notify_all();
             }
+            if let Some(wake) = shared
+                .publication
+                .supervisor_wake
+                .lock()
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+            {
+                let _ = wake.signal();
+            }
             #[cfg(any(test, feature = "test-support"))]
             if let Some(hook) = worker_test_hook.as_deref() {
                 hook.visit_startup_checkpoint(
@@ -1061,7 +1107,25 @@ impl NativeDispatchSession {
             _ => return Err("session commands require a running worker".to_string()),
         }
         let _ = self.shared.commands.interrupt.signal();
+        self.signal_supervisor_wake();
         Ok(())
+    }
+
+    pub fn bind_supervisor_wake(&self, wake: Arc<OwnedEvent>) {
+        *self.shared.publication.supervisor_wake.lock() = Some(Arc::downgrade(&wake));
+    }
+
+    fn signal_supervisor_wake(&self) {
+        if let Some(wake) = self
+            .shared
+            .publication
+            .supervisor_wake
+            .lock()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            let _ = wake.signal();
+        }
     }
 
     pub fn pause(&self) -> Result<(), String> {
@@ -1071,16 +1135,39 @@ impl NativeDispatchSession {
         }
         #[cfg(not(any(test, feature = "test-support")))]
         {
-            if self.shared.lifecycle.lifecycle.load(Ordering::Acquire) != LIFECYCLE_RUNNING {
-                return Err("session commands require a running worker".to_string());
-            }
-            self.shared
-                .commands
-                .desired_pause
-                .store(true, Ordering::Release);
-            let _ = self.shared.commands.interrupt.signal();
-            Ok(())
+            self.pause_for_generation(self.pause_control_generation())
+                .map(|_| ())
         }
+    }
+
+    /// Request Pause only for the pause generation observed by the caller.
+    /// This lets a delayed explicit cancellation leave a newer Resume intact.
+    pub fn pause_for_generation(&self, expected_generation: u64) -> Result<u64, String> {
+        if self.shared.lifecycle.lifecycle.load(Ordering::Acquire) != LIFECYCLE_RUNNING {
+            return Err("session commands require a running worker".to_string());
+        }
+        let generation = self
+            .shared
+            .commands
+            .pause_control
+            .request_manual_pause_for_generation(expected_generation)
+            .map_err(str::to_string)?;
+        let _ = self.shared.commands.interrupt.signal();
+        self.signal_supervisor_wake();
+        Ok(generation)
+    }
+
+    /// Snapshot the current pause episode before a caller enters its own
+    /// command queue. Passing this value back to `resume_for_generation`
+    /// prevents a delayed command from authorizing a later pause episode.
+    pub fn pause_control_generation(&self) -> u64 {
+        self.shared.commands.pause_control.generation()
+    }
+
+    /// Return the pause generation and whether Resume is still pending from
+    /// one atomic pause-control snapshot.
+    pub fn pause_control_projection(&self) -> (u64, bool) {
+        self.shared.commands.pause_control.projection()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1088,6 +1175,7 @@ impl NativeDispatchSession {
         if self.shared.lifecycle.lifecycle.load(Ordering::Acquire) != LIFECYCLE_RUNNING {
             return Err("session commands require a running worker".to_string());
         }
+        let expected_pause_generation = self.pause_control_generation();
         let request_ticks = sky_dispatch_win32::clock::qpc_now_ticks_checked()
             .map_err(|error| format!("QPC pause request failed: {error:?}"))?;
         let generation = self
@@ -1096,11 +1184,17 @@ impl NativeDispatchSession {
             .command_timing
             .request_pause(request_ticks)
             .map_err(|error| error.to_string())?;
-        self.shared
+        if let Err(error) = self
+            .shared
             .commands
-            .desired_pause
-            .store(true, Ordering::Release);
+            .pause_control
+            .request_manual_pause_for_generation(expected_pause_generation)
+        {
+            self.shared.commands.command_timing.cancel_pause_request();
+            return Err(error.to_string());
+        }
         let _ = self.shared.commands.interrupt.signal();
+        self.signal_supervisor_wake();
         Ok(generation)
     }
 
@@ -1142,17 +1236,29 @@ impl NativeDispatchSession {
     }
 
     pub fn resume(&self) -> Result<(), String> {
+        let expected_generation = self.pause_control_generation();
+        self.resume_for_generation(expected_generation).map(|_| ())
+    }
+
+    /// Request Resume only for the pause episode captured by the command
+    /// caller. Returns that episode token for generation-bound supervision.
+    pub fn resume_for_generation(&self, expected_generation: u64) -> Result<u64, String> {
         if self.shared.lifecycle.lifecycle.load(Ordering::Acquire) != LIFECYCLE_RUNNING {
             return Err("session commands require a running worker".to_string());
+        }
+        if self.worker_progress() != WorkerProgressState::Paused {
+            return Err("resume requires an acknowledged paused worker".to_string());
         }
         #[cfg(any(test, feature = "test-support"))]
         self.shared.commands.command_timing.cancel_pause_request();
         self.shared
             .commands
-            .desired_pause
-            .store(false, Ordering::Release);
+            .pause_control
+            .request_resume(expected_generation)
+            .map_err(str::to_string)?;
         let _ = self.shared.commands.interrupt.signal();
-        Ok(())
+        self.signal_supervisor_wake();
+        Ok(expected_generation)
     }
 
     pub fn skip(&self) -> Result<(), String> {
@@ -1467,21 +1573,54 @@ impl NativeDispatchSession {
         }
         publish_focus_hint(
             &self.shared.commands.focus_active,
+            &self.shared.commands.pause_control,
             &self.shared.commands.interrupt,
+            self.focus_required,
             active,
+            false,
+        );
+        // The bounded exact-foreground fallback also wakes a valid pending
+        // Resume after a missed watcher edge or unchanged focus hint.
+        if self.shared.commands.pause_control.resume_intent_pending() {
+            let _ = self.shared.commands.interrupt.signal();
+        }
+    }
+
+    /// Focus events from the existing out-of-context watcher have already
+    /// recorded their target-loss edge in the generation-fenced pause state.
+    /// This method updates only the coalesced current-focus hint.
+    pub fn set_focus_event_hint(&self, active: bool) {
+        publish_focus_hint(
+            &self.shared.commands.focus_active,
+            &self.shared.commands.pause_control,
+            &self.shared.commands.interrupt,
+            self.focus_required,
+            active,
+            true,
         );
     }
 
+    /// Build the narrow callback sink used by the existing foreground watcher.
+    /// The sink only latches a pause generation and wakes the worker; it does
+    /// not grant sender authority.
+    pub fn foreground_loss_sink(&self) -> Arc<dyn ForegroundLossSink> {
+        Arc::new(SessionFocusLossSink {
+            pause_control: Arc::clone(&self.shared.commands.pause_control),
+            interrupt: Arc::clone(&self.shared.commands.interrupt),
+            focus_required: self.focus_required,
+        })
+    }
+
     /// Inject a focus transition at a synchronized final-admission checkpoint.
-    /// This unit-test-only seam avoids the public setter's startup cancellation
-    /// side effect so the test can prove that final admission itself rejects.
+    /// This unit-test-only seam changes only the sampled focus hint so the test
+    /// can prove that final admission itself rejects an unreported focus edge.
     #[cfg(test)]
     pub(crate) fn set_focus_hint_for_final_admission_test(&self, active: bool) {
-        publish_focus_hint(
-            &self.shared.commands.focus_active,
-            &self.shared.commands.interrupt,
-            active,
-        );
+        self.shared
+            .commands
+            .focus_active
+            .store(active, Ordering::Release);
+        let _ = self.shared.commands.interrupt.signal();
     }
 
     /// Record a Windows suspend/resume transition without formatting, logging,
@@ -1547,8 +1686,8 @@ impl NativeDispatchSession {
             {
                 EnginePollStatus::Preparing
             }
-            LIFECYCLE_RUNNING if pre_roll_remaining_us > 0 => EnginePollStatus::Preroll,
             LIFECYCLE_RUNNING if paused => EnginePollStatus::Paused,
+            LIFECYCLE_RUNNING if pre_roll_remaining_us > 0 => EnginePollStatus::Preroll,
             LIFECYCLE_RUNNING => EnginePollStatus::Playing,
             LIFECYCLE_FINISHED => match self
                 .shared
@@ -1801,6 +1940,28 @@ impl NativeDispatchSession {
         }
     }
 
+    /// Worker acknowledgment for the exact pause episode that authorized a
+    /// Resume request. This remains observable if progress publication is
+    /// coalesced with a subsequent focus-loss pause.
+    pub fn resume_disposition(&self, token: u64) -> super::ResumeDisposition {
+        self.shared.commands.pause_control.resume_disposition(token)
+    }
+
+    /// Whether the worker's paused publication acknowledges this manual
+    /// pause request or a later pause episode.
+    pub fn pause_request_is_acknowledged(&self, token: u64) -> bool {
+        self.shared
+            .commands
+            .pause_control
+            .pause_request_is_acknowledged(token)
+    }
+
+    /// Whether terminal supervision has latched expiry authority. A latched
+    /// expiry is never healed, so a supervisor must not certify progress.
+    pub fn supervisor_expiry_is_latched(&self) -> bool {
+        self.shared.commands.supervisor_expired.is_expired()
+    }
+
     pub fn take_telemetry_json(&self) -> Result<String, String> {
         let (done_lock, _) = &self.shared.lifecycle.completed;
         let done = done_lock
@@ -1855,23 +2016,40 @@ include!("session_snapshot.rs");
 #[cfg(test)]
 mod tests {
     use super::publish_focus_hint;
+    use crate::engine::shared::PauseControl;
     use sky_dispatch_win32::event::OwnedEvent;
     use std::sync::atomic::AtomicBool;
 
     #[test]
     fn focus_hint_signals_only_on_state_transition() {
         let focus_active = AtomicBool::new(true);
+        let pause_control = PauseControl::default();
         let interrupt = OwnedEvent::new_auto_reset().expect("interrupt event");
 
-        publish_focus_hint(&focus_active, &interrupt, true);
+        publish_focus_hint(&focus_active, &pause_control, &interrupt, true, true, false);
         assert_eq!(interrupt.signal_generation(), 0);
         assert!(!interrupt.try_take());
 
-        publish_focus_hint(&focus_active, &interrupt, false);
+        publish_focus_hint(
+            &focus_active,
+            &pause_control,
+            &interrupt,
+            true,
+            false,
+            false,
+        );
         assert_eq!(interrupt.signal_generation(), 1);
+        assert!(pause_control.snapshot().focus);
         assert!(interrupt.try_take());
 
-        publish_focus_hint(&focus_active, &interrupt, false);
+        publish_focus_hint(
+            &focus_active,
+            &pause_control,
+            &interrupt,
+            true,
+            false,
+            false,
+        );
         assert_eq!(interrupt.signal_generation(), 1);
         assert!(!interrupt.try_take());
     }

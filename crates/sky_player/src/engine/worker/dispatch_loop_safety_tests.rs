@@ -1,7 +1,11 @@
 use super::replan_timing::prepare_from_worker_direct_evaluation;
 use super::support::{qpc_offset, send_decision_at, test_chord};
+use crate::engine::shared::{
+    PauseControl, ResumeDisposition, SupervisorLeaseState, SystemPowerState,
+};
 use crate::engine::test_support::ProductionDispatchTestHarness;
 use crate::engine::worker::{DispatchOutcome, FinalDownAdmissionResult};
+use sky_dispatch_core::clock::{PauseReason, PlaybackClockState};
 use sky_dispatch_core::executor::DispatchDecision;
 use sky_dispatch_core::time::{DurationTicks, QpcTicks, TimelineTicks};
 use sky_dispatch_win32::input::{
@@ -10,6 +14,222 @@ use sky_dispatch_win32::input::{
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+#[test]
+fn exact_foreground_mismatch_during_resume_supersedes_and_allows_a_fresh_request() {
+    struct ForegroundReset;
+    impl Drop for ForegroundReset {
+        fn drop(&mut self) {
+            sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+            sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
+        }
+    }
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundReset;
+    sky_dispatch_win32::focus::set_foreground_window_for_test(Some(2));
+    sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(202)));
+
+    let focus_active = AtomicBool::new(true);
+    let pause = PauseControl::default();
+    pause.observe_focus_loss().expect("original focus loss");
+    let original = pause.snapshot();
+    pause
+        .request_resume(original.generation)
+        .expect("Resume for original pause");
+    let mut clock = PlaybackClockState::new(QpcTicks::from_raw(10));
+    clock
+        .enter_pause(PauseReason::Focus, QpcTicks::from_raw(20))
+        .unwrap();
+    let candidate = super::super::prepare_resume_clock_candidate(&clock, QpcTicks::from_raw(30))
+        .expect("checked local clock candidate");
+
+    assert!(
+        !super::super::record_resume_focus_loss_if_observed(
+            &pause,
+            &focus_active,
+            true,
+            1,
+            original,
+            true,
+        )
+        .expect("missed watcher edge becomes a pause generation")
+    );
+    assert!(
+        !super::super::commit_resume_clock_candidate(&pause, original, &mut clock, candidate,)
+            .expect("stale Resume cannot commit")
+    );
+    assert!(clock.is_paused());
+    assert_eq!(
+        pause.resume_disposition(original.generation),
+        ResumeDisposition::Superseded
+    );
+
+    let latest = pause.snapshot();
+    pause
+        .request_resume(latest.generation)
+        .expect("fresh Resume for observed exact mismatch");
+    assert!(pause.resume_intent_matches(latest));
+}
+
+#[test]
+fn actual_resume_preflight_focus_loss_replans_but_inconclusive_and_user_held_remain_terminal() {
+    let mut focus_loss_harness = ProductionDispatchTestHarness::new_down_only();
+    let forced_focus_loss = Arc::new(AtomicBool::new(true));
+    focus_loss_harness
+        .resources
+        .backend
+        .set_force_preflight_focus_loss(Arc::clone(&forced_focus_loss));
+    let pause = &focus_loss_harness.pause_control;
+    let original_generation = pause.observe_focus_loss().expect("initial focus pause");
+    pause
+        .request_resume(original_generation)
+        .expect("Resume bound to focus pause");
+    let old_request = pause.snapshot();
+    let mut verified_target = None;
+    let focus_loss = super::super::ensure_preflight_for_target(
+        &focus_loss_harness.resources.backend,
+        super::super::TargetStamp {
+            hwnd: 1,
+            generation: 0,
+        },
+        &mut verified_target,
+    )
+    .expect_err("real preflight seam reports foreground loss");
+    assert_eq!(
+        focus_loss,
+        sky_dispatch_win32::input::PhysicalKeyPreflightError::FocusLostDuringProbe
+    );
+    assert!(
+        super::super::resume_preflight_focus_loss_requires_replan(
+            pause,
+            old_request,
+            true,
+            &focus_loss,
+        )
+        .expect("confirmed preflight focus loss is resumable")
+    );
+    assert!(pause.is_paused());
+    assert_eq!(
+        pause.resume_disposition(original_generation),
+        ResumeDisposition::Superseded
+    );
+    let fresh_generation = pause.snapshot().generation;
+    pause
+        .request_resume(fresh_generation)
+        .expect("fresh Resume after confirmed focus loss");
+    let fresh_request = pause.snapshot();
+    let unfocused = AtomicBool::new(false);
+    assert!(
+        !super::super::record_resume_focus_loss_if_observed(
+            pause,
+            &unfocused,
+            true,
+            1,
+            fresh_request,
+            false,
+        )
+        .expect("repeated already-background observation is benign")
+    );
+    assert_eq!(
+        pause.resume_disposition(fresh_generation),
+        ResumeDisposition::Pending,
+        "the first focus-loss observation must not supersede a fresh queued Resume"
+    );
+
+    for (user_held, expected) in [
+        (
+            true,
+            sky_dispatch_win32::input::PhysicalKeyPreflightError::UserHeld(vec![0x15]),
+        ),
+        (
+            false,
+            sky_dispatch_win32::input::PhysicalKeyPreflightError::VerificationInconclusive,
+        ),
+    ] {
+        let mut harness = ProductionDispatchTestHarness::new_down_only();
+        if user_held {
+            harness
+                .resources
+                .backend
+                .set_force_preflight_user_held_mask(1);
+        } else {
+            harness
+                .resources
+                .backend
+                .set_force_preflight_failure(Arc::new(AtomicBool::new(true)));
+        }
+        let pause = &harness.pause_control;
+        let generation = pause.observe_focus_loss().expect("initial focus pause");
+        pause
+            .request_resume(generation)
+            .expect("Resume before genuine preflight fault");
+        let request = pause.snapshot();
+        let mut verified_target = None;
+        let error = super::super::ensure_preflight_for_target(
+            &harness.resources.backend,
+            super::super::TargetStamp {
+                hwnd: 1,
+                generation: 0,
+            },
+            &mut verified_target,
+        )
+        .expect_err("genuine instrument preflight failure");
+        assert_eq!(error, expected);
+        assert!(
+            !super::super::resume_preflight_focus_loss_requires_replan(
+                pause, request, true, &error,
+            )
+            .expect("non-focus preflight failures remain ordinary terminal errors")
+        );
+        assert_eq!(
+            pause.resume_disposition(generation),
+            ResumeDisposition::Pending,
+            "instrument-held and inconclusive evidence must not be converted to focus loss"
+        );
+    }
+}
+
+#[test]
+fn clock_failure_and_terminal_control_leave_resume_uncommitted() {
+    let pause = PauseControl::default();
+    pause.observe_focus_loss().expect("focus loss");
+    let snapshot = pause.snapshot();
+    pause
+        .request_resume(snapshot.generation)
+        .expect("Resume request");
+
+    let mut overflowing_clock = PlaybackClockState::new(QpcTicks::from_raw(u64::MAX));
+    overflowing_clock
+        .enter_pause(PauseReason::Manual, QpcTicks::from_raw(0))
+        .unwrap();
+    assert!(
+        super::super::prepare_resume_clock_candidate(&overflowing_clock, QpcTicks::from_raw(1),)
+            .is_err()
+    );
+    assert_eq!(
+        pause.resume_disposition(snapshot.generation),
+        ResumeDisposition::Pending
+    );
+    assert!(overflowing_clock.is_paused());
+
+    let quit = AtomicBool::new(false);
+    let skip = AtomicBool::new(true);
+    let panic = AtomicBool::new(false);
+    let supervisor = SupervisorLeaseState::new(QpcTicks::ZERO);
+    let power = SystemPowerState::default();
+    assert!(super::super::pause_exit_terminal_requested(
+        &quit,
+        &skip,
+        &panic,
+        &supervisor,
+        &power,
+    ));
+    assert!(pause.is_paused());
+    assert_eq!(
+        pause.resume_disposition(snapshot.generation),
+        ResumeDisposition::Pending
+    );
+}
 
 #[test]
 fn attempted_mixed_down_terminates_after_one_packet_and_verified_cleanup() {
@@ -350,11 +570,27 @@ fn focus_loss_before_first_down_keeps_onset_unattempted_until_safe_resume() {
     harness.focus_active.store(true, Ordering::Release);
     sky_dispatch_win32::focus::set_foreground_window_for_test(Some(1));
     sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(125)));
+    let pause_snapshot = harness.pause_control.snapshot();
+    assert!(
+        pause_snapshot.focus,
+        "focus loss remains latched after focus returns"
+    );
+    assert!(harness.pause_control.is_paused());
+    harness
+        .pause_control
+        .request_resume(pause_snapshot.generation)
+        .expect("explicit Resume is accepted for the observed pause generation");
+    assert!(
+        harness
+            .pause_control
+            .try_commit_resume(pause_snapshot)
+            .expect("explicit Resume generation fits")
+    );
     let restored_at = harness.qpc_now_for_test().expect("focus restore QPC");
     harness
         .resources
         .playback
-        .exit_pause(sky_dispatch_core::clock::PauseReason::Focus, restored_at)
+        .resume_pause(restored_at)
         .expect("close focus pause interval");
     harness.progress_clock.publish(&harness.resources.playback);
     let resumed = harness
@@ -376,7 +612,7 @@ fn focus_loss_before_first_down_keeps_onset_unattempted_until_safe_resume() {
 }
 
 #[test]
-fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanup() {
+fn fresh_foreground_rejection_latches_focus_pause_until_explicit_resume() {
     struct ForegroundReset;
     impl Drop for ForegroundReset {
         fn drop(&mut self) {
@@ -403,9 +639,6 @@ fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanu
         .reanchor_playback_clock_for_test(epoch)
         .expect("reanchor playback before B is due");
     harness.configure_focus_owner_for_test(1, 101);
-    harness.timing.focus_restore_grace_ticks = clock
-        .duration_from_us(10_000)
-        .expect("focus restoration grace");
     let packets = harness.configure_mock_packet_sender_for_test(&[0, 0]);
     let cleanup = harness.configure_mock_cleanup_emitter_for_test();
     harness.attach_executor_for_test().expect("attach executor");
@@ -465,7 +698,7 @@ fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanu
             quit_requested: &harness.quit_requested,
             skip_requested: &harness.skip_requested,
             panic_requested: &harness.panic_requested,
-            desired_pause: &harness.desired_pause,
+            pause_control: &harness.pause_control,
             supervisor_expired: &harness.supervisor_expired,
             system_power: Some(&harness.system_power),
         },
@@ -495,7 +728,6 @@ fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanu
             .has_pause_reason(sky_dispatch_core::clock::PauseReason::Focus)
     );
     assert_eq!(harness.runtime.verified_target_for_test(), None);
-    assert_eq!(harness.runtime.focus_restore_started_ticks, None);
     assert_eq!(harness.local_metrics.final_gate_focus_losses, 1);
     assert_eq!(harness.local_metrics.precision_packet_attempts, 1);
     assert_eq!(harness.resources.scheduler.chord_cursor(), 1);
@@ -526,28 +758,9 @@ fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanu
     assert!(paused_progress.paused);
     assert!(paused_progress.pause_started_qpc.is_some());
 
-    // Recovery starts its grace clock only after the foreground has returned.
-    let restored_at = clock.now().expect("focus restoration observation QPC");
-    harness.runtime.focus_restore_started_ticks = Some(restored_at);
-    let grace_deadline = super::super::paused_focus_grace_deadline(
-        true,
-        harness.focus_active.load(Ordering::Acquire),
-        super::super::load_target_stamp(&harness.target).is_some(),
-        harness.runtime.focus_restore_started_ticks,
-        harness.timing.focus_restore_grace_ticks,
-    )
-    .expect("focus grace deadline calculation")
-    .expect("restored focus has a grace deadline");
-    assert_eq!(
-        grace_deadline,
-        restored_at
-            .checked_add_duration(harness.timing.focus_restore_grace_ticks)
-            .expect("focus grace arithmetic")
-    );
+    // Focus restoration permits retained-authority cleanup, while playback
+    // remains paused until the explicit generation-fenced Resume below.
     assert_eq!(cleanup.lock().expect("no early safety cleanup").len(), 0);
-    while clock.now().expect("focus grace QPC") < grace_deadline {
-        std::thread::yield_now();
-    }
 
     let order = Arc::new(Mutex::new(Vec::with_capacity(2)));
     let order_for_cleanup = Arc::clone(&order);
@@ -638,14 +851,24 @@ fn fresh_foreground_rejection_enters_focus_pause_and_recovers_after_grace_cleanu
     );
     assert_eq!(harness.runtime.verified_target_for_test(), Some(origin));
 
+    let pause_snapshot = harness.pause_control.snapshot();
+    harness
+        .pause_control
+        .request_resume(pause_snapshot.generation)
+        .expect("explicit Resume from the observed focus pause");
+    assert!(
+        harness
+            .pause_control
+            .try_commit_resume(pause_snapshot)
+            .expect("resume generation fits")
+    );
     let resumed_at = clock.now().expect("resume clock QPC");
     harness
         .resources
         .playback
-        .exit_pause(sky_dispatch_core::clock::PauseReason::Focus, resumed_at)
-        .expect("close Focus pause after grace and cleanup");
+        .resume_pause(resumed_at)
+        .expect("close the focus interval after verified cleanup and Resume");
     harness.progress_clock.publish(&harness.resources.playback);
-    harness.runtime.focus_restore_started_ticks = None;
     assert!(!harness.resources.playback.is_paused());
     assert!(
         !harness
@@ -760,6 +983,132 @@ fn cleanup_probe_rechecks_owner_before_accepting_all_up() {
     assert_eq!(harness.resources.backend.needs_up_mask(), 0);
     assert_eq!(harness.resources.backend.needs_probe_mask, 1);
     assert_eq!(harness.release_obligation_mask_for_test(), 1);
+}
+
+#[test]
+fn prior_probe_authority_failure_is_not_downgraded_by_later_focus_loss() {
+    use sky_dispatch_win32::input::CleanupDrainDecision;
+
+    struct ForegroundReset;
+    impl Drop for ForegroundReset {
+        fn drop(&mut self) {
+            sky_dispatch_win32::focus::set_foreground_window_for_test(None);
+            sky_dispatch_win32::focus::set_foreground_owner_for_test(None);
+            sky_dispatch_win32::focus::set_window_live_for_test(None);
+        }
+    }
+
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundReset;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum FocusLossBoundary {
+        OuterDrain,
+        BeforeProbe,
+        AfterProbe,
+    }
+
+    for authority_failure_after_probe in [false, true] {
+        for focus_loss_boundary in [
+            FocusLossBoundary::OuterDrain,
+            FocusLossBoundary::BeforeProbe,
+            FocusLossBoundary::AfterProbe,
+        ] {
+            let chords = [test_chord(6669, 0, 0x15)];
+            let mut harness = ProductionDispatchTestHarness::create_harness(&chords);
+            harness.configure_focus_owner_for_test(1, 101);
+            let cleanup = harness.configure_mock_cleanup_emitter_for_test();
+            harness.resources.backend.active_mask = 1;
+            harness
+                .resources
+                .scheduler
+                .on_send_completed(0, 1, TimelineTicks::from_raw(1))
+                .expect("seed the scheduler's active generation");
+
+            let probe_calls = Arc::new(AtomicUsize::new(0));
+            let probe_calls_for_probe = Arc::clone(&probe_calls);
+            harness.resources.backend.set_probe(move |_, _| {
+                probe_calls_for_probe.fetch_add(1, Ordering::AcqRel);
+                InstrumentPhysicalState::AllUp
+            });
+            let origin = super::super::load_target_stamp(&harness.target).expect("retained origin");
+            let failure = "test cleanup probe owner query unavailable";
+            let authority_failure_at = if authority_failure_after_probe { 3 } else { 2 };
+            let next_attempt_at = authority_failure_at + 1;
+            let focus_loss_at = match focus_loss_boundary {
+                FocusLossBoundary::OuterDrain => next_attempt_at,
+                FocusLossBoundary::BeforeProbe => next_attempt_at + 1,
+                FocusLossBoundary::AfterProbe => next_attempt_at + 2,
+            };
+            let mut drain_call = 0;
+            let error = super::super::super::cleanup::suspend_scheduler_input(
+                &mut harness.resources.backend,
+                &mut harness.resources.scheduler,
+                super::super::super::cleanup::CleanupTarget::for_session(
+                    &harness.target,
+                    Some(origin),
+                    true,
+                ),
+                || {
+                    let current = drain_call;
+                    drain_call += 1;
+                    let foreground = |origin_foreground| {
+                        Ok(CleanupDrainDecision {
+                            terminal_requested: false,
+                            origin_foreground,
+                        })
+                    };
+                    if current == authority_failure_at {
+                        Err(failure.into())
+                    } else if current == focus_loss_at {
+                        foreground(false)
+                    } else if current < focus_loss_at {
+                        foreground(true)
+                    } else {
+                        panic!("cleanup drain exceeded its deterministic sample script")
+                    }
+                },
+            )
+            .expect_err("mixed authority evidence must fail closed");
+
+            let super::super::super::cleanup::SchedulerCleanupError::Failed(message) = error else {
+                panic!(
+                    "non-focus probe authority failure was misclassified as resumable focus loss"
+                )
+            };
+            assert!(
+                message.contains(failure),
+                "original authority failure was lost: {message}"
+            );
+            assert_eq!(
+                drain_call,
+                focus_loss_at + 1,
+                "focus loss was observed at {focus_loss_boundary:?}"
+            );
+            assert_eq!(
+                probe_calls.load(Ordering::Acquire),
+                usize::from(authority_failure_after_probe)
+                    + usize::from(focus_loss_boundary == FocusLossBoundary::AfterProbe),
+                "only complete foreground-authorized probes may run"
+            );
+            let cleanup_calls = cleanup.lock().expect("cleanup send capture");
+            assert_eq!(
+                cleanup_calls.len(),
+                1,
+                "probe-only recovery must not resend Up"
+            );
+            assert_eq!(cleanup_calls[0], (vec![0x15], true));
+            assert_eq!(harness.resources.backend.needs_up_mask(), 0);
+            assert_eq!(harness.resources.backend.needs_probe_mask, 1);
+            assert_eq!(harness.release_obligation_mask_for_test(), 1);
+            assert_eq!(harness.resources.scheduler.active_mask(), 1);
+            assert_eq!(
+                harness.generation_accounting_for_test().cancelled,
+                0,
+                "mixed evidence must not commit scheduler cleanup"
+            );
+        }
+    }
 }
 
 #[test]
@@ -882,7 +1231,7 @@ fn fresh_focus_rejection_keeps_qpc_failure_terminal() {
             quit_requested: &harness.quit_requested,
             skip_requested: &harness.skip_requested,
             panic_requested: &harness.panic_requested,
-            desired_pause: &harness.desired_pause,
+            pause_control: &harness.pause_control,
             supervisor_expired: &harness.supervisor_expired,
             system_power: Some(&harness.system_power),
         },

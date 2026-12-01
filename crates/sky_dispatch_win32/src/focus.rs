@@ -18,7 +18,7 @@ thread_local! {
     static FOREGROUND_QUERY_COUNT: Cell<u64> = const { Cell::new(0) };
     static REAL_FOREGROUND_QUERY_COUNT: Cell<u64> = const { Cell::new(0) };
     static OWNER_QUERY_COUNT: Cell<u64> = const { Cell::new(0) };
-    static FOREGROUND_OWNER_MATCH_SEQUENCE: RefCell<Option<(Vec<bool>, usize)>> = const {
+    static FOREGROUND_OWNER_MATCH_SEQUENCE: RefCell<Option<(Vec<ForegroundOwnerMatch>, usize)>> = const {
         RefCell::new(None)
     };
 }
@@ -104,6 +104,26 @@ pub fn set_foreground_owner_for_test(owner: Option<Option<u32>>) {
 /// sequence is exhausted, the normal foreground override is used again.
 #[cfg(feature = "test-support")]
 pub fn set_foreground_owner_match_sequence_for_test(sequence: Option<&[bool]>) {
+    let results = sequence.map(|values| {
+        values
+            .iter()
+            .map(|matched| {
+                if *matched {
+                    ForegroundOwnerMatch::Match
+                } else {
+                    ForegroundOwnerMatch::NotForeground
+                }
+            })
+            .collect::<Vec<_>>()
+    });
+    set_foreground_owner_match_results_for_test(results.as_deref());
+}
+
+/// Supply exact foreground-owner results, including transient query failure,
+/// to the current test thread. This seam is also used from mock sender and
+/// probe callbacks that run on the production worker thread.
+#[cfg(feature = "test-support")]
+pub fn set_foreground_owner_match_results_for_test(sequence: Option<&[ForegroundOwnerMatch]>) {
     FOREGROUND_OWNER_MATCH_SEQUENCE.with(|state| {
         *state.borrow_mut() = sequence.map(|values| (values.to_vec(), 0));
     });
@@ -202,18 +222,14 @@ pub fn foreground_window_owner_matches(
     expected_owner_pid: u32,
 ) -> ForegroundOwnerMatch {
     #[cfg(feature = "test-support")]
-    if let Some(matches) = FOREGROUND_OWNER_MATCH_SEQUENCE.with(|state| {
+    if let Some(result) = FOREGROUND_OWNER_MATCH_SEQUENCE.with(|state| {
         let mut state = state.borrow_mut();
         let (sequence, index) = state.as_mut()?;
-        let matched = *sequence.get(*index)?;
+        let result = *sequence.get(*index)?;
         *index = index.saturating_add(1);
-        Some(matched)
+        Some(result)
     }) {
-        return if matches {
-            ForegroundOwnerMatch::Match
-        } else {
-            ForegroundOwnerMatch::NotForeground
-        };
+        return result;
     }
     if target_hwnd == 0 || expected_owner_pid == 0 {
         return ForegroundOwnerMatch::OwnerQueryUnavailable;

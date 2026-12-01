@@ -9,11 +9,11 @@ use crate::commands::{
     DiagnosticsEnabledDto, DiagnosticsSetEnabledRequest, LibraryCreatePlaylistRequest,
     LibraryPlaylistIdRequest, LibraryPlaylistSongsRequest, LibraryRenamePlaylistRequest,
     PlaybackActiveStatusDto, PlaybackAdmission, PlaybackCommandAckDto, PlaybackConfigDto,
-    PlaybackDecision, PlaybackDecisionAcceptanceDto, PlaybackPendingControl,
-    PlaybackPlanVariantDto, PlaybackPrepareRequest, PlaybackSessionDto, PlaybackSessionState,
-    PlaybackStartRequest, PlaybackStatusDto, PlaybackTerminalStatusDto, PreparedPlaybackDto,
-    RiskDecisionDto, RiskSummaryDto, SettingsPatch, SheetConversionModeDto, SheetPitchDto,
-    SongDetailDto, UpdatePreferencesPatch,
+    PlaybackControlProjectionDto, PlaybackDecision, PlaybackDecisionAcceptanceDto,
+    PlaybackPendingControl, PlaybackPlanVariantDto, PlaybackPrepareRequest, PlaybackSessionDto,
+    PlaybackSessionState, PlaybackStartRequest, PlaybackStatusDto, PlaybackTerminalStatusDto,
+    PreparedPlaybackDto, RiskDecisionDto, RiskSummaryDto, SettingsPatch, SheetConversionModeDto,
+    SheetPitchDto, SongDetailDto, UpdatePreferencesPatch,
 };
 use crate::power_lifecycle::{
     PowerLifecycleDiagnostics, PowerLifecycleSnapshot, SuspendResumeRegistration,
@@ -388,7 +388,11 @@ impl NativeDesktopRuntime {
             "playback.stop" | "playback.pause" | "playback.resume" | "playback.skip" => {
                 let request: NativePlaybackSessionRequest =
                     serde_json::from_value(params).map_err(json_error)?;
-                encode_result(self.playback_command(method, request.session_id))
+                encode_result(self.playback_command(
+                    method,
+                    request.session_id,
+                    request.pause_generation,
+                ))
             }
             "playback.export_sender_trace" => {
                 if !params.as_object().is_some_and(|object| object.is_empty()) {
@@ -631,9 +635,10 @@ impl NativeDesktopRuntime {
         &self,
         method: &str,
         session_id: String,
+        pause_generation: u64,
     ) -> Result<PlaybackCommandAckDto, String> {
         self.playback
-            .command(method, session_id, self.events.clone())
+            .command(method, session_id, pause_generation, self.events.clone())
     }
 
     fn get_playback_status(&self) -> Result<PlaybackStatusDto, String> {
