@@ -396,6 +396,10 @@ impl StartupOrderingHook {
     }
 
     pub fn arm_startup_checkpoint(&self, checkpoint: StartupCheckpoint, occurrence: usize) {
+        let _guard = self
+            .startup_checkpoint_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.startup_checkpoint_reached
             .store(false, Ordering::Release);
         self.startup_checkpoint_released
@@ -427,6 +431,12 @@ impl StartupOrderingHook {
     }
 
     pub fn release_startup_checkpoint(&self) {
+        // Serialize predicate changes with the waiter's check-to-wait transition.
+        // An atomic store alone cannot prevent a lost Condvar notification.
+        let _guard = self
+            .startup_checkpoint_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.startup_checkpoint_released
             .store(true, Ordering::Release);
         self.startup_checkpoint_cv.notify_all();
@@ -455,6 +465,12 @@ impl StartupOrderingHook {
         if self.startup_checkpoint.load(Ordering::Acquire) != checkpoint as u8 {
             return;
         }
+        let Ok(mut guard) = self.startup_checkpoint_lock.lock() else {
+            return;
+        };
+        if self.startup_checkpoint.load(Ordering::Acquire) != checkpoint as u8 {
+            return;
+        }
         let remaining = self.startup_checkpoint_occurrence.load(Ordering::Acquire);
         if remaining > 1 {
             self.startup_checkpoint_occurrence
@@ -471,9 +487,6 @@ impl StartupOrderingHook {
         self.startup_checkpoint_reached
             .store(true, Ordering::Release);
         self.startup_checkpoint_cv.notify_all();
-        let Ok(mut guard) = self.startup_checkpoint_lock.lock() else {
-            return;
-        };
         while !self.startup_checkpoint_released.load(Ordering::Acquire) {
             match self.startup_checkpoint_cv.wait(guard) {
                 Ok(next) => guard = next,
@@ -804,6 +817,43 @@ mod tests {
         DEFAULT_SPIN_THRESHOLD_US, DispatchProfile, SpinThresholdSource, TestWaitPolicy,
         WaitOptions, WorkerConfig,
     };
+
+    #[test]
+    fn startup_checkpoint_releases_before_or_after_worker_arrival() {
+        use super::{StartupCheckpoint, StartupOrderingHook};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let hook = StartupOrderingHook::default();
+        let deadline = Duration::from_secs(5);
+        for release_early in [true, false] {
+            for _ in 0..32 {
+                hook.arm_startup_checkpoint(StartupCheckpoint::ArmedPublished, 1);
+                if release_early {
+                    hook.release_startup_checkpoint();
+                }
+                std::thread::scope(|scope| {
+                    let (done_tx, done_rx) = mpsc::channel();
+                    let hook_ref = &hook;
+                    let worker = scope.spawn(move || {
+                        hook_ref.visit_startup_checkpoint(StartupCheckpoint::ArmedPublished);
+                        let _ = done_tx.send(());
+                    });
+                    let reached = hook.wait_for_startup_checkpoint(deadline);
+                    hook.release_startup_checkpoint();
+                    let completed = done_rx.recv_timeout(deadline).is_ok();
+                    if !completed {
+                        // Rescue a lost notification before joining, so a regression
+                        // fails the assertion rather than abandoning a parked worker.
+                        hook.release_startup_checkpoint();
+                    }
+                    worker.join().expect("checkpoint worker");
+                    assert!(reached, "worker must acknowledge the checkpoint");
+                    assert!(completed, "checkpoint release must wake the worker");
+                });
+            }
+        }
+    }
 
     #[test]
     fn production_wait_policy_has_fixed_1000us_spin_threshold() {
