@@ -308,7 +308,9 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
       await expect(text).toHaveCSS('visibility', 'hidden');
       await expect(text).toHaveCSS('opacity', '1');
     }
-    await expect(navigator.getByRole('button', { name: 'Built-in Songs', exact: true })).toBeVisible();
+    await expect(
+      navigator.getByRole('button', { name: 'Built-in Songs', exact: true }),
+    ).toBeVisible();
     await expect(navigator.getByRole('button', { name: 'Liked Songs', exact: true })).toBeVisible();
   };
   await expectCollapsedText();
