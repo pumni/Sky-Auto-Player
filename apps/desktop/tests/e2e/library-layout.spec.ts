@@ -883,3 +883,86 @@ test('Library leading toggle anchor stays fixed and Track Browser column edges a
     }
   }
 });
+
+test('Songs heading scrolls away while column headers and pagination remain usable', async ({
+  page,
+}) => {
+  await page.goto('/?mockCatalogCount=106');
+  const viewport = page.locator('[data-track-table-viewport]');
+  const grid = page.getByRole('grid', { name: 'Built-in Songs, page 1' });
+  const title = page.getByRole('heading', { name: 'Built-in Songs', exact: true });
+  const pager = page.locator('[data-slot="builtin-pager"]');
+  const readGeometry = () =>
+    viewport.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const heading = element.querySelector('[data-slot="track-browser-header"]');
+      const columns = element.querySelector('[role="row"][aria-rowindex="1"]');
+      if (!heading || !columns) throw new Error('Missing Songs header geometry');
+      const headerRect = heading.getBoundingClientRect();
+      const columnsRect = columns.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        columnsRect.x + columnsRect.width / 2,
+        columnsRect.y + columnsRect.height / 2,
+      );
+      return {
+        top: rect.top,
+        headingTop: headerRect.top,
+        headingBottom: headerRect.bottom,
+        columnsTop: columnsRect.top,
+        columnsHeight: columnsRect.height,
+        columnsHit: hit !== null && columns.contains(hit),
+        scrollTop: element.scrollTop,
+      };
+    });
+
+  for (const size of [
+    { width: 1366, height: 768 },
+    { width: 800, height: 560 },
+    { width: 640, height: 448 },
+  ]) {
+    await page.setViewportSize(size);
+    await viewport.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await expect(title).toBeInViewport();
+    await expect(grid).toBeVisible();
+    const before = await readGeometry();
+    expect(Math.abs(before.headingTop - before.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(before.columnsTop - before.headingBottom)).toBeLessThanOrEqual(1);
+    expect(before.columnsHeight).toBe(32);
+    const pagerBefore = await pager.boundingBox();
+
+    await viewport.hover();
+    await page.mouse.wheel(0, 240);
+    await expect
+      .poll(async () => {
+        const geometry = await readGeometry();
+        return (
+          geometry.scrollTop >= 100 &&
+          geometry.headingBottom <= geometry.top &&
+          Math.abs(geometry.columnsTop - geometry.top) <= 1 &&
+          geometry.columnsHit
+        );
+      })
+      .toBe(true);
+    expect(await pager.boundingBox()).toEqual(pagerBefore);
+    await expect(title).not.toBeInViewport();
+
+    await grid.focus();
+    await page.keyboard.press('End');
+    const lastRow = grid.getByRole('row', { name: /Song 100\b/ });
+    await expect(lastRow).toHaveAttribute('aria-selected', 'true');
+    await expect(lastRow).toBeInViewport();
+    await page.keyboard.press('Home');
+    await expect.poll(async () => (await readGeometry()).scrollTop).toBe(0);
+    await expect(title).toBeInViewport();
+  }
+
+  await viewport.evaluate((element) => {
+    element.scrollTop = 240;
+  });
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect(page.getByRole('grid', { name: 'Built-in Songs, page 2' })).toBeVisible();
+  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBe(0);
+  await expect(title).toBeInViewport();
+});

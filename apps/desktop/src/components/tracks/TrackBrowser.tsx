@@ -322,7 +322,11 @@ function TrackBrowserContent({ useStore }: TrackBrowserProps) {
         </div>
       ) : (
         <>
-          <TrackTable useStore={useStore} locateSelectedRef={trackTableRef} header={browserHeader} />
+          <TrackTable
+            useStore={useStore}
+            locateSelectedRef={trackTableRef}
+            header={browserHeader}
+          />
           {isBuiltinSearch && (
             <BuiltinPager
               useStore={useStore}

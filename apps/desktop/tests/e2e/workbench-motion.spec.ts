@@ -433,7 +433,9 @@ test('preserves focus, scroll, and Runtime secondary tab across toggles and alig
     'data-pane-transitioning',
   );
   expect(
-    await page.evaluate(() => document.querySelector<HTMLElement>('[data-track-table-viewport]')?.scrollTop ?? 0),
+    await page.evaluate(
+      () => document.querySelector<HTMLElement>('[data-track-table-viewport]')?.scrollTop ?? 0,
+    ),
   ).toBe(scrolledTop);
 
   // Runtime secondary tab preservation across Inspector collapse/expand
@@ -444,7 +446,26 @@ test('preserves focus, scroll, and Runtime secondary tab across toggles and alig
   await expect(page.locator('[data-pane="inspector"]')).not.toHaveAttribute(
     'data-pane-transitioning',
   );
-  await page.getByRole('button', { name: 'Expand Inspector' }).click();
+  const expandInspector = page.getByRole('button', { name: 'Expand Inspector' });
+  const expandGeometry = await expandInspector.evaluate((element) => {
+    const pane = element.closest('[data-pane="inspector"]');
+    if (!pane) throw new Error('Missing Inspector pane');
+    const bounds = element.getBoundingClientRect();
+    const frame = pane.getBoundingClientRect();
+    return {
+      width: bounds.width,
+      height: bounds.height,
+      topInset: bounds.top - frame.top,
+      rightInset: frame.right - bounds.right,
+      centerFromRight: frame.right - bounds.x - bounds.width / 2,
+    };
+  });
+  expect(expandGeometry.width).toBe(32);
+  expect(expandGeometry.height).toBe(28);
+  expect(expandGeometry.topInset).toBeGreaterThanOrEqual(4);
+  expect(expandGeometry.rightInset).toBeGreaterThanOrEqual(7);
+  expect(Math.abs(expandGeometry.centerFromRight - 24)).toBeLessThanOrEqual(1);
+  await expandInspector.click();
   await expect(page.locator('[data-pane="inspector"]')).not.toHaveAttribute(
     'data-pane-transitioning',
   );

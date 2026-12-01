@@ -521,7 +521,9 @@ async function verifyScrollbarPalette(
         await page.mouse.wheel(0, 320);
         await page.mouse.wheel(0, 320);
         await expect
-          .poll(() => viewport.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
+          .poll(() => viewport.evaluate((element) => element.scrollTop), {
+          intervals: [10, 20, 40],
+        })
           .toBeGreaterThan(previousTop);
       });
       const colors = await readContrastColors();
@@ -575,7 +577,9 @@ async function verifyScrollbarPalette(
         await page.keyboard.press('PageDown');
         await page.keyboard.press('PageDown');
         await expect
-          .poll(() => viewport.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
+          .poll(() => viewport.evaluate((element) => element.scrollTop), {
+            intervals: [10, 20, 40],
+          })
           .toBeGreaterThan(previousTop);
       });
       await waitForScrollToSettle();
@@ -590,7 +594,9 @@ async function verifyScrollbarPalette(
       await page.mouse.wheel(0, 320);
       await page.mouse.wheel(0, 320);
       await expect
-        .poll(() => viewport.evaluate((element) => element.scrollTop), { intervals: [10, 20, 40] })
+        .poll(() => viewport.evaluate((element) => element.scrollTop), {
+            intervals: [10, 20, 40],
+          })
         .toBeGreaterThan(previousTop);
     });
 

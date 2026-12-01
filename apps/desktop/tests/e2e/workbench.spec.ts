@@ -985,10 +985,17 @@ test('long Song Details content scrolls independently in the compact overlay', a
     scrollWidth: element.scrollWidth,
     clientHeight: element.clientHeight,
     scrollHeight: element.scrollHeight,
-    trackScrollTop: document.querySelector<HTMLElement>('[data-track-table-viewport]')?.scrollTop ?? 0,
+    trackScrollTop:
+      document.querySelector<HTMLElement>('[data-track-table-viewport]')?.scrollTop ?? 0,
   }));
   expect(contentSize.scrollWidth).toBeLessThanOrEqual(contentSize.clientWidth);
   expect(contentSize.scrollHeight).toBeGreaterThan(contentSize.clientHeight);
+  const inspectorScrollbar = details.locator('[data-slot="scroll-area-scrollbar"]');
+  await page.mouse.move(0, 0);
+  await expect(inspectorScrollbar).toHaveCSS('opacity', '0');
+  await details.locator('[data-slot="utility-header"]').hover();
+  await expect(inspectorScrollbar).toHaveCSS('opacity', '1');
+  await expect(inspectorScrollbar).toHaveCSS('pointer-events', 'auto');
   await detailsContent.focus();
   await expect(detailsContent).toBeFocused();
   await page.keyboard.press('PageDown');
@@ -1047,9 +1054,9 @@ test('compact Runtime retains live metrics, event history, trace export, and ind
     element.scrollTop = element.scrollHeight;
   });
   expect(await runtimeView.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-  expect(await page.locator('[data-track-table-viewport]').evaluate((element) => element.scrollTop)).toBe(
-    trackScrollTop,
-  );
+  expect(
+    await page.locator('[data-track-table-viewport]').evaluate((element) => element.scrollTop),
+  ).toBe(trackScrollTop);
 
   await runtimeView.evaluate((element) => {
     element.scrollTop = 0;
