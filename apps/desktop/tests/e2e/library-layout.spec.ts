@@ -296,12 +296,24 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
   await expect(navigator.getByRole('button', { name: 'Create playlist' })).toBeVisible();
   await expect(navigator.getByRole('button', { name: 'Built-in Songs' })).toBeVisible();
   await expect(navigator.getByRole('button', { name: 'Liked Songs' })).toBeVisible();
-  const collapsedLabels = navigator.locator('[data-slot="library-nav-label"]');
-  await expect(collapsedLabels).toHaveCount(2);
-  for (let i = 0; i < 2; i += 1) {
-    await expect(collapsedLabels.nth(i)).toHaveAttribute('aria-hidden', 'true');
-    await expect(collapsedLabels.nth(i)).toHaveCSS('opacity', '0');
-  }
+  const primaryItems = navigator.locator('[data-slot="library-primary-items"]');
+  const primaryText = primaryItems.locator(
+    '[data-slot="library-nav-label"], [data-slot="library-nav-count"]',
+  );
+  const expectCollapsedText = async () => {
+    await expect(primaryText).toHaveCount(4);
+    for (const text of await primaryText.all()) {
+      await expect(text).toHaveAttribute('aria-hidden', 'true');
+      await expect(text).toBeHidden();
+      await expect(text).toHaveCSS('visibility', 'hidden');
+      await expect(text).toHaveCSS('opacity', '1');
+    }
+    await expect(
+      navigator.getByRole('button', { name: 'Built-in Songs', exact: true }),
+    ).toBeVisible();
+    await expect(navigator.getByRole('button', { name: 'Liked Songs', exact: true })).toBeVisible();
+  };
+  await expectCollapsedText();
   const collapsedLayout = await page.evaluate(() => {
     const navigator = document.querySelector<HTMLElement>('[data-slot="library-navigator"]');
     const launchers = document.querySelector<HTMLElement>(
@@ -409,9 +421,16 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
 
   await navigator.getByRole('button', { name: 'Expand library navigator' }).click();
   await expect(navigator.getByText('Your Library')).toBeVisible();
+  await expect(primaryText).toHaveCount(4);
+  for (const text of await primaryText.all()) {
+    await expect(text).toBeVisible();
+    await expect(text).not.toHaveAttribute('aria-hidden', 'true');
+    await expect(text).toHaveCSS('opacity', '1');
+  }
   await page.setViewportSize({ width: 640, height: 448 });
   await expect(page.locator('[data-pane="navigator"]')).toHaveAttribute('data-collapsed', 'true');
   await expect(navigator.getByRole('button', { name: 'Create playlist' })).toBeVisible();
+  await expectCollapsedText();
   const compactPadding = await page
     .locator('[data-slot="library-navigator"]')
     .evaluate((element) => {

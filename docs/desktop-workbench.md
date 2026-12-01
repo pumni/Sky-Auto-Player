@@ -19,8 +19,8 @@ Inspector, and their separators only. `apps/desktop/src/components/player/Player
 `apps/desktop/src/components/workbench/useWorkbenchLayout.ts` connects
 measured viewport changes and separator input to the geometry policy.
 `apps/desktop/src/components/workbench/useWorkbenchMotion.ts` owns the explicit pane collapse/expand
-transition lifecycle (`190 ms` `cubic-bezier(0.2, 0, 0, 1)` Web Animations API on `flexBasis`,
-`80 ms` label exit, `110 ms` delayed label entry), validating start/target geometry against
+transition lifecycle (`190 ms` `cubic-bezier(0.2, 0, 0, 1)` Web Animations API on `flexBasis`),
+validating start/target geometry against
 `solveWorkbenchGeometry`, reversing cleanly from current rendered widths, anchoring compact rails
 to their outer edges, handing off pointer drag from live rendered width, preserving Details and
 Runtime secondary tab/scroll context, and cancelling synchronously on pointer drag, keyboard
@@ -79,7 +79,11 @@ remains the hit target. Both hover treatments respect reduced motion and forced 
 Library and collapsed Inspector rails share
 the 48 px rail geometry with 40 px targets, 24 px glyphs centered at 24 px, a stable leading Library
 toggle anchor and persistent primary-item Tooltip DOM identity, and a close-fitting neutral 1 px selected
-outline. All shared layout dimensions project from `workbenchGeometry.ts` via CSS custom properties.
+outline. Primary Library labels and song counts retain their DOM and grid positions but switch
+paint visibility and accessibility exposure together at the collapsed-state boundary. Visible text
+uses full opacity throughout pane motion; collapsed text is not painted and the button retains its
+explicit accessible name. The animated pane width provides the visual transition without fading text
+through insufficient contrast. All shared layout dimensions project from `workbenchGeometry.ts` via CSS custom properties.
 Selected rows keep the selection surface and accent rail; playing rows keep a distinct playing
 surface, music glyph, and accent title. When one row is both selected and playing, the selected
 surface/rail and the playing glyph remain visible together, and hover preserves each row's state.
