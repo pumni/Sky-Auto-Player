@@ -18,7 +18,9 @@ use super::{CleanupAttemptAdmission, TrackedKeyState};
 use crate::clock::QpcTicks;
 
 pub(super) struct CleanupSendContext<'a, 'b> {
+    pub(super) terminal_mode: &'a mut bool,
     pub(super) terminal_qpc_fallback: &'a mut bool,
+    pub(super) wait_failed: bool,
     pub(super) allow_background_terminal_up: bool,
     pub(super) admission: Option<&'a mut CleanupAttemptAdmission<'b>>,
     pub(super) drain_control:
@@ -194,12 +196,14 @@ impl TrackedKeyState {
         }
 
         let drain_decision = (context.drain_control)()?;
-        *context.terminal_qpc_fallback |= drain_decision.terminal_requested;
+        *context.terminal_mode |= drain_decision.terminal_requested;
+        *context.terminal_qpc_fallback |= *context.terminal_mode;
+        let effective_terminal = *context.terminal_mode;
         let background_terminal = context.allow_background_terminal_up
-            && drain_decision.terminal_requested
+            && effective_terminal
             && !drain_decision.origin_foreground;
         if !drain_decision.origin_foreground && !background_terminal {
-            if !drain_decision.terminal_requested {
+            if !effective_terminal && !context.wait_failed {
                 *context.focus_withheld = Some(super::super::outcome::CleanupFocusWithheld {
                     stage: super::super::outcome::CleanupFocusWithheldStage::BeforeUp,
                     foreground_restored_before_loss: *context.foreground_match_observed,

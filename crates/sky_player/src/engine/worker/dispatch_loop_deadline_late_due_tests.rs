@@ -699,6 +699,7 @@ fn direct_post_wake_with_observer_preserves_original_wait_and_fresh_dispatch_evi
         target: &harness.target,
         config: &harness.config,
         control: super::super::DispatchControlSignals {
+            interrupt: &harness.interrupt,
             focus_active: &harness.focus_active,
             quit_requested: &harness.quit_requested,
             skip_requested: &harness.skip_requested,

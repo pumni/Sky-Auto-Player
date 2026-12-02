@@ -182,50 +182,52 @@ fn startup_outcome(trigger: TerminalTrigger) -> u8 {
 fn release_startup_tracked_obligations(
     backend: &mut TrackedKeyState,
     cleanup_target: CleanupTarget<'_>,
-) -> ReleaseAllOutcome {
+    interrupt: &sky_dispatch_win32::event::OwnedEvent,
+) -> (ReleaseAllOutcome, Option<String>) {
     let session_release_owner = backend.session_release_owner_proof().cloned();
-    backend
-        .release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
-            cleanup_target.verification_hwnd,
-            |_, release_owner| {
-                let stamp = cleanup_target.expected_target.ok_or_else(|| {
-                    "target HWND/generation unavailable during startup cleanup".to_string()
-                })?;
-                verify_safety_cleanup_target(
-                    cleanup_target.target,
-                    stamp,
-                    release_owner,
-                    cleanup_target.require_owner_identity,
-                )
-            },
-            || {
-                let stamp = cleanup_target.expected_target.ok_or_else(|| {
-                    "target HWND/generation unavailable during startup cleanup".to_string()
-                })?;
-                let release_owner = session_release_owner.as_ref().ok_or_else(|| {
-                    "session release owner proof is missing during startup cleanup".to_string()
-                })?;
-                safety_cleanup_drain_decision(
-                    cleanup_target.target,
-                    stamp,
-                    release_owner,
-                    cleanup_target.require_owner_identity,
-                    true,
-                )
-            },
-        )
-        .release_outcome
+    let outcome = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
+        cleanup_target.verification_hwnd,
+        interrupt,
+        |_, release_owner| {
+            let stamp = cleanup_target.expected_target.ok_or_else(|| {
+                "target HWND/generation unavailable during startup cleanup".to_string()
+            })?;
+            verify_safety_cleanup_target(
+                cleanup_target.target,
+                stamp,
+                release_owner,
+                cleanup_target.require_owner_identity,
+            )
+        },
+        || {
+            let stamp = cleanup_target.expected_target.ok_or_else(|| {
+                "target HWND/generation unavailable during startup cleanup".to_string()
+            })?;
+            let release_owner = session_release_owner.as_ref().ok_or_else(|| {
+                "session release owner proof is missing during startup cleanup".to_string()
+            })?;
+            safety_cleanup_drain_decision(
+                cleanup_target.target,
+                stamp,
+                release_owner,
+                cleanup_target.require_owner_identity,
+                true,
+            )
+        },
+    );
+    (outcome.release_outcome, outcome.wait_error)
 }
 
 pub(super) fn finalize_startup_abort_with_origin(
     backend: &mut TrackedKeyState,
     metrics: &SharedMetrics,
     cleanup_target: CleanupTarget<'_>,
+    interrupt: &sky_dispatch_win32::event::OwnedEvent,
     trigger: TerminalTrigger,
     primary_error: String,
 ) -> u8 {
     finalize_startup_abort_with_cleanup(backend, metrics, trigger, primary_error, |backend| {
-        release_startup_tracked_obligations(backend, cleanup_target)
+        release_startup_tracked_obligations(backend, cleanup_target, interrupt)
     })
 }
 
@@ -234,24 +236,33 @@ fn finalize_startup_abort_with_cleanup(
     metrics: &SharedMetrics,
     trigger: TerminalTrigger,
     primary_error: String,
-    cleanup: impl FnOnce(&mut TrackedKeyState) -> ReleaseAllOutcome,
+    cleanup: impl FnOnce(&mut TrackedKeyState) -> (ReleaseAllOutcome, Option<String>),
 ) -> u8 {
     let cleanup_result = catch_unwind(AssertUnwindSafe(|| cleanup(backend)));
     let cleanup_verified = cleanup_result
         .as_ref()
-        .is_ok_and(|cleanup| release_state_verified(backend, cleanup));
+        .is_ok_and(|(cleanup, _)| release_state_verified(backend, cleanup));
     let cleanup_error = match &cleanup_result {
-        Ok(_) if cleanup_verified => None,
-        Ok(cleanup) => Some(format!(
-            "startup cancellation cleanup failed: {}",
-            describe_release_outcome(backend, cleanup)
+        Ok((_, Some(wait_error))) if cleanup_verified => Some(format!(
+            "startup cancellation cleanup wait failed: {wait_error}"
         )),
+        Ok((_, None)) if cleanup_verified => None,
+        Ok((cleanup, wait_error)) => {
+            let wait_suffix = wait_error
+                .as_deref()
+                .map(|error| format!("; wait_error={error}"))
+                .unwrap_or_default();
+            Some(format!(
+                "startup cancellation cleanup failed: {}{wait_suffix}",
+                describe_release_outcome(backend, cleanup)
+            ))
+        }
         Err(_) => Some(format!(
             "startup cancellation cleanup panicked with obligation mask {:#06x}",
             backend.release_obligation_mask()
         )),
     };
-    if let Ok(cleanup) = &cleanup_result {
+    if let Ok((cleanup, _)) = &cleanup_result {
         *metrics.terminal_release_outcome.lock() = Some(cleanup.clone());
     }
     metrics.terminal_release_obligation_mask.store(
@@ -327,24 +338,33 @@ fn finalize_admission_failure_with_cleanup(
     backend: &mut TrackedKeyState,
     metrics: &SharedMetrics,
     primary_error: String,
-    cleanup: impl FnOnce(&mut TrackedKeyState) -> ReleaseAllOutcome,
+    cleanup: impl FnOnce(&mut TrackedKeyState) -> (ReleaseAllOutcome, Option<String>),
 ) -> u8 {
     let cleanup_result = catch_unwind(AssertUnwindSafe(|| cleanup(backend)));
     let cleanup_verified = cleanup_result
         .as_ref()
-        .is_ok_and(|cleanup| release_state_verified(backend, cleanup));
+        .is_ok_and(|(cleanup, _)| release_state_verified(backend, cleanup));
     let cleanup_error = match &cleanup_result {
-        Ok(_) if cleanup_verified => None,
-        Ok(cleanup) => Some(format!(
-            "admission cleanup failed: {}",
-            describe_release_outcome(backend, cleanup)
-        )),
+        Ok((_, Some(wait_error))) if cleanup_verified => {
+            Some(format!("admission cleanup wait failed: {wait_error}"))
+        }
+        Ok((_, None)) if cleanup_verified => None,
+        Ok((cleanup, wait_error)) => {
+            let wait_suffix = wait_error
+                .as_deref()
+                .map(|error| format!("; wait_error={error}"))
+                .unwrap_or_default();
+            Some(format!(
+                "admission cleanup failed: {}{wait_suffix}",
+                describe_release_outcome(backend, cleanup)
+            ))
+        }
         Err(_) => Some(format!(
             "admission cleanup panicked with obligation mask {:#06x}",
             backend.release_obligation_mask()
         )),
     };
-    if let Ok(cleanup) = &cleanup_result {
+    if let Ok((cleanup, _)) = &cleanup_result {
         *metrics.terminal_release_outcome.lock() = Some(cleanup.clone());
     }
     metrics.terminal_release_obligation_mask.store(
@@ -378,10 +398,11 @@ pub(super) fn finalize_admission_failure_with_origin(
     backend: &mut TrackedKeyState,
     metrics: &SharedMetrics,
     cleanup_target: CleanupTarget<'_>,
+    interrupt: &sky_dispatch_win32::event::OwnedEvent,
     primary_error: String,
 ) -> u8 {
     finalize_admission_failure_with_cleanup(backend, metrics, primary_error, |backend| {
-        release_startup_tracked_obligations(backend, cleanup_target)
+        release_startup_tracked_obligations(backend, cleanup_target, interrupt)
     })
 }
 
@@ -393,7 +414,7 @@ pub(super) fn finalize_admission_failure(
     primary_error: String,
 ) -> u8 {
     finalize_admission_failure_with_cleanup(backend, metrics, primary_error, |backend| {
-        backend.release_all(verification_hwnd)
+        (backend.release_all(verification_hwnd), None)
     })
 }
 

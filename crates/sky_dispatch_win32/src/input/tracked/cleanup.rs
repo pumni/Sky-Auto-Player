@@ -6,34 +6,244 @@ use super::super::outcome::{
 };
 use super::super::packet::PreparedPhysicalPacket;
 use super::super::physical::{ReconciledRelease, reconcile_logical_release_observation};
-use super::{CleanupAttemptAdmission, TrackedKeyState, release_retry_sleep};
+#[cfg(any(test, feature = "test-support"))]
+use super::CleanupBackoffSeam;
+use super::{CleanupAttemptAdmission, TrackedKeyState};
+use crate::event::OwnedEvent;
 use crate::input::ReleaseOwnerProof;
 use smallvec::SmallVec;
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-fn verify_cleanup_probe_authority(
+#[derive(Clone, Copy)]
+enum CleanupMonotonicMark {
+    Instant(Instant),
+    #[cfg(any(test, feature = "test-support"))]
+    VirtualNs(u64),
+}
+
+impl CleanupMonotonicMark {
+    fn checked_add(self, delay: Duration) -> Option<Self> {
+        match self {
+            Self::Instant(instant) => instant.checked_add(delay).map(Self::Instant),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::VirtualNs(now_ns) => {
+                let delta_ns = u64::try_from(delay.as_nanos()).ok()?;
+                now_ns.checked_add(delta_ns).map(Self::VirtualNs)
+            }
+        }
+    }
+
+    fn remaining_until(self, deadline: Self) -> Option<Duration> {
+        match (self, deadline) {
+            (Self::Instant(now), Self::Instant(end)) => Some(end.saturating_duration_since(now)),
+            #[cfg(any(test, feature = "test-support"))]
+            (Self::VirtualNs(now_ns), Self::VirtualNs(end_ns)) => {
+                Some(Duration::from_nanos(end_ns.saturating_sub(now_ns)))
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            _ => None,
+        }
+    }
+}
+
+enum CleanupBackoffWaiter<'a> {
+    Event(&'a OwnedEvent),
+    #[cfg(any(test, feature = "test-support"))]
+    Custom(Arc<dyn CleanupBackoffSeam>),
+    /// Non-event fallback used only by test-only helpers (`release_all`, etc.)
+    /// or one-attempt recovery (`max_raw_up_calls == 1`, which never waits).
+    SleepFallback,
+}
+
+impl CleanupBackoffWaiter<'_> {
+    fn is_sleep_fallback(&self) -> bool {
+        matches!(self, Self::SleepFallback)
+    }
+
+    fn monotonic_now(&self) -> Option<CleanupMonotonicMark> {
+        match self {
+            Self::Event(_) => Some(CleanupMonotonicMark::Instant(Instant::now())),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Custom(seam) => seam.monotonic_now_ns().map(CleanupMonotonicMark::VirtualNs),
+            Self::SleepFallback => Some(CleanupMonotonicMark::Instant(Instant::now())),
+        }
+    }
+
+    fn wait_timeout(&self, remaining: Duration) -> Result<bool, u32> {
+        match self {
+            Self::Event(event) => event.wait_timeout(remaining),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Custom(seam) => seam.wait_timeout(remaining),
+            Self::SleepFallback => {
+                self.fallback_sleep(remaining);
+                Ok(false)
+            }
+        }
+    }
+
+    fn fallback_sleep(&self, duration: Duration) {
+        if duration.is_zero() {
+            return;
+        }
+        match self {
+            Self::Event(_) => std::thread::sleep(duration),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Custom(seam) => seam.fallback_sleep(duration),
+            Self::SleepFallback => {
+                #[cfg(not(test))]
+                std::thread::sleep(duration);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RoundBudgetSnapshot {
+    cumulative_raw_calls: u8,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_round_control(
     drain_control: &mut Option<
         &mut dyn FnMut() -> Result<super::super::outcome::CleanupDrainDecision, String>,
     >,
+    terminal_mode: &mut bool,
+    terminal_qpc_fallback: &mut bool,
+    allow_background_terminal_up: bool,
+    share_worker_terminal_budget: bool,
+    wait_failed: bool,
+    probe_authority_failure_observed: bool,
     foreground_match_observed: &mut bool,
+    last_probe_observation: Option<TerminalProbeVerdict>,
+    withheld_reason: &mut Option<String>,
     focus_withheld: &mut Option<CleanupFocusWithheld>,
+    needs_up: u16,
+    start_terminal_raw_invocations: u8,
+    start_terminal_background_invocations: u8,
+    raw_up_invocations: u8,
+    background_raw_up_invocations: u8,
+    max_raw_up_calls: u8,
+) -> Option<RoundBudgetSnapshot> {
+    let drain_decision = match drain_control.as_mut() {
+        Some(control) => match control() {
+            Ok(decision) => decision,
+            Err(reason) => {
+                if withheld_reason.is_none() {
+                    *withheld_reason = Some(reason);
+                }
+                return None;
+            }
+        },
+        None => super::super::outcome::CleanupDrainDecision::default(),
+    };
+    *terminal_mode |= drain_decision.terminal_requested;
+    *terminal_qpc_fallback |= *terminal_mode;
+    let effective_terminal = *terminal_mode;
+    let is_worker_terminal =
+        share_worker_terminal_budget && (*terminal_qpc_fallback || effective_terminal);
+    let background_terminal =
+        allow_background_terminal_up && effective_terminal && !drain_decision.origin_foreground;
+    if !drain_decision.origin_foreground && !background_terminal {
+        if probe_authority_failure_observed {
+            // A later NotForeground sample cannot erase an earlier
+            // non-focus authority failure from this bounded probe
+            // drain and turn the mixed evidence into a resumable
+            // focus-only deferral.
+            return None;
+        }
+        if withheld_reason.is_none() {
+            *withheld_reason = Some("tracked cleanup origin is not foreground".into());
+        }
+        if !effective_terminal && !wait_failed {
+            *focus_withheld = Some(CleanupFocusWithheld {
+                stage: if needs_up != 0 {
+                    CleanupFocusWithheldStage::BeforeUp
+                } else {
+                    CleanupFocusWithheldStage::BeforeProbe
+                },
+                foreground_restored_before_loss: *foreground_match_observed,
+                probe_observation: last_probe_observation,
+            });
+        }
+        return None;
+    }
+    if drain_decision.origin_foreground {
+        *foreground_match_observed = true;
+    }
+    let background_raw_calls_total = if is_worker_terminal {
+        start_terminal_background_invocations.saturating_add(background_raw_up_invocations)
+    } else {
+        background_raw_up_invocations
+    };
+    let total_raw_calls = if is_worker_terminal {
+        start_terminal_raw_invocations.saturating_add(raw_up_invocations)
+    } else {
+        raw_up_invocations
+    };
+    let cumulative_raw_calls = if background_terminal {
+        background_raw_calls_total
+    } else {
+        total_raw_calls
+    };
+    let raw_attempt_limit = if background_terminal {
+        1
+    } else {
+        max_raw_up_calls
+    };
+
+    if background_terminal
+        && (cumulative_raw_calls >= raw_attempt_limit || total_raw_calls >= max_raw_up_calls)
+    {
+        return None;
+    }
+    if needs_up != 0 && cumulative_raw_calls >= raw_attempt_limit {
+        return None;
+    }
+    // A background Stop's one safety Up is best-effort transport only;
+    // never use a background keyboard observation to discharge it.
+    if background_terminal && needs_up == 0 {
+        return None;
+    }
+    Some(RoundBudgetSnapshot {
+        cumulative_raw_calls,
+    })
+}
+
+struct ProbeAuthorityContext<'a, 'b> {
+    drain_control: &'a mut Option<
+        &'b mut dyn FnMut() -> Result<super::super::outcome::CleanupDrainDecision, String>,
+    >,
+    terminal_mode: &'a mut bool,
+    terminal_qpc_fallback: &'a mut bool,
+    wait_failed: bool,
+    foreground_match_observed: &'a mut bool,
+    focus_withheld: &'a mut Option<CleanupFocusWithheld>,
+}
+
+fn verify_cleanup_probe_authority(
+    ctx: &mut ProbeAuthorityContext<'_, '_>,
     stage: CleanupFocusWithheldStage,
     probe_observation: Option<TerminalProbeVerdict>,
 ) -> Result<(), String> {
-    let Some(control) = drain_control.as_mut() else {
+    let Some(control) = ctx.drain_control.as_mut() else {
         return Ok(());
     };
     let decision = control()?;
+    *ctx.terminal_mode |= decision.terminal_requested;
+    *ctx.terminal_qpc_fallback |= *ctx.terminal_mode;
     if !decision.origin_foreground {
-        if !decision.terminal_requested {
-            *focus_withheld = Some(CleanupFocusWithheld {
+        if !*ctx.terminal_mode && !ctx.wait_failed {
+            *ctx.focus_withheld = Some(CleanupFocusWithheld {
                 stage,
-                foreground_restored_before_loss: *foreground_match_observed,
+                foreground_restored_before_loss: *ctx.foreground_match_observed,
                 probe_observation,
             });
         }
         return Err("tracked cleanup origin is not foreground for physical probe".into());
     }
-    *foreground_match_observed = true;
+    *ctx.foreground_match_observed = true;
     Ok(())
 }
 
@@ -50,6 +260,20 @@ fn probe_verdict(reconciled: ReconciledRelease, unresolved_mask: u16) -> Termina
 }
 
 impl TrackedKeyState {
+    fn resolve_backoff_waiter<'a>(
+        &self,
+        interrupt: Option<&'a OwnedEvent>,
+    ) -> CleanupBackoffWaiter<'a> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(seam) = self.custom_cleanup_backoff.as_ref() {
+            return CleanupBackoffWaiter::Custom(Arc::clone(seam));
+        }
+        match interrupt {
+            Some(event) => CleanupBackoffWaiter::Event(event),
+            None => CleanupBackoffWaiter::SleepFallback,
+        }
+    }
+
     /// Terminal finalization may issue one bounded Up transport when QPC is
     /// unavailable, but it is restricted to this session's tracked mask.
     #[cfg(test)]
@@ -57,21 +281,24 @@ impl TrackedKeyState {
         &mut self,
         target_hwnd: isize,
     ) -> TerminalReleaseEvidence {
-        self.release_scope_with_qpc_fallback(target_hwnd, true, false, false, None, None, 4)
+        self.release_scope_with_qpc_fallback(target_hwnd, None, true, false, false, None, None, 4)
             .terminal_evidence()
     }
 
     /// Resumable cleanup shares its retry/probe reducer with terminal cleanup.
-    /// The worker callback is sampled after every delay and again immediately
-    /// before an admitted physical send, allowing Stop to upgrade this drain.
+    /// Retry backoffs wait on the worker's existing lifecycle `OwnedEvent` with
+    /// a fixed monotonic deadline per round so focus/control changes are
+    /// observed promptly without shortening configured minimum delays.
     pub fn release_tracked_with_attempt_admission_and_drain_control(
         &mut self,
         target_hwnd: isize,
+        interrupt: &OwnedEvent,
         mut admission: impl FnMut(u16, &ReleaseOwnerProof) -> Result<(), String>,
         mut drain_control: impl FnMut() -> Result<super::super::outcome::CleanupDrainDecision, String>,
     ) -> GuardedReleaseOutcome {
         self.release_scope_with_qpc_fallback(
             target_hwnd,
+            Some(interrupt),
             false,
             true,
             true,
@@ -92,6 +319,7 @@ impl TrackedKeyState {
     ) -> GuardedReleaseOutcome {
         self.release_scope_with_qpc_fallback(
             target_hwnd,
+            None,
             true,
             false,
             false,
@@ -102,16 +330,19 @@ impl TrackedKeyState {
     }
 
     /// Terminal cleanup with a fresh origin/foreground decision at each drain
-    /// boundary. The callback may classify a stop as background; this method
+    /// boundary and interruptible retry backoff on the worker's lifecycle
+    /// event. The callback may classify a stop as background; this method
     /// then sends at most one best-effort Up and retains its residual.
     pub fn release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         &mut self,
         target_hwnd: isize,
+        interrupt: &OwnedEvent,
         mut admission: impl FnMut(u16, &ReleaseOwnerProof) -> Result<(), String>,
         mut drain_control: impl FnMut() -> Result<super::super::outcome::CleanupDrainDecision, String>,
     ) -> GuardedReleaseOutcome {
         self.release_scope_with_qpc_fallback(
             target_hwnd,
+            Some(interrupt),
             true,
             true,
             true,
@@ -134,6 +365,7 @@ impl TrackedKeyState {
     ) -> GuardedReleaseOutcome {
         self.release_scope_with_qpc_fallback(
             target_hwnd,
+            None,
             true,
             false,
             false,
@@ -147,6 +379,7 @@ impl TrackedKeyState {
     fn release_scope_with_qpc_fallback(
         &mut self,
         target_hwnd: isize,
+        interrupt: Option<&OwnedEvent>,
         mut terminal_qpc_fallback: bool,
         allow_background_terminal_up: bool,
         share_worker_terminal_budget: bool,
@@ -179,6 +412,7 @@ impl TrackedKeyState {
                 probe_verdict: TerminalProbeVerdict::NotRequired,
                 withheld_reason: None,
                 focus_withheld: None,
+                wait_error: None,
                 needs_up_mask: 0,
                 needs_probe_mask: 0,
             };
@@ -210,6 +444,7 @@ impl TrackedKeyState {
                 probe_verdict: TerminalProbeVerdict::Inconclusive(needs_up | needs_probe),
                 withheld_reason: Some("tracked Up packet preparation failed".into()),
                 focus_withheld: None,
+                wait_error: None,
                 needs_up_mask: needs_up,
                 needs_probe_mask: needs_probe,
             };
@@ -217,8 +452,10 @@ impl TrackedKeyState {
 
         const RELEASE_RETRY_DELAYS_MS: [u64; 3] = [15, 50, 100];
 
+        let backoff_waiter = self.resolve_backoff_waiter(interrupt);
         let start_terminal_raw_invocations = self.terminal_raw_up_invocations;
         let start_terminal_background_invocations = self.terminal_background_raw_up_invocations;
+        let mut terminal_mode = terminal_qpc_fallback;
         let mut transport_anomaly = false;
         let mut final_probe_verdict = if needs_probe == 0 {
             TerminalProbeVerdict::NotRequired
@@ -228,6 +465,7 @@ impl TrackedKeyState {
         let mut terminal_send_attempts = SmallVec::<[TerminalSendAttemptEvidence; 4]>::new();
         let mut withheld_reason = None;
         let mut focus_withheld = None;
+        let mut wait_error: Option<String> = None;
         let mut probe_authority_failure_observed = false;
         let mut foreground_match_observed = false;
         let mut last_probe_observation = None;
@@ -240,92 +478,241 @@ impl TrackedKeyState {
         for attempt_idx in 0..usize::from(max_raw_up_calls) {
             let mut default_drain_control =
                 || Ok(super::super::outcome::CleanupDrainDecision::default());
-            let drain_decision = match drain_control.as_mut() {
-                Some(control) => match control() {
-                    Ok(decision) => decision,
-                    Err(reason) => {
-                        withheld_reason = Some(reason);
+
+            let round_budget = if attempt_idx == 0 {
+                let Some(budget) = evaluate_round_control(
+                    &mut drain_control,
+                    &mut terminal_mode,
+                    &mut terminal_qpc_fallback,
+                    allow_background_terminal_up,
+                    share_worker_terminal_budget,
+                    wait_error.is_some(),
+                    probe_authority_failure_observed,
+                    &mut foreground_match_observed,
+                    last_probe_observation,
+                    &mut withheld_reason,
+                    &mut focus_withheld,
+                    needs_up,
+                    start_terminal_raw_invocations,
+                    start_terminal_background_invocations,
+                    raw_up_invocations,
+                    background_raw_up_invocations,
+                    max_raw_up_calls,
+                ) else {
+                    break;
+                };
+                budget
+            } else {
+                let delay = Duration::from_millis(RELEASE_RETRY_DELAYS_MS[attempt_idx - 1]);
+                if backoff_waiter.is_sleep_fallback() || wait_error.is_some() {
+                    if evaluate_round_control(
+                        &mut drain_control,
+                        &mut terminal_mode,
+                        &mut terminal_qpc_fallback,
+                        allow_background_terminal_up,
+                        share_worker_terminal_budget,
+                        wait_error.is_some(),
+                        probe_authority_failure_observed,
+                        &mut foreground_match_observed,
+                        last_probe_observation,
+                        &mut withheld_reason,
+                        &mut focus_withheld,
+                        needs_up,
+                        start_terminal_raw_invocations,
+                        start_terminal_background_invocations,
+                        raw_up_invocations,
+                        background_raw_up_invocations,
+                        max_raw_up_calls,
+                    )
+                    .is_none()
+                    {
                         break;
                     }
-                },
-                None => default_drain_control().expect("default drain control is infallible"),
-            };
-            terminal_qpc_fallback |= drain_decision.terminal_requested;
-            let is_worker_terminal = share_worker_terminal_budget
-                && (terminal_qpc_fallback || drain_decision.terminal_requested);
-            let background_terminal = allow_background_terminal_up
-                && drain_decision.terminal_requested
-                && !drain_decision.origin_foreground;
-            if !drain_decision.origin_foreground && !background_terminal {
-                if probe_authority_failure_observed {
-                    // A later NotForeground sample cannot erase an earlier
-                    // non-focus authority failure from this bounded probe
-                    // drain and turn the mixed evidence into a resumable
-                    // focus-only deferral.
-                    break;
-                }
-                withheld_reason = Some("tracked cleanup origin is not foreground".into());
-                if !drain_decision.terminal_requested {
-                    focus_withheld = Some(CleanupFocusWithheld {
-                        stage: if needs_up != 0 {
-                            CleanupFocusWithheldStage::BeforeUp
-                        } else {
-                            CleanupFocusWithheldStage::BeforeProbe
-                        },
-                        foreground_restored_before_loss: foreground_match_observed,
-                        probe_observation: last_probe_observation,
-                    });
-                }
-                break;
-            }
-            if drain_decision.origin_foreground {
-                foreground_match_observed = true;
-            }
-            let cumulative_raw_calls = if is_worker_terminal {
-                if background_terminal {
-                    start_terminal_background_invocations
-                        .saturating_add(background_raw_up_invocations)
+                    backoff_waiter.fallback_sleep(delay);
+                    let Some(budget) = evaluate_round_control(
+                        &mut drain_control,
+                        &mut terminal_mode,
+                        &mut terminal_qpc_fallback,
+                        allow_background_terminal_up,
+                        share_worker_terminal_budget,
+                        wait_error.is_some(),
+                        probe_authority_failure_observed,
+                        &mut foreground_match_observed,
+                        last_probe_observation,
+                        &mut withheld_reason,
+                        &mut focus_withheld,
+                        needs_up,
+                        start_terminal_raw_invocations,
+                        start_terminal_background_invocations,
+                        raw_up_invocations,
+                        background_raw_up_invocations,
+                        max_raw_up_calls,
+                    ) else {
+                        break;
+                    };
+                    budget
                 } else {
-                    start_terminal_raw_invocations.saturating_add(raw_up_invocations)
+                    let deadline = backoff_waiter
+                        .monotonic_now()
+                        .and_then(|start| start.checked_add(delay));
+                    match deadline {
+                        None => {
+                            if wait_error.is_none() {
+                                wait_error =
+                                    Some("cleanup backoff monotonic deadline unavailable".into());
+                            }
+                            terminal_qpc_fallback = true;
+                            if evaluate_round_control(
+                                &mut drain_control,
+                                &mut terminal_mode,
+                                &mut terminal_qpc_fallback,
+                                allow_background_terminal_up,
+                                share_worker_terminal_budget,
+                                true,
+                                probe_authority_failure_observed,
+                                &mut foreground_match_observed,
+                                last_probe_observation,
+                                &mut withheld_reason,
+                                &mut focus_withheld,
+                                needs_up,
+                                start_terminal_raw_invocations,
+                                start_terminal_background_invocations,
+                                raw_up_invocations,
+                                background_raw_up_invocations,
+                                max_raw_up_calls,
+                            )
+                            .is_none()
+                            {
+                                break;
+                            }
+                            backoff_waiter.fallback_sleep(delay);
+                            let Some(budget) = evaluate_round_control(
+                                &mut drain_control,
+                                &mut terminal_mode,
+                                &mut terminal_qpc_fallback,
+                                allow_background_terminal_up,
+                                share_worker_terminal_budget,
+                                true,
+                                probe_authority_failure_observed,
+                                &mut foreground_match_observed,
+                                last_probe_observation,
+                                &mut withheld_reason,
+                                &mut focus_withheld,
+                                needs_up,
+                                start_terminal_raw_invocations,
+                                start_terminal_background_invocations,
+                                raw_up_invocations,
+                                background_raw_up_invocations,
+                                max_raw_up_calls,
+                            ) else {
+                                break;
+                            };
+                            budget
+                        }
+                        Some(deadline) => {
+                            let mut last_remaining = delay;
+                            let waited_budget = loop {
+                                let Some(current_budget) = evaluate_round_control(
+                                    &mut drain_control,
+                                    &mut terminal_mode,
+                                    &mut terminal_qpc_fallback,
+                                    allow_background_terminal_up,
+                                    share_worker_terminal_budget,
+                                    wait_error.is_some(),
+                                    probe_authority_failure_observed,
+                                    &mut foreground_match_observed,
+                                    last_probe_observation,
+                                    &mut withheld_reason,
+                                    &mut focus_withheld,
+                                    needs_up,
+                                    start_terminal_raw_invocations,
+                                    start_terminal_background_invocations,
+                                    raw_up_invocations,
+                                    background_raw_up_invocations,
+                                    max_raw_up_calls,
+                                ) else {
+                                    break None;
+                                };
+                                let Some(remaining) = backoff_waiter
+                                    .monotonic_now()
+                                    .and_then(|now| now.remaining_until(deadline))
+                                else {
+                                    if wait_error.is_none() {
+                                        wait_error = Some(
+                                            "cleanup backoff monotonic clock unavailable".into(),
+                                        );
+                                    }
+                                    terminal_qpc_fallback = true;
+                                    backoff_waiter.fallback_sleep(last_remaining.min(delay));
+                                    break evaluate_round_control(
+                                        &mut drain_control,
+                                        &mut terminal_mode,
+                                        &mut terminal_qpc_fallback,
+                                        allow_background_terminal_up,
+                                        share_worker_terminal_budget,
+                                        true,
+                                        probe_authority_failure_observed,
+                                        &mut foreground_match_observed,
+                                        last_probe_observation,
+                                        &mut withheld_reason,
+                                        &mut focus_withheld,
+                                        needs_up,
+                                        start_terminal_raw_invocations,
+                                        start_terminal_background_invocations,
+                                        raw_up_invocations,
+                                        background_raw_up_invocations,
+                                        max_raw_up_calls,
+                                    );
+                                };
+                                if remaining.is_zero() {
+                                    break Some(current_budget);
+                                }
+                                last_remaining = remaining;
+                                match backoff_waiter.wait_timeout(remaining) {
+                                    Ok(_signalled) => continue,
+                                    Err(win32_error) => {
+                                        if wait_error.is_none() {
+                                            wait_error = Some(format!(
+                                                "cleanup interrupt wait failed (Win32 error {win32_error})"
+                                            ));
+                                        }
+                                        terminal_qpc_fallback = true;
+                                        let fallback_remaining = backoff_waiter
+                                            .monotonic_now()
+                                            .and_then(|now| now.remaining_until(deadline))
+                                            .unwrap_or(remaining)
+                                            .min(delay);
+                                        backoff_waiter.fallback_sleep(fallback_remaining);
+                                        break evaluate_round_control(
+                                            &mut drain_control,
+                                            &mut terminal_mode,
+                                            &mut terminal_qpc_fallback,
+                                            allow_background_terminal_up,
+                                            share_worker_terminal_budget,
+                                            true,
+                                            probe_authority_failure_observed,
+                                            &mut foreground_match_observed,
+                                            last_probe_observation,
+                                            &mut withheld_reason,
+                                            &mut focus_withheld,
+                                            needs_up,
+                                            start_terminal_raw_invocations,
+                                            start_terminal_background_invocations,
+                                            raw_up_invocations,
+                                            background_raw_up_invocations,
+                                            max_raw_up_calls,
+                                        );
+                                    }
+                                }
+                            };
+                            let Some(budget) = waited_budget else {
+                                break;
+                            };
+                            budget
+                        }
+                    }
                 }
-            } else {
-                if background_terminal {
-                    background_raw_up_invocations
-                } else {
-                    raw_up_invocations
-                }
             };
-
-            let total_raw_calls = if is_worker_terminal {
-                start_terminal_raw_invocations.saturating_add(raw_up_invocations)
-            } else {
-                raw_up_invocations
-            };
-
-            let raw_attempt_limit = if background_terminal {
-                1
-            } else {
-                max_raw_up_calls
-            };
-
-            if background_terminal
-                && (cumulative_raw_calls >= raw_attempt_limit
-                    || total_raw_calls >= max_raw_up_calls)
-            {
-                break;
-            }
-            if needs_up != 0 && cumulative_raw_calls >= raw_attempt_limit {
-                break;
-            }
-            // A background Stop's one safety Up is best-effort transport only;
-            // never use a background keyboard observation to discharge it.
-            if background_terminal && needs_up == 0 {
-                break;
-            }
-
-            if attempt_idx > 0 {
-                release_retry_sleep(RELEASE_RETRY_DELAYS_MS[attempt_idx - 1]);
-            }
 
             if needs_up != 0 {
                 let previous_needs_up = needs_up;
@@ -353,7 +740,9 @@ impl TrackedKeyState {
                 let emitted = match self.do_emit_up_once(
                     prepared,
                     super::packet_send::CleanupSendContext {
+                        terminal_mode: &mut terminal_mode,
                         terminal_qpc_fallback: &mut terminal_qpc_fallback,
+                        wait_failed: wait_error.is_some(),
                         allow_background_terminal_up,
                         admission: attempt_admission,
                         drain_control: drain_control_callback,
@@ -362,13 +751,15 @@ impl TrackedKeyState {
                         last_probe_observation,
                         background_terminal_drain: &mut background_terminal_drain,
                         background_terminal_attempt: &mut background_terminal_attempt,
-                        raw_up_invocations: cumulative_raw_calls,
+                        raw_up_invocations: round_budget.cumulative_raw_calls,
                         attempts: &mut attempts,
                     },
                 ) {
                     Ok(emitted) => emitted,
                     Err(reason) => {
-                        withheld_reason = Some(reason);
+                        if withheld_reason.is_none() {
+                            withheld_reason = Some(reason);
+                        }
                         break;
                     }
                 };
@@ -447,10 +838,16 @@ impl TrackedKeyState {
             }
 
             if needs_probe != 0 {
+                let wait_failed = wait_error.is_some();
                 match verify_cleanup_probe_authority(
-                    &mut drain_control,
-                    &mut foreground_match_observed,
-                    &mut focus_withheld,
+                    &mut ProbeAuthorityContext {
+                        drain_control: &mut drain_control,
+                        terminal_mode: &mut terminal_mode,
+                        terminal_qpc_fallback: &mut terminal_qpc_fallback,
+                        wait_failed,
+                        foreground_match_observed: &mut foreground_match_observed,
+                        focus_withheld: &mut focus_withheld,
+                    },
                     CleanupFocusWithheldStage::BeforeProbe,
                     last_probe_observation,
                 ) {
@@ -461,7 +858,9 @@ impl TrackedKeyState {
                             // probe boundary. Keep the first non-focus reason.
                             focus_withheld = None;
                         } else if focus_loss_observed {
-                            withheld_reason = Some(reason);
+                            if withheld_reason.is_none() {
+                                withheld_reason = Some(reason);
+                            }
                         } else {
                             probe_authority_failure_observed = true;
                             if withheld_reason.is_none() {
@@ -484,9 +883,14 @@ impl TrackedKeyState {
                         let observed_probe = probe_verdict(reconciled, needs_probe);
                         last_probe_observation = Some(observed_probe);
                         match verify_cleanup_probe_authority(
-                            &mut drain_control,
-                            &mut foreground_match_observed,
-                            &mut focus_withheld,
+                            &mut ProbeAuthorityContext {
+                                drain_control: &mut drain_control,
+                                terminal_mode: &mut terminal_mode,
+                                terminal_qpc_fallback: &mut terminal_qpc_fallback,
+                                wait_failed,
+                                foreground_match_observed: &mut foreground_match_observed,
+                                focus_withheld: &mut focus_withheld,
+                            },
                             CleanupFocusWithheldStage::AfterProbe,
                             Some(observed_probe),
                         ) {
@@ -497,7 +901,9 @@ impl TrackedKeyState {
                                     // downgrade an earlier authority failure.
                                     focus_withheld = None;
                                 } else if focus_loss_observed {
-                                    withheld_reason = Some(reason);
+                                    if withheld_reason.is_none() {
+                                        withheld_reason = Some(reason);
+                                    }
                                 } else {
                                     probe_authority_failure_observed = true;
                                     if withheld_reason.is_none() {
@@ -570,6 +976,7 @@ impl TrackedKeyState {
                     },
                     withheld_reason: None,
                     focus_withheld: None,
+                    wait_error,
                     needs_up_mask: 0,
                     needs_probe_mask: 0,
                 };
@@ -617,6 +1024,7 @@ impl TrackedKeyState {
             probe_verdict: final_probe_verdict,
             withheld_reason,
             focus_withheld,
+            wait_error,
             needs_up_mask: needs_up,
             needs_probe_mask: needs_probe,
         }
@@ -624,7 +1032,7 @@ impl TrackedKeyState {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn release_all(&mut self, target_hwnd: isize) -> ReleaseAllOutcome {
-        self.release_scope_with_qpc_fallback(target_hwnd, false, false, false, None, None, 4)
+        self.release_scope_with_qpc_fallback(target_hwnd, None, false, false, false, None, None, 4)
             .release_outcome
     }
 }

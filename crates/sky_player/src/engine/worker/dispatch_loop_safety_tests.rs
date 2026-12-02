@@ -1036,9 +1036,12 @@ fn prior_probe_authority_failure_is_not_downgraded_by_later_focus_loss() {
             let authority_failure_at = if authority_failure_after_probe { 3 } else { 2 };
             let next_attempt_at = authority_failure_at + 1;
             let focus_loss_at = match focus_loss_boundary {
+                // Attempt 1 samples drain_control before waiting (next_attempt_at)
+                // and again after the 15 ms backoff deadline (next_attempt_at + 1),
+                // then brackets the physical probe (BeforeProbe / AfterProbe).
                 FocusLossBoundary::OuterDrain => next_attempt_at,
-                FocusLossBoundary::BeforeProbe => next_attempt_at + 1,
-                FocusLossBoundary::AfterProbe => next_attempt_at + 2,
+                FocusLossBoundary::BeforeProbe => next_attempt_at + 2,
+                FocusLossBoundary::AfterProbe => next_attempt_at + 3,
             };
             let mut drain_call = 0;
             let error = super::super::super::cleanup::suspend_scheduler_input(
@@ -1049,6 +1052,7 @@ fn prior_probe_authority_failure_is_not_downgraded_by_later_focus_loss() {
                     Some(origin),
                     true,
                 ),
+                &harness.interrupt,
                 || {
                     let current = drain_call;
                     drain_call += 1;
@@ -2418,5 +2422,236 @@ fn post_focus_race_hook_invalidates_target_up_only_focus_not_required_fails_clos
     assert!(
         cleanup.lock().expect("safety cleanup capture").is_empty(),
         "invalid target prevents unsafe key emission during terminal cleanup"
+    );
+}
+
+#[test]
+fn suspend_scheduler_input_refuses_resume_after_cleanup_wait_failure_even_when_released() {
+    use sky_dispatch_win32::input::{CleanupBackoffSeam, CleanupDrainDecision};
+    use std::sync::atomic::AtomicU64;
+    use std::time::Duration;
+
+    struct SingleWaitFailureSeam {
+        now_ns: AtomicU64,
+        fallback_sleeps_ms: std::sync::Mutex<Vec<u64>>,
+    }
+
+    impl CleanupBackoffSeam for SingleWaitFailureSeam {
+        fn monotonic_now_ns(&self) -> Option<u64> {
+            Some(self.now_ns.load(Ordering::Acquire))
+        }
+
+        fn wait_timeout(&self, _timeout: Duration) -> Result<bool, u32> {
+            self.now_ns.fetch_add(1_000_000, Ordering::AcqRel);
+            Err(6)
+        }
+
+        fn fallback_sleep(&self, duration: Duration) {
+            self.fallback_sleeps_ms
+                .lock()
+                .expect("fallback sleeps")
+                .push(duration.as_millis() as u64);
+            self.now_ns
+                .fetch_add(duration.as_nanos() as u64, Ordering::AcqRel);
+        }
+    }
+
+    let seam = Arc::new(SingleWaitFailureSeam {
+        now_ns: AtomicU64::new(0),
+        fallback_sleeps_ms: std::sync::Mutex::new(Vec::new()),
+    });
+    let chords = [test_chord(60, 0, 0x15)];
+    let mut harness = ProductionDispatchTestHarness::create_harness(&chords);
+    harness
+        .resources
+        .backend
+        .set_cleanup_backoff_seam(seam.clone());
+    harness.resources.backend.active_mask = 1;
+    harness
+        .resources
+        .scheduler
+        .on_send_completed(0, 1, TimelineTicks::from_raw(1))
+        .expect("seed active generation");
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_for_emitter = Arc::clone(&attempts);
+    harness.resources.backend.set_emitter(move |codes, _| {
+        let idx = attempts_for_emitter.fetch_add(1, Ordering::AcqRel);
+        sky_dispatch_win32::input::PlatformSendResult {
+            requested: codes.len() as u8,
+            inserted: if idx == 0 { 0 } else { codes.len() as u8 },
+            started_ticks: QpcTicks::ZERO,
+            completed_ticks: Some(QpcTicks::ZERO),
+            win32_error: if idx == 0 { 5 } else { 0 },
+            timing_error: None,
+        }
+    });
+    harness
+        .resources
+        .backend
+        .set_probe(|_, _| InstrumentPhysicalState::AllUp);
+
+    let origin = super::super::load_target_stamp(&harness.target).expect("origin");
+    let error = super::super::super::cleanup::suspend_scheduler_input(
+        &mut harness.resources.backend,
+        &mut harness.resources.scheduler,
+        super::super::super::cleanup::CleanupTarget::for_session(
+            &harness.target,
+            Some(origin),
+            harness.target.owner_process_identity_required(),
+        ),
+        &harness.interrupt,
+        || Ok(CleanupDrainDecision::default()),
+    )
+    .expect_err("wait failure must block resumable success even after clean release");
+
+    let super::super::super::cleanup::SchedulerCleanupError::Failed(message) = error else {
+        panic!("wait failure must not be downgraded to FocusWithheld");
+    };
+    assert!(
+        message.contains("cleanup interrupt wait failed (Win32 error 6)"),
+        "unexpected error message: {message}"
+    );
+    assert_eq!(harness.release_obligation_mask_for_test(), 0);
+    assert_eq!(*seam.fallback_sleeps_ms.lock().expect("sleeps"), vec![14]);
+}
+
+#[test]
+fn finalize_worker_preserves_cleanup_wait_failure_even_when_release_reconciles() {
+    use sky_dispatch_win32::input::CleanupBackoffSeam;
+    use std::sync::atomic::AtomicU64;
+    use std::time::Duration;
+
+    struct FinalizerWaitFailureSeam {
+        now_ns: AtomicU64,
+        fallback_sleeps_ms: std::sync::Mutex<Vec<u64>>,
+    }
+
+    impl CleanupBackoffSeam for FinalizerWaitFailureSeam {
+        fn monotonic_now_ns(&self) -> Option<u64> {
+            Some(self.now_ns.load(Ordering::Acquire))
+        }
+
+        fn wait_timeout(&self, _timeout: Duration) -> Result<bool, u32> {
+            self.now_ns.fetch_add(2_000_000, Ordering::AcqRel);
+            Err(6)
+        }
+
+        fn fallback_sleep(&self, duration: Duration) {
+            self.fallback_sleeps_ms
+                .lock()
+                .expect("fallback sleeps")
+                .push(duration.as_millis() as u64);
+            self.now_ns
+                .fetch_add(duration.as_nanos() as u64, Ordering::AcqRel);
+        }
+    }
+
+    let seam = Arc::new(FinalizerWaitFailureSeam {
+        now_ns: AtomicU64::new(0),
+        fallback_sleeps_ms: std::sync::Mutex::new(Vec::new()),
+    });
+    let chords = [test_chord(60, 0, 0x15)];
+    let mut harness = ProductionDispatchTestHarness::create_harness(&chords);
+    harness
+        .resources
+        .backend
+        .set_cleanup_backoff_seam(seam.clone());
+    harness.resources.backend.active_mask = 1;
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_for_emitter = Arc::clone(&attempts);
+    harness.resources.backend.set_emitter(move |codes, _| {
+        let idx = attempts_for_emitter.fetch_add(1, Ordering::AcqRel);
+        sky_dispatch_win32::input::PlatformSendResult {
+            requested: codes.len() as u8,
+            inserted: if idx == 0 { 0 } else { codes.len() as u8 },
+            started_ticks: QpcTicks::ZERO,
+            completed_ticks: Some(QpcTicks::ZERO),
+            win32_error: if idx == 0 { 5 } else { 0 },
+            timing_error: None,
+        }
+    });
+    harness
+        .resources
+        .backend
+        .set_probe(|_, _| InstrumentPhysicalState::AllUp);
+
+    let mut observation = super::super::super::FinalizeTestObservation::default();
+    let outcome_code = harness.finalize_worker_for_test(false, &mut observation);
+
+    assert_eq!(
+        outcome_code,
+        crate::engine::OUTCOME_ERROR,
+        "terminal outcome must remain Error when cleanup wait failed"
+    );
+    assert_eq!(
+        observation.release_obligation_mask, 0,
+        "bounded fallback still reconciled the tracked release"
+    );
+    assert!(
+        observation
+            .terminal_error
+            .as_deref()
+            .is_some_and(|err| err.contains("cleanup interrupt wait failed (Win32 error 6)")),
+        "terminal_error must retain wait failure: {:?}",
+        observation.terminal_error
+    );
+    assert_eq!(*seam.fallback_sleeps_ms.lock().expect("sleeps"), vec![13]);
+}
+
+#[test]
+fn finalize_worker_real_event_backoff_wakes_on_target_invalidation_without_physical_send() {
+    use sky_dispatch_win32::event::OwnedEvent;
+    use std::time::Duration;
+
+    let chords = [test_chord(60, 0, 0x15)];
+    let mut harness = ProductionDispatchTestHarness::create_harness(&chords);
+    harness.resources.backend.active_mask = 1;
+    let entered_second_backoff = Arc::new(OwnedEvent::new_auto_reset().expect("sync event"));
+    let entered_for_emitter = Arc::clone(&entered_second_backoff);
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_for_emitter = Arc::clone(&attempts);
+    harness.resources.backend.set_emitter(move |codes, _| {
+        let idx = attempts_for_emitter.fetch_add(1, Ordering::AcqRel);
+        if idx == 1 {
+            entered_for_emitter.signal();
+        }
+        sky_dispatch_win32::input::PlatformSendResult {
+            requested: codes.len() as u8,
+            inserted: 0,
+            started_ticks: QpcTicks::ZERO,
+            completed_ticks: Some(QpcTicks::ZERO),
+            win32_error: 5,
+            timing_error: None,
+        }
+    });
+
+    let target = Arc::clone(&harness.target);
+    let interrupt = Arc::clone(&harness.interrupt);
+    let signaller = std::thread::spawn(move || {
+        assert_eq!(
+            entered_second_backoff.wait_timeout(Duration::from_secs(5)),
+            Ok(true)
+        );
+        target.invalidate_target();
+        assert!(interrupt.signal());
+    });
+
+    let mut observation = super::super::super::FinalizeTestObservation::default();
+    let outcome_code = harness.finalize_worker_for_test(false, &mut observation);
+    signaller.join().expect("signaller joined");
+
+    assert_eq!(outcome_code, crate::engine::OUTCOME_ERROR);
+    assert_eq!(
+        attempts.load(Ordering::Acquire),
+        2,
+        "invalidating target and signalling interrupt during 50 ms backoff stops further retries"
+    );
+    assert_eq!(observation.release_obligation_mask, 1);
+    assert!(
+        observation.terminal_error.as_deref().is_some_and(|err| err
+            .contains("terminal tracked cleanup attempt withheld")
+            || err.contains("terminal release verification failed")),
+        "unexpected terminal error: {:?}",
+        observation.terminal_error
     );
 }

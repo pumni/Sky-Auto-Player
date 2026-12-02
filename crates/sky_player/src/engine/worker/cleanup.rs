@@ -16,6 +16,7 @@ use sky_dispatch_core::accounting::GenerationAccounting;
 use sky_dispatch_core::clock::PlaybackClockState;
 use sky_dispatch_core::executor::DispatchExecutor;
 use sky_dispatch_win32::clock::QpcClock;
+use sky_dispatch_win32::event::OwnedEvent;
 #[cfg(any(test, feature = "test-support"))]
 use sky_dispatch_win32::input::TerminalReleaseEvidence;
 use sky_dispatch_win32::input::{CleanupFocusWithheld, ReleaseAllOutcome, TerminalProbeVerdict};
@@ -101,6 +102,7 @@ pub(super) struct FinalizeState {
 
 pub(super) struct FinalizeSignals<'a> {
     pub(super) target: &'a SessionTarget,
+    pub(super) interrupt: &'a OwnedEvent,
     pub(super) skip_requested: &'a AtomicBool,
     pub(super) quit_requested: &'a AtomicBool,
     pub(super) panic_requested: &'a AtomicBool,
@@ -221,10 +223,12 @@ pub(crate) fn suspend_scheduler_input(
     backend: &mut TrackedKeyState,
     scheduler: &mut DispatchExecutor,
     cleanup_target: CleanupTarget<'_>,
+    interrupt: &OwnedEvent,
     drain_control: impl FnMut() -> Result<sky_dispatch_win32::input::CleanupDrainDecision, String>,
 ) -> Result<usize, SchedulerCleanupError> {
     let mut release = backend.release_tracked_with_attempt_admission_and_drain_control(
         cleanup_target.verification_hwnd,
+        interrupt,
         |_, release_owner| {
             let stamp = cleanup_target.expected_target.ok_or_else(|| {
                 "target generation unavailable before tracked safety Up".to_string()
@@ -239,6 +243,7 @@ pub(crate) fn suspend_scheduler_input(
         drain_control,
     );
     if let Some(mut observation) = release.focus_withheld
+        && release.wait_error.is_none()
         && !release.release_outcome.transport_anomaly
         && release
             .send_attempts
@@ -254,9 +259,20 @@ pub(crate) fn suspend_scheduler_input(
             cleanup_target.foreground_match_observed_before_drain;
         return Err(SchedulerCleanupError::FocusWithheld(observation));
     }
+    let wait_error = release.wait_error.take();
     if let Some(reason) = release.withheld_reason.take() {
+        let wait_suffix = wait_error
+            .as_deref()
+            .map(|error| format!("; wait_error={error}"))
+            .unwrap_or_default();
         return Err(SchedulerCleanupError::Failed(format!(
-            "tracked safety cleanup admission withheld: {reason}; outcome={:?}; send_attempts={:?}; probe={:?}",
+            "tracked safety cleanup admission withheld: {reason}{wait_suffix}; outcome={:?}; send_attempts={:?}; probe={:?}",
+            release.release_outcome, release.send_attempts, release.probe_verdict
+        )));
+    }
+    if let Some(error) = wait_error {
+        return Err(SchedulerCleanupError::Failed(format!(
+            "tracked safety cleanup wait failed; Resume admission is withheld: {error}; outcome={:?}; send_attempts={:?}; probe={:?}",
             release.release_outcome, release.send_attempts, release.probe_verdict
         )));
     }

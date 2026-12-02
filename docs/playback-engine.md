@@ -340,6 +340,20 @@ only to **needs_up**; **needs_probe** can be probed but never causes another Up.
 A Held or Inconclusive probe keeps the residual unresolved. No cleanup path
 releases keys outside the session journal.
 
+Retry backoffs between cleanup rounds (`15`, `50`, and `100` ms; first attempt
+immediate; zero waits for an empty journal) wait on the worker's existing
+lifecycle `OwnedEvent` against a fixed monotonic deadline per round across all
+worker-owned cleanup paths (startup abort, in-loop anomaly, pause/resume, and
+terminal finalizer). A lifecycle signal prompts immediate authority and control
+re-evaluation—allowing qualified resumable focus-only deferral or terminal
+upgrade/exit without waiting out the remaining delay—while never authorizing an
+early raw Up/probe or resetting the round deadline on non-material wakes. An
+event-wait or monotonic-deadline failure is distinct from timeout: it records
+the first failure, refuses resumable deferral and Resume admission, uses at
+most one bounded remaining-delay sleep fallback for that round without granting
+new background authority or extra raw-call budget, and remains reported even if
+bounded terminal cleanup reconciles the tracked release.
+
 Before and after each physical release probe, cleanup revalidates the retained
 origin process/window proof and, where required, the exact foreground HWND/PID.
 Only a probe bracketed by current authority may clear `needs_probe`; authority

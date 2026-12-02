@@ -64,6 +64,7 @@ fn resumable_cleanup_records_positive_focus_loss_before_first_up() {
 
     let outcome = backend.release_tracked_with_attempt_admission_and_drain_control(
         TARGET,
+        &super::cleanup_backoff::test_interrupt(),
         |_, _| Ok(()),
         || {
             Ok(crate::input::CleanupDrainDecision {
@@ -112,9 +113,11 @@ fn resumable_cleanup_preserves_probe_only_obligation_after_fresh_focus_loss() {
         InstrumentPhysicalState::AllUp
     });
 
+    let interrupt = super::cleanup_backoff::test_interrupt();
     let mut drain_sample = 0;
     let deferred = backend.release_tracked_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
             let sample = drain_sample;
@@ -146,6 +149,7 @@ fn resumable_cleanup_preserves_probe_only_obligation_after_fresh_focus_loss() {
 
     let recovered = backend.release_tracked_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
             Ok(crate::input::CleanupDrainDecision {
@@ -182,6 +186,7 @@ fn resumable_cleanup_does_not_hide_held_probe_when_focus_is_lost_after_probe() {
     let mut drain_sample = 0;
     let outcome = backend.release_tracked_with_attempt_admission_and_drain_control(
         TARGET,
+        &super::cleanup_backoff::test_interrupt(),
         |_, _| Ok(()),
         || {
             let sample = drain_sample;
@@ -1079,6 +1084,7 @@ fn stop_upgrades_a_pause_drain_without_resetting_its_bounded_sender() {
     let drain_sample = Cell::new(0usize);
     let outcome = backend.release_tracked_with_attempt_admission_and_drain_control(
         TARGET,
+        &super::cleanup_backoff::test_interrupt(),
         |_, proof| {
             assert_eq!(proof.target_hwnd(), TARGET);
             Ok(())
@@ -1105,7 +1111,6 @@ fn stop_upgrades_a_pause_drain_without_resetting_its_bounded_sender() {
 
 #[test]
 fn partial_first_cleanup_2_plus_2_never_exceeds_four_raw_calls() {
-    use std::cell::Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const TARGET: isize = 120;
@@ -1130,17 +1135,16 @@ fn partial_first_cleanup_2_plus_2_never_exceeds_four_raw_calls() {
     });
     backend.set_probe(|_, _| InstrumentPhysicalState::Held(smallvec::smallvec![0x15]));
 
-    let drain_samples = Cell::new(0usize);
+    let interrupt = super::cleanup_backoff::test_interrupt();
     let outcome1 = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, proof| {
             assert_eq!(proof.target_hwnd(), TARGET);
             Ok(())
         },
         || {
-            let sample = drain_samples.get();
-            drain_samples.set(sample + 1);
-            if sample >= 4 {
+            if raw_calls.load(Ordering::Acquire) >= 2 {
                 Err("transient drain error before 3rd attempt".into())
             } else {
                 Ok(crate::input::CleanupDrainDecision {
@@ -1159,6 +1163,7 @@ fn partial_first_cleanup_2_plus_2_never_exceeds_four_raw_calls() {
 
     let outcome2 = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, proof| {
             assert_eq!(proof.target_hwnd(), TARGET);
             Ok(())
@@ -1196,7 +1201,6 @@ fn partial_first_cleanup_2_plus_2_never_exceeds_four_raw_calls() {
 
 #[test]
 fn partial_first_cleanup_1_plus_3_never_exceeds_four_raw_calls() {
-    use std::cell::Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const TARGET: isize = 121;
@@ -1221,14 +1225,13 @@ fn partial_first_cleanup_1_plus_3_never_exceeds_four_raw_calls() {
     });
     backend.set_probe(|_, _| InstrumentPhysicalState::Held(smallvec::smallvec![0x15]));
 
-    let drain_samples = Cell::new(0usize);
+    let interrupt = super::cleanup_backoff::test_interrupt();
     let outcome1 = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
-            let sample = drain_samples.get();
-            drain_samples.set(sample + 1);
-            if sample >= 2 {
+            if raw_calls.load(Ordering::Acquire) >= 1 {
                 Err("transient drain error after 1 attempt".into())
             } else {
                 Ok(crate::input::CleanupDrainDecision {
@@ -1245,6 +1248,7 @@ fn partial_first_cleanup_1_plus_3_never_exceeds_four_raw_calls() {
 
     let outcome2 = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
             Ok(crate::input::CleanupDrainDecision {
@@ -1270,7 +1274,6 @@ fn partial_first_cleanup_1_plus_3_never_exceeds_four_raw_calls() {
 
 #[test]
 fn partial_first_cleanup_3_plus_1_never_exceeds_four_raw_calls() {
-    use std::cell::Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const TARGET: isize = 122;
@@ -1295,14 +1298,13 @@ fn partial_first_cleanup_3_plus_1_never_exceeds_four_raw_calls() {
     });
     backend.set_probe(|_, _| InstrumentPhysicalState::Held(smallvec::smallvec![0x15]));
 
-    let drain_samples = Cell::new(0usize);
+    let interrupt = super::cleanup_backoff::test_interrupt();
     let outcome1 = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
-            let sample = drain_samples.get();
-            drain_samples.set(sample + 1);
-            if sample >= 6 {
+            if raw_calls.load(Ordering::Acquire) >= 3 {
                 Err("transient drain error after 3 attempts".into())
             } else {
                 Ok(crate::input::CleanupDrainDecision {
@@ -1319,6 +1321,7 @@ fn partial_first_cleanup_3_plus_1_never_exceeds_four_raw_calls() {
 
     let outcome2 = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
             Ok(crate::input::CleanupDrainDecision {
@@ -1369,9 +1372,11 @@ fn stop_upgrade_between_outer_and_inner_pre_send_sample_counts_against_budget() 
     });
     backend.set_probe(|_, _| InstrumentPhysicalState::Held(smallvec::smallvec![0x15]));
 
+    let interrupt = super::cleanup_backoff::test_interrupt();
     let drain_samples = Cell::new(0usize);
     let outcome1 = backend.release_tracked_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
             let sample = drain_samples.get();
@@ -1399,6 +1404,7 @@ fn stop_upgrade_between_outer_and_inner_pre_send_sample_counts_against_budget() 
 
     let outcome2 = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
             Ok(crate::input::CleanupDrainDecision {
@@ -1462,8 +1468,10 @@ fn qpc_late_promotion_reconciles_prior_calls_and_finalizer_sends_zero() {
     });
     backend.set_probe(|_, _| InstrumentPhysicalState::Held(smallvec::smallvec![0x15]));
 
+    let interrupt = super::cleanup_backoff::test_interrupt();
     let outcome1 = backend.release_tracked_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
             Ok(crate::input::CleanupDrainDecision {
@@ -1487,6 +1495,7 @@ fn qpc_late_promotion_reconciles_prior_calls_and_finalizer_sends_zero() {
 
     let outcome2 = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
             Ok(crate::input::CleanupDrainDecision {
@@ -1546,21 +1555,30 @@ fn inner_stop_with_foreground_loss_refusal_adopts_prior_calls() {
     });
     backend.set_probe(|_, _| InstrumentPhysicalState::Held(smallvec::smallvec![0x15]));
 
-    let drain_samples = Cell::new(0usize);
+    let interrupt = super::cleanup_backoff::test_interrupt();
+    let after_two_samples = Cell::new(0usize);
     let outcome1 = backend.release_tracked_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
-            let sample = drain_samples.get();
-            drain_samples.set(sample + 1);
-            // First 2 attempts: outer check (0, 2) and inner checks (1, 3) are resumable.
-            // Attempt 3: outer check (4) says resumable, but inner check (5) promotes to Stop with foreground loss.
-            match sample {
-                0..=4 => Ok(crate::input::CleanupDrainDecision {
+            // First 2 attempts are resumable foreground; on attempt 3, pre-wait
+            // and post-wait outer checks are resumable, then the inner send
+            // check promotes to Stop with foreground loss.
+            if raw_calls.load(Ordering::Acquire) < 2 {
+                return Ok(crate::input::CleanupDrainDecision {
+                    terminal_requested: false,
+                    origin_foreground: true,
+                });
+            }
+            let post_two = after_two_samples.get();
+            after_two_samples.set(post_two + 1);
+            match post_two {
+                0 | 1 => Ok(crate::input::CleanupDrainDecision {
                     terminal_requested: false,
                     origin_foreground: true,
                 }),
-                5 => Ok(crate::input::CleanupDrainDecision {
+                2 => Ok(crate::input::CleanupDrainDecision {
                     terminal_requested: true,
                     origin_foreground: false,
                 }),
@@ -1582,6 +1600,7 @@ fn inner_stop_with_foreground_loss_refusal_adopts_prior_calls() {
 
     let outcome2 = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, _| Ok(()),
         || {
             Ok(crate::input::CleanupDrainDecision {
@@ -1639,6 +1658,7 @@ fn terminal_background_drain_sends_one_best_effort_up_and_keeps_probe_residual()
     let mut drain_samples = 0;
     let outcome = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &super::cleanup_backoff::test_interrupt(),
         |_, proof| {
             assert_eq!(proof.target_hwnd(), TARGET);
             Ok(())
@@ -1698,9 +1718,11 @@ fn final_background_admission_consumes_budget_after_foreground_precheck() {
     });
     backend.set_probe(|_, _| InstrumentPhysicalState::Inconclusive);
 
+    let interrupt = super::cleanup_backoff::test_interrupt();
     let mut drain_samples = 0;
     let first = backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
         TARGET,
+        &interrupt,
         |_, proof| {
             assert_eq!(proof.target_hwnd(), TARGET);
             Ok(())
@@ -1734,6 +1756,7 @@ fn final_background_admission_consumes_budget_after_foreground_precheck() {
     let finalizer = backend
         .release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
             TARGET,
+            &interrupt,
             |_, proof| {
                 assert_eq!(proof.target_hwnd(), TARGET);
                 Ok(())
@@ -1854,6 +1877,7 @@ fn origin_drift_at_the_final_send_boundary_withholds_the_up() {
     let admission_calls = Cell::new(0usize);
     let outcome = backend.release_tracked_with_attempt_admission_and_drain_control(
         TARGET,
+        &super::cleanup_backoff::test_interrupt(),
         |_, proof| {
             admission_calls.set(admission_calls.get() + 1);
             assert!(origin_for_admission.load(Ordering::Acquire));

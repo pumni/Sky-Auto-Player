@@ -87,6 +87,7 @@ impl Worker<'_> {
             },
             signals: FinalizeSignals {
                 target: &shared.target,
+                interrupt: &shared.commands.interrupt,
                 skip_requested: &shared.commands.skip_requested,
                 quit_requested: &shared.commands.quit_requested,
                 panic_requested: &shared.commands.panic_requested,

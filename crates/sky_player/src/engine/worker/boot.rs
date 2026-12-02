@@ -205,6 +205,7 @@ pub(super) fn initialize(worker: &mut Worker<'_>, wait_fault: bool) -> u8 {
                         Some(release_target_stamp),
                         require_owner_identity,
                     ),
+                    &shared.commands.interrupt,
                     trigger,
                     format!("startup cancelled: {}", trigger.as_str()),
                 )
@@ -221,6 +222,7 @@ pub(super) fn initialize(worker: &mut Worker<'_>, wait_fault: bool) -> u8 {
                         Some(release_target_stamp),
                         require_owner_identity,
                     ),
+                    &shared.commands.interrupt,
                     primary_error,
                 )
             }

@@ -448,6 +448,7 @@ impl ProductionDispatchTestHarness {
             target: &self.target,
             config: &self.config,
             control: DispatchControlSignals {
+                interrupt: &self.interrupt,
                 focus_active: &self.focus_active,
                 quit_requested: &self.quit_requested,
                 skip_requested: &self.skip_requested,
@@ -665,6 +666,7 @@ impl ProductionDispatchTestHarness {
             expected_target,
             self.config.focus.require_focus,
             self.target.hwnd_for_safety_release(),
+            &self.interrupt,
         )
     }
 
@@ -850,6 +852,7 @@ impl ProductionDispatchTestHarness {
             resources,
             runtime,
             target,
+            interrupt,
             quit_requested,
             skip_requested,
             panic_requested,
@@ -862,6 +865,7 @@ impl ProductionDispatchTestHarness {
         crate::engine::worker::finalize_worker_for_test(
             resources,
             &target,
+            &interrupt,
             &skip_requested,
             &quit_requested,
             &panic_requested,

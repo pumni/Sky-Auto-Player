@@ -297,7 +297,9 @@ pub struct TerminalReleaseEvidence {
 /// Result of a tracked cleanup whose caller revalidates the immutable release
 /// origin immediately before each physical Up attempt. A withheld attempt is
 /// reported separately from `send_attempts`, which contains only admitted
-/// sender calls and their raw transport/QPC evidence.
+/// sender calls and their raw transport/QPC evidence. Any interrupt/clock wait
+/// failure during retry backoff is preserved in `wait_error` even if a bounded
+/// terminal fallback subsequently reconciles the tracked release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuardedReleaseOutcome {
     pub release_outcome: ReleaseAllOutcome,
@@ -305,6 +307,7 @@ pub struct GuardedReleaseOutcome {
     pub probe_verdict: TerminalProbeVerdict,
     pub withheld_reason: Option<String>,
     pub focus_withheld: Option<CleanupFocusWithheld>,
+    pub wait_error: Option<String>,
     pub needs_up_mask: u16,
     pub needs_probe_mask: u16,
 }

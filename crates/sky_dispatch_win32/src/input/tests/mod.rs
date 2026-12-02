@@ -9,12 +9,12 @@ use super::scan_code::{
     FULL_INSTRUMENT_MASK, PHYSICAL_INSTRUMENT_SCAN_CODES, key_mask, scan_codes_from_mask,
     valid_instrument_scan_code,
 };
-use super::tracked::TEST_RELEASE_SLEEP_COUNT;
 use crate::clock::{QpcError, QpcTicks};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod cleanup;
+mod cleanup_backoff;
 mod cleanup_reconciliation;
 mod recovery;
 mod tracked;
@@ -303,9 +303,8 @@ fn tracked_cleanup_does_not_call_full_cleanup() {
 }
 
 #[test]
-fn clean_first_attempt_has_no_sleep() {
-    TEST_RELEASE_SLEEP_COUNT.store(0, Ordering::Relaxed);
-
+fn clean_first_attempt_has_no_backoff_wait() {
+    let backoff = cleanup_backoff::DeterministicBackoff::new();
     let mut state = TrackedKeyState::with_emitter(|codes, _| PlatformSendResult {
         requested: codes.len() as u8,
         inserted: codes.len() as u8,
@@ -314,12 +313,15 @@ fn clean_first_attempt_has_no_sleep() {
         win32_error: 0,
         timing_error: None,
     });
+    state.set_cleanup_backoff_seam(backoff.clone());
     state.custom_probe = Some(Box::new(|_, _| InstrumentPhysicalState::AllUp));
     state.active_mask = 0x0001;
 
     let outcome = state.release_all(0);
     assert!(outcome.released_successfully);
-    assert_eq!(TEST_RELEASE_SLEEP_COUNT.load(Ordering::Relaxed), 0);
+    assert!(backoff.wait_calls_ms().is_empty());
+    assert!(backoff.fallback_sleeps_ms().is_empty());
+    assert_eq!(backoff.now_ms(), 0);
 }
 
 #[test]
@@ -430,22 +432,34 @@ fn cleanup_probe_count_is_bounded() {
 }
 
 #[test]
-fn cleanup_sleep_count_is_bounded() {
-    TEST_RELEASE_SLEEP_COUNT.store(0, Ordering::Relaxed);
+fn cleanup_backoff_schedule_and_attempt_deadlines_are_bounded() {
+    let backoff = cleanup_backoff::DeterministicBackoff::new();
+    let attempt_times = Arc::new(Mutex::new(Vec::new()));
+    let attempt_times_clone = Arc::clone(&attempt_times);
+    let backoff_for_emitter = Arc::clone(&backoff);
 
-    let mut state = TrackedKeyState::with_emitter(|codes, _| PlatformSendResult {
-        requested: codes.len() as u8,
-        inserted: 0,
-        started_ticks: QpcTicks::ZERO,
-        completed_ticks: Some(QpcTicks::ZERO),
-        win32_error: 5,
-        timing_error: None,
+    let mut state = TrackedKeyState::with_emitter(move |codes, _| {
+        attempt_times_clone
+            .lock()
+            .unwrap()
+            .push(backoff_for_emitter.now_ms());
+        PlatformSendResult {
+            requested: codes.len() as u8,
+            inserted: 0,
+            started_ticks: QpcTicks::ZERO,
+            completed_ticks: Some(QpcTicks::ZERO),
+            win32_error: 5,
+            timing_error: None,
+        }
     });
+    state.set_cleanup_backoff_seam(backoff.clone());
     state.active_mask = 0x0001;
 
     let outcome = state.release_all(0);
     assert!(!outcome.released_successfully);
-    assert_eq!(TEST_RELEASE_SLEEP_COUNT.load(Ordering::Relaxed), 3);
+    assert_eq!(backoff.wait_calls_ms(), vec![15, 50, 100]);
+    assert!(backoff.fallback_sleeps_ms().is_empty());
+    assert_eq!(*attempt_times.lock().unwrap(), vec![0, 15, 65, 165]);
 }
 
 #[test]

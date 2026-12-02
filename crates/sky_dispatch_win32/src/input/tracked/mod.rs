@@ -46,48 +46,28 @@ pub type PreflightPhysicalMaskProbe = Box<dyn Fn() -> u16 + Send + Sync>;
 #[cfg(any(test, feature = "test-support"))]
 pub type ModifierKeyStateQuery = Box<dyn Fn(i32) -> i16 + Send + Sync>;
 
+/// Test-only deterministic monotonic clock and event-wait seam for tracked
+/// cleanup retry backoff. Production paths borrow the worker's `OwnedEvent`
+/// directly and never install this seam.
+#[cfg(any(test, feature = "test-support"))]
+pub trait CleanupBackoffSeam: Send + Sync {
+    /// Current monotonic time in nanoseconds, or `None` to simulate a
+    /// monotonic clock/deadline fault.
+    fn monotonic_now_ns(&self) -> Option<u64>;
+
+    /// Wait up to `timeout` for a lifecycle interrupt. Returns `Ok(true)` on
+    /// signal, `Ok(false)` on timeout, or `Err(win32_error)` on wait failure.
+    fn wait_timeout(&self, timeout: std::time::Duration) -> Result<bool, u32>;
+
+    /// Bounded remaining-delay sleep fallback invoked at most once per round
+    /// after an event-wait or monotonic-deadline failure.
+    fn fallback_sleep(&self, duration: std::time::Duration);
+}
+
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::Arc;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::AtomicBool;
-
-#[cfg(test)]
-std::thread_local! {
-    static TEST_RELEASE_SLEEP_COUNT_VALUE: std::cell::Cell<usize> = const {
-        std::cell::Cell::new(0)
-    };
-}
-
-#[cfg(test)]
-pub(crate) struct TestReleaseSleepCount;
-
-#[cfg(test)]
-impl TestReleaseSleepCount {
-    pub(crate) fn store(&self, value: usize, _ordering: std::sync::atomic::Ordering) {
-        TEST_RELEASE_SLEEP_COUNT_VALUE.set(value);
-    }
-
-    pub(crate) fn load(&self, _ordering: std::sync::atomic::Ordering) -> usize {
-        TEST_RELEASE_SLEEP_COUNT_VALUE.get()
-    }
-
-    fn increment(&self) {
-        TEST_RELEASE_SLEEP_COUNT_VALUE.set(TEST_RELEASE_SLEEP_COUNT_VALUE.get() + 1);
-    }
-}
-
-#[cfg(test)]
-pub(crate) static TEST_RELEASE_SLEEP_COUNT: TestReleaseSleepCount = TestReleaseSleepCount;
-
-#[cfg(not(test))]
-fn release_retry_sleep(ms: u64) {
-    std::thread::sleep(std::time::Duration::from_millis(ms));
-}
-
-#[cfg(test)]
-fn release_retry_sleep(_ms: u64) {
-    TEST_RELEASE_SLEEP_COUNT.increment();
-}
 
 #[derive(Default)]
 pub struct TrackedKeyState {
@@ -153,6 +133,8 @@ pub struct TrackedKeyState {
     pub(crate) prepared_packet_ambiguity_mask: Option<u16>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) prepared_send_panic_point: Option<PreparedSendPanicPoint>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) custom_cleanup_backoff: Option<Arc<dyn CleanupBackoffSeam>>,
     qpc_clock: Option<crate::clock::QpcClock>,
 }
 

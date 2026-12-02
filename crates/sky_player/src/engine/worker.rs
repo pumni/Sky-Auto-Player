@@ -113,6 +113,7 @@ pub(crate) fn process_command_control_for_test(
 pub(crate) fn finalize_worker_for_test(
     resources: WorkerResources,
     target: &crate::engine::shared::SessionTarget,
+    interrupt: &sky_dispatch_win32::event::OwnedEvent,
     skip_requested: &AtomicBool,
     quit_requested: &AtomicBool,
     panic_requested: &AtomicBool,
@@ -158,6 +159,7 @@ pub(crate) fn finalize_worker_for_test(
             },
             signals: FinalizeSignals {
                 target,
+                interrupt,
                 skip_requested,
                 quit_requested,
                 panic_requested,
