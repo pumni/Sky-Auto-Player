@@ -155,7 +155,7 @@ $sessionTimingFloors = if ($isDispatchCleanupM3) {
 } elseif ($isPlaybackCoreLifecycle) {
     Assert-PlaybackCoreLifecycleSessionIdentity -Scenario $Scenario -Workload $Workload `
         -TimingMarginUs $TimingMarginUs -GameFps $GameFps -SampleSeconds $SampleSeconds `
-        -ProfileVersion $playbackCoreProfile.Version
+        -ProfileVersion $playbackCoreProfile.Version -PilotChordWidth $PilotChordWidth
 } elseif ($isChordWidthPilotV1) {
     @{ expected_hold_us = 17167; configured_H_us = 17167 }
 } else { $null }

@@ -1766,6 +1766,13 @@ $caseRunnerPreflightIndex = $playbackCoreCaseRunnerSource.IndexOf("Write-Output 
 $caseRunnerSinkStartIndex = $playbackCoreCaseRunnerSource.IndexOf('$sinkProcess = Start-Process', [System.StringComparison]::Ordinal)
 $caseRunnerHarnessStartIndex = $playbackCoreCaseRunnerSource.IndexOf('@(& $harness @harnessArgs', [System.StringComparison]::Ordinal)
 $caseRunnerOutputCreateIndex = $playbackCoreCaseRunnerSource.IndexOf('New-Item -ItemType Directory -Force -Path $runDir', [System.StringComparison]::Ordinal)
+$caseRunnerTimingFloorStartIndex = $playbackCoreCaseRunnerSource.IndexOf('$sessionTimingFloors = if (', [System.StringComparison]::Ordinal)
+$caseRunnerTimingFloorEndIndex = if ($caseRunnerTimingFloorStartIndex -ge 0) {
+    $playbackCoreCaseRunnerSource.IndexOf('} elseif ($isChordWidthPilotV1)', $caseRunnerTimingFloorStartIndex, [System.StringComparison]::Ordinal)
+} else { -1 }
+$caseRunnerTimingFloorSource = if ($caseRunnerTimingFloorStartIndex -ge 0 -and $caseRunnerTimingFloorEndIndex -gt $caseRunnerTimingFloorStartIndex) {
+    $playbackCoreCaseRunnerSource.Substring($caseRunnerTimingFloorStartIndex, $caseRunnerTimingFloorEndIndex - $caseRunnerTimingFloorStartIndex)
+} else { '' }
 if (-not $playbackCoreCaseRunnerSource.Contains('[switch]$PreflightOnly') -or
     -not $playbackCoreCaseRunnerSource.Contains('$expectedHarnessManifestSchemaVersion = if ($isPlaybackCoreLifecycle)') -or
     -not $playbackCoreCaseRunnerSource.Contains('$playbackCoreProfile.HarnessManifestSchemaVersion') -or
@@ -1778,6 +1785,7 @@ if (-not $playbackCoreCaseRunnerSource.Contains('[switch]$PreflightOnly') -or
     -not $playbackCoreCaseRunnerSource.Contains('$expectedObserverMode = if ($TimingObserverForQualification -or $isPlaybackCoreLifecycleV4) { ''qualification-on'' } else { ''off'' }') -or
     -not $playbackCoreCaseRunnerSource.Contains("`$harnessArgs += '--operator-foreground-only'") -or
     -not $playbackCoreCaseRunnerSource.Contains("if (`$isManualForegroundOnly) { `$sinkArgv += '-ManualFocusOnly' }") -or
+    -not $caseRunnerTimingFloorSource.Contains('-PilotChordWidth $PilotChordWidth') -or
     $playbackCoreCaseRunnerSource.Contains("this run\x27s ReceiveOnly") -or
     $caseRunnerPreflightIndex -lt 0 -or $caseRunnerSinkStartIndex -lt $caseRunnerPreflightIndex -or
     $caseRunnerHarnessStartIndex -lt $caseRunnerPreflightIndex -or $caseRunnerOutputCreateIndex -lt $caseRunnerPreflightIndex) {
