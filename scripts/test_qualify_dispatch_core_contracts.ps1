@@ -27,6 +27,57 @@ foreach ($scriptName in @('build_dispatch_core_harness.ps1', 'run_native_accepta
 }
 
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$removedNativeLifecycleProfile = 'NativeInputLifecycleV1'
+$profileAdmissionRoot = Join-Path $env:TEMP ('retired-native-profile-admission-' + [guid]::NewGuid().ToString('N'))
+$profileAdmissionCases = @(
+    [pscustomobject]@{
+        Name = 'qualifier'
+        ScriptPath = Join-Path $PSScriptRoot 'qualify_dispatch_core.ps1'
+        OutputRoot = Join-Path $profileAdmissionRoot 'qualifier-output'
+        Arguments = @{
+            Stage = 'Canary'
+            CandidateManifest = Join-Path $profileAdmissionRoot 'candidate.json'
+            PlanOnly = $true
+        }
+    },
+    [pscustomobject]@{
+        Name = 'case runner'
+        ScriptPath = Join-Path $PSScriptRoot 'run_native_acceptance_case.ps1'
+        OutputRoot = Join-Path $profileAdmissionRoot 'case-output'
+        Arguments = @{
+            Scenario = 'canonical-single'
+            Workload = 'canonical-single'
+            TimingMarginUs = 500
+            PreflightOnly = $true
+        }
+    }
+)
+foreach ($profileAdmissionCase in $profileAdmissionCases) {
+    $parameterRejectedProfile = $false
+    $profileAdmissionArguments = @{
+        QualificationProfile = $removedNativeLifecycleProfile
+        OutputRoot = $profileAdmissionCase.OutputRoot
+    }
+    foreach ($parameterName in $profileAdmissionCase.Arguments.Keys) {
+        $profileAdmissionArguments[$parameterName] = $profileAdmissionCase.Arguments[$parameterName]
+    }
+    try {
+        & $profileAdmissionCase.ScriptPath @profileAdmissionArguments
+    } catch {
+        $parameterRejectedProfile =
+            $_.FullyQualifiedErrorId -like 'ParameterArgumentValidationError,*' -and
+            $_.Exception.Message.Contains($removedNativeLifecycleProfile)
+    }
+    if (-not $parameterRejectedProfile) {
+        throw ("$($profileAdmissionCase.Name) did not reject retired profile '$removedNativeLifecycleProfile' during parameter binding")
+    }
+    if (Test-Path -LiteralPath $profileAdmissionCase.OutputRoot) {
+        Remove-Item -LiteralPath $profileAdmissionCase.OutputRoot -Recurse -Force
+        throw ("$($profileAdmissionCase.Name) created an output root before rejecting retired profile '$removedNativeLifecycleProfile'")
+    }
+}
+Write-Host 'PASS: NativeInputLifecycleV1 is rejected by both active script entries during parameter binding, before output creation'
+
 $fixtureRoot = Join-Path $env:TEMP ('native-v3-compat3-contract-' + [guid]::NewGuid().ToString('N'))
 $fixtureTestName = 'native_reader_accepts_powershell_v3_compat3_fixture_and_rolling_window'
 $previousFixtureRoot = $env:SKY_NATIVE_V3_COMPAT3_FIXTURE_ROOT
@@ -3085,6 +3136,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'could not clone bare origin for CompletionAnchoredPulseV1 contract fixture' }
     & git -c core.autocrlf=false -c core.eol=lf clone --shared --quiet $capV1BareOrigin $capV1Repo | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'could not clone clean CompletionAnchoredPulseV1 contract fixture' }
+    # `git -c` on clone does not persist these settings into the new repo.
+    # Keep the historical lockfile byte check stable without touching global Git config.
+    & git -C $capV1Repo config core.autocrlf false
+    & git -C $capV1Repo config core.eol lf
     & git -C $capV1Repo config user.name 'Qualification Contract'
     & git -C $capV1Repo config user.email 'qualification-contract@example.invalid'
     & git -C $capV1Repo checkout -B $capV1Profile.CandidateLineageBranch $capV1Head --quiet

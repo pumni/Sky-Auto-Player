@@ -14,6 +14,20 @@ runtime adaptive spin are not deployed. Physical SendInput tests require
 interactive foreground authorization; in unattended CI and automated runs,
 physical SendInput remains **NOT RUN**.
 
+## Dispatch 07 source-only closeout
+
+The experimental `NativeInputLifecycleV1` qualification profile is retired from
+the active script entries. Its reviewed implementation, temporary research
+documents, and sanitized Dispatch 06 projections are archived in
+[HISTORY.md](HISTORY.md) at immutable source `c8390ed8` and
+[Issue #708](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358855495).
+The Leader reviewed consistency of the 86 published PlanOnly preflight rows;
+they contain no native execution evidence. Native qualification remains
+**NOT RUN**, G3 remains **OPEN**, and source-only delivery does not establish
+merge readiness. The historical qualification profiles and their pinned
+contracts remain documented below. The production worker cleanup contract is
+in [playback-engine.md](playback-engine.md).
+
 In `rt-native-acceptance`, isolated safety/cleanup fixtures (`Hold`,
 `CleanupFullRelease`, `StopCleanup`, `SkipCleanup`,
 `PauseResumeActiveCleanup`, `SuspendResume`, `ModifierHeldAfterOwned`) use
@@ -57,6 +71,30 @@ For final merge readiness, run **cargo xtask check all**
 on final relevant source. If pinned supply-chain tooling is unavailable, report the blocker
 rather than qualifying a partial check. **check static --skip-supply-chain**
 does not satisfy or waive the supply-chain gate.
+
+Interruptible cleanup retry backoff (`15`/`50`/`100` ms on the worker's
+`OwnedEvent`) is covered locally without physical `SendInput` by deterministic
+injected monotonic-clock/wait-seam tests (`sky_dispatch_win32` `cleanup_backoff`),
+real Windows `OwnedEvent` no-send wake tests, and end-to-end `sky_player` worker
+tests exercising event consumption during cleanup backoff followed by Resume,
+Stop, stale-Resume invalidation, clean-paused wait, wait-failure error
+preservation, non-focus probe error preservation, and unwind budget/evidence
+conservation. These no-send tests and `rt_dispatch_no_alloc` verify functional
+lifecycle invariants and zero heap allocation on the tested path only; they do
+not measure native signal-to-revalidation latency or substitute for separately
+authorized paired native qualification.
+
+The backoff gate scenario proves consumption of a coalesced/pre-signalled
+focus-loss interrupt by the real `OwnedEvent::wait_timeout`; it does not
+attribute `Ok(true)` to a unique signal or prove a kernel-blocked wait race.
+The pending-Resume case uses `Inconclusive` probe evidence, checks generation
+advancement and superseded intent, and records the actual terminal admission
+error (`tracked cleanup origin is not foreground`, `probe=Inconclusive(1)`).
+The current production predicate does not classify that second attempt's
+pre-send owner/focus rejection as resumable `FocusWithheld`; the test preserves
+this fail-closed result and confirms focus return emits no additional Down.
+Separate tests continue to cover resumable generation invalidation. Gate and
+outcome watchdogs fail visibly.
 
 For changed frontend or website sources, run the owning Bun checks from that
 application directory. For shell lifecycle changes, also run the

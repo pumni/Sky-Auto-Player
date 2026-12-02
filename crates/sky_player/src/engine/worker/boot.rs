@@ -137,13 +137,19 @@ pub(super) fn initialize(worker: &mut Worker<'_>, wait_fault: bool) -> u8 {
             latency_base_us,
             latency_per_key_us,
             fault_script,
-        } => create_mock_backend(
-            qpc_clock,
-            instrument_key_profile,
-            *latency_base_us,
-            *latency_per_key_us,
-            fault_script.clone(),
-        ),
+        } => {
+            let mut mock = create_mock_backend(
+                qpc_clock,
+                instrument_key_profile,
+                *latency_base_us,
+                *latency_per_key_us,
+                fault_script.clone(),
+            );
+            if let Some(observer) = fault_script.cleanup_backoff_observer.as_ref() {
+                mock.set_cleanup_backoff_observer(std::sync::Arc::clone(observer));
+            }
+            mock
+        }
         BackendConfig::Production => {
             TrackedKeyState::with_qpc_clock_and_profile(qpc_clock, instrument_key_profile)
         }
@@ -205,6 +211,7 @@ pub(super) fn initialize(worker: &mut Worker<'_>, wait_fault: bool) -> u8 {
                         Some(release_target_stamp),
                         require_owner_identity,
                     ),
+                    &shared.commands.interrupt,
                     trigger,
                     format!("startup cancelled: {}", trigger.as_str()),
                 )
@@ -221,6 +228,7 @@ pub(super) fn initialize(worker: &mut Worker<'_>, wait_fault: bool) -> u8 {
                         Some(release_target_stamp),
                         require_owner_identity,
                     ),
+                    &shared.commands.interrupt,
                     primary_error,
                 )
             }

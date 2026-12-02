@@ -481,14 +481,23 @@ fn suspend_live_input_for_dispatch(
     scheduler: &mut sky_dispatch_core::executor::DispatchExecutor,
     cleanup_target: super::cleanup::CleanupTarget<'_>,
 ) -> Result<(), String> {
-    suspend_live_input_for_dispatch_with_control(backend, scheduler, cleanup_target, || false)
-        .map_err(|error| error.to_string())
+    let interrupt = sky_dispatch_win32::event::OwnedEvent::new_auto_reset()
+        .expect("test cleanup interrupt event");
+    suspend_live_input_for_dispatch_with_control(
+        backend,
+        scheduler,
+        cleanup_target,
+        &interrupt,
+        || false,
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn suspend_live_input_for_dispatch_with_control(
     backend: &mut sky_dispatch_win32::input::TrackedKeyState,
     scheduler: &mut sky_dispatch_core::executor::DispatchExecutor,
     cleanup_target: super::cleanup::CleanupTarget<'_>,
+    interrupt: &sky_dispatch_win32::event::OwnedEvent,
     terminal_requested: impl Fn() -> bool,
 ) -> Result<(), super::cleanup::SchedulerCleanupError> {
     let session_release_owner = backend.session_release_owner_proof().cloned();
@@ -507,8 +516,14 @@ fn suspend_live_input_for_dispatch_with_control(
             terminal_requested(),
         )
     };
-    super::cleanup::suspend_scheduler_input(backend, scheduler, cleanup_target, &mut drain_control)
-        .map(|_| ())
+    super::cleanup::suspend_scheduler_input(
+        backend,
+        scheduler,
+        cleanup_target,
+        interrupt,
+        &mut drain_control,
+    )
+    .map(|_| ())
 }
 
 pub(crate) fn validate_resume_prerequisites(
@@ -593,6 +608,7 @@ pub(crate) fn apply_scheduler_resumable_lifecycle_transition_for_test(
     expected_target: Option<TargetStamp>,
     require_owner_identity: bool,
     target_hwnd: isize,
+    interrupt: &sky_dispatch_win32::event::OwnedEvent,
 ) -> Result<(), String> {
     super::cleanup::suspend_scheduler_input(
         backend,
@@ -605,6 +621,7 @@ pub(crate) fn apply_scheduler_resumable_lifecycle_transition_for_test(
                 require_owner_identity,
             )
         },
+        interrupt,
         || Ok(sky_dispatch_win32::input::CleanupDrainDecision::default()),
     )
     .map(|_| ())
@@ -885,6 +902,7 @@ impl DispatchAttemptOutcome {
 }
 
 pub(crate) struct DispatchControlSignals<'a> {
+    pub(crate) interrupt: &'a sky_dispatch_win32::event::OwnedEvent,
     pub(crate) focus_active: &'a AtomicBool,
     pub(crate) quit_requested: &'a AtomicBool,
     pub(crate) skip_requested: &'a AtomicBool,
@@ -1044,6 +1062,7 @@ pub(crate) fn dispatch_candidate(
 ) -> DispatchAttemptOutcome {
     let target = ctx.target;
     let config = ctx.config;
+    let interrupt = ctx.control.interrupt;
     let focus_active = ctx.control.focus_active;
     let quit_requested = ctx.control.quit_requested;
     let skip_requested = ctx.control.skip_requested;
@@ -1299,7 +1318,7 @@ pub(crate) fn dispatch_candidate(
                     chord.key_mask,
                 )
             {
-                let _ = suspend_live_input_for_dispatch_with_control(
+                let cleanup_suffix = match suspend_live_input_for_dispatch_with_control(
                     &mut resources.backend,
                     &mut resources.scheduler,
                     super::cleanup::CleanupTarget::for_session(
@@ -1307,10 +1326,14 @@ pub(crate) fn dispatch_candidate(
                         Some(expected_target),
                         config.focus.require_focus,
                     ),
+                    interrupt,
                     || true,
-                );
+                ) {
+                    Ok(()) => String::new(),
+                    Err(cleanup_error) => format!("; cleanup_error={cleanup_error}"),
+                };
                 runtime.terminal_error = Some(format!(
-                    "proven-zero Down could not consume its attempted scheduler identity ({error}); tracked cleanup was requested: {anomaly_record}"
+                    "proven-zero Down could not consume its attempted scheduler identity ({error}); tracked cleanup was requested{cleanup_suffix}: {anomaly_record}"
                 ));
                 return DispatchAttemptOutcome::Exit;
             }
@@ -1318,7 +1341,7 @@ pub(crate) fn dispatch_candidate(
                 .backend
                 .clear_proven_raw_zero_down_attempt(chord.key_mask)
             {
-                let _ = suspend_live_input_for_dispatch_with_control(
+                let cleanup_suffix = match suspend_live_input_for_dispatch_with_control(
                     &mut resources.backend,
                     &mut resources.scheduler,
                     super::cleanup::CleanupTarget::for_session(
@@ -1326,10 +1349,14 @@ pub(crate) fn dispatch_candidate(
                         Some(expected_target),
                         config.focus.require_focus,
                     ),
+                    interrupt,
                     || true,
-                );
+                ) {
+                    Ok(()) => String::new(),
+                    Err(cleanup_error) => format!("; cleanup_error={cleanup_error}"),
+                };
                 runtime.terminal_error = Some(format!(
-                    "proven-zero Down journal did not match its raw packet ({error}); tracked cleanup was requested: {anomaly_record}"
+                    "proven-zero Down journal did not match its raw packet ({error}); tracked cleanup was requested{cleanup_suffix}: {anomaly_record}"
                 ));
                 return DispatchAttemptOutcome::Exit;
             }
@@ -1342,6 +1369,7 @@ pub(crate) fn dispatch_candidate(
                         Some(expected_target),
                         config.focus.require_focus,
                     ),
+                    interrupt,
                     || true,
                 )
             {
@@ -1365,6 +1393,7 @@ pub(crate) fn dispatch_candidate(
                     Some(expected_target),
                     config.focus.require_focus,
                 ),
+                interrupt,
                 || true,
             )
         {
@@ -1761,6 +1790,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                             config.focus.require_focus,
                         )
                         .with_foreground_match_observed_before_drain(),
+                        interrupt,
                         cleanup_terminal_requested,
                     ) {
                         Ok(()) => {
@@ -1925,6 +1955,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                                 config.focus.require_focus,
                             )
                             .with_foreground_match_observed_before_drain(),
+                            interrupt,
                             cleanup_terminal_requested,
                         ) {
                             Ok(()) => {}
@@ -2365,6 +2396,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                 target,
                 config,
                 control: DispatchControlSignals {
+                    interrupt,
                     focus_active,
                     quit_requested,
                     skip_requested,

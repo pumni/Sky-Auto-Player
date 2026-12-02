@@ -218,6 +218,22 @@ impl TrackedKeyState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cleanup_backoff_seam(
+        &mut self,
+        seam: std::sync::Arc<dyn super::CleanupBackoffSeam>,
+    ) {
+        self.custom_cleanup_backoff = Some(seam);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cleanup_backoff_observer(
+        &mut self,
+        observer: std::sync::Arc<dyn super::CleanupBackoffObserver>,
+    ) {
+        self.cleanup_backoff_observer = Some(observer);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn panic_if_prepared_send_at(&self, point: super::PreparedSendPanicPoint) {
         if self.prepared_send_panic_point == Some(point) {
             panic!("test hook: prepared sender panic at {point:?}");

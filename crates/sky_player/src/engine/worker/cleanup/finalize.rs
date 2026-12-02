@@ -63,6 +63,7 @@ pub(crate) fn finalize_worker(context: FinalizeInput<'_>) -> u8 {
     } = state;
     let FinalizeSignals {
         target,
+        interrupt,
         skip_requested,
         quit_requested,
         panic_requested,
@@ -125,6 +126,7 @@ pub(crate) fn finalize_worker(context: FinalizeInput<'_>) -> u8 {
     let cleanup_result = catch_unwind(AssertUnwindSafe(|| {
         backend.release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
             cleanup_target.hwnd,
+            interrupt,
             |_, release_owner| {
                 let stamp = cleanup_target.stamp.ok_or_else(|| {
                     "target HWND/generation unavailable before tracked safety Up".to_string()
@@ -224,6 +226,17 @@ pub(crate) fn finalize_worker(context: FinalizeInput<'_>) -> u8 {
                 &mut secondary_errors,
                 format!(
                     "terminal tracked cleanup attempt withheld: {reason}; {}",
+                    describe_terminal_release_evidence(&evidence)
+                ),
+            );
+        }
+        if let Some(wait_error) = &outcome.wait_error {
+            let evidence = outcome.terminal_evidence();
+            record_termination_error(
+                &mut terminal_error,
+                &mut secondary_errors,
+                format!(
+                    "terminal tracked cleanup wait failed: {wait_error}; {}",
                     describe_terminal_release_evidence(&evidence)
                 ),
             );
@@ -725,6 +738,7 @@ mod acceptance_raw_up_count_tests {
             probe_verdict: TerminalProbeVerdict::Inconclusive(1),
             withheld_reason: withheld_reason.map(str::to_owned),
             focus_withheld: None,
+            wait_error: None,
             needs_up_mask: 1,
             needs_probe_mask: 0,
         }
