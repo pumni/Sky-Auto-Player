@@ -744,7 +744,11 @@ fn wait_failure_refuses_focus_withheld_and_does_not_grant_background_authority()
         Some("cleanup interrupt wait failed (Win32 error 6)")
     );
     assert_eq!(outcome.needs_up_mask, 0x0001);
-    assert_eq!(backoff.fallback_sleeps_ms(), vec![14]);
+    assert!(
+        backoff.fallback_sleeps_ms().is_empty(),
+        "D12: must exit immediately without fallback sleep when focus is revoked at error"
+    );
+    assert_eq!(backoff.now_ms(), 1);
 }
 
 // W1-10: Monotonic clock failure falls back conservatively once per round and preserves fault.
@@ -888,4 +892,260 @@ fn windows_real_event_presignal_does_not_authorize_early_retry() {
         "presignal must not authorize retry before 15 ms backoff deadline (elapsed={:?})",
         instants[1].saturating_duration_since(instants[0])
     );
+}
+
+// F1 / D11: A transient non-focus probe authority failure (both BeforeProbe and AfterProbe)
+// followed by a healthy foreground-qualified AllUp probe reconciles the journal without
+// resending Up, and MUST preserve the exact non-focus authority error in withheld_reason.
+#[test]
+fn transient_non_focus_probe_error_before_and_after_probe_survives_later_all_up() {
+    for fail_after_probe in [false, true] {
+        const TARGET: isize = 513;
+        let backoff = DeterministicBackoff::new();
+        let sends = Arc::new(AtomicUsize::new(0));
+        let sends_ref = Arc::clone(&sends);
+        let probes = Arc::new(AtomicUsize::new(0));
+        let probes_ref = Arc::clone(&probes);
+
+        let mut backend = make_owned_backend(TARGET, 0x0001);
+        backend.set_cleanup_backoff_seam(backoff.clone());
+        backend.set_emitter(move |codes, _| {
+            sends_ref.fetch_add(1, Ordering::AcqRel);
+            full_send(codes.len() as u8)
+        });
+        backend.set_probe(move |_, _| {
+            probes_ref.fetch_add(1, Ordering::AcqRel);
+            InstrumentPhysicalState::AllUp
+        });
+
+        let expected_error = if fail_after_probe {
+            "transient owner query failed after probe"
+        } else {
+            "transient owner query failed before probe"
+        };
+        let fail_sample = if fail_after_probe { 3 } else { 2 };
+        let mut drain_sample = 0usize;
+        let outcome = backend.release_tracked_with_attempt_admission_and_drain_control(
+            TARGET,
+            &test_interrupt(),
+            |_, _| Ok(()),
+            || {
+                let current = drain_sample;
+                drain_sample += 1;
+                if current == fail_sample {
+                    Err(expected_error.into())
+                } else {
+                    Ok(CleanupDrainDecision::default())
+                }
+            },
+        );
+
+        assert!(
+            outcome.release_outcome.released_successfully,
+            "later qualified AllUp reconciles the tracked release (fail_after_probe={fail_after_probe})"
+        );
+        assert_eq!(backend.release_obligation_mask(), 0);
+        assert_eq!(outcome.needs_up_mask, 0);
+        assert_eq!(outcome.needs_probe_mask, 0);
+        assert_eq!(outcome.probe_verdict, TerminalProbeVerdict::AllUp);
+        assert_eq!(
+            sends.load(Ordering::Acquire),
+            1,
+            "probe-only retry must never resend Up"
+        );
+        assert_eq!(
+            probes.load(Ordering::Acquire),
+            if fail_after_probe { 2 } else { 1 }
+        );
+        assert_eq!(
+            outcome.withheld_reason.as_deref(),
+            Some(expected_error),
+            "D11: later qualified AllUp must NOT erase prior non-focus authority error"
+        );
+        assert!(outcome.focus_withheld.is_none());
+    }
+}
+
+// F3 / D12: Eligible fallback sleeps remaining delay once, later rounds retain configured delays
+// and preserve first wait error even across terminal upgrade.
+#[test]
+fn wait_failure_later_round_and_terminal_upgrade_preserve_first_fault_and_configured_delays() {
+    const TARGET: isize = 514;
+    let backoff = DeterministicBackoff::new();
+    // Round 1 (15ms): event wait fails at +2ms.
+    backoff.push_action(ScriptedWaitAction::Error {
+        advance_ms: 2,
+        win32_error: 6,
+    });
+
+    let terminal = Arc::new(AtomicBool::new(false));
+    backoff.set_bool_on_wait(0, Arc::clone(&terminal), true);
+
+    let attempt_times = Arc::new(Mutex::new(Vec::new()));
+    let attempt_times_ref = Arc::clone(&attempt_times);
+    let backoff_for_resumable = Arc::clone(&backoff);
+    let backoff_for_terminal = Arc::clone(&backoff);
+
+    let mut backend = make_owned_backend(TARGET, 0x0001);
+    backend.set_cleanup_backoff_seam(backoff.clone());
+    backend.set_emitter(move |codes, _| {
+        attempt_times_ref
+            .lock()
+            .unwrap()
+            .push(backoff_for_resumable.now_ms());
+        zero_progress_send(codes.len() as u8, 5)
+    });
+    let attempt_times_ref2 = Arc::clone(&attempt_times);
+    backend.set_terminal_up_emitter_for_test(move |packet| {
+        let mut times = attempt_times_ref2.lock().unwrap();
+        times.push(backoff_for_terminal.now_ms());
+        let inserted = if times.len() >= 3 {
+            packet.event_count()
+        } else {
+            0
+        };
+        super::super::outcome::TerminalUpTransportResult {
+            requested: packet.event_count(),
+            inserted,
+            started_ticks: Some(QpcTicks::ZERO),
+            completed_ticks: Some(QpcTicks::ZERO),
+            win32_error: if inserted == 0 { 5 } else { 0 },
+            timing_error: None,
+        }
+    });
+    backend.set_probe(|_, _| InstrumentPhysicalState::AllUp);
+
+    let outcome = backend.release_tracked_with_attempt_admission_and_drain_control(
+        TARGET,
+        &test_interrupt(),
+        |_, _| Ok(()),
+        || {
+            Ok(CleanupDrainDecision {
+                terminal_requested: terminal.load(Ordering::Acquire),
+                origin_foreground: true,
+            })
+        },
+    );
+
+    assert!(outcome.release_outcome.released_successfully);
+    assert_eq!(backoff.wait_calls_ms(), vec![15]);
+    assert_eq!(backoff.fallback_sleeps_ms(), vec![13, 50]);
+    assert_eq!(*attempt_times.lock().unwrap(), vec![0, 15, 65]);
+    assert_eq!(
+        outcome.wait_error.as_deref(),
+        Some("cleanup interrupt wait failed (Win32 error 6)")
+    );
+    assert_eq!(backend.terminal_raw_up_invocations, 3);
+}
+
+// F4 (W1-10 unwind): Unwind at backoff or probe boundary preserves known prior send evidence,
+// consumed retry budgets, and exact residual for subsequent terminal finalization.
+#[test]
+fn unwind_at_backoff_and_probe_preserves_prior_send_evidence_and_budget() {
+    struct PanicOnWaitSeam;
+    impl CleanupBackoffSeam for PanicOnWaitSeam {
+        fn monotonic_now_ns(&self) -> Option<u64> {
+            Some(0)
+        }
+        fn wait_timeout(&self, _timeout: Duration) -> Result<bool, u32> {
+            panic!("injected backoff unwind")
+        }
+        fn fallback_sleep(&self, _duration: Duration) {}
+    }
+
+    // Subcase A: Unwind during Attempt 1 backoff after Attempt 0 returned ZeroProgress.
+    {
+        const TARGET: isize = 515;
+        let sends = Arc::new(AtomicUsize::new(0));
+        let sends_ref = Arc::clone(&sends);
+        let mut backend = make_owned_backend(TARGET, 0x0001);
+        backend.set_cleanup_backoff_seam(Arc::new(PanicOnWaitSeam));
+        backend.set_emitter(move |codes, _| {
+            sends_ref.fetch_add(1, Ordering::AcqRel);
+            zero_progress_send(codes.len() as u8, 5)
+        });
+        let interrupt = test_interrupt();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            backend.release_tracked_with_attempt_admission_and_drain_control(
+                TARGET,
+                &interrupt,
+                |_, _| Ok(()),
+                || Ok(CleanupDrainDecision::default()),
+            )
+        }));
+        assert!(caught.is_err(), "injected backoff panic must unwind");
+        assert_eq!(backend.terminal_raw_up_invocations, 1);
+        assert_eq!(backend.cumulative_terminal_send_attempts.len(), 1);
+        assert_eq!(backend.cumulative_terminal_send_attempts[0].raw_calls, 1);
+        assert_eq!(backend.release_obligation_mask(), 0x0001);
+
+        // Subsequent terminal finalization sees 1 consumed raw call and sends at most 3 more.
+        let backoff2 = DeterministicBackoff::new();
+        backend.set_cleanup_backoff_seam(backoff2);
+        let finalizer = backend
+            .release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
+                TARGET,
+                &interrupt,
+                |_, _| Ok(()),
+                || {
+                    Ok(CleanupDrainDecision {
+                        terminal_requested: true,
+                        origin_foreground: true,
+                    })
+                },
+            );
+        assert_eq!(finalizer.release_outcome.attempts, 3);
+        assert_eq!(sends.load(Ordering::Acquire), 4);
+        assert_eq!(finalizer.send_attempts.len(), 4);
+        assert_eq!(backend.terminal_raw_up_invocations, 4);
+    }
+
+    // Subcase B: Unwind during probe after Attempt 0 completed Up transport.
+    {
+        const TARGET: isize = 516;
+        let sends = Arc::new(AtomicUsize::new(0));
+        let sends_ref = Arc::clone(&sends);
+        let mut backend = make_owned_backend(TARGET, 0x0001);
+        backend.set_emitter(move |codes, _| {
+            sends_ref.fetch_add(1, Ordering::AcqRel);
+            full_send(codes.len() as u8)
+        });
+        backend.set_probe(|_, _| panic!("injected probe unwind"));
+        let interrupt = test_interrupt();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            backend.release_tracked_with_attempt_admission_and_drain_control(
+                TARGET,
+                &interrupt,
+                |_, _| Ok(()),
+                || Ok(CleanupDrainDecision::default()),
+            )
+        }));
+        assert!(caught.is_err(), "injected probe panic must unwind");
+        assert_eq!(backend.needs_up_mask(), 0);
+        assert_eq!(backend.needs_probe_mask, 0x0001);
+        assert_eq!(backend.terminal_raw_up_invocations, 1);
+        assert_eq!(backend.cumulative_terminal_send_attempts.len(), 1);
+
+        // Subsequent terminal finalizer probes without resending Up and retains prior send evidence.
+        backend.set_probe(|_, _| InstrumentPhysicalState::AllUp);
+        let finalizer = backend
+            .release_terminal_tracked_scope_with_attempt_admission_and_drain_control(
+                TARGET,
+                &interrupt,
+                |_, _| Ok(()),
+                || {
+                    Ok(CleanupDrainDecision {
+                        terminal_requested: true,
+                        origin_foreground: true,
+                    })
+                },
+            );
+        assert!(finalizer.release_outcome.released_successfully);
+        assert_eq!(
+            sends.load(Ordering::Acquire),
+            1,
+            "no Up resend on probe-only residual"
+        );
+        assert_eq!(finalizer.send_attempts.len(), 1);
+    }
 }

@@ -1018,6 +1018,27 @@ fn prior_probe_authority_failure_is_not_downgraded_by_later_focus_loss() {
             let mut harness = ProductionDispatchTestHarness::create_harness(&chords);
             harness.configure_focus_owner_for_test(1, 101);
             let cleanup = harness.configure_mock_cleanup_emitter_for_test();
+            // Use a deterministic monotonic backoff seam so Windows timer-tick
+            // rounding cannot add an extra pre-deadline control sample to this
+            // exact sample-index script.
+            struct DeterministicExactTimeoutSeam(std::sync::atomic::AtomicU64);
+            impl sky_dispatch_win32::input::CleanupBackoffSeam for DeterministicExactTimeoutSeam {
+                fn monotonic_now_ns(&self) -> Option<u64> {
+                    Some(self.0.load(Ordering::Acquire))
+                }
+                fn wait_timeout(&self, timeout: std::time::Duration) -> Result<bool, u32> {
+                    self.0
+                        .fetch_add(timeout.as_nanos() as u64, Ordering::AcqRel);
+                    Ok(false)
+                }
+                fn fallback_sleep(&self, duration: std::time::Duration) {
+                    self.0
+                        .fetch_add(duration.as_nanos() as u64, Ordering::AcqRel);
+                }
+            }
+            harness.resources.backend.set_cleanup_backoff_seam(Arc::new(
+                DeterministicExactTimeoutSeam(std::sync::atomic::AtomicU64::new(0)),
+            ));
             harness.resources.backend.active_mask = 1;
             harness
                 .resources
@@ -2654,4 +2675,176 @@ fn finalize_worker_real_event_backoff_wakes_on_target_invalidation_without_physi
         "unexpected terminal error: {:?}",
         observation.terminal_error
     );
+}
+
+#[test]
+fn transient_non_focus_probe_error_then_all_up_blocks_resumable_commit() {
+    use sky_dispatch_win32::input::CleanupDrainDecision;
+
+    for fail_after_probe in [false, true] {
+        let chords = [test_chord(60, 0, 0x15)];
+        let mut harness = ProductionDispatchTestHarness::create_harness(&chords);
+        let cleanup = harness.configure_mock_cleanup_emitter_for_test();
+        harness.resources.backend.active_mask = 1;
+        harness
+            .resources
+            .scheduler
+            .on_send_completed(0, 1, TimelineTicks::from_raw(1))
+            .expect("seed active generation");
+        harness
+            .resources
+            .backend
+            .set_probe(|_, _| InstrumentPhysicalState::AllUp);
+        let origin = super::super::load_target_stamp(&harness.target).expect("origin");
+        let expected_error = if fail_after_probe {
+            "transient non-focus error after probe"
+        } else {
+            "transient non-focus error before probe"
+        };
+        let fail_at = if fail_after_probe { 3 } else { 2 };
+        let mut sample = 0usize;
+        let error = super::super::super::cleanup::suspend_scheduler_input(
+            &mut harness.resources.backend,
+            &mut harness.resources.scheduler,
+            super::super::super::cleanup::CleanupTarget::for_session(
+                &harness.target,
+                Some(origin),
+                harness.target.owner_process_identity_required(),
+            ),
+            &harness.interrupt,
+            || {
+                let current = sample;
+                sample += 1;
+                if current == fail_at {
+                    Err(expected_error.into())
+                } else {
+                    Ok(CleanupDrainDecision::default())
+                }
+            },
+        )
+        .expect_err("D11: prior non-focus authority error must block resumable commit");
+
+        let super::super::super::cleanup::SchedulerCleanupError::Failed(message) = error else {
+            panic!("prior non-focus authority error must not become FocusWithheld");
+        };
+        assert!(
+            message.contains(expected_error),
+            "exact authority error must survive: {message}"
+        );
+        assert_eq!(
+            harness.release_obligation_mask_for_test(),
+            0,
+            "later qualified AllUp still reconciles backend journal"
+        );
+        assert_eq!(
+            harness.resources.scheduler.active_mask(),
+            1,
+            "resumable scheduler cleanup must NOT commit after authority error"
+        );
+        assert_eq!(
+            cleanup.lock().expect("cleanup capture").len(),
+            1,
+            "probe-only retry must not resend Up"
+        );
+    }
+}
+
+#[test]
+fn unwind_after_returned_cleanup_attempt_preserves_evidence_and_budget_in_finalizer() {
+    use sky_dispatch_win32::input::{CleanupBackoffSeam, CleanupDrainDecision};
+    use std::time::Duration;
+
+    struct PanicOnWaitSeam;
+    impl CleanupBackoffSeam for PanicOnWaitSeam {
+        fn monotonic_now_ns(&self) -> Option<u64> {
+            Some(0)
+        }
+        fn wait_timeout(&self, _timeout: Duration) -> Result<bool, u32> {
+            panic!("injected worker cleanup backoff unwind")
+        }
+        fn fallback_sleep(&self, _duration: Duration) {}
+    }
+
+    let chords = [test_chord(60, 0, 0x15)];
+    let mut harness = ProductionDispatchTestHarness::create_harness(&chords);
+    harness
+        .resources
+        .backend
+        .set_cleanup_backoff_seam(Arc::new(PanicOnWaitSeam));
+    harness.resources.backend.active_mask = 1;
+    let raw_calls = Arc::new(AtomicUsize::new(0));
+    let raw_calls_for_emitter = Arc::clone(&raw_calls);
+    harness.resources.backend.set_emitter(move |codes, _| {
+        raw_calls_for_emitter.fetch_add(1, Ordering::AcqRel);
+        sky_dispatch_win32::input::PlatformSendResult {
+            requested: codes.len() as u8,
+            inserted: 0,
+            started_ticks: QpcTicks::ZERO,
+            completed_ticks: Some(QpcTicks::ZERO),
+            win32_error: 5,
+            timing_error: None,
+        }
+    });
+
+    let origin = super::super::load_target_stamp(&harness.target).expect("origin");
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = super::super::super::cleanup::suspend_scheduler_input(
+            &mut harness.resources.backend,
+            &mut harness.resources.scheduler,
+            super::super::super::cleanup::CleanupTarget::for_session(
+                &harness.target,
+                Some(origin),
+                harness.target.owner_process_identity_required(),
+            ),
+            &harness.interrupt,
+            || Ok(CleanupDrainDecision::default()),
+        );
+    }));
+    assert!(caught.is_err(), "backoff panic must unwind");
+    assert_eq!(raw_calls.load(Ordering::Acquire), 1);
+
+    struct InstantTestSeam(std::sync::atomic::AtomicU64);
+    impl CleanupBackoffSeam for InstantTestSeam {
+        fn monotonic_now_ns(&self) -> Option<u64> {
+            Some(self.0.load(Ordering::Acquire))
+        }
+        fn wait_timeout(&self, timeout: Duration) -> Result<bool, u32> {
+            self.0
+                .fetch_add(timeout.as_nanos() as u64, Ordering::AcqRel);
+            Ok(false)
+        }
+        fn fallback_sleep(&self, duration: Duration) {
+            self.0
+                .fetch_add(duration.as_nanos() as u64, Ordering::AcqRel);
+        }
+    }
+    harness
+        .resources
+        .backend
+        .set_cleanup_backoff_seam(Arc::new(InstantTestSeam(
+            std::sync::atomic::AtomicU64::new(0),
+        )));
+
+    let mut observation = super::super::super::FinalizeTestObservation::default();
+    let finalized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        harness.finalize_worker_for_test(true, &mut observation)
+    }));
+    assert!(
+        finalized.is_err(),
+        "finalizer must re-unwind after preserving worker panic"
+    );
+    assert_eq!(
+        raw_calls.load(Ordering::Acquire),
+        4,
+        "1 prior returned attempt + 3 finalizer attempts = 4 total (budget conserved across unwind)"
+    );
+    let evidence = observation
+        .terminal_cleanup_evidence
+        .expect("terminal cleanup evidence");
+    assert_eq!(
+        evidence.send_attempts.len(),
+        4,
+        "prior returned send evidence must survive unwind into finalizer"
+    );
+    assert_eq!(observation.release_obligation_mask, 1);
 }

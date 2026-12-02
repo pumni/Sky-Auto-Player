@@ -58,6 +58,18 @@ on final relevant source. If pinned supply-chain tooling is unavailable, report 
 rather than qualifying a partial check. **check static --skip-supply-chain**
 does not satisfy or waive the supply-chain gate.
 
+Interruptible cleanup retry backoff (`15`/`50`/`100` ms on the worker's
+`OwnedEvent`) is covered locally without physical `SendInput` by deterministic
+injected monotonic-clock/wait-seam tests (`sky_dispatch_win32` `cleanup_backoff`),
+real Windows `OwnedEvent` no-send wake tests, and end-to-end `sky_player` worker
+tests exercising event consumption during cleanup backoff followed by Resume,
+Stop, stale-Resume invalidation, clean-paused wait, wait-failure error
+preservation, non-focus probe error preservation, and unwind budget/evidence
+conservation. These no-send tests and `rt_dispatch_no_alloc` verify functional
+lifecycle invariants and zero heap allocation on the tested path only; they do
+not measure native signal-to-revalidation latency or substitute for separately
+authorized paired native qualification.
+
 For changed frontend or website sources, run the owning Bun checks from that
 application directory. For shell lifecycle changes, also run the
 **sky_desktop_shell** all-features test above. The relevant tests cover terminal

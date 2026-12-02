@@ -349,10 +349,18 @@ re-evaluation—allowing qualified resumable focus-only deferral or terminal
 upgrade/exit without waiting out the remaining delay—while never authorizing an
 early raw Up/probe or resetting the round deadline on non-material wakes. An
 event-wait or monotonic-deadline failure is distinct from timeout: it records
-the first failure, refuses resumable deferral and Resume admission, uses at
-most one bounded remaining-delay sleep fallback for that round without granting
-new background authority or extra raw-call budget, and remains reported even if
-bounded terminal cleanup reconciles the tracked release.
+the first failure, refuses resumable deferral and Resume admission, re-evaluates
+control, authority, and budget **before** any fallback sleep (exiting
+immediately without sleeping if no eligible next action remains), uses at most
+one bounded remaining-delay sleep fallback per still-eligible round without
+granting new background authority or extra raw-call budget, and remains reported
+even if bounded terminal cleanup reconciles the tracked release. Similarly, a
+later foreground-qualified `AllUp` probe may reconcile the journal but never
+erases an earlier non-focus authority failure or authorizes Resume. If a worker
+cleanup drain unwinds after prior raw Up attempts returned, the reducer flushes
+known prior send evidence, consumed terminal budgets, and exact residual masks
+before continuing unwind so terminal finalization cannot double-spend the
+four-call budget or lose prior evidence.
 
 Before and after each physical release probe, cleanup revalidates the retained
 origin process/window proof and, where required, the exact foreground HWND/PID.
