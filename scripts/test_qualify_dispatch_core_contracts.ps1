@@ -2619,7 +2619,7 @@ $nativePlanBindingRejections = @(
     @{ Name = 'missing planned preflight case'; Change = { param($fixture) $fixture.plan.preflight_cases = @($fixture.plan.preflight_cases | Select-Object -Skip 1) }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
     @{ Name = 'extra planned preflight case'; Change = { param($fixture) $fixture.plan.preflight_cases = @($fixture.plan.preflight_cases) + @($fixture.plan.preflight_cases[0]) }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
     @{ Name = 'wrong workload'; Change = { param($fixture) }; Expected = 'f' * 64; Scenario = 'mixed-up-down'; Workload = 'mixed-up-down'; Width = 5 },
-    @{ Name = 'wrong width'; Change = { param($fixture) }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 1 },
+    @{ Name = 'wrong width'; Change = { param($fixture) }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 3 },
     @{ Name = 'physical execution unlocked'; Change = { param($fixture) $fixture.plan.physical_execution_status = 'AUTHORIZED' }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 }
 )
 foreach ($rejection in $nativePlanBindingRejections) {
