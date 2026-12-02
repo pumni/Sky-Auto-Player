@@ -3711,9 +3711,9 @@ fn worker_cleanup_backoff_pending_resume_then_focus_loss_and_clean_pause_idle_wa
 
         let (observer, wait_armed_rx, release_wait_tx) = BackoffWaitGateObserver::new(1);
         let capture: Arc<Mutex<Vec<MockSendInputCapture>>> = Arc::new(Mutex::new(Vec::new()));
-        let force_held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let force_inconclusive = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let mut fault_script = FaultInjectionScript::none();
-        fault_script.force_held_probe = Some(Arc::clone(&force_held));
+        fault_script.force_inconclusive_probe = Some(Arc::clone(&force_inconclusive));
         fault_script.cleanup_backoff_observer = Some(observer.clone());
         fault_script.send_input_capture = Some(Arc::clone(&capture));
 
@@ -3766,7 +3766,7 @@ fn worker_cleanup_backoff_pending_resume_then_focus_loss_and_clean_pause_idle_wa
         let gen_before = session.pause_control_projection().0;
 
         // Latch a valid Resume BEFORE focus returns, then return focus so worker enters
-        // probe-only retry backoff (Up #1 succeeds -> probe #1 Held -> before_wait(1)).
+        // probe-only retry backoff (Up #1 succeeds -> probe #1 Inconclusive -> before_wait(1)).
         session
             .resume_for_generation(gen_before)
             .expect("valid background Resume latched");
@@ -3778,26 +3778,97 @@ fn worker_cleanup_backoff_pending_resume_then_focus_loss_and_clean_pause_idle_wa
             .recv_timeout(Duration::from_secs(5))
             .expect("worker reached probe-only cleanup retry backoff");
 
-        // Trigger a new focus-loss edge while held at before_wait(1), then release into
-        // real OwnedEvent::wait_timeout so cleanup consumes the focus-loss interrupt.
+        // Trigger a newer focus-loss edge while held at before_wait(1). The newer
+        // generation invalidates the old Resume before cleanup consumes the coalesced
+        // interrupt through the real OwnedEvent::wait_timeout.
         sky_dispatch_win32::focus::set_foreground_window_for_test(Some(9999));
         sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(9999)));
         session.set_focus_hint(false);
+        let changed_generation_deadline = Instant::now() + Duration::from_secs(5);
+        let gen_after_loss = loop {
+            let (generation, pending) = session.pause_control_projection();
+            if generation > gen_before {
+                assert!(
+                    !pending,
+                    "new focus generation must clear stale Resume intent"
+                );
+                break generation;
+            }
+            assert!(
+                Instant::now() < changed_generation_deadline,
+                "focus-loss edge must advance the pause generation while cleanup is gated"
+            );
+            std::thread::yield_now();
+        };
+        assert_eq!(
+            session.resume_disposition(gen_before),
+            crate::engine::ResumeDisposition::Superseded,
+            "focus-loss generation must supersede the old Resume"
+        );
         release_wait_tx
             .send(())
             .expect("release worker into OwnedEvent::wait_timeout");
 
-        assert!(
-            session
-                .join(Duration::from_secs(5))
-                .expect("worker must terminate cleanly after Held+focus-loss during backoff")
-        );
-        let observed = observer.observed();
+        let wait_observation_deadline = Instant::now() + Duration::from_secs(5);
+        let observed = loop {
+            let observed = observer.observed();
+            if observed
+                .iter()
+                .any(|&(attempt_idx, result, _)| attempt_idx == 1 && result == Ok(true))
+            {
+                break observed;
+            }
+            assert!(
+                Instant::now() < wait_observation_deadline,
+                "real OwnedEvent wait must visibly report the coalesced focus-loss interrupt; observed={observed:?}"
+            );
+            std::thread::yield_now();
+        };
         assert!(
             observed
                 .iter()
                 .any(|&(attempt_idx, result, _)| attempt_idx == 1 && result == Ok(true)),
-            "probe-only retry round 1 must consume focus-loss signal Ok(true): {observed:?}"
+            "probe-only retry round 1 must consume the coalesced focus-loss interrupt: {observed:?}"
+        );
+        let cleanup_failure_deadline = Instant::now() + Duration::from_secs(5);
+        let terminal_error = loop {
+            if let Some(error) = session.snapshot().terminal_error {
+                break error;
+            }
+            assert!(
+                Instant::now() < cleanup_failure_deadline,
+                "focus-loss cleanup must publish its terminal fail-closed result"
+            );
+            std::thread::yield_now();
+        };
+        assert!(
+            terminal_error.contains("tracked safety cleanup admission withheld: tracked cleanup origin is not foreground")
+                && terminal_error.contains("probe=Inconclusive(1)"),
+            "Inconclusive probe evidence does not satisfy the current resumable-focus predicate; preserve the precise failure: {terminal_error}"
+        );
+        assert_eq!(
+            session.pause_control_projection(),
+            (gen_after_loss, false),
+            "terminal cleanup must preserve the newer focus generation with no stale Resume intent"
+        );
+
+        // Focus return alone cannot consume the invalidated intent or emit another
+        // Down after the fail-closed terminal result.
+        sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
+        sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
+        session.set_focus_hint(true);
+        std::thread::sleep(Duration::from_millis(25));
+        let new_downs_before_resume = capture.lock().expect("send capture").iter().filter(|entry| {
+            matches!(entry, MockSendInputCapture::Packet { packet, .. } if packet.down_mask != 0)
+        }).count();
+        assert_eq!(
+            new_downs_before_resume, 1,
+            "focus return without fresh Resume must not emit Down"
+        );
+        assert!(
+            session
+                .join(Duration::from_secs(5))
+                .expect("terminal cleanup must join")
         );
         let events = capture.lock().expect("send capture");
         let down_masks: Vec<u16> = events
@@ -3812,7 +3883,7 @@ fn worker_cleanup_backoff_pending_resume_then_focus_loss_and_clean_pause_idle_wa
         assert_eq!(
             down_masks,
             vec![0x0001],
-            "latched Resume must never emit chord 1 Down after focus-loss edge in backoff"
+            "stale Resume and focus return must never emit chord 1 Down after terminal cleanup failure"
         );
     }
 

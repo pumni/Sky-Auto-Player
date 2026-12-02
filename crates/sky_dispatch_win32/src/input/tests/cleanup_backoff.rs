@@ -1150,9 +1150,9 @@ fn unwind_at_backoff_and_probe_preserves_prior_send_evidence_and_budget() {
     }
 }
 
-/// Nonphysical, quiet-host Windows `OwnedEvent` signal-to-first-revalidation
-/// measurement (SPEC §4.5 / Dispatch 03 Part C). Uses mock no-send transport
-/// only; never emits physical `SendInput`. Run explicitly via:
+/// Nonphysical event-wait versus standalone sleep-proxy measurement. It does
+/// not execute a pre-WP1 reducer or binary and is not source-paired evidence.
+/// Uses mock no-send transport only; never emits physical `SendInput`. Run via:
 /// `cargo test --locked -p sky_dispatch_win32 --lib measure_no_send_cleanup_signal_to_revalidation_100_pairs -- --ignored --nocapture --test-threads=1`
 #[test]
 #[ignore = "on-demand nonphysical Windows event responsiveness measurement"]
@@ -1187,7 +1187,7 @@ fn measure_no_send_cleanup_signal_to_revalidation_100_pairs() {
     const TARGET: isize = 599;
     let qpc = QpcClock::initialize().expect("QPC clock");
     let mut candidate_us = Vec::with_capacity(PAIRS);
-    let mut baseline_us = Vec::with_capacity(PAIRS);
+    let mut sleep_proxy_us = Vec::with_capacity(PAIRS);
     let mut raw_rows = Vec::with_capacity(PAIRS * 2);
 
     let run_candidate = |pair_idx: usize, order: &str| -> (u64, u64) {
@@ -1259,7 +1259,7 @@ fn measure_no_send_cleanup_signal_to_revalidation_100_pairs() {
         (delta_ticks, latency_us)
     };
 
-    let run_baseline_sleep = || -> (u64, u64) {
+    let run_sleep_proxy = || -> (u64, u64) {
         let (armed_tx, armed_rx) = std::sync::mpsc::channel();
         let signal_ticks = Arc::new(AtomicU64::new(0));
         let sig_bg = Arc::clone(&signal_ticks);
@@ -1271,7 +1271,7 @@ fn measure_no_send_cleanup_signal_to_revalidation_100_pairs() {
             sig_bg.store(qpc.now().expect("signal qpc").as_u64(), Ordering::Release);
         });
         armed_tx.send(()).expect("arm sleep");
-        // Exact pre-WP1 blocking release_retry_sleep(50) behavior.
+        // Standalone sleep proxy; this does not execute the pre-WP1 reducer.
         std::thread::sleep(Duration::from_millis(50));
         let t_rev = qpc.now().expect("revalidate qpc").as_u64();
         signaller.join().expect("signaller joined");
@@ -1289,17 +1289,17 @@ fn measure_no_send_cleanup_signal_to_revalidation_100_pairs() {
     for pair in 0..PAIRS {
         if pair % 2 == 0 {
             let (ct, cu) = run_candidate(pair, "AB");
-            let (bt, bu) = run_baseline_sleep();
+            let (bt, bu) = run_sleep_proxy();
             candidate_us.push(cu);
-            baseline_us.push(bu);
+            sleep_proxy_us.push(bu);
             raw_rows.push(format!("{pair},AB,candidate,{ct},{cu}"));
-            raw_rows.push(format!("{pair},AB,baseline_sleep,{bt},{bu}"));
+            raw_rows.push(format!("{pair},AB,sleep_proxy,{bt},{bu}"));
         } else {
-            let (bt, bu) = run_baseline_sleep();
+            let (bt, bu) = run_sleep_proxy();
             let (ct, cu) = run_candidate(pair, "BA");
             candidate_us.push(cu);
-            baseline_us.push(bu);
-            raw_rows.push(format!("{pair},BA,baseline_sleep,{bt},{bu}"));
+            sleep_proxy_us.push(bu);
+            raw_rows.push(format!("{pair},BA,sleep_proxy,{bt},{bu}"));
             raw_rows.push(format!("{pair},BA,candidate,{ct},{cu}"));
         }
     }
@@ -1313,7 +1313,7 @@ fn measure_no_send_cleanup_signal_to_revalidation_100_pairs() {
         (pct(50), pct(95), pct(99), *values.last().unwrap())
     };
     let (cp50, cp95, cp99, cmax) = stats(&mut candidate_us);
-    let (bp50, bp95, bp99, bmax) = stats(&mut baseline_us);
+    let (bp50, bp95, bp99, bmax) = stats(&mut sleep_proxy_us);
 
     if let Ok(trace_path) = std::env::var("WP3_NO_SEND_TRACE_PATH") {
         let mut csv = String::from("pair,order,arm,delta_qpc_ticks,latency_us\n");
@@ -1325,7 +1325,7 @@ fn measure_no_send_cleanup_signal_to_revalidation_100_pairs() {
     }
 
     println!(
-        "NO_SEND_CLEANUP_LATENCY pairs={PAIRS} qpc_hz={} candidate_us(p50={cp50},p95={cp95},p99={cp99},max={cmax}) baseline_sleep_us(p50={bp50},p95={bp95},p99={bp99},max={bmax})",
+        "NO_SEND_EVENT_WAIT_VS_SLEEP_PROXY pairs={PAIRS} qpc_hz={} event_wait_us(p50={cp50},p95={cp95},p99={cp99},max={cmax}) sleep_proxy_us(p50={bp50},p95={bp95},p99={bp99},max={bmax})",
         qpc.frequency_hz().get()
     );
 }

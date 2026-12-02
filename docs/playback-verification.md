@@ -70,6 +70,18 @@ lifecycle invariants and zero heap allocation on the tested path only; they do
 not measure native signal-to-revalidation latency or substitute for separately
 authorized paired native qualification.
 
+The backoff gate scenario proves consumption of a coalesced/pre-signalled
+focus-loss interrupt by the real `OwnedEvent::wait_timeout`; it does not
+attribute `Ok(true)` to a unique signal or prove a kernel-blocked wait race.
+The pending-Resume case uses `Inconclusive` probe evidence, checks generation
+advancement and superseded intent, and records the actual terminal admission
+error (`tracked cleanup origin is not foreground`, `probe=Inconclusive(1)`).
+The current production predicate does not classify that second attempt's
+pre-send owner/focus rejection as resumable `FocusWithheld`; the test preserves
+this fail-closed result and confirms focus return emits no additional Down.
+Separate tests continue to cover resumable generation invalidation. Gate and
+outcome watchdogs fail visibly.
+
 For changed frontend or website sources, run the owning Bun checks from that
 application directory. For shell lifecycle changes, also run the
 **sky_desktop_shell** all-features test above. The relevant tests cover terminal

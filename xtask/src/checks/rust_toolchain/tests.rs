@@ -20,6 +20,34 @@ fn accepts_exact_root_rust_pin_and_ordered_shared_setup() {
 }
 
 #[test]
+fn action_input_parser_accepts_lf_and_crlf_but_rejects_reordered_or_malformed_sections() {
+    let crlf = VALID_ACTION.replace('\n', "\r\n");
+    assert_eq!(
+        section_inputs(VALID_ACTION).unwrap(),
+        BTreeSet::from(["components".to_owned(), "targets".to_owned()])
+    );
+    assert_eq!(
+        section_inputs(&crlf).unwrap(),
+        BTreeSet::from(["components".to_owned(), "targets".to_owned()])
+    );
+
+    let reordered = VALID_ACTION
+        .replace("inputs:\n", "__INPUTS__\n")
+        .replace("runs:\n", "inputs:\n")
+        .replace("__INPUTS__", "runs:");
+    for malformed in [
+        reordered,
+        VALID_ACTION.replace("inputs:\n", "input:\n"),
+        VALID_ACTION.replace("runs:\n", "run:\n"),
+    ] {
+        assert_rejected(
+            section_inputs(&malformed),
+            "malformed or reordered action sections",
+        );
+    }
+}
+
+#[test]
 fn rejects_missing_floating_duplicate_and_ambiguous_pins() {
     for source in [
         "",

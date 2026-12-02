@@ -38,22 +38,16 @@ Captured read-only on the local Windows implementation host (no physical input):
 | Native acceptance runner | `crates/sky_player/src/bin/rt_native_acceptance.rs` | Drives `NativeDispatchSession` against one bound `ReceiveOnly` HWND/PID (or minimal receiver for `ChordWidthPilotV1`); rejects game targets; enforces `OwnerApprovedReceiveOnlyRun` via PowerShell orchestrator. | Built only with `--features real-input-acceptance`; `candidate-b-up-diagnostic` retired and hard-rejected. |
 | Case orchestrator | `scripts/run_native_acceptance_case.ps1` | Manages single `ReceiveOnly` sink + optional `InertFocusProbe`, manifest hash checks, `-PreflightOnly`, and `-OwnerApprovedReceiveOnlyRun` contradiction guards. | Rejects `-PreflightOnly` + `-OwnerApprovedReceiveOnlyRun`; rejects game targets. |
 
-### 2.2 Capability Gap for Two-Receiver Focus Study (Leader Decision Required)
+### 2.2 Capability Gap and Deferred Policy Comparison
 
-The live runner currently **cannot** execute the SPEC §5 two-receiver comparison directly because of two exact gaps:
-1. **No second instrumented receiver (Receiver B):** `InertFocusProbe` steals focus but does not emit a synchronized WndProc key-event/focus log or maintain per-key state as Receiver B.
-2. **No test-only Policy B variant:** Production and `rt_native_acceptance` implement Policy A (defer on resumable focus loss) only; there is no isolated test-only variant that sends one best-effort Up-only batch of current `needs_up` immediately upon observed focus loss.
+The existing sink can log native key messages in either role, but the inert legacy focus probe has UTC-only observations rather than same-QPC key/focus attribution and per-key state. The live runner therefore lacks synchronized two-receiver attribution for the SPEC §5 comparison.
 
-**Smallest proposed test-only design (pending Leader decision; NOT implemented in Dispatch 03):**
-- Spawn two instances of the existing project-owned `native_acceptance_sink.ps1` (or `lean-receive-only-v1`) as Receiver A (original bound target) and Receiver B (focus-stealing target), each with its own `RunId`, `ReadyFile`, and `EventLog` in the same QPC domain.
-- Gate Policy B strictly behind a test-only `rt_native_acceptance` CLI flag (e.g., `--wp2-research-policy=immediate-needs-up-on-loss`, compiled only under `real-input-acceptance`, unreachable from `apps/desktop` and `dist` builds) that issues at most one Up-only batch for `needs_up` on focus-loss observation while preserving conservative journal/retirement/Resume semantics (never clearing `needs_up` without foreground-qualified proof, never sending Down).
+Policy comparison is `DEFERRED / NOT RUN`. Production retains its existing deferred-release behavior. Immediate background Up, timeout-based Stop, and Policy B are deferred; no alternate input policy, sender, CLI flag, or physical collision experiment is part of this release. The deferred policy can leave `needs_up` pending while focus is absent; current evidence does not establish a bounded age for that obligation. Revisit only for a concrete user-facing requirement and a separate Leader decision.
 
-### 2.3 Preregistered Nonphysical PlanOnly Protocol
+### 2.3 Deferred PlanOnly Protocol Inventory
 
-- **Policies compared:**
-  - **Policy A (control / current production):** Defer release on resumable focus pause; reconcile automatically on exact foreground return without Resume; bounded 1-call background Up on terminal Stop.
-  - **Policy B (research variant):** One best-effort Up-only batch of current `needs_up` immediately upon observed focus loss; conservative journal residual retained until foreground-qualified verification.
-- **Widths & sample size (Leader preregistration):** Widths `1` and `5` (width `15` only if needed to stress residual behavior); exploratory **5 paired trials** per feasible scenario/width, **AB/BA alternating** order; preserve every row including aborted/inconclusive trials; **no policy promotion from a single host**.
+- **Policy comparison:** `DEFERRED / NOT RUN`. Production retains deferred release on resumable focus pause and the existing bounded terminal cleanup. No immediate background Up or Policy B implementation is authorized.
+- **Future study sizing (planning only):** Widths `1` and `5` (width `15` only if needed to stress residual behavior); exploratory **5 paired trials** per feasible scenario/width, **AB/BA alternating** order; preserve every row including aborted/inconclusive trials; **no policy promotion from a single host**. This sizing is not execution authorization.
 - **Matched trial matrix:**
 
 | ID | Scenario | Widths | Focus Stimulus | Primary Observations |
@@ -126,15 +120,42 @@ All existing checked-in qualification profiles are branch-pinned to historical l
    - `wpr -stop <external-artifact-root>\wp3-<case>-<run_id>.etl`
 5. Analyze in WPA (`CPU Usage (Precise)` — Running, Ready, Waiting intervals; context-switch stacks; DPC/ISR attribution). Do not install hooks or add production tracing.
 
-### 3.5 Nonphysical No-Send Cleanup Responsiveness Measurement (Executed)
+### 3.5 Nonphysical Event-Wait Versus Sleep-Proxy Measurement (Executed)
 
-Measured on this quiet Windows 11 host using the real Win32 `OwnedEvent::wait_timeout` and mock no-send `TrackedKeyState` emitter (`crates/sky_dispatch_win32/src/input/tests/cleanup_backoff.rs::measure_no_send_cleanup_signal_to_revalidation_100_pairs`), **100 matched AB/BA pairs**, signalling ~5 ms into the 50 ms retry round (`>= 30 ms` remaining), QPC `10,000,000` Hz:
+Measured on one quiet Windows 11 host using the real Win32 `OwnedEvent::wait_timeout` and mock no-send `TrackedKeyState` emitter (`crates/sky_dispatch_win32/src/input/tests/cleanup_backoff.rs::measure_no_send_cleanup_signal_to_revalidation_100_pairs`), **100 AB/BA pairs**, QPC `10,000,000` Hz. This is a primitive/proxy comparison: the candidate arm measures event-wait-to-revalidation, while the comparison arm is a standalone `sleep(50 ms)` proxy. It does not execute the pre-WP1 reducer or binary and is not a source-paired WP1 regression. The prior trace does not record wait-arm, signal, or deadline timestamps, so remaining-time eligibility cannot be independently established from its rows.
 
 | Arm | Valid Samples | p50 (µs) | p95 (µs) | p99 (µs) | max (µs) |
 |---|---:|---:|---:|---:|---:|
 | Candidate (WP1 `OwnedEvent::wait_timeout`) | 100 | `17` | `25` | `126` | `500` |
 | Baseline (pre-WP1 `std::thread::sleep(50ms)`) | 100 | `44,896` | `45,205` | `45,384` | `45,429` |
 
-- **Proposed quiet-host target (`p95 <= 10,000 µs`):** Observed `p95 = 25 µs` (`0.025 ms`). This is a nonphysical, single-host, no-send event-wake measurement—not a universal Windows scheduling guarantee and not physical `SendInput` qualification.
-- **External raw CSV trace:** `C:\Users\pumnie\.gemini\antigravity-cli\brain\08d478e0-3898-4005-8194-9f0d82688353\scratch\wp3-no-send-cleanup-latency-100pairs.csv`
-- **Trace SHA-256:** `9ce01387b70300de5a812e1c3800cdd629a967566c9492d3762bea56fe461c6b`
+- **Observed values:** candidate event-wait p95 `25 µs`; standalone sleep-proxy p95 `45,205 µs`. No product speedup ratio or timing guarantee is claimed.
+- **Sanitized raw CSV:** [`wp3-no-send-event-wait-vs-sleep-proxy.csv`](evidence/test-verification/wp3-no-send-event-wait-vs-sleep-proxy.csv)
+- **CSV SHA-256:** `79b4a4c9fe5bcd6cbd301e69f8e1c32646501d9d9b8a29d37165c0623fbf63ac` (200 rows plus header; original numeric samples preserved, arm labels corrected to `sleep_proxy`, machine path omitted).
+- The source-paired native pre-WP1/candidate comparison remains open and requires later explicitly authorized execution. This trace is not qualification evidence.
+
+### 3.6 NativeInputLifecycleV1 Preflight Readiness (BLOCKED)
+
+No `NativeInputLifecycleV1` profile or invocation entry has been added. Native execution remains locked and `NOT RUN`. The proposed lineage anchors are the exact pre-WP1 control `84f58605f4ac5fe036f51e57951f26ef571ed282` (tree `2fe9fe3473f18936bb6497005f53e11201018dd2`, `Cargo.lock` SHA-256 `353efa596b45926e2642ce5359a7bb79bbae231d6463ee1f8ec6bdac48ec0ead`) and a clean pushed candidate tip on `refactor/native-input-lifecycle-reliability`, descended from that control. Candidate tree, lock, toolchain, binaries, scripts, and authored-stream parity must be recorded from the exact clean tip; no values are inferred here.
+
+**Concrete integration blocker:** current qualification identity is distributed across `dispatch_qualification_profiles.psm1` (profile IDs and baseline/branch pins), `build_dispatch_core_harness.ps1` (fresh `dist` builds and manifests), `dispatch_harness_manifest.psm1` (role, lineage, lock, binary and runner-script provenance), `run_native_acceptance_case.ps1` (preflight and execution admission), and the qualification/analyzer modules (pair plan, authored-stream parity, scenarios, report schemas). Historical profile names and pins are explicitly immutable. A runner-only addition would not bind the builder, manifest, comparison, or authorization contracts; reusing a historical profile would falsify its baseline identity. Therefore this dispatch did not create a partial entry point or duplicate qualification framework. A cohesive extension of these existing contracts is required before a valid preflight can be run.
+
+The smallest follow-up design for Leader review is one new test-only profile threaded through those existing layers, with one `PreflightOnly` path and an explicit locked non-preflight rejection before any output directory or process creation. Its control must be a detached clean worktree at the exact SHA/tree above. Candidate must be the clean pushed branch tip and descendant, with both roles’ exact lock hashes, pinned toolchain, fresh external `dist` builds, binary/script hashes, and actual authored-stream parity per compared workload. Negative contract cases must reject wrong role, SHA/tree, lock, binary/manifest/plan hash, missing authorization, mixed profile, unsupported workload, and any non-preflight entry. Historical profile contract fixtures remain byte-for-byte unchanged.
+
+Proposed later comparison: six AB/BA pairs per applicable mandatory workload, widths/workloads supported by the existing runner; one same host, observer mode, quiet/contention conditions, and exact profiles for both source roles. Keep exploratory widths and IME runs separate. Map existing safety rows for focus loss, focus return without Resume, pause/resume during active cleanup, Stop/skip cleanup, and journal/retirement. Mark any control row whose binary lacks a scenario capability `NON_COMPARABLE`; do not patch the baseline. Preserve every failed or incomplete row. This is a plan only, not authored-stream parity, build, preflight, or native evidence.
+
+Before any later physical ReceiveOnly execution, the Owner must separately authorize the exact machine, project-owned receiver, key scope, source/tree/lock/binary/manifest/plan hashes, output root, duration, abort path, and scenario matrix; the Leader must issue a separate execution order after reviewing a passing preflight. WPR/WPA remains optional for diagnosis. No system tool installation or configuration change is included.
+
+### 4.1 Bounded architecture and dead-code audit
+
+The existing reducer and borrowed lifecycle-event waiter remain live and are retained. Search of `crates/sky_dispatch_win32/src` and `crates/sky_player/src` found no surviving `release_retry_sleep` implementation or production caller; `CleanupBackoffWaiter`, its fixed-deadline monotonic marks, worker interrupt plumbing, and one-attempt post-join recovery all have current production consumers. The cleanup backoff seam is test-support-only and is referenced by reducer and worker tests. Terminal finalizer paths have distinct ownership and error-reporting duties, so no duplicate cleanup implementation was removed.
+
+No demonstrably obsolete private production remnant in the authorized A–C changes was found for deletion. No additional compatibility wrapper, parallel implementation, artificial reference, or warning suppression was introduced. Larger removal candidates are **none**; the live legacy observer and historical qualification tools have explicit consumers and provenance and are retained.
+
+The two defensive proven-raw-zero cleanup error branches are reachable when
+their private state invariants are violated: focused mock-only coverage
+advances the scheduler cursor before the attempted Down is consumed, and
+separately marks the attempted key as failed in the tracking journal. Both
+assert the branch-specific primary diagnostic and that tracked cleanup was
+requested. These injected states are reachability checks, not evidence that
+either inconsistency occurs in ordinary production flow.

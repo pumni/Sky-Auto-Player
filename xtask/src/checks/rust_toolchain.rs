@@ -134,8 +134,9 @@ fn validate_root_overrides(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn section_inputs(source: &str) -> Result<BTreeSet<&str>> {
-    let inputs = source
+fn section_inputs(source: &str) -> Result<BTreeSet<String>> {
+    let normalized = source.replace("\r\n", "\n");
+    let inputs = normalized
         .split_once("inputs:\n")
         .and_then(|(_, tail)| tail.split_once("runs:\n").map(|(inputs, _)| inputs))
         .ok_or("setup-rust-pinned action must define inputs before runs")?;
@@ -143,14 +144,14 @@ fn section_inputs(source: &str) -> Result<BTreeSet<&str>> {
         .lines()
         .filter_map(|line| {
             let (key, _) = line.trim().split_once(':')?;
-            (line.starts_with("  ") && !line.starts_with("    ")).then_some(key)
+            (line.starts_with("  ") && !line.starts_with("    ")).then(|| key.to_owned())
         })
         .collect())
 }
 
 fn validate_action_source(source: &str) -> Result<()> {
     let input_names = section_inputs(source)?;
-    if input_names != BTreeSet::from(["components", "targets"]) {
+    if input_names != BTreeSet::from(["components".to_owned(), "targets".to_owned()]) {
         return contract_error(format!(
             "setup-rust-pinned must accept only per-job targets/components (found {input_names:?})"
         ));

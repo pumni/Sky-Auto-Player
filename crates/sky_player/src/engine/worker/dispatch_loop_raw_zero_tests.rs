@@ -243,6 +243,73 @@ fn raw_zero_does_not_create_a_completion_floor_or_send_later_events() {
     assert_eq!(finalized.release_obligation_mask & 0b0010, 0);
     assert!(cleanup.lock().expect("cleanup capture").len() <= 1);
 }
+
+#[test]
+fn proven_raw_zero_cleanup_rejects_stale_scheduler_and_journal_state() {
+    for reject_scheduler_identity in [true, false] {
+        let mut harness = ProductionDispatchTestHarness::create_harness(&raw_zero_sequence());
+        let epoch = harness.qpc_now_for_test().expect("QPC epoch");
+        harness
+            .reanchor_playback_clock_for_test(epoch)
+            .expect("reanchor playback epoch");
+        install_success_then_raw_zero_sender(&mut harness, || {});
+        harness.configure_mock_cleanup_emitter_for_test();
+        harness.attach_executor_for_test().expect("attach executor");
+
+        let first = harness
+            .prepare_candidate_for_test(
+                0,
+                harness.current_executor_chord_for_test(),
+                TimelineTicks::ZERO,
+            )
+            .expect("stage A Down")
+            .expect("A Down candidate");
+        assert_eq!(
+            harness.dispatch_candidate_for_test(first, false),
+            DispatchOutcome::Dispatched
+        );
+
+        let b_at = qpc_at_offset(&harness, epoch, 5_000);
+        wait_until_qpc(&harness, b_at);
+        let (_, _, b) = stage_at_qpc(&mut harness, b_at, epoch);
+        if reject_scheduler_identity {
+            harness
+                .resources
+                .scheduler
+                .consume_attempted_down_after_proven_raw_zero(601, 0b0010)
+                .expect("test fixture advances scheduler identity");
+        } else {
+            harness.resources.backend.failed_release_mask |= 0b0010;
+        }
+
+        assert_eq!(
+            harness.dispatch_candidate_for_test(b, false),
+            DispatchOutcome::Exit
+        );
+        let terminal_error = harness
+            .runtime
+            .terminal_error
+            .as_deref()
+            .unwrap_or_default();
+        if reject_scheduler_identity {
+            assert!(
+                terminal_error.contains(
+                    "proven-zero Down could not consume its attempted scheduler identity"
+                ),
+                "{terminal_error}"
+            );
+            assert!(terminal_error.contains("identity does not match current chord"));
+        } else {
+            assert!(
+                terminal_error.contains("proven-zero Down journal did not match its raw packet"),
+                "{terminal_error}"
+            );
+            assert!(terminal_error.contains("proven-zero Down journal is inconsistent"));
+        }
+        assert!(terminal_error.contains("tracked cleanup was requested"));
+    }
+}
+
 #[test]
 fn raw_zero_classifier_rejects_short_packet_and_contradictory_qpc() {
     for contradictory_qpc in [false, true] {
