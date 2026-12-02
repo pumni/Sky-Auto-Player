@@ -136,11 +136,64 @@ Measured on one quiet Windows 11 host using the real Win32 `OwnedEvent::wait_tim
 
 ### 3.6 NativeInputLifecycleV1 Current-Lineage Qualification
 
-The profile is integrated across the existing qualification path: profile identity and immutable baseline pins, fresh external `dist` builds, role manifests, provenance validation, authored-stream parity, qualification-plan generation, report schema, and case preflight. The exact control is pre-WP1 revision `84f58605f4ac5fe036f51e57951f26ef571ed282`, tree `2fe9fe3473f18936bb6497005f53e11201018dd2`, with root `Cargo.lock` SHA-256 `353efa596b45926e2642ce5359a7bb79bbae231d6463ee1f8ec6bdac48ec0ead`. Candidate evidence is bound to the clean pushed tip of `refactor/native-input-lifecycle-reliability` and its remote-tip proof.
+The profile uses the existing qualification path for profile identity and
+immutable baseline pins, external `dist` builds, role manifests, provenance,
+authored-stream parity, planning, reporting and case execution. Its exact
+control is pre-WP1 revision `84f58605f4ac5fe036f51e57951f26ef571ed282`, tree
+`2fe9fe3473f18936bb6497005f53e11201018dd2`, with root `Cargo.lock` SHA-256
+`353efa596b45926e2642ce5359a7bb79bbae231d6463ee1f8ec6bdac48ec0ead`.
+Candidate evidence must bind the clean pushed tip of
+`refactor/native-input-lifecycle-reliability` and its verified remote tip.
 
-NativeInputLifecycleV1 requires actual authored-stream digest parity from the same geometry test at both role revisions, then creates a PlanOnly artifact for three widths, two load cells, six AB/BA pairs per width/load cell, and seven safety scenarios. It performs the exact 20 role-bound nonphysical case preflights. The plan records 36 proposed pairs and 72 role sessions as `PLANNED_NOT_OBSERVED`; those sessions are not launched. The new profile has no receiver artifact, and every physical execution entry remains unconditionally locked. No input-capable receiver or harness process is launched by preflight.
+The frozen maximum matrix has three widths, two load cells and six alternating
+AB/BA pairs per width/load cell: 36 pairs / 72 timed role sessions, plus 14
+safety rows. The proposed first supervised stage is the width-1 Quiet AB pair
+and `stop-cleanup` once per role, exactly four rows. PlanOnly and case
+preflight do not launch a receiver or harness and leave timing and safety
+`PLANNED_NOT_OBSERVED`.
 
-Actual build, parity, manifest, plan, preflight, negative-test, and verification results are recorded in the Dispatch 05 handoff on Issue #708 and bound there to the exact pushed revision and artifact hashes. Historical profile names, fixtures, pins, and approvals remain unchanged. Owner authorization for any physical ReceiveOnly qualification and a separate Leader execution order remain outstanding; the handoff proposes the exact source, binary, receiver, key scope, scenario matrix, duration, output root, and abort scope for that later decision. No physical timing or gameplay evidence is claimed here.
+The integrated entry is default-denied. Actual execution requires an exact
+external plan and receipt, separately hash-bound source/binary/manifest/runner
+artifacts for both roles, current machine/session identity, exact case/stage
+and scope, and independently fetched ordered Owner approval followed by a
+Leader execution order in Issue #708. It rechecks the clean pushed tip and
+receiver identity at admission and before sender launch. The owner-approved
+sink is project-owned ReceiveOnly and manually foregrounded; the entry does
+not request activation. Any campaign cap stops new row admission between
+synchronous rows and leaves active-row cleanup to the existing graceful path.
+
+Dispatch 06 does not execute any physical row. Canary remains locked pending
+the exact Owner approval and subsequent Leader order. Final remains blocked
+because the frozen `focus-loss` cases require automated focus activation,
+which the manual-foreground contract forbids. No alternate focus route is
+approved. Historical profile names, fixtures, pins and approval contracts
+remain unchanged.
+
+### 3.7 Frozen acceptance criteria and diagnostic availability
+
+Each healthy timed row must show 150 authored onsets and exactly `300 × width`
+ReceiveOnly events, with no missing, duplicate, unpaired or out-of-scope
+events, observer loss, anomalous send, or unreconciled cleanup obligation. The
+case evidence validator checks the sender's per-key Up floor against the
+matching Down `SendInput` completion plus configured H=17,167 µs. ReceiveOnly
+per-key/common hold and chord skew are reported separately; they are receiver
+arrival observations, not sender-H proof. Safety rows retain their
+scenario-specific stop, pause, lease and cleanup oracles.
+
+Only complete matched pairs are compared. The report preserves per-session
+p50/p95/p99/max, paired deltas and dispersion for available metrics, with raw
+counts and timestamp definitions. Worker/process CPU and spin remain distinct
+session totals; unavailable or incomplete spin is reported unavailable, never
+zero. The approved p95/p99 delta cutoffs are review triggers only for
+comparable distributions. They are not automatic pass, non-inferiority or
+promotion criteria. Correctness/completeness failures, substantial outliers,
+or a repeated trigger require Leader review; no timing tuning is authorized.
+
+The earlier no-send event-wait versus sleep-proxy CSV remains an accessible,
+sanitized primitive/proxy measurement. Its numeric rows do not form a
+source-paired native benchmark and make no product speedup or qualification
+claim. Native timing, physical safety and game behavior remain `NOT RUN` until
+separately authorized and reviewed.
 
 ### 4.1 Bounded architecture and dead-code audit
 

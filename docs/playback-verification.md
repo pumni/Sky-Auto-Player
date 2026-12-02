@@ -456,28 +456,42 @@ candidate must be the clean pushed tip of
 with matching lock and toolchain identities and fresh external `dist` builds
 for both roles.
 
-This profile admits only `qualify_dispatch_core.ps1 -Stage Final -PlanOnly`
-and role-bound `run_native_acceptance_case.ps1 -PreflightOnly` calls. It
-supports the existing `chord-width-pilot-v1` authored stream at widths 1, 5,
-and 15, plus the profile's existing safety-smoke scenarios. PlanOnly requires
-actual baseline and candidate stream-digest evidence from the shared pure
-geometry test, both role manifests, and the exact plan hash. It records a
-future matrix of six alternating AB/BA pairs per width and load cell; this is
-planning evidence and does not observe timing or cleanup behavior.
+PlanOnly requires actual baseline and candidate stream-digest evidence from
+the shared pure geometry test, both role manifests, and the exact plan hash.
+It records six alternating AB/BA pairs for each of three widths and two load
+cells (36 pairs / 72 timed role sessions), plus 14 safety rows. The first
+supervised stage is a width-1 Quiet AB pair and one `stop-cleanup` safety row
+per role (four rows total); those rows count toward the later matrix only if
+the independently reviewed execution evidence meets the frozen criteria.
+PlanOnly is planning evidence and does not observe timing or cleanup behavior.
 The evidence package reports `PLAN_ONLY_PREFLIGHT_PASS`, `run_count = 0`, the
 plan and preflight-result hashes, and explicit `PLANNED_NOT_OBSERVED` and
-`LOCKED_NO_EXECUTION_ENTRY` statuses in its summary files.
+`LOCKED_NO_OWNER_AND_LEADER_AUTHORIZATION` statuses.
 
-The NativeInputLifecycleV1 case guard rejects all calls without `-PreflightOnly`
-and rejects `-OwnerApprovedReceiveOnlyRun`, contention, QPC-counting,
-historical-source overrides, and unsupported cases before creating output or
-starting a process. Its manifests and plans carry
-`LOCKED_NO_EXECUTION_ENTRY`; no receiver or harness process is launched and no
-new physical-input sender is introduced. A passing preflight does not
-authorize physical input. Physical qualification
-requires a later Leader order and separate Owner authorization bound to the
-machine, project-owned receiver, source and tree, lock, binary, manifests,
-plan, output root, duration, abort path, and scenario matrix.
+The shared execution entry remains default-denied. Each row requires the exact
+plan and receipt hashes, independently fetched and ordered Owner approval and
+subsequent Leader order for Issue #708, the approved row/stage and machine,
+both role artifact bindings, and the project-owned ReceiveOnly script/host
+identity. Before a later authorized launch, the entry rechecks the clean
+pushed source, receiver and inert-probe identity, exact foreground state and
+fresh receiver runtime evidence; the native child arguments and report,
+observer, and event-window evidence are checked against the same role, row,
+load, pair and artifacts. The receiver is manually foregrounded; the entry
+does not request activation. Campaign admission stops between synchronous
+rows at the approved cap or first failed row, preserving the existing graceful
+cleanup path.
+
+Dispatch 06 exercises only pure argument, plan, report-projection and
+no-launch gate checks. It does not create a receiver or harness process, run
+the campaign, or send physical input. Canary remains locked until a new exact
+Owner approval and subsequent Leader execution order are independently
+verified. Final is blocked because the frozen `focus-loss` rows are
+`NON_COMPARABLE`: safely exercising automated focus activation would violate
+the approved manual-foreground boundary. Do not change historical profiles,
+replace the scenario with an alternate route, weaken report assertions, or
+interpret PlanOnly as native qualification. The profile's current full-matrix
+execution eligibility therefore remains blocked pending a separate Leader
+decision on that row; a passing canary alone cannot authorize Final.
 
 ## Pinned Stage 1 Prepare capacity comparison
 
