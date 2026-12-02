@@ -171,7 +171,7 @@ if ($usesSessionQualificationContracts) {
     }
 }
 $sinkScript = Join-Path $root 'scripts\native_acceptance_sink.ps1'
-$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'ChordWidthPilotV1')
+$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1', 'ChordWidthPilotV1')
 $receiveOnlyObserverVersion = if ($qualifiedProfile) {
     'scheduler-receiveonly-queue-v3-compat3'
 } else {
@@ -846,6 +846,7 @@ try {
             }
         } elseif ($qualifiedProfile) {
             $manifestSourceRoot = [System.IO.Path]::GetFullPath([string]$harnessManifest.source_root)
+            $manifestWorkspaceManifest = if ($isPlaybackCoreLifecycleV4 -or $isNativeInputLifecycleV1) { 'Cargo.toml' } else { 'rust\Cargo.toml' }
             if ($QualificationProfile -eq 'FrameSnapshot') {
                 $expectedRole = [string]$harnessManifest.source_role
                 if ($expectedRole -notin @('Baseline', 'Candidate')) { throw 'FrameSnapshot manifest source role is invalid' }
@@ -856,9 +857,12 @@ try {
                 -not [bool]$harnessManifest.source_tree_clean -or
                 $harnessManifest.base_source_revision -ne $profileBaseRevision -or
                 $harnessManifest.base_source_tree_sha -ne $profileBaseTree -or
-                -not (Test-Path -LiteralPath (Join-Path $manifestSourceRoot 'rust\Cargo.toml') -PathType Leaf)) {
+                -not (Test-Path -LiteralPath (Join-Path $manifestSourceRoot $manifestWorkspaceManifest) -PathType Leaf)) {
                 if ($QualificationProfile -eq 'Scheduler') {
                     throw 'Scheduler manifest role, pinned base, source cleanliness, or source root is invalid'
+                }
+                if ($isNativeInputLifecycleV1) {
+                    throw 'NativeInputLifecycleV1 manifest role, pinned base, source cleanliness, or workspace root is invalid'
                 }
                 throw 'FrameSnapshot manifest role, pinned base, source cleanliness, or source root is invalid'
             }

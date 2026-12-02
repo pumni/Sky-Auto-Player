@@ -1777,6 +1777,8 @@ if (-not $playbackCoreCaseRunnerSource.Contains('[switch]$PreflightOnly') -or
     -not $playbackCoreCaseRunnerSource.Contains('$expectedHarnessManifestSchemaVersion = if ($isPlaybackCoreLifecycle)') -or
     -not $playbackCoreCaseRunnerSource.Contains('$playbackCoreProfile.HarnessManifestSchemaVersion') -or
     -not $playbackCoreCaseRunnerSource.Contains('$sessionRedesignProfile.HarnessManifestSchemaVersion') -or
+    -not $playbackCoreCaseRunnerSource.Contains("'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1', 'ChordWidthPilotV1'") -or
+    -not $playbackCoreCaseRunnerSource.Contains("`$manifestWorkspaceManifest = if (`$isPlaybackCoreLifecycleV4 -or `$isNativeInputLifecycleV1) { 'Cargo.toml' } else { 'rust\Cargo.toml' }") -or
     $playbackCoreCaseRunnerSource.Contains('$harnessManifest.schema_version -ne 1') -or
     -not $playbackCoreCaseRunnerSource.Contains('$harnessManifest.qualification_profile -ne $QualificationProfile') -or
     -not $playbackCoreCaseRunnerSource.Contains('if ($PreflightOnly -and $OwnerApprovedReceiveOnlyRun)') -or
