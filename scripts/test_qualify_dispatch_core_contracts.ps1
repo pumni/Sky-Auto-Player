@@ -1917,6 +1917,12 @@ if ($pclV1Profile.Name -ne 'PlaybackCoreLifecycle' -or
     $nativeInputProfile.CharacterizationRunsPerWidth -ne 0 -or
     $nativeInputProfile.CharacterizationPairsPerWidthLoadCell -ne 6 -or
     $nativeInputProfile.LoadCells.Count -ne 2 -or
+    $nativeInputProfile.PerformanceWorkloads -isnot [array] -or
+    $nativeInputProfile.PerformanceWorkloads.Count -ne 1 -or
+    $nativeInputProfile.PerformanceWorkloads[0] -ne 'chord-width-pilot-v1' -or
+    $nativeInputProfile.CharacterizationWidthOrder -isnot [array] -or
+    $nativeInputProfile.CharacterizationWidthOrder.Count -ne 1 -or
+    $nativeInputProfile.CharacterizationWidthOrder[0] -ne 'AB/BA alternating; six pairs per width and load cell' -or
     $nativeInputProfile.CharacterizationOnsetCount -ne 150 -or
     $nativeInputProfile.CharacterizationCadenceUs -ne 100000 -or
     $nativeInputProfile.AuthoredStreamParityContract -ne 'chord-width-pilot-v1-geometry-digest-v1' -or

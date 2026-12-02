@@ -142,11 +142,11 @@ function Get-PlaybackCoreLifecycleProfile {
         SampleSeconds = 15
         PairOrder = if ($Version -eq 4) { 'counterbalanced width blocks: 1,5,15 / 5,15,1 / 15,1,5; 3 independent runs per width' } else { 'AB/BA alternating' }
         LoadCells = if ($Version -eq 4) { @('Quiet') } else { @('Quiet', 'Contention') }
-        PerformanceWorkloads = if ($Version -in @(4, 5)) { @('chord-width-pilot-v1') } else { $performanceWorkloads }
+        PerformanceWorkloads = if ($Version -in @(4, 5)) { ,@('chord-width-pilot-v1') } else { $performanceWorkloads }
         CharacterizationWidths = if ($Version -in @(4, 5)) { @(1, 5, 15) } else { @() }
         CharacterizationRunsPerWidth = if ($Version -eq 4) { 3 } else { 0 }
         CharacterizationPairsPerWidthLoadCell = if ($Version -eq 5) { 6 } else { 0 }
-        CharacterizationWidthOrder = if ($Version -eq 4) { @('1,5,15', '5,15,1', '15,1,5') } elseif ($Version -eq 5) { @('AB/BA alternating; six pairs per width and load cell') } else { @() }
+        CharacterizationWidthOrder = if ($Version -eq 4) { @('1,5,15', '5,15,1', '15,1,5') } elseif ($Version -eq 5) { ,@('AB/BA alternating; six pairs per width and load cell') } else { @() }
         CharacterizationOnsetCount = if ($Version -in @(4, 5)) { 150 } else { 0 }
         CharacterizationCadenceUs = if ($Version -in @(4, 5)) { 100000 } else { 0 }
         TimingObserverForQualification = $true
