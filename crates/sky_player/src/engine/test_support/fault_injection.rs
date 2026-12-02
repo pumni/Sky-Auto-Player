@@ -100,6 +100,10 @@ pub struct FaultInjectionScript {
     pub force_preflight_failure: Option<Arc<AtomicBool>>,
     /// Makes mock preflight report these physical instrument keys as held.
     pub preflight_user_held_mask: Option<u16>,
+    /// Test-only observer for real `OwnedEvent::wait_timeout` calls inside
+    /// worker cleanup retry backoff.
+    pub cleanup_backoff_observer:
+        Option<Arc<dyn sky_dispatch_win32::input::CleanupBackoffObserver>>,
 }
 
 impl FaultInjectionScript {

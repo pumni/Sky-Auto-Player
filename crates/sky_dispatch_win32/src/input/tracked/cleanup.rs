@@ -6,9 +6,9 @@ use super::super::outcome::{
 };
 use super::super::packet::PreparedPhysicalPacket;
 use super::super::physical::{ReconciledRelease, reconcile_logical_release_observation};
-#[cfg(any(test, feature = "test-support"))]
-use super::CleanupBackoffSeam;
 use super::{CleanupAttemptAdmission, TrackedKeyState};
+#[cfg(any(test, feature = "test-support"))]
+use super::{CleanupBackoffObserver, CleanupBackoffSeam};
 use crate::event::OwnedEvent;
 use crate::input::ReleaseOwnerProof;
 use smallvec::SmallVec;
@@ -50,7 +50,11 @@ impl CleanupMonotonicMark {
 }
 
 enum ActiveBackoffWaiter<'a> {
-    Event(&'a OwnedEvent),
+    Event {
+        event: &'a OwnedEvent,
+        #[cfg(any(test, feature = "test-support"))]
+        observer: Option<Arc<dyn CleanupBackoffObserver>>,
+    },
     #[cfg(any(test, feature = "test-support"))]
     Custom(Arc<dyn CleanupBackoffSeam>),
 }
@@ -58,15 +62,32 @@ enum ActiveBackoffWaiter<'a> {
 impl ActiveBackoffWaiter<'_> {
     fn monotonic_now(&self) -> Option<CleanupMonotonicMark> {
         match self {
-            Self::Event(_) => Some(CleanupMonotonicMark::Instant(Instant::now())),
+            Self::Event { .. } => Some(CleanupMonotonicMark::Instant(Instant::now())),
             #[cfg(any(test, feature = "test-support"))]
             Self::Custom(seam) => seam.monotonic_now_ns().map(CleanupMonotonicMark::VirtualNs),
         }
     }
 
-    fn wait_timeout(&self, remaining: Duration) -> Result<bool, u32> {
+    fn wait_timeout(&self, attempt_idx: usize, remaining: Duration) -> Result<bool, u32> {
         match self {
-            Self::Event(event) => event.wait_timeout(remaining),
+            Self::Event {
+                event,
+                #[cfg(any(test, feature = "test-support"))]
+                observer,
+            } => {
+                #[cfg(not(any(test, feature = "test-support")))]
+                let _ = attempt_idx;
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(obs) = observer.as_ref() {
+                    obs.before_wait(attempt_idx, remaining);
+                }
+                let result = event.wait_timeout(remaining);
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(obs) = observer.as_ref() {
+                    obs.after_wait(attempt_idx, result, event.signal_generation());
+                }
+                result
+            }
             #[cfg(any(test, feature = "test-support"))]
             Self::Custom(seam) => seam.wait_timeout(remaining),
         }
@@ -77,7 +98,7 @@ impl ActiveBackoffWaiter<'_> {
             return;
         }
         match self {
-            Self::Event(_) => std::thread::sleep(duration),
+            Self::Event { .. } => std::thread::sleep(duration),
             #[cfg(any(test, feature = "test-support"))]
             Self::Custom(seam) => seam.fallback_sleep(duration),
         }
@@ -273,7 +294,7 @@ impl CleanupDrainState<'_> {
                 return Some(cumulative_raw_calls);
             }
             last_remaining = remaining;
-            match active.wait_timeout(remaining) {
+            match active.wait_timeout(attempt_idx, remaining) {
                 Ok(_signalled) => continue,
                 Err(win32_error) => {
                     self.record_wait_error(format!(
@@ -352,7 +373,11 @@ impl TrackedKeyState {
         if let Some(seam) = self.custom_cleanup_backoff.as_ref() {
             return Some(ActiveBackoffWaiter::Custom(Arc::clone(seam)));
         }
-        interrupt.map(ActiveBackoffWaiter::Event)
+        interrupt.map(|event| ActiveBackoffWaiter::Event {
+            event,
+            #[cfg(any(test, feature = "test-support"))]
+            observer: self.cleanup_backoff_observer.clone(),
+        })
     }
 
     fn flush_terminal_budget_and_evidence(

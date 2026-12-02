@@ -64,6 +64,21 @@ pub trait CleanupBackoffSeam: Send + Sync {
     fn fallback_sleep(&self, duration: std::time::Duration);
 }
 
+/// Test-only observation seam on the real `OwnedEvent::wait_timeout` call
+/// during cleanup retry backoff. Observes real OS wait arming and returned
+/// wait results (`Ok(true)` signal consumed vs `Ok(false)` timeout) without
+/// replacing or altering the real `OwnedEvent` wait.
+#[cfg(any(test, feature = "test-support"))]
+pub trait CleanupBackoffObserver: std::fmt::Debug + Send + Sync {
+    fn before_wait(&self, attempt_idx: usize, remaining: std::time::Duration);
+    fn after_wait(
+        &self,
+        attempt_idx: usize,
+        result: Result<bool, u32>,
+        signal_generation_after: u64,
+    );
+}
+
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::Arc;
 #[cfg(any(test, feature = "test-support"))]
@@ -135,6 +150,8 @@ pub struct TrackedKeyState {
     pub(crate) prepared_send_panic_point: Option<PreparedSendPanicPoint>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) custom_cleanup_backoff: Option<Arc<dyn CleanupBackoffSeam>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) cleanup_backoff_observer: Option<Arc<dyn CleanupBackoffObserver>>,
     qpc_clock: Option<crate::clock::QpcClock>,
 }
 

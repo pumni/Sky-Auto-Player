@@ -210,8 +210,8 @@ pub use tracked::TrackedKeyState;
 pub use physical::InstrumentPhysicalState;
 #[cfg(any(test, feature = "test-support"))]
 pub use tracked::{
-    CleanupBackoffSeam, CustomEmitterFn, CustomPacketEmitterFn, CustomProbeFn,
-    PreparedSendPanicPoint,
+    CleanupBackoffObserver, CleanupBackoffSeam, CustomEmitterFn, CustomPacketEmitterFn,
+    CustomProbeFn, PreparedSendPanicPoint,
 };
 #[cfg(test)]
 mod tests;

@@ -1318,7 +1318,7 @@ pub(crate) fn dispatch_candidate(
                     chord.key_mask,
                 )
             {
-                let _ = suspend_live_input_for_dispatch_with_control(
+                let cleanup_suffix = match suspend_live_input_for_dispatch_with_control(
                     &mut resources.backend,
                     &mut resources.scheduler,
                     super::cleanup::CleanupTarget::for_session(
@@ -1328,9 +1328,12 @@ pub(crate) fn dispatch_candidate(
                     ),
                     interrupt,
                     || true,
-                );
+                ) {
+                    Ok(()) => String::new(),
+                    Err(cleanup_error) => format!("; cleanup_error={cleanup_error}"),
+                };
                 runtime.terminal_error = Some(format!(
-                    "proven-zero Down could not consume its attempted scheduler identity ({error}); tracked cleanup was requested: {anomaly_record}"
+                    "proven-zero Down could not consume its attempted scheduler identity ({error}); tracked cleanup was requested{cleanup_suffix}: {anomaly_record}"
                 ));
                 return DispatchAttemptOutcome::Exit;
             }
@@ -1338,7 +1341,7 @@ pub(crate) fn dispatch_candidate(
                 .backend
                 .clear_proven_raw_zero_down_attempt(chord.key_mask)
             {
-                let _ = suspend_live_input_for_dispatch_with_control(
+                let cleanup_suffix = match suspend_live_input_for_dispatch_with_control(
                     &mut resources.backend,
                     &mut resources.scheduler,
                     super::cleanup::CleanupTarget::for_session(
@@ -1348,9 +1351,12 @@ pub(crate) fn dispatch_candidate(
                     ),
                     interrupt,
                     || true,
-                );
+                ) {
+                    Ok(()) => String::new(),
+                    Err(cleanup_error) => format!("; cleanup_error={cleanup_error}"),
+                };
                 runtime.terminal_error = Some(format!(
-                    "proven-zero Down journal did not match its raw packet ({error}); tracked cleanup was requested: {anomaly_record}"
+                    "proven-zero Down journal did not match its raw packet ({error}); tracked cleanup was requested{cleanup_suffix}: {anomaly_record}"
                 ));
                 return DispatchAttemptOutcome::Exit;
             }
