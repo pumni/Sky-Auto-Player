@@ -540,9 +540,9 @@ try { Assert-FrameSnapshotManifestIdentity -Manifest $wrongFramePinnedHash -Expe
 if (-not $wrongFrameHashRejected) { throw 'FrameSnapshot accepted a baseline source tree hash other than the pinned tree' }
 
 $frameBuilderSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build_dispatch_core_harness.ps1') -Raw
-$m3ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3'\)"
-$m3V4ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4'\)"
-$caseRunnerProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1'\)"
+$m3ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1'\)"
+$m3V4ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1'\)"
+$caseRunnerProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1'\)"
 if ($frameBuilderSource -notmatch $m3V4ProfileSet -or
     $acceptanceSource -notmatch $caseRunnerProfileSet) {
     throw 'FrameSnapshot profile is missing from an immutable build or case-runner boundary'
@@ -587,6 +587,7 @@ $reportSchemaSelectionFixtures = @(
     @{ Profile = 'PlaybackCoreLifecycleV2'; Expected = 2 },
     @{ Profile = 'PlaybackCoreLifecycleV3'; Expected = 2 },
     @{ Profile = 'PlaybackCoreLifecycleV4'; Expected = 2 },
+    @{ Profile = 'NativeInputLifecycleV1'; Expected = 2 },
     @{ Profile = 'DispatchCore'; Expected = 1 },
     @{ Profile = 'Scheduler'; Expected = 1 }
 )
@@ -604,6 +605,7 @@ if ($successReportSchemaFixture.DispatchCleanupM3 -ne 2 -or
     $successReportSchemaFixture.PlaybackCoreLifecycleV2 -ne 2 -or
     $successReportSchemaFixture.PlaybackCoreLifecycleV3 -ne 2 -or
     $successReportSchemaFixture.PlaybackCoreLifecycleV4 -ne 2 -or
+    $successReportSchemaFixture.NativeInputLifecycleV1 -ne 2 -or
     -not $qualifierSource.Contains('$qualificationReportSchemaVersion = Get-QualificationReportSchemaVersion -Profile $QualificationProfile') -or
     -not $qualifierSource.Contains('schema_version = $qualificationReportSchemaVersion')) {
     throw 'shared current report projection schema v2 boundary changed or leaked into unrelated profiles'
@@ -1811,7 +1813,7 @@ if (-not $playbackCoreProfileSource.Contains("Name = switch (`$Version)") -or
     -not $playbackCoreProfileSource.Contains("LineageAnchorRevision = if (`$Version -eq 3)") -or
     -not $playbackCoreProfileSource.Contains('Assert-PlaybackCoreLifecycleV3BaselineSuccessor') -or
     -not $playbackCoreProfileSource.Contains('Assert-PlaybackCoreLifecycleV3LockfileBytes') -or
-    -not $playbackCoreProfileSource.Contains("CandidateLineageBranch = if (`$Version -eq 1) { 'refactor/playback-core-lifecycle' } elseif (`$Version -eq 4) { 'refactor/lean-native-playback-core' } else { 'refactor/playback-remove-release-gap' }") -or
+    -not $playbackCoreProfileSource.Contains("CandidateLineageBranch = if (`$Version -eq 1) { 'refactor/playback-core-lifecycle' } elseif (`$Version -eq 4) { 'refactor/lean-native-playback-core' } elseif (`$Version -eq 5) { 'refactor/native-input-lifecycle-reliability' } else { 'refactor/playback-remove-release-gap' }") -or
     -not $playbackCoreProfileSource.Contains("'near-minimum-retrigger'") -or
     -not $playbackCoreBuilderSource.Contains('Assert-PlaybackCoreLifecycleSourceCheckout') -or
     -not $playbackCoreBuilderSource.Contains("['qualification_plan'] = [ordered]@{") -or
@@ -1862,6 +1864,7 @@ $pclV1Profile = Get-PlaybackCoreLifecycleProfile
 $pclV2Profile = Get-PlaybackCoreLifecycleProfile -Version 2
 $pclV3Profile = Get-PlaybackCoreLifecycleProfile -Version 3
 $pclV4Profile = Get-PlaybackCoreLifecycleProfile -Version 4
+$nativeInputProfile = Get-PlaybackCoreLifecycleProfile -Version 5
 if ($pclV1Profile.Name -ne 'PlaybackCoreLifecycle' -or
     $pclV1Profile.BaselineRevision -ne '2544daa13eb23fdf03bd922e65b96fcffaba421c' -or
     $pclV1Profile.CandidateLineageBranch -ne 'refactor/playback-core-lifecycle' -or
@@ -1901,7 +1904,27 @@ if ($pclV1Profile.Name -ne 'PlaybackCoreLifecycle' -or
     $pclV4Profile.TimingReceiver -ne 'lean-receive-only-v1' -or
     -not $pclV4Profile.PreflightOnly -or
     $pclV4Profile.SafetyScenarios.Count -ne 23 -or
-    (Get-PlaybackCoreLifecycleProfileForName -Name 'PlaybackCoreLifecycleV4').Version -ne 4) {
+    (Get-PlaybackCoreLifecycleProfileForName -Name 'PlaybackCoreLifecycleV4').Version -ne 4 -or
+    $nativeInputProfile.Name -ne 'NativeInputLifecycleV1' -or
+    $nativeInputProfile.WorkloadVersion -ne 'native-input-lifecycle-v1' -or
+    $nativeInputProfile.HarnessManifestSchemaVersion -ne 6 -or
+    $nativeInputProfile.BaselineRevision -ne '84f58605f4ac5fe036f51e57951f26ef571ed282' -or
+    $nativeInputProfile.BaselineTree -ne '2fe9fe3473f18936bb6497005f53e11201018dd2' -or
+    $nativeInputProfile.BaselineCargoLockSha256 -ne '353efa596b45926e2642ce5359a7bb79bbae231d6463ee1f8ec6bdac48ec0ead' -or
+    $nativeInputProfile.CandidateLineageBranch -ne 'refactor/native-input-lifecycle-reliability' -or
+    $nativeInputProfile.PairCount -ne 6 -or
+    ($nativeInputProfile.CharacterizationWidths -join ',') -ne '1,5,15' -or
+    $nativeInputProfile.CharacterizationRunsPerWidth -ne 0 -or
+    $nativeInputProfile.CharacterizationPairsPerWidthLoadCell -ne 6 -or
+    $nativeInputProfile.LoadCells.Count -ne 2 -or
+    $nativeInputProfile.CharacterizationOnsetCount -ne 150 -or
+    $nativeInputProfile.CharacterizationCadenceUs -ne 100000 -or
+    $nativeInputProfile.AuthoredStreamParityContract -ne 'chord-width-pilot-v1-geometry-digest-v1' -or
+    -not $nativeInputProfile.PreflightOnly -or
+    (@($nativeInputProfile.RunnerProvenancePaths | Select-Object -Unique).Count -ne $nativeInputProfile.RunnerProvenancePaths.Count) -or
+    -not $nativeInputProfile.RunnerProvenancePaths.Contains('crates/sky_player/src/bin/acceptance/benchmark_schedule_tests.rs') -or
+    -not $nativeInputProfile.RunnerProvenancePaths.Contains('crates/sky_player/src/bin/acceptance/scenarios.rs') -or
+    (Get-PlaybackCoreLifecycleProfileForName -Name 'NativeInputLifecycleV1').Version -ne 5) {
     throw 'Historical PlaybackCoreLifecycle profiles drifted or the WP4 V4 profile is not pinned to the accepted WP3 source and finite plan'
 }
 
@@ -2454,6 +2477,161 @@ try { [void](Assert-PlaybackCoreLifecycleSessionIdentity -Scenario 'pause-resume
 if (-not $pclV1ActivePauseRejected -or
     (Assert-PlaybackCoreLifecycleSessionIdentity -Scenario 'pause-resume-active-cleanup' -Workload 'safety-smoke' -TimingMarginUs 500 -GameFps 60 -SampleSeconds 0 -ProfileVersion 2).scenario -ne 'pause-resume-active-cleanup') {
     throw 'PlaybackCoreLifecycleV2 did not isolate active-key pause cleanup to its candidate-only safety contract'
+}
+$nativeInputIdentity = Assert-PlaybackCoreLifecycleSessionIdentity -Scenario 'chord-width-pilot-v1' `
+    -Workload 'chord-width-pilot-v1' -TimingMarginUs 500 -GameFps 60 -SampleSeconds 15 `
+    -ProfileVersion 5 -PilotChordWidth 5
+if ($nativeInputIdentity.configured_H_us -ne 17167 -or
+    -not (Assert-QualificationTimingMargin -RequestedStage Final -Profile NativeInputLifecycleV1 `
+        -MarginUs 500 -PairCount 6 -SampleDurationSeconds 15)) {
+    throw 'NativeInputLifecycleV1 lost its bounded 60 FPS/500 us workload or six-pair PlanOnly configuration'
+}
+$nativeInvocationCommon = @{
+    PreflightOnly = $true; TimingObserverForQualification = $true; Scenario = 'chord-width-pilot-v1'
+    Workload = 'chord-width-pilot-v1'; PilotChordWidth = 5; GameFps = 60; TimingMarginUs = 500; SampleSeconds = 15
+}
+if (-not (Assert-NativeInputLifecycleV1Invocation @nativeInvocationCommon)) {
+    throw 'NativeInputLifecycleV1 rejected its exact nonphysical pilot preflight'
+}
+Assert-NativeInputLifecycleV1Invocation -PreflightOnly -TimingObserverForQualification `
+    -Scenario 'focus-loss' -Workload 'safety-smoke' -PilotChordWidth 0 -GameFps 60 `
+    -TimingMarginUs 500 -SampleSeconds 0 | Out-Null
+$nativeInvocationRejections = @(
+    @{ Name = 'physical execution'; Change = { param($invocation) $null = $invocation.Remove('PreflightOnly') } },
+    @{ Name = 'OwnerApproved flag'; Change = { param($invocation) $invocation['OwnerApprovedReceiveOnlyRun'] = $true } },
+    @{ Name = 'contention'; Change = { param($invocation) $invocation['CpuContention'] = $true } },
+    @{ Name = 'historical source override'; Change = { param($invocation) $invocation['HistoricalSourceAllowed'] = $true } },
+    @{ Name = 'unsupported width'; Change = { param($invocation) $invocation['PilotChordWidth'] = 3 } },
+    @{ Name = 'unsupported workload'; Change = { param($invocation) $invocation['Workload'] = 'mixed-up-down' } }
+)
+foreach ($rejection in $nativeInvocationRejections) {
+    $invocationArgs = @{} + $nativeInvocationCommon
+    $null = & $rejection.Change $invocationArgs
+    $rejected = $false
+    try { Assert-NativeInputLifecycleV1Invocation @invocationArgs | Out-Null } catch { $rejected = $true }
+    if (-not $rejected) { throw ('NativeInputLifecycleV1 accepted forbidden invocation: ' + $rejection.Name) }
+}
+function New-NativeInputPlanBindingFixture {
+    $baselineManifestHash = 'a' * 64
+    $candidateManifestHash = 'b' * 64
+    $baselineBinaryHash = 'c' * 64
+    $candidateBinaryHash = 'd' * 64
+    $candidateRevision = '1111111111111111111111111111111111111111'
+    $candidateTree = '2222222222222222222222222222222222222222'
+    $target = 'x86_64-pc-windows-msvc'
+    $rustc = "release: 1.99.1`nhost: x86_64-pc-windows-msvc"
+    $cargo = 'cargo 1.99.1'
+    $roleBindings = @(
+        [pscustomobject]@{
+            role = 'Baseline'; source_revision = $nativeInputProfile.BaselineRevision
+            source_tree = $nativeInputProfile.BaselineTree; cargo_lock_sha256 = $nativeInputProfile.BaselineCargoLockSha256
+            manifest_sha256 = $baselineManifestHash; binary_sha256 = $baselineBinaryHash
+            target = $target; rustc_version = $rustc; cargo_version = $cargo; source_branch = ''
+        },
+        [pscustomobject]@{
+            role = 'Candidate'; source_revision = $candidateRevision
+            source_tree = $candidateTree; cargo_lock_sha256 = $nativeInputProfile.BaselineCargoLockSha256
+            manifest_sha256 = $candidateManifestHash; binary_sha256 = $candidateBinaryHash
+            target = $target; rustc_version = $rustc; cargo_version = $cargo
+            source_branch = $nativeInputProfile.CandidateLineageBranch
+        }
+    )
+    $preflightCases = [System.Collections.Generic.List[object]]::new()
+    foreach ($role in @('Baseline', 'Candidate')) {
+        foreach ($width in $nativeInputProfile.CharacterizationWidths) {
+            $preflightCases.Add([pscustomobject]@{
+                role = $role; scenario = 'chord-width-pilot-v1'; workload = 'chord-width-pilot-v1'
+                pilot_chord_width = [int]$width; game_fps = 60; timing_margin_us = 500; sample_seconds = 15; load = 'Quiet'
+            })
+        }
+        foreach ($scenario in $nativeInputProfile.SafetyScenarios) {
+            $preflightCases.Add([pscustomobject]@{
+                role = $role; scenario = [string]$scenario; workload = 'safety-smoke'
+                pilot_chord_width = 0; game_fps = 60; timing_margin_us = 500; sample_seconds = 0; load = 'Quiet'
+            })
+        }
+    }
+    $plan = [pscustomobject]@{
+        schema_version = 1; qualification_profile = $nativeInputProfile.Name
+        workload_version = $nativeInputProfile.WorkloadVersion; mode = 'PlanOnly'
+        plan_status = 'PLANNED_NOT_OBSERVED'; physical_execution_status = 'LOCKED_NO_EXECUTION_ENTRY'
+        native_attempts = 0; receiver_started = $false; harness_started = $false; sendinput_calls = 0
+        role_bindings = $roleBindings
+        generated_from = [pscustomobject]@{
+            branch = $nativeInputProfile.CandidateLineageBranch
+            source_revision = $candidateRevision; source_tree = $candidateTree
+            remote_tip_revision = $candidateRevision; remote_tip_verified = $true
+        }
+        authored_stream_parity_contract = $nativeInputProfile.AuthoredStreamParityContract
+        authored_stream_parity_status = 'PASS'; authored_stream_parity_sha256 = ('e' * 64)
+        performance_plan = [pscustomobject]@{
+            workload = 'chord-width-pilot-v1'; widths = @($nativeInputProfile.CharacterizationWidths)
+            loads = @($nativeInputProfile.LoadCells); pairs_per_width_load_cell = $nativeInputProfile.CharacterizationPairsPerWidthLoadCell
+            pair_count = ($nativeInputProfile.CharacterizationWidths.Count * $nativeInputProfile.LoadCells.Count * $nativeInputProfile.CharacterizationPairsPerWidthLoadCell)
+            role_sessions = ($nativeInputProfile.CharacterizationWidths.Count * $nativeInputProfile.LoadCells.Count * $nativeInputProfile.CharacterizationPairsPerWidthLoadCell * 2)
+            pair_order = $nativeInputProfile.PairOrder; onset_count = $nativeInputProfile.CharacterizationOnsetCount
+            cadence_us = $nativeInputProfile.CharacterizationCadenceUs; sample_seconds = $nativeInputProfile.SampleSeconds
+            game_fps = 60; timing_margin_us = 500; configured_H_us = 17167
+            observer_mode = $nativeInputProfile.ObserverMode; observer_version = $nativeInputProfile.ObserverVersion
+            status = 'PLANNED_NOT_OBSERVED'
+        }
+        safety_scenarios = @($nativeInputProfile.SafetyScenarios); safety_status = 'PLANNED_NOT_OBSERVED'
+        preflight_cases = $preflightCases.ToArray()
+    }
+    $manifest = [pscustomobject]@{
+        source_role = 'Baseline'; source_revision = $nativeInputProfile.BaselineRevision
+        source_tree_sha = $nativeInputProfile.BaselineTree
+        cargo_lock_sha256 = $nativeInputProfile.BaselineCargoLockSha256
+        manifest_sha256 = $baselineManifestHash; binary_sha256 = $baselineBinaryHash
+        target = $target; rustc_version = $rustc; cargo_version = $cargo; source_branch = ''
+    }
+    [pscustomobject]@{ plan = $plan; manifest = $manifest; plan_sha = ('f' * 64) }
+}
+$nativePlanFixture = New-NativeInputPlanBindingFixture
+Assert-NativeInputLifecycleV1PlanBinding -Plan $nativePlanFixture.plan -Manifest $nativePlanFixture.manifest `
+    -ActualPlanSha256 $nativePlanFixture.plan_sha -ExpectedPlanSha256 $nativePlanFixture.plan_sha `
+    -Scenario 'chord-width-pilot-v1' -Workload 'chord-width-pilot-v1' -PilotChordWidth 5 | Out-Null
+$nativeCandidateManifest = $nativePlanFixture.manifest | Select-Object *
+$nativeCandidateManifest.source_role = 'Candidate'
+$nativeCandidateManifest.source_revision = $nativePlanFixture.plan.role_bindings[1].source_revision
+$nativeCandidateManifest.source_tree_sha = $nativePlanFixture.plan.role_bindings[1].source_tree
+$nativeCandidateManifest.cargo_lock_sha256 = $nativePlanFixture.plan.role_bindings[1].cargo_lock_sha256
+$nativeCandidateManifest.manifest_sha256 = $nativePlanFixture.plan.role_bindings[1].manifest_sha256
+$nativeCandidateManifest.binary_sha256 = $nativePlanFixture.plan.role_bindings[1].binary_sha256
+$nativeCandidateManifest.source_branch = $nativePlanFixture.plan.role_bindings[1].source_branch
+Assert-NativeInputLifecycleV1PlanBinding -Plan $nativePlanFixture.plan -Manifest $nativeCandidateManifest `
+    -ActualPlanSha256 $nativePlanFixture.plan_sha -ExpectedPlanSha256 $nativePlanFixture.plan_sha `
+    -Scenario 'chord-width-pilot-v1' -Workload 'chord-width-pilot-v1' -PilotChordWidth 5 | Out-Null
+$nativePlanBindingRejections = @(
+    @{ Name = 'plan hash'; Change = { param($fixture) }; Expected = '0' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong profile'; Change = { param($fixture) $fixture.plan.qualification_profile = 'PlaybackCoreLifecycleV4' }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong role identity'; Change = { param($fixture) $fixture.manifest.source_role = 'Candidate' }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong source revision'; Change = { param($fixture) $fixture.manifest.source_revision = '0' * 40 }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong source tree'; Change = { param($fixture) $fixture.manifest.source_tree_sha = '0' * 40 }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong lock'; Change = { param($fixture) $fixture.manifest.cargo_lock_sha256 = '0' * 64 }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'candidate lock mismatch'; Change = { param($fixture) $fixture.plan.role_bindings[1].cargo_lock_sha256 = '0' * 64 }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong generated branch'; Change = { param($fixture) $fixture.plan.generated_from.branch = 'refactor/other' }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong manifest hash'; Change = { param($fixture) $fixture.manifest.manifest_sha256 = '0' * 64 }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong binary hash'; Change = { param($fixture) $fixture.manifest.binary_sha256 = '0' * 64 }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong preflight role'; Change = { param($fixture) $fixture.plan.preflight_cases[0].role = 'Candidate' }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong planned pair total'; Change = { param($fixture) $fixture.plan.performance_plan.pair_count = 6 }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong planned load matrix'; Change = { param($fixture) $fixture.plan.performance_plan.loads = @('Quiet') }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'missing planned preflight case'; Change = { param($fixture) $fixture.plan.preflight_cases = @($fixture.plan.preflight_cases | Select-Object -Skip 1) }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'extra planned preflight case'; Change = { param($fixture) $fixture.plan.preflight_cases = @($fixture.plan.preflight_cases) + @($fixture.plan.preflight_cases[0]) }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 },
+    @{ Name = 'wrong workload'; Change = { param($fixture) }; Expected = 'f' * 64; Scenario = 'mixed-up-down'; Workload = 'mixed-up-down'; Width = 5 },
+    @{ Name = 'wrong width'; Change = { param($fixture) }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 1 },
+    @{ Name = 'physical execution unlocked'; Change = { param($fixture) $fixture.plan.physical_execution_status = 'AUTHORIZED' }; Expected = 'f' * 64; Scenario = 'chord-width-pilot-v1'; Workload = 'chord-width-pilot-v1'; Width = 5 }
+)
+foreach ($rejection in $nativePlanBindingRejections) {
+    $fixture = New-NativeInputPlanBindingFixture
+    $null = & $rejection.Change $fixture
+    $rejected = $false
+    try {
+        Assert-NativeInputLifecycleV1PlanBinding -Plan $fixture.plan -Manifest $fixture.manifest `
+            -ActualPlanSha256 $fixture.plan_sha -ExpectedPlanSha256 $rejection.Expected `
+            -Scenario $rejection.Scenario -Workload $rejection.Workload -PilotChordWidth $rejection.Width | Out-Null
+    } catch { $rejected = $true }
+    if (-not $rejected) { throw ('NativeInputLifecycleV1 accepted invalid PlanOnly binding: ' + $rejection.Name) }
 }
 $pclRevision = '1111111111111111111111111111111111111111'
 $pclTree = '2222222222222222222222222222222222222222'

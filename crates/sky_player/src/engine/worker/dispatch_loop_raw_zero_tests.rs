@@ -246,13 +246,19 @@ fn raw_zero_does_not_create_a_completion_floor_or_send_later_events() {
 
 #[test]
 fn proven_raw_zero_cleanup_rejects_stale_scheduler_and_journal_state() {
-    for reject_scheduler_identity in [true, false] {
+    for (reject_scheduler_identity, with_secondary_cleanup_error) in [(true, true), (false, false)]
+    {
         let mut harness = ProductionDispatchTestHarness::create_harness(&raw_zero_sequence());
         let epoch = harness.qpc_now_for_test().expect("QPC epoch");
         harness
             .reanchor_playback_clock_for_test(epoch)
             .expect("reanchor playback epoch");
-        install_success_then_raw_zero_sender(&mut harness, || {});
+        let target = Arc::clone(&harness.target);
+        install_success_then_raw_zero_sender(&mut harness, move || {
+            if with_secondary_cleanup_error {
+                target.invalidate_for_test();
+            }
+        });
         harness.configure_mock_cleanup_emitter_for_test();
         harness.attach_executor_for_test().expect("attach executor");
 
@@ -307,6 +313,14 @@ fn proven_raw_zero_cleanup_rejects_stale_scheduler_and_journal_state() {
             assert!(terminal_error.contains("proven-zero Down journal is inconsistent"));
         }
         assert!(terminal_error.contains("tracked cleanup was requested"));
+        if with_secondary_cleanup_error {
+            assert!(
+                terminal_error.contains(
+                    "; cleanup_error=tracked safety cleanup admission withheld: target HWND/generation changed before tracked safety cleanup"
+                ),
+                "secondary cleanup diagnostic must be retained with primary error: {terminal_error}"
+            );
+        }
     }
 }
 

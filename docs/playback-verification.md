@@ -444,6 +444,38 @@ Physical execution still requires Leader review of the runnable entry gates
 and separate exact owner authorization. No WP1 retry, runtime tuning, WP4C,
 merge, or release is authorized by preparation.
 
+## NativeInputLifecycleV1 current-lineage qualification
+
+`NativeInputLifecycleV1` is a separate current-lineage qualification profile
+for the integrated native input lifecycle. Its immutable control is the
+pre-WP1 source `84f58605f4ac5fe036f51e57951f26ef571ed282`, tree
+`2fe9fe3473f18936bb6497005f53e11201018dd2`, with root `Cargo.lock` SHA-256
+`353efa596b45926e2642ce5359a7bb79bbae231d6463ee1f8ec6bdac48ec0ead`. The
+candidate must be the clean pushed tip of
+`refactor/native-input-lifecycle-reliability`, descended from that control,
+with matching lock and toolchain identities and fresh external `dist` builds
+for both roles.
+
+This profile admits only `qualify_dispatch_core.ps1 -Stage Final -PlanOnly`
+and role-bound `run_native_acceptance_case.ps1 -PreflightOnly` calls. It
+supports the existing `chord-width-pilot-v1` authored stream at widths 1, 5,
+and 15, plus the profile's existing safety-smoke scenarios. PlanOnly requires
+actual baseline and candidate stream-digest evidence from the shared pure
+geometry test, both role manifests, and the exact plan hash. It records a
+future matrix of six alternating AB/BA pairs per width and load cell; this is
+planning evidence and does not observe timing or cleanup behavior.
+
+The NativeInputLifecycleV1 case guard rejects all calls without `-PreflightOnly`
+and rejects `-OwnerApprovedReceiveOnlyRun`, contention, QPC-counting,
+historical-source overrides, and unsupported cases before creating output or
+starting a process. Its manifests and plans carry
+`LOCKED_NO_EXECUTION_ENTRY`; no receiver or harness process is launched and no
+new physical-input sender is introduced. A passing preflight does not
+authorize physical input. Physical qualification
+requires a later Leader order and separate Owner authorization bound to the
+machine, project-owned receiver, source and tree, lock, binary, manifests,
+plan, output root, duration, abort path, and scenario matrix.
+
 ## Pinned Stage 1 Prepare capacity comparison
 
 This comparison records Stage 1 evidence from the pinned pre-Stage 2 candidate.

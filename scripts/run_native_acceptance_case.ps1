@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1')]
+    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1')]
     [string]$QualificationProfile = 'DispatchCore',
     [Parameter(Mandatory)]
 [ValidateSet('canonical-single', 'canonical-chord', 'canonical-max-chord', 'hold', 'long-single-sequence', 'dense-alternating', 'chord-sweep', 'near-minimum-retrigger', 'rapid-retrigger', 'short-up-gap-stress', 'mixed-up-down', 'ambiguous-packet', 'preflight-user-held', 'modifier-held-final-boundary', 'modifier-held-after-owned', 'cleanup-full-release', 'focus-loss', 'focus-return-no-resume', 'focus-loss-background-resume', 'target-hwnd-change', 'owner-mismatch', 'owner-query-failure', 'owner-process-termination', 'pause-resume', 'pause-resume-active-cleanup', 'suspend-resume', 'stop-cleanup', 'skip-cleanup', 'supervisor-lease-expiry', 'lease-age-watchdog-delayed', 'noncanonical-profile', 'timing-margin-sweep', 'long-idle', 'hol-interleaved', 'chord-width-pilot-v1')]
@@ -17,6 +17,8 @@ param(
     [switch]$QpcReadCountingEvidenceOnly,
     [string]$HarnessPath,
     [string]$HarnessManifestPath,
+    [string]$NativeInputPlanPath,
+    [string]$ExpectedNativeInputPlanSha256,
     [string]$OutputRoot,
     [switch]$OwnerApprovedReceiveOnlyRun,
     [switch]$PreflightOnly,
@@ -70,13 +72,29 @@ Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_profiles.psm1') -
 Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_report.psm1') -Force
 $isDispatchCleanupM3 = $QualificationProfile -eq 'DispatchCleanupM3'
 $isSessionRedesignProfile = $QualificationProfile -eq 'DispatchSessionRedesignM3'
-$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')
+$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1')
+$isNativeInputLifecycleV1 = $QualificationProfile -eq 'NativeInputLifecycleV1'
 $isPlaybackCoreLifecycleV4 = $QualificationProfile -eq 'PlaybackCoreLifecycleV4'
 $isOperatorFocusScenario = $isPlaybackCoreLifecycleV4 -and $Scenario -in @('focus-return-no-resume', 'focus-loss-background-resume')
 $isManualForegroundOnly = $isPlaybackCoreLifecycleV4
 $isWp4TimingRow = $isPlaybackCoreLifecycleV4 -and $Scenario -eq 'chord-width-pilot-v1' -and $Workload -eq 'chord-width-pilot-v1'
 $isChordWidthPilotV1 = $QualificationProfile -eq 'ChordWidthPilotV1'
 $isLeanWp1 = $QualificationProfile -eq 'LeanNativePlaybackWp1V1'
+if ($isNativeInputLifecycleV1) {
+    Assert-NativeInputLifecycleV1Invocation -PreflightOnly:$PreflightOnly `
+        -OwnerApprovedReceiveOnlyRun:$OwnerApprovedReceiveOnlyRun -CpuContention:$CpuContention `
+        -QpcReadCountingEvidenceOnly:$QpcReadCountingEvidenceOnly -HistoricalSourceAllowed:$HistoricalSourceAllowed `
+        -TimingObserverForQualification:$TimingObserverForQualification -Scenario $Scenario -Workload $Workload `
+        -PilotChordWidth $PilotChordWidth -GameFps $GameFps -TimingMarginUs $TimingMarginUs `
+        -SampleSeconds $SampleSeconds | Out-Null
+    if ([string]::IsNullOrWhiteSpace($NativeInputPlanPath) -or
+        [string]::IsNullOrWhiteSpace($ExpectedNativeInputPlanSha256)) {
+        throw 'NativeInputLifecycleV1 PreflightOnly requires its bound PlanOnly artifact and exact SHA-256'
+    }
+} elseif (-not [string]::IsNullOrWhiteSpace($NativeInputPlanPath) -or
+    -not [string]::IsNullOrWhiteSpace($ExpectedNativeInputPlanSha256)) {
+    throw 'NativeInputPlanPath parameters are restricted to NativeInputLifecycleV1'
+}
 if ($Wp4bObservedInner -and -not $isPlaybackCoreLifecycleV4) {
     throw 'WP4B observed-inner parameters are valid only for PlaybackCoreLifecycleV4'
 }
@@ -98,7 +116,10 @@ if ($PreflightOnly -and -not ($isPlaybackCoreLifecycle -or $isChordWidthPilotV1 
 if ($PreflightOnly -and $OwnerApprovedReceiveOnlyRun) {
     throw '-PreflightOnly cannot be combined with -OwnerApprovedReceiveOnlyRun'
 }
-if ($isChordWidthPilotV1 -or $isLeanWp1 -or $isWp4TimingRow) {
+if ($isNativeInputLifecycleV1) {
+    # The profile-specific invocation guard above admits only its exact pilot and safety rows.
+    # Common session identity validation below remains the independent workload oracle.
+} elseif ($isChordWidthPilotV1 -or $isLeanWp1 -or $isWp4TimingRow) {
     if ($Scenario -ne 'chord-width-pilot-v1' -or $Workload -ne 'chord-width-pilot-v1' -or
         $PilotChordWidth -notin @(1, 5, 15) -or $GameFps -ne 60 -or $TimingMarginUs -ne 500 -or
         $SampleSeconds -ne 15 -or
@@ -934,10 +955,21 @@ try {
             if ([string]::IsNullOrWhiteSpace($Workload)) { throw 'PlaybackCoreLifecycle native cases require an explicit workload identity' }
             Assert-PlaybackCoreLifecycleSessionIdentity -Scenario $Scenario -Workload $Workload `
                 -TimingMarginUs $TimingMarginUs -GameFps $GameFps -SampleSeconds $SampleSeconds `
-                -ProfileVersion $playbackCoreProfile.Version | Out-Null
+                -ProfileVersion $playbackCoreProfile.Version -PilotChordWidth $PilotChordWidth | Out-Null
         }
     }
     if ($PreflightOnly) {
+        if ($isNativeInputLifecycleV1) {
+            Assert-PathOutsideRepository ([System.IO.Path]::GetFullPath($NativeInputPlanPath)) 'NativeInputLifecycleV1 PlanOnly artifact'
+            if (-not (Test-Path -LiteralPath $NativeInputPlanPath -PathType Leaf)) {
+                throw 'NativeInputLifecycleV1 PlanOnly artifact is missing'
+            }
+            $nativePlanHash = Get-Sha256 $NativeInputPlanPath
+            $nativePlan = Get-Content -LiteralPath $NativeInputPlanPath -Raw | ConvertFrom-Json
+            Assert-NativeInputLifecycleV1PlanBinding -Plan $nativePlan -Manifest $harnessManifest `
+                -ActualPlanSha256 $nativePlanHash -ExpectedPlanSha256 $ExpectedNativeInputPlanSha256 `
+                -Scenario $Scenario -Workload $Workload -PilotChordWidth $PilotChordWidth | Out-Null
+        }
         if (Test-Path -LiteralPath $evidenceRoot) {
             throw '-PreflightOnly requires a nonexistent output root so it cannot create or alter case evidence'
         }
@@ -952,7 +984,7 @@ try {
             $verifiedPlanSha = Assert-ChordWidthPilotV1ExecutionEntryGate
             $pilotGateStatus = ' entry_gate_binding=VERIFIED plan_sha256=' + $verifiedPlanSha
         }
-        $pilotExtra = if ($isChordWidthPilotV1) { ' pilot_chord_width=' + $PilotChordWidth + ' observer_mode=SchedulerQueuedV3Compat3 event_schema=3 manifest_hash_verified_only=true manifest_build_provenance=' + [string]$harnessManifest.build_provenance + $pilotGateStatus } elseif ($isWp4TimingRow) { ' pilot_chord_width=' + $PilotChordWidth + ' planned_timing_receiver=lean-receive-only-v1 execution=LOCKED_WP4B' } else { '' }
+        $pilotExtra = if ($isChordWidthPilotV1) { ' pilot_chord_width=' + $PilotChordWidth + ' observer_mode=SchedulerQueuedV3Compat3 event_schema=3 manifest_hash_verified_only=true manifest_build_provenance=' + [string]$harnessManifest.build_provenance + $pilotGateStatus } elseif ($isWp4TimingRow) { ' pilot_chord_width=' + $PilotChordWidth + ' planned_timing_receiver=lean-receive-only-v1 execution=LOCKED_WP4B' } elseif ($isNativeInputLifecycleV1) { ' pilot_chord_width=' + $PilotChordWidth + ' plan_sha256=' + $nativePlanHash + ' execution=LOCKED' } else { '' }
         Write-Output ('CASE_PREFLIGHT_ONLY PASS profile=' + $QualificationProfile + ' role=' + $harnessManifest.source_role +
             ' schema=' + $harnessManifest.schema_version + ' scenario=' + $Scenario + ' workload=' + $Workload + $pilotExtra +
             ' manifest_sha256=' + $harnessManifestHash + ' binary_sha256=' + $harnessManifest.binary_sha256 +

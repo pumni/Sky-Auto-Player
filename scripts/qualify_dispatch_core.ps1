@@ -2,11 +2,12 @@ param(
     [Parameter(Mandatory)]
     [ValidateSet('Canary', 'Smoke', 'Compare', 'Final')]
     [string]$Stage,
-    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')]
+    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')]
     [string]$QualificationProfile = 'DispatchCore',
     [Parameter(Mandatory)]
     [string]$CandidateManifest,
     [string]$ControlManifest,
+    [string]$AuthoredStreamParityEvidencePath,
     [ValidateRange(6, 6)]
     [int]$Pairs = 6,
     [ValidateRange(15, 15)]
@@ -32,13 +33,20 @@ Import-Module (Join-Path $PSScriptRoot 'lib\playback_core_lifecycle_collector.ps
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $isDispatchCleanupM3 = $QualificationProfile -eq 'DispatchCleanupM3'
 $isSessionRedesignProfile = $QualificationProfile -eq 'DispatchSessionRedesignM3'
-$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')
+$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')
+$isNativeInputLifecycleV1 = $QualificationProfile -eq 'NativeInputLifecycleV1'
+if ($isNativeInputLifecycleV1 -and (-not $PlanOnly -or $OwnerApprovedReceiveOnlyRun)) {
+    throw 'NativeInputLifecycleV1 is unconditionally locked to nonphysical -PlanOnly; no owner flag can enable execution'
+}
+if (-not $isNativeInputLifecycleV1 -and -not [string]::IsNullOrWhiteSpace($AuthoredStreamParityEvidencePath)) {
+    throw '-AuthoredStreamParityEvidencePath is restricted to NativeInputLifecycleV1'
+}
 $qualificationReportSchemaVersion = Get-QualificationReportSchemaVersion -Profile $QualificationProfile
 $usesSessionQualificationContracts = $isDispatchCleanupM3 -or $isSessionRedesignProfile
 $dispatchCleanupM3 = if ($isDispatchCleanupM3) { Get-DispatchCleanupM3Profile } else { $null }
 $sessionRedesignProfile = if ($isSessionRedesignProfile) { Get-DispatchSessionRedesignM3Profile } else { $null }
 $playbackCoreProfile = if ($isPlaybackCoreLifecycle) { Get-PlaybackCoreLifecycleProfileForName -Name $QualificationProfile } else { $null }
-$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')
+$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')
 $baseRevision = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineRevision } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineRevision } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.BaselineRevision } elseif ($QualificationProfile -eq 'FrameSnapshot') { '8a800ff07a5dc362a5ee3aaa59204ff40b6ae327' } elseif ($QualificationProfile -eq 'Scheduler') { 'b9ed666e3ddddc4952831626f1654e1cc9071a10' } else { '843cc0c6a1392dfff0ca4b017551bd1ffb180579' }
 $baseTree = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineTree } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineTree } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.BaselineTree } elseif ($QualificationProfile -eq 'FrameSnapshot') { '48eec424c155e98fa1a81ad018bc832b6e6b964f' } elseif ($QualificationProfile -eq 'Scheduler') { 'f554c41b23a3969d02ed29842d4178f6143c9d86' } else { $null }
 $expectedBranch = if ($isDispatchCleanupM3) { $dispatchCleanupM3.CandidateLineageBranch } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.CandidateLineageBranch } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.CandidateLineageBranch } elseif ($QualificationProfile -eq 'FrameSnapshot') { 'refactor/frame-snapshot-dispatch' } elseif ($QualificationProfile -eq 'Scheduler') { 'refactor/scheduler-single-owner-20261112' } else { 'perf/dispatch-core-20261109' }
@@ -1057,7 +1065,7 @@ if ($Control -and $Control.guard_mode -eq 'frozen' -and $Candidate.guard_mode -e
 function Assert-QualificationTimingMargin {
     param(
         [ValidateSet('Canary', 'Smoke', 'Compare', 'Final')] [string]$RequestedStage,
-        [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')] [string]$Profile,
+        [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')] [string]$Profile,
         [ValidateSet(0, 500)] [int]$MarginUs,
         [int]$PairCount,
         [int]$SampleDurationSeconds
@@ -1290,6 +1298,149 @@ try {
     }
 
     if ($PlanOnly) {
+        if ($isNativeInputLifecycleV1) {
+            if (-not $control -or $Stage -ne 'Final' -or
+                [string]::IsNullOrWhiteSpace($AuthoredStreamParityEvidencePath)) {
+                throw 'NativeInputLifecycleV1 PlanOnly requires Stage Final, both role manifests, and actual authored-stream parity evidence'
+            }
+            $parity = Assert-NativeInputLifecycleV1AuthoredStreamParityEvidence `
+                -Path $AuthoredStreamParityEvidencePath -RepositoryRoot $root `
+                -CandidateRevision $candidate.source_revision -CandidateTree $candidate.source_tree_sha
+            $roleBindings = @(
+                [ordered]@{
+                    role = 'Baseline'; source_revision = $control.source_revision; source_tree = $control.source_tree_sha
+                    cargo_lock_sha256 = $control.cargo_lock_sha256; manifest_sha256 = $control.manifest_sha256
+                    binary_sha256 = $control.binary_sha256; target = $control.target; rustc_version = $control.rustc_version
+                    cargo_version = $control.cargo_version; source_branch = $control.source_branch
+                },
+                [ordered]@{
+                    role = 'Candidate'; source_revision = $candidate.source_revision; source_tree = $candidate.source_tree_sha
+                    cargo_lock_sha256 = $candidate.cargo_lock_sha256; manifest_sha256 = $candidate.manifest_sha256
+                    binary_sha256 = $candidate.binary_sha256; target = $candidate.target; rustc_version = $candidate.rustc_version
+                    cargo_version = $candidate.cargo_version; source_branch = $candidate.source_branch
+                }
+            )
+            $preflightCases = [System.Collections.Generic.List[object]]::new()
+            foreach ($role in @('Baseline', 'Candidate')) {
+                foreach ($width in $playbackCoreProfile.CharacterizationWidths) {
+                    $preflightCases.Add([ordered]@{
+                        role = $role; scenario = 'chord-width-pilot-v1'; workload = 'chord-width-pilot-v1'
+                        pilot_chord_width = [int]$width; game_fps = 60; timing_margin_us = 500
+                        sample_seconds = 15; load = 'Quiet'
+                    })
+                }
+                foreach ($scenario in $playbackCoreProfile.SafetyScenarios) {
+                    $preflightCases.Add([ordered]@{
+                        role = $role; scenario = [string]$scenario; workload = 'safety-smoke'
+                        pilot_chord_width = 0; game_fps = 60; timing_margin_us = 500
+                        sample_seconds = 0; load = 'Quiet'
+                    })
+                }
+            }
+            $pairCount = $playbackCoreProfile.CharacterizationWidths.Count * $playbackCoreProfile.LoadCells.Count * $Pairs
+            $plan = [ordered]@{
+                schema_version = 1
+                qualification_profile = $QualificationProfile
+                workload_version = $playbackCoreProfile.WorkloadVersion
+                mode = 'PlanOnly'
+                plan_status = 'PLANNED_NOT_OBSERVED'
+                generated_from = [ordered]@{
+                    branch = $source.branch; source_revision = $source.revision; source_tree = $source.tree
+                    remote_tip_revision = $source.candidate_lineage_tip_revision
+                    remote_tip_verified = [bool]$source.candidate_lineage_verified
+                }
+                role_bindings = $roleBindings
+                authored_stream_parity_status = $parity.status
+                authored_stream_parity_contract = $parity.contract
+                authored_stream_parity_sha256 = $parity.sha256
+                authored_stream_parity_test = $parity.test_name
+                authored_stream_parity_test_source_blob_sha = $parity.test_source_blob_sha
+                authored_stream_width_digests = $parity.width_digests
+                performance_plan = [ordered]@{
+                    workload = 'chord-width-pilot-v1'
+                    widths = @($playbackCoreProfile.CharacterizationWidths)
+                    loads = @($playbackCoreProfile.LoadCells)
+                    pairs_per_width_load_cell = $Pairs
+                    pair_count = $pairCount
+                    role_sessions = $pairCount * 2
+                    pair_order = 'AB/BA alternating'
+                    onset_count = $playbackCoreProfile.CharacterizationOnsetCount
+                    cadence_us = $playbackCoreProfile.CharacterizationCadenceUs
+                    sample_seconds = $playbackCoreProfile.SampleSeconds
+                    game_fps = 60
+                    timing_margin_us = 500
+                    configured_H_us = 17167
+                    observer_mode = $playbackCoreProfile.ObserverMode
+                    observer_version = $playbackCoreProfile.ObserverVersion
+                    status = 'PLANNED_NOT_OBSERVED'
+                }
+                safety_scenarios = @($playbackCoreProfile.SafetyScenarios)
+                safety_status = 'PLANNED_NOT_OBSERVED'
+                preflight_cases = $preflightCases.ToArray()
+                physical_execution_status = 'LOCKED_NO_EXECUTION_ENTRY'
+                native_attempts = 0
+                receiver_started = $false
+                harness_started = $false
+                sendinput_calls = 0
+            }
+            New-Item -ItemType Directory -Force -Path $evidenceRoot | Out-Null
+            $planPath = Join-Path $evidenceRoot 'native-input-lifecycle-v1-plan.json'
+            $planJson = ConvertTo-Json -InputObject $plan -Depth 10
+            [System.IO.File]::WriteAllText($planPath, $planJson, [System.Text.UTF8Encoding]::new($false))
+            $planSha256 = Get-Sha256 $planPath
+            $preflightResults = [System.Collections.Generic.List[object]]::new()
+            $caseIndex = 0
+            foreach ($plannedCase in $plan.preflight_cases) {
+                $caseIndex++
+                $manifest = if ($plannedCase.role -eq 'Baseline') { $control } else { $candidate }
+                $caseOutputRoot = Join-Path $evidenceRoot ('case-preflight-' + $caseIndex.ToString('00'))
+                $caseArgs = @(
+                    '-NoProfile', '-File', $caseRunner,
+                    '-QualificationProfile', $QualificationProfile,
+                    '-Scenario', [string]$plannedCase.scenario,
+                    '-Workload', [string]$plannedCase.workload,
+                    '-PilotChordWidth', [string]$plannedCase.pilot_chord_width,
+                    '-TimingMarginUs', [string]$plannedCase.timing_margin_us,
+                    '-GameFps', [string]$plannedCase.game_fps,
+                    '-TimingObserverForQualification', '-PreflightOnly',
+                    '-HarnessPath', [string]$manifest.resolved_binary_path,
+                    '-HarnessManifestPath', [string]$manifest.manifest_path,
+                    '-NativeInputPlanPath', $planPath,
+                    '-ExpectedNativeInputPlanSha256', $planSha256,
+                    '-OutputRoot', $caseOutputRoot
+                )
+                if ([int]$plannedCase.sample_seconds -gt 0) {
+                    $caseArgs += @('-SampleSeconds', [string]$plannedCase.sample_seconds)
+                }
+                $caseOutput = @(& (Get-Command pwsh.exe).Source @caseArgs 2>&1)
+                $caseExit = $LASTEXITCODE
+                $caseText = ($caseOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+                if ($caseExit -ne 0 -or -not $caseText.Contains('CASE_PREFLIGHT_ONLY PASS profile=NativeInputLifecycleV1')) {
+                    throw ('NativeInputLifecycleV1 ' + $plannedCase.role + ' case preflight failed for ' +
+                        $plannedCase.scenario + '/' + $plannedCase.workload + '/' + $plannedCase.pilot_chord_width +
+                        ' (exit=' + $caseExit + '): ' + $caseText)
+                }
+                $preflightResults.Add([ordered]@{
+                    role = $plannedCase.role; scenario = $plannedCase.scenario; workload = $plannedCase.workload
+                    pilot_chord_width = $plannedCase.pilot_chord_width; output_root_created = $false
+                    receiver_started = $false; harness_started = $false; exit_code = $caseExit; output = $caseText
+                })
+            }
+            $resultsPath = Join-Path $evidenceRoot 'native-input-lifecycle-v1-case-preflight-results.json'
+            [ordered]@{
+                schema_version = 1; qualification_profile = $QualificationProfile
+                plan_path = $planPath; plan_sha256 = $planSha256
+                physical_execution_status = 'LOCKED_NO_EXECUTION_ENTRY'
+                preflight_case_count = $preflightResults.Count
+                all_passed = $true; results = $preflightResults.ToArray()
+            } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $resultsPath -Encoding UTF8
+            Write-Output ('PLAN_ONLY profile=' + $QualificationProfile + ' status=PLANNED_NOT_OBSERVED native_attempts=0')
+            Write-Output ('PLAN_ARTIFACT ' + $planPath + ' sha256=' + $planSha256)
+            Write-Output ('PREFLIGHT_RESULTS ' + $resultsPath + ' cases=' + $preflightResults.Count + ' status=PASS')
+            Write-Output ('AUTHORED_STREAM_PARITY contract=' + $parity.contract + ' evidence_sha256=' + $parity.sha256 + ' widths=1,5,15 status=PASS')
+            Write-Output 'receiver_started=false harness_started=false sendinput_calls=0 execution=LOCKED'
+            return
+        }
         Write-Output ('PLAN_ONLY profile=' + $QualificationProfile + ' native_attempts=0 target_capture=NOT_RUN')
         Write-Output ('BASELINE sha=' + $control.source_revision + ' tree=' + $control.source_tree_sha + ' binary_sha256=' + $control.binary_sha256)
         Write-Output ('CANDIDATE sha=' + $candidate.source_revision + ' tree=' + $candidate.source_tree_sha + ' binary_sha256=' + $candidate.binary_sha256)

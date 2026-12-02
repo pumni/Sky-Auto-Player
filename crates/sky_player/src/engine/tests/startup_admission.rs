@@ -3508,10 +3508,12 @@ impl sky_dispatch_win32::input::CleanupBackoffObserver for BackoffWaitGateObserv
     fn before_wait(&self, attempt_idx: usize, _remaining: Duration) {
         if attempt_idx == self.target_attempt_idx && !self.armed.swap(true, Ordering::AcqRel) {
             if let Some(tx) = self.armed_tx.lock().expect("armed tx").take() {
-                let _ = tx.send(());
+                tx.send(())
+                    .expect("wait-gate controller must receive the armed checkpoint");
             }
             if let Some(rx) = self.release_rx.lock().expect("release rx").take() {
-                let _ = rx.recv_timeout(Duration::from_secs(5));
+                rx.recv_timeout(Duration::from_secs(5))
+                    .expect("wait-gate controller must release the worker before watchdog expiry");
             }
         }
     }

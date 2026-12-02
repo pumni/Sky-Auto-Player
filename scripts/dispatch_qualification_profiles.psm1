@@ -47,7 +47,7 @@ function Get-DispatchSessionRedesignM3Profile {
 }
 
 function Get-PlaybackCoreLifecycleProfile {
-    param([ValidateSet(1, 2, 3, 4)] [int]$Version = 1)
+    param([ValidateSet(1, 2, 3, 4, 5)] [int]$Version = 1)
     $performanceWorkloads = @(
         'mixed-up-down',
         'dense-alternating',
@@ -75,6 +75,14 @@ function Get-PlaybackCoreLifecycleProfile {
             'modifier-held-after-owned', 'ambiguous-packet'
         )
     }
+    if ($Version -eq 5) {
+        $performanceWorkloads = @('chord-width-pilot-v1')
+        $safetyScenarios = @(
+            'focus-loss', 'focus-return-no-resume', 'pause-resume-active-cleanup',
+            'stop-cleanup', 'skip-cleanup', 'cleanup-full-release',
+            'supervisor-lease-expiry'
+        )
+    }
     $runnerProvenancePaths = @(
         'scripts/build_dispatch_core_harness.ps1',
         'scripts/dispatch_harness_manifest.psm1',
@@ -96,13 +104,20 @@ function Get-PlaybackCoreLifecycleProfile {
             'docs/evidence/lean-native-playback/wp4a.md'
         )
     }
+    if ($Version -eq 5) {
+        $runnerProvenancePaths += @(
+            'crates/sky_player/src/bin/acceptance/benchmark_schedule_tests.rs',
+            'crates/sky_player/src/bin/acceptance/scenarios.rs'
+        )
+    }
     [pscustomobject]@{
         Version = $Version
-        Name = switch ($Version) { 1 { 'PlaybackCoreLifecycle' } 2 { 'PlaybackCoreLifecycleV2' } 3 { 'PlaybackCoreLifecycleV3' } 4 { 'PlaybackCoreLifecycleV4' } }
-        WorkloadVersion = switch ($Version) { 1 { 'playback-core-lifecycle-v1' } 2 { 'playback-core-lifecycle-v2' } 3 { 'playback-core-lifecycle-v3-cookie-0183-v1' } 4 { 'lean-native-playback-wp4-explicit-resume-v1' } }
-        HarnessManifestSchemaVersion = if ($Version -eq 4) { 5 } else { $Version }
-        BaselineRevision = switch ($Version) { 1 { '2544daa13eb23fdf03bd922e65b96fcffaba421c' } 2 { '1d00c3b71fbf1f94003865bad6c4eba6d8dcd902' } 3 { '4bc4a8409d3250da012be6e92f6681e721c17f3a' } 4 { '7eacf87d01220a11efec14bc22fcd0bd652c99bb' } }
-        BaselineTree = switch ($Version) { 1 { '155882714df131ddc9b9985133a1f0611736b7cd' } 2 { '25a20291b9cf84b1283804f451b33e3c4605507c' } 3 { '8e2ce7c115458d95b9e13aa144b3d6cc16c083a4' } 4 { '2d4e5868f606b14a0424ce9f9a224f95353e184b' } }
+        Name = switch ($Version) { 1 { 'PlaybackCoreLifecycle' } 2 { 'PlaybackCoreLifecycleV2' } 3 { 'PlaybackCoreLifecycleV3' } 4 { 'PlaybackCoreLifecycleV4' } 5 { 'NativeInputLifecycleV1' } }
+        WorkloadVersion = switch ($Version) { 1 { 'playback-core-lifecycle-v1' } 2 { 'playback-core-lifecycle-v2' } 3 { 'playback-core-lifecycle-v3-cookie-0183-v1' } 4 { 'lean-native-playback-wp4-explicit-resume-v1' } 5 { 'native-input-lifecycle-v1' } }
+        HarnessManifestSchemaVersion = if ($Version -eq 4) { 5 } elseif ($Version -eq 5) { 6 } else { $Version }
+        BaselineRevision = switch ($Version) { 1 { '2544daa13eb23fdf03bd922e65b96fcffaba421c' } 2 { '1d00c3b71fbf1f94003865bad6c4eba6d8dcd902' } 3 { '4bc4a8409d3250da012be6e92f6681e721c17f3a' } 4 { '7eacf87d01220a11efec14bc22fcd0bd652c99bb' } 5 { '84f58605f4ac5fe036f51e57951f26ef571ed282' } }
+        BaselineTree = switch ($Version) { 1 { '155882714df131ddc9b9985133a1f0611736b7cd' } 2 { '25a20291b9cf84b1283804f451b33e3c4605507c' } 3 { '8e2ce7c115458d95b9e13aa144b3d6cc16c083a4' } 4 { '2d4e5868f606b14a0424ce9f9a224f95353e184b' } 5 { '2fe9fe3473f18936bb6497005f53e11201018dd2' } }
+        BaselineCargoLockSha256 = if ($Version -eq 5) { '353efa596b45926e2642ce5359a7bb79bbae231d6463ee1f8ec6bdac48ec0ead' } else { $null }
         LineageAnchorRevision = if ($Version -eq 3) { '1d00c3b71fbf1f94003865bad6c4eba6d8dcd902' } else { $null }
         BaselineSuccessorRevision = if ($Version -eq 3) { '4bc4a8409d3250da012be6e92f6681e721c17f3a' } else { $null }
         BaselineSuccessorTree = if ($Version -eq 3) { '8e2ce7c115458d95b9e13aa144b3d6cc16c083a4' } else { $null }
@@ -110,7 +125,8 @@ function Get-PlaybackCoreLifecycleProfile {
         BaselineSuccessorRef = if ($Version -eq 3) { 'refs/heads/qualification/playback-core-lifecycle-v3-baseline' } else { $null }
         BaselineSuccessorLockSha256 = if ($Version -eq 3) { 'baaf6e57419a1f28d9a880d655a48863676fe2fe0ddcd9a1467153912af13b68' } else { $null }
         AuthoredPrefixParityContract = if ($Version -ge 2) { 'timestamp-kind-scan-mask-v1' } else { $null }
-        CandidateLineageBranch = if ($Version -eq 1) { 'refactor/playback-core-lifecycle' } elseif ($Version -eq 4) { 'refactor/lean-native-playback-core' } else { 'refactor/playback-remove-release-gap' }
+        AuthoredStreamParityContract = if ($Version -eq 5) { 'chord-width-pilot-v1-geometry-digest-v1' } else { $null }
+        CandidateLineageBranch = if ($Version -eq 1) { 'refactor/playback-core-lifecycle' } elseif ($Version -eq 4) { 'refactor/lean-native-playback-core' } elseif ($Version -eq 5) { 'refactor/native-input-lifecycle-reliability' } else { 'refactor/playback-remove-release-gap' }
         Target = 'x86_64-pc-windows-msvc'
         CargoProfile = 'dist'
         RequiredFeatures = if ($Version -eq 4) { @('real-input-acceptance', 'playback-core-lifecycle-v4-entry') } else { @('real-input-acceptance') }
@@ -126,15 +142,16 @@ function Get-PlaybackCoreLifecycleProfile {
         SampleSeconds = 15
         PairOrder = if ($Version -eq 4) { 'counterbalanced width blocks: 1,5,15 / 5,15,1 / 15,1,5; 3 independent runs per width' } else { 'AB/BA alternating' }
         LoadCells = if ($Version -eq 4) { @('Quiet') } else { @('Quiet', 'Contention') }
-        PerformanceWorkloads = if ($Version -eq 4) { @('chord-width-pilot-v1') } else { $performanceWorkloads }
-        CharacterizationWidths = if ($Version -eq 4) { @(1, 5, 15) } else { @() }
+        PerformanceWorkloads = if ($Version -in @(4, 5)) { @('chord-width-pilot-v1') } else { $performanceWorkloads }
+        CharacterizationWidths = if ($Version -in @(4, 5)) { @(1, 5, 15) } else { @() }
         CharacterizationRunsPerWidth = if ($Version -eq 4) { 3 } else { 0 }
-        CharacterizationWidthOrder = if ($Version -eq 4) { @('1,5,15', '5,15,1', '15,1,5') } else { @() }
-        CharacterizationOnsetCount = if ($Version -eq 4) { 150 } else { 0 }
-        CharacterizationCadenceUs = if ($Version -eq 4) { 100000 } else { 0 }
+        CharacterizationPairsPerWidthLoadCell = if ($Version -eq 5) { 6 } else { 0 }
+        CharacterizationWidthOrder = if ($Version -eq 4) { @('1,5,15', '5,15,1', '15,1,5') } elseif ($Version -eq 5) { @('AB/BA alternating; six pairs per width and load cell') } else { @() }
+        CharacterizationOnsetCount = if ($Version -in @(4, 5)) { 150 } else { 0 }
+        CharacterizationCadenceUs = if ($Version -in @(4, 5)) { 100000 } else { 0 }
         TimingObserverForQualification = $true
         TimingReceiver = if ($Version -eq 4) { 'lean-receive-only-v1' } else { $null }
-        PreflightOnly = ($Version -eq 4)
+        PreflightOnly = ($Version -in @(4, 5))
         SafetyScenarios = $safetyScenarios
         Statistics = @('p50', 'p95', 'p99', 'max')
         Metrics = @(
@@ -159,8 +176,8 @@ function Get-PlaybackCoreLifecycleProfile {
 }
 
 function Get-PlaybackCoreLifecycleProfileForName {
-    param([Parameter(Mandatory)] [ValidateSet('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')] [string]$Name)
-    $version = switch ($Name) { 'PlaybackCoreLifecycle' { 1 } 'PlaybackCoreLifecycleV2' { 2 } 'PlaybackCoreLifecycleV3' { 3 } 'PlaybackCoreLifecycleV4' { 4 } }
+    param([Parameter(Mandatory)] [ValidateSet('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1')] [string]$Name)
+    $version = switch ($Name) { 'PlaybackCoreLifecycle' { 1 } 'PlaybackCoreLifecycleV2' { 2 } 'PlaybackCoreLifecycleV3' { 3 } 'PlaybackCoreLifecycleV4' { 4 } 'NativeInputLifecycleV1' { 5 } }
     Get-PlaybackCoreLifecycleProfile -Version $version
 }
 
@@ -453,7 +470,7 @@ function Assert-PlaybackCoreLifecycleV3CandidateLineage {
 function Assert-PlaybackCoreLifecyclePairLineage {
     param(
         [Parameter(Mandatory)] [string]$RepositoryRoot,
-        [Parameter(Mandatory)] [ValidateSet(1, 2, 3)] [int]$ProfileVersion,
+        [Parameter(Mandatory)] [ValidateSet(1, 2, 3, 5)] [int]$ProfileVersion,
         [Parameter(Mandatory)] [string]$CandidateRevision,
         [Parameter(Mandatory)] [string]$RemoteTipRevision,
         [Parameter(Mandatory)] [string]$ControlRevision,
@@ -511,7 +528,7 @@ function Assert-PlaybackCoreLifecycleV3LockfileBytes {
 }
 
 function Get-PlaybackCoreLifecycleRunnerIdentity {
-    param([Parameter(Mandatory)] [string]$RunnerRoot, [ValidateSet(1, 2, 3, 4)] [int]$ProfileVersion = 1)
+    param([Parameter(Mandatory)] [string]$RunnerRoot, [ValidateSet(1, 2, 3, 4, 5)] [int]$ProfileVersion = 1)
     $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
     if ($ProfileVersion -eq 3) {
         Assert-PlaybackCoreLifecycleV3LockfileBytes -RepositoryRoot $RunnerRoot -SourceRole Candidate | Out-Null
@@ -785,7 +802,7 @@ function Assert-PlaybackCoreLifecycleSourceCheckout {
         [Parameter(Mandatory)] [ValidateSet('Baseline', 'Candidate')] [string]$SourceRole,
         [Parameter(Mandatory)] [string]$RunnerRoot,
         [AllowNull()] [object]$RunnerIdentity = $null,
-        [ValidateSet(1, 2, 3, 4)] [int]$ProfileVersion = 1
+        [ValidateSet(1, 2, 3, 4, 5)] [int]$ProfileVersion = 1
     )
     $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
     if ($ProfileVersion -eq 3) {
@@ -805,11 +822,256 @@ function Assert-PlaybackCoreLifecycleSourceCheckout {
         ($SourceRole -eq 'Candidate' -and $identity.root -ne $runnerIdentity.root)) {
         throw ('PlaybackCoreLifecycle ' + $SourceRole + ' must match its exact clean source identity and role')
     }
-    $workspaceManifest = if ($ProfileVersion -eq 4) { 'Cargo.toml' } else { 'rust\Cargo.toml' }
+    $workspaceManifest = if ($ProfileVersion -in @(4, 5)) { 'Cargo.toml' } else { 'rust\Cargo.toml' }
     if (-not (Test-Path -LiteralPath (Join-Path $identity.root $workspaceManifest) -PathType Leaf)) {
         throw ('PlaybackCoreLifecycle ' + $SourceRole + ' source root is missing the Rust workspace')
     }
     $identity
+}
+
+function Assert-NativeInputLifecycleV1Invocation {
+    param(
+        [switch]$PreflightOnly,
+        [switch]$OwnerApprovedReceiveOnlyRun,
+        [switch]$CpuContention,
+        [switch]$QpcReadCountingEvidenceOnly,
+        [switch]$HistoricalSourceAllowed,
+        [switch]$TimingObserverForQualification,
+        [string]$Scenario,
+        [string]$Workload,
+        [int]$PilotChordWidth,
+        [int]$GameFps,
+        [int]$TimingMarginUs,
+        [int]$SampleSeconds
+    )
+    if (-not $PreflightOnly) {
+        throw 'NativeInputLifecycleV1 physical execution is unconditionally LOCKED; only -PreflightOnly is admitted'
+    }
+    if ($OwnerApprovedReceiveOnlyRun) {
+        throw 'NativeInputLifecycleV1 rejects -OwnerApprovedReceiveOnlyRun; a later Leader order must add any execution path'
+    }
+    if ($CpuContention -or $QpcReadCountingEvidenceOnly -or $HistoricalSourceAllowed) {
+        throw 'NativeInputLifecycleV1 preflight rejects contention, QPC-counting, and historical-source overrides'
+    }
+    $profile = Get-PlaybackCoreLifecycleProfile -Version 5
+    if ($Workload -eq 'chord-width-pilot-v1' -and
+        $Scenario -eq 'chord-width-pilot-v1' -and $PilotChordWidth -in @(1, 5, 15) -and
+        $GameFps -eq 60 -and $TimingMarginUs -eq 500 -and $SampleSeconds -eq 15 -and
+        $TimingObserverForQualification) {
+        return $true
+    }
+    if ($Workload -eq 'safety-smoke' -and $Scenario -in $profile.SafetyScenarios -and
+        $PilotChordWidth -eq 0 -and $GameFps -eq 60 -and $TimingMarginUs -eq 500 -and
+        $SampleSeconds -eq 0 -and $TimingObserverForQualification) {
+        return $true
+    }
+    throw ('NativeInputLifecycleV1 does not authorize scenario/workload/width/FPS/margin/sample ' +
+        $Scenario + '/' + $Workload + '/' + $PilotChordWidth + '/' + $GameFps + '/' + $TimingMarginUs + '/' + $SampleSeconds)
+}
+
+function Assert-NativeInputLifecycleV1AuthoredStreamParityEvidence {
+    param(
+        [Parameter(Mandatory)] [string]$Path,
+        [Parameter(Mandatory)] [string]$RepositoryRoot,
+        [Parameter(Mandatory)] [string]$CandidateRevision,
+        [Parameter(Mandatory)] [string]$CandidateTree
+    )
+    $profile = Get-PlaybackCoreLifecycleProfile -Version 5
+    $fullPath = [System.IO.Path]::GetFullPath($Path)
+    if (-not (Test-DispatchM3PathOutside -Path $fullPath -RepositoryRoot $RepositoryRoot) -or
+        -not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
+        throw 'NativeInputLifecycleV1 authored-stream parity evidence must be an existing external file'
+    }
+    $evidence = Get-Content -LiteralPath $fullPath -Raw | ConvertFrom-Json
+    $expectedDigests = @{
+        '1' = 'b0810a9f997ec63598caacc63bc15c798efd86be420a82c22bb396764f4d735a'
+        '5' = '81a047f01d0c919b0c6f775e2d175126138203bab6d060deefcc24cc8b4ad1d0'
+        '15' = '58c787d47ec23e0d575f4295fd592e4682dd7b537dcc6f25aeddec914b5ea07b'
+    }
+    $scenarioPath = 'crates/sky_player/src/bin/acceptance/benchmark_schedule_tests.rs'
+    $sourceIds = @(
+        [pscustomobject]@{ role = 'Baseline'; revision = $profile.BaselineRevision; tree = $profile.BaselineTree; run = $evidence.baseline },
+        [pscustomobject]@{ role = 'Candidate'; revision = $CandidateRevision; tree = $CandidateTree; run = $evidence.candidate }
+    )
+    $fixtureBlobs = @()
+    foreach ($source in $sourceIds) {
+        if ($source.run.status -ne 'PASS' -or
+            $source.run.test_name -ne 'chord_width_pilot_v1_geometry_rotation_digests_and_trace_capacities' -or
+            $source.run.source_revision -ne $source.revision -or $source.run.source_tree -ne $source.tree -or
+            $source.run.cargo_lock_sha256 -ne $profile.BaselineCargoLockSha256 -or
+            $source.run.test_exit_code -ne 0) {
+            throw ('NativeInputLifecycleV1 ' + $source.role + ' parity test is missing or bound to the wrong source/lock')
+        }
+        $blob = (& git -C $RepositoryRoot rev-parse ($source.revision + ':' + $scenarioPath)).Trim()
+        if ($LASTEXITCODE -ne 0 -or $blob -notmatch '^[0-9a-f]{40}$' -or
+            $source.run.test_source_blob_sha -ne $blob) {
+            throw ('NativeInputLifecycleV1 ' + $source.role + ' parity test source blob does not match Git')
+        }
+        $fixtureBlobs += $blob
+        foreach ($width in @(1, 5, 15)) {
+            $actual = [string]$source.run.width_digests.([string]$width)
+            if ($actual -ne $expectedDigests[[string]$width]) {
+                throw ('NativeInputLifecycleV1 ' + $source.role + ' authored stream digest mismatch at width ' + $width)
+            }
+        }
+    }
+    if ($evidence.schema_version -ne 1 -or
+        $evidence.contract -ne $profile.AuthoredStreamParityContract -or
+        $evidence.candidate.cargo_lock_sha256 -ne $profile.BaselineCargoLockSha256 -or
+        $fixtureBlobs[0] -ne $fixtureBlobs[1]) {
+        throw 'NativeInputLifecycleV1 authored-stream parity evidence contract or shared test source differs'
+    }
+    [pscustomobject]@{
+        path = $fullPath
+        sha256 = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        contract = $profile.AuthoredStreamParityContract
+        test_name = 'chord_width_pilot_v1_geometry_rotation_digests_and_trace_capacities'
+        test_source_blob_sha = $fixtureBlobs[0]
+        width_digests = $expectedDigests
+        baseline_revision = $profile.BaselineRevision
+        baseline_tree = $profile.BaselineTree
+        candidate_revision = $CandidateRevision
+        candidate_tree = $CandidateTree
+        status = 'PASS'
+    }
+}
+
+function Assert-NativeInputLifecycleV1PlanBinding {
+    param(
+        [Parameter(Mandatory)] $Plan,
+        [Parameter(Mandatory)] $Manifest,
+        [Parameter(Mandatory)] [string]$ActualPlanSha256,
+        [Parameter(Mandatory)] [string]$ExpectedPlanSha256,
+        [Parameter(Mandatory)] [string]$Scenario,
+        [Parameter(Mandatory)] [string]$Workload,
+        [int]$PilotChordWidth
+    )
+    $profile = Get-PlaybackCoreLifecycleProfile -Version 5
+    $role = [string]$Manifest.source_role
+    $binding = @($Plan.role_bindings | Where-Object { $_.role -ceq $role })
+    $baselineBinding = @($Plan.role_bindings | Where-Object { $_.role -ceq 'Baseline' })
+    $candidateBinding = @($Plan.role_bindings | Where-Object { $_.role -ceq 'Candidate' })
+    $performance = $Plan.performance_plan
+    $expectedWidths = @($profile.CharacterizationWidths)
+    $expectedLoads = @($profile.LoadCells)
+    $expectedPerformanceWorkloads = @($profile.PerformanceWorkloads)
+    $expectedSafetyScenarios = @($profile.SafetyScenarios)
+    $performanceMatrixValid = $null -ne $performance -and
+        $performance.workload -ceq 'chord-width-pilot-v1' -and
+        @($performance.widths).Count -eq $expectedWidths.Count -and
+        (@(Compare-Object -ReferenceObject $expectedWidths -DifferenceObject @($performance.widths) -SyncWindow 0)).Count -eq 0 -and
+        @($performance.loads).Count -eq $expectedLoads.Count -and
+        (@(Compare-Object -ReferenceObject $expectedLoads -DifferenceObject @($performance.loads) -SyncWindow 0)).Count -eq 0 -and
+        $expectedPerformanceWorkloads.Count -eq 1 -and $performance.workload -ceq $expectedPerformanceWorkloads[0] -and
+        [int]$performance.pairs_per_width_load_cell -eq $profile.CharacterizationPairsPerWidthLoadCell -and
+        [int]$performance.pair_count -eq ($expectedWidths.Count * $expectedLoads.Count * $profile.CharacterizationPairsPerWidthLoadCell) -and
+        [int]$performance.role_sessions -eq ([int]$performance.pair_count * 2) -and
+        $performance.pair_order -ceq $profile.PairOrder -and
+        [int]$performance.onset_count -eq $profile.CharacterizationOnsetCount -and
+        [int]$performance.cadence_us -eq $profile.CharacterizationCadenceUs -and
+        [int]$performance.sample_seconds -eq $profile.SampleSeconds -and
+        [int]$performance.game_fps -eq 60 -and
+        [int]$performance.timing_margin_us -eq $profile.PerformanceTimingMarginUs -and
+        [int]$performance.configured_H_us -eq 17167 -and
+        $performance.observer_mode -ceq $profile.ObserverMode -and
+        $performance.observer_version -ceq $profile.ObserverVersion -and
+        $performance.status -ceq 'PLANNED_NOT_OBSERVED'
+    $actualSafetyScenarios = @($Plan.safety_scenarios)
+    $safetyMatrixValid = $Plan.safety_status -ceq 'PLANNED_NOT_OBSERVED' -and
+        $actualSafetyScenarios.Count -eq $expectedSafetyScenarios.Count -and
+        (@(Compare-Object -ReferenceObject $expectedSafetyScenarios -DifferenceObject $actualSafetyScenarios -SyncWindow 0)).Count -eq 0
+    $expectedCases = [System.Collections.Generic.List[object]]::new()
+    foreach ($expectedRole in @('Baseline', 'Candidate')) {
+        foreach ($width in $expectedWidths) {
+            $expectedCases.Add([pscustomobject]@{
+                role = $expectedRole; scenario = 'chord-width-pilot-v1'; workload = 'chord-width-pilot-v1'
+                pilot_chord_width = [int]$width; game_fps = 60; timing_margin_us = $profile.PerformanceTimingMarginUs
+                sample_seconds = $profile.SampleSeconds; load = 'Quiet'
+            })
+        }
+        foreach ($safetyScenario in $expectedSafetyScenarios) {
+            $expectedCases.Add([pscustomobject]@{
+                role = $expectedRole; scenario = [string]$safetyScenario; workload = 'safety-smoke'
+                pilot_chord_width = 0; game_fps = 60; timing_margin_us = $profile.SafetyTimingMarginUs
+                sample_seconds = 0; load = 'Quiet'
+            })
+        }
+    }
+    $actualCases = @($Plan.preflight_cases)
+    $preflightCasesValid = $actualCases.Count -eq $expectedCases.Count
+    if ($preflightCasesValid) {
+        foreach ($expectedCase in $expectedCases) {
+            $matchingCases = @($actualCases | Where-Object {
+                $_.role -ceq $expectedCase.role -and $_.scenario -ceq $expectedCase.scenario -and
+                $_.workload -ceq $expectedCase.workload -and [int]$_.pilot_chord_width -eq $expectedCase.pilot_chord_width -and
+                [int]$_.game_fps -eq $expectedCase.game_fps -and [int]$_.timing_margin_us -eq $expectedCase.timing_margin_us -and
+                [int]$_.sample_seconds -eq $expectedCase.sample_seconds -and $_.load -ceq $expectedCase.load
+            })
+            if ($matchingCases.Count -ne 1) { $preflightCasesValid = $false; break }
+        }
+    }
+    $roleBindingProvenanceValid = $baselineBinding.Count -eq 1 -and $candidateBinding.Count -eq 1
+    if ($roleBindingProvenanceValid) {
+        foreach ($roleBinding in @($baselineBinding[0], $candidateBinding[0])) {
+            if ([string]$roleBinding.source_revision -notmatch '^[0-9a-f]{40}$' -or
+                [string]$roleBinding.source_tree -notmatch '^[0-9a-f]{40}$' -or
+                [string]$roleBinding.cargo_lock_sha256 -cne $profile.BaselineCargoLockSha256 -or
+                [string]$roleBinding.manifest_sha256 -notmatch '^[0-9a-f]{64}$' -or
+                [string]$roleBinding.binary_sha256 -notmatch '^[0-9a-f]{64}$' -or
+                [string]$roleBinding.target -cne $profile.Target -or
+                [string]$roleBinding.rustc_version -notmatch '(?m)^release: 1\.99\.1\r?$' -or
+                [string]$roleBinding.rustc_version -notmatch ('(?m)^host: ' + [regex]::Escape($profile.Target) + '\r?$') -or
+                [string]$roleBinding.cargo_version -notmatch '^cargo 1\.99\.1(?:\s|$)') {
+                $roleBindingProvenanceValid = $false
+                break
+            }
+        }
+    }
+    if ($ExpectedPlanSha256 -notmatch '^[0-9a-f]{64}$' -or
+        $ActualPlanSha256 -cne $ExpectedPlanSha256 -or
+        $role -notin @('Baseline', 'Candidate') -or
+        $Plan.schema_version -ne 1 -or $Plan.qualification_profile -cne $profile.Name -or
+        $Plan.workload_version -cne $profile.WorkloadVersion -or
+        $Plan.mode -cne 'PlanOnly' -or $Plan.plan_status -cne 'PLANNED_NOT_OBSERVED' -or
+        $Plan.physical_execution_status -cne 'LOCKED_NO_EXECUTION_ENTRY' -or
+        [bool]$Plan.receiver_started -or [bool]$Plan.harness_started -or
+        [long]$Plan.sendinput_calls -ne 0 -or [long]$Plan.native_attempts -ne 0 -or
+        @($Plan.role_bindings).Count -ne 2 -or $baselineBinding.Count -ne 1 -or $candidateBinding.Count -ne 1 -or
+        $baselineBinding[0].source_revision -cne $profile.BaselineRevision -or
+        $baselineBinding[0].source_tree -cne $profile.BaselineTree -or
+        $baselineBinding[0].cargo_lock_sha256 -cne $profile.BaselineCargoLockSha256 -or
+        $candidateBinding[0].cargo_lock_sha256 -cne $profile.BaselineCargoLockSha256 -or
+        $candidateBinding[0].source_branch -cne $profile.CandidateLineageBranch -or
+        $Plan.generated_from.branch -cne $profile.CandidateLineageBranch -or
+        -not $roleBindingProvenanceValid -or
+        $Plan.generated_from.source_revision -cne $candidateBinding[0].source_revision -or
+        $Plan.generated_from.source_tree -cne $candidateBinding[0].source_tree -or
+        $Plan.generated_from.remote_tip_revision -cne $candidateBinding[0].source_revision -or
+        -not [bool]$Plan.generated_from.remote_tip_verified -or
+        -not $performanceMatrixValid -or -not $safetyMatrixValid -or -not $preflightCasesValid -or
+        $binding.Count -ne 1 -or
+        $binding[0].source_revision -cne [string]$Manifest.source_revision -or
+        $binding[0].source_tree -cne [string]$Manifest.source_tree_sha -or
+        $binding[0].cargo_lock_sha256 -cne [string]$Manifest.cargo_lock_sha256 -or
+        $binding[0].manifest_sha256 -cne [string]$Manifest.manifest_sha256 -or
+        $binding[0].binary_sha256 -cne [string]$Manifest.binary_sha256 -or
+        $binding[0].target -cne [string]$Manifest.target -or
+        $binding[0].rustc_version -cne [string]$Manifest.rustc_version -or
+        $binding[0].cargo_version -cne [string]$Manifest.cargo_version -or
+        $binding[0].source_branch -cne [string]$Manifest.source_branch -or
+        $Plan.authored_stream_parity_contract -cne $profile.AuthoredStreamParityContract -or
+        $Plan.authored_stream_parity_status -cne 'PASS' -or
+        $Plan.authored_stream_parity_sha256 -notmatch '^[0-9a-f]{64}$') {
+        throw 'NativeInputLifecycleV1 PlanOnly identity, plan hash, role, artifact bindings, parity, or physical lock is invalid'
+    }
+    $case = @($Plan.preflight_cases | Where-Object {
+        $_.role -ceq $role -and $_.scenario -ceq $Scenario -and
+        $_.workload -ceq $Workload -and [int]$_.pilot_chord_width -eq $PilotChordWidth
+    })
+    if ($case.Count -ne 1) {
+        throw ('NativeInputLifecycleV1 plan does not authorize this exact scenario/workload/width: ' + $Scenario + '/' + $Workload + '/' + $PilotChordWidth)
+    }
+    $true
 }
 
 function New-CompletionAnchoredPulseV1SafetyRow {
@@ -1333,4 +1595,4 @@ function New-CompletionAnchoredPulseV1NonphysicalPlan {
     }
 }
 
-Export-ModuleMember -Function Get-DispatchSessionRedesignM3Profile, Get-DispatchCleanupM3Profile, Get-PlaybackCoreLifecycleProfile, Get-PlaybackCoreLifecycleProfileForName, Test-DispatchGitAncestor, Assert-PlaybackCoreLifecycleV3BaselineSuccessor, Assert-PlaybackCoreLifecycleV3CandidateLineage, Assert-PlaybackCoreLifecyclePairLineage, Assert-PlaybackCoreLifecycleV3LockfileBytes, Get-DispatchM3PathIdentity, Test-DispatchM3PathOutside, Get-DispatchM3GitCheckoutIdentity, Assert-DispatchCleanupM3SourceCheckout, Get-DispatchCleanupM3RunnerIdentity, Get-DispatchSessionRedesignM3RunnerIdentity, Assert-DispatchSessionRedesignM3SourceCheckout, Get-PlaybackCoreLifecycleRunnerIdentity, Get-PlaybackCoreLifecycleLocalRunnerIdentity, Get-PlaybackCoreLifecycleV4RemoteTipProof, Assert-PlaybackCoreLifecycleV4RemoteTipProof, Assert-PlaybackCoreLifecycleSourceCheckout, Get-CompletionAnchoredPulseV1Profile, Assert-CompletionAnchoredPulseV1LockfileBytes, Assert-CompletionAnchoredPulseV1Lineage, New-CompletionAnchoredPulseV1NonphysicalPlan
+Export-ModuleMember -Function Get-DispatchSessionRedesignM3Profile, Get-DispatchCleanupM3Profile, Get-PlaybackCoreLifecycleProfile, Get-PlaybackCoreLifecycleProfileForName, Test-DispatchGitAncestor, Assert-PlaybackCoreLifecycleV3BaselineSuccessor, Assert-PlaybackCoreLifecycleV3CandidateLineage, Assert-PlaybackCoreLifecyclePairLineage, Assert-PlaybackCoreLifecycleV3LockfileBytes, Get-DispatchM3PathIdentity, Test-DispatchM3PathOutside, Get-DispatchM3GitCheckoutIdentity, Assert-DispatchCleanupM3SourceCheckout, Get-DispatchCleanupM3RunnerIdentity, Get-DispatchSessionRedesignM3RunnerIdentity, Assert-DispatchSessionRedesignM3SourceCheckout, Get-PlaybackCoreLifecycleRunnerIdentity, Get-PlaybackCoreLifecycleLocalRunnerIdentity, Get-PlaybackCoreLifecycleV4RemoteTipProof, Assert-PlaybackCoreLifecycleV4RemoteTipProof, Assert-PlaybackCoreLifecycleSourceCheckout, Assert-NativeInputLifecycleV1Invocation, Assert-NativeInputLifecycleV1AuthoredStreamParityEvidence, Assert-NativeInputLifecycleV1PlanBinding, Get-CompletionAnchoredPulseV1Profile, Assert-CompletionAnchoredPulseV1LockfileBytes, Assert-CompletionAnchoredPulseV1Lineage, New-CompletionAnchoredPulseV1NonphysicalPlan
