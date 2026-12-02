@@ -1434,6 +1434,72 @@ try {
                 preflight_case_count = $preflightResults.Count
                 all_passed = $true; results = $preflightResults.ToArray()
             } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $resultsPath -Encoding UTF8
+            $preflightResultsSha256 = Get-Sha256 $resultsPath
+            $summary = [ordered]@{
+                schema_version = $qualificationReportSchemaVersion
+                run_id = $runId
+                stage = $Stage
+                qualification_profile = $QualificationProfile
+                source_revision = $head
+                source_tree_sha = $tree
+                source_tree_clean = $true
+                run_count = 0
+                passed_count = 0
+                failure_count = 0
+                failures = @()
+                disposition = 'PLAN_ONLY_PREFLIGHT_PASS'
+                plan_only = $true
+                plan_status = 'PLANNED_NOT_OBSERVED'
+                physical_execution_status = 'LOCKED_NO_EXECUTION_ENTRY'
+                native_attempts = 0
+                receiver_started = $false
+                harness_started = $false
+                sendinput_calls = 0
+                baseline_manifest_sha256 = $control.manifest_sha256
+                baseline_binary_sha256 = $control.binary_sha256
+                candidate_manifest_sha256 = $candidate.manifest_sha256
+                candidate_binary_sha256 = $candidate.binary_sha256
+                plan_path = $planPath
+                plan_sha256 = $planSha256
+                preflight_results_path = $resultsPath
+                preflight_results_sha256 = $preflightResultsSha256
+                preflight_case_count = $preflightResults.Count
+                preflight_all_passed = $true
+                authored_stream_parity_contract = $parity.contract
+                authored_stream_parity_status = $parity.status
+                authored_stream_parity_sha256 = $parity.sha256
+                performance_plan = $plan.performance_plan
+                safety_scenarios = @($plan.safety_scenarios)
+                safety_status = $plan.safety_status
+            }
+            $summaryPath = Join-Path $evidenceRoot 'summary.json'
+            $summary | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $summaryPath -Encoding UTF8
+            [System.IO.File]::WriteAllText(
+                (Join-Path $evidenceRoot 'failures.json'),
+                (ConvertTo-Json -InputObject @() -Depth 6),
+                [System.Text.UTF8Encoding]::new($false)
+            )
+            $commandsPath = Join-Path $evidenceRoot 'commands.txt'
+            $commandLines = @($commandRows.ToArray())
+            if ($commandLines.Count -gt 0) {
+                Set-Content -LiteralPath $commandsPath -Value $commandLines -Encoding UTF8
+            } else {
+                [System.IO.File]::WriteAllText($commandsPath, '', [System.Text.UTF8Encoding]::new($false))
+            }
+            $summaryMarkdown = @(
+                '# NativeInputLifecycleV1 PlanOnly preflight',
+                '',
+                ('- Run: `' + $runId + '`'),
+                ('- Source: `' + $head + '` tree `' + $tree + '` (clean pushed candidate)'),
+                ('- Baseline manifest/binary SHA-256: `' + $control.manifest_sha256 + '` / `' + $control.binary_sha256 + '`'),
+                ('- Candidate manifest/binary SHA-256: `' + $candidate.manifest_sha256 + '` / `' + $candidate.binary_sha256 + '`'),
+                ('- Plan: `' + $planPath + '` SHA-256 `' + $planSha256 + '`; status `PLANNED_NOT_OBSERVED`.'),
+                ('- Authored-stream parity: `' + $parity.contract + '` SHA-256 `' + $parity.sha256 + '`; PASS.'),
+                ('- Nonphysical case preflights: ' + $preflightResults.Count + '/' + $preflightResults.Count + ' passed; results SHA-256 `' + $preflightResultsSha256 + '`.'),
+                '- Timed sessions attempted: 0; timing and cleanup behavior were not observed.',
+                '- Physical execution: `LOCKED_NO_EXECUTION_ENTRY`; receiver/harness not started; SendInput calls: 0.'
+            )
+            Set-Content -LiteralPath (Join-Path $evidenceRoot 'summary.md') -Value $summaryMarkdown -Encoding UTF8
             Write-Output ('PLAN_ONLY profile=' + $QualificationProfile + ' status=PLANNED_NOT_OBSERVED native_attempts=0')
             Write-Output ('PLAN_ARTIFACT ' + $planPath + ' sha256=' + $planSha256)
             Write-Output ('PREFLIGHT_RESULTS ' + $resultsPath + ' cases=' + $preflightResults.Count + ' status=PASS')

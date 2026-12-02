@@ -1875,6 +1875,14 @@ if (-not $playbackCoreProfileSource.Contains("Name = switch (`$Version)") -or
     throw 'PlaybackCoreLifecycle exact-source provenance, worker event boundaries, actual raw-call evidence, or no-send dry-run boundary is incomplete'
 }
 
+if (-not $playbackCoreRunnerSource.Contains("disposition = 'PLAN_ONLY_PREFLIGHT_PASS'") -or
+    -not $playbackCoreRunnerSource.Contains("plan_status = 'PLANNED_NOT_OBSERVED'") -or
+    -not $playbackCoreRunnerSource.Contains("physical_execution_status = 'LOCKED_NO_EXECUTION_ENTRY'") -or
+    -not $playbackCoreRunnerSource.Contains('preflight_results_sha256 = $preflightResultsSha256') -or
+    -not $playbackCoreRunnerSource.Contains("'# NativeInputLifecycleV1 PlanOnly preflight'")) {
+    throw 'NativeInputLifecycleV1 PlanOnly summary must report successful nonphysical preflight and explicit unobserved/locked status'
+}
+
 $pclV1Profile = Get-PlaybackCoreLifecycleProfile
 $pclV2Profile = Get-PlaybackCoreLifecycleProfile -Version 2
 $pclV3Profile = Get-PlaybackCoreLifecycleProfile -Version 3

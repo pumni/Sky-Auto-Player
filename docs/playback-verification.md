@@ -464,6 +464,9 @@ actual baseline and candidate stream-digest evidence from the shared pure
 geometry test, both role manifests, and the exact plan hash. It records a
 future matrix of six alternating AB/BA pairs per width and load cell; this is
 planning evidence and does not observe timing or cleanup behavior.
+The evidence package reports `PLAN_ONLY_PREFLIGHT_PASS`, `run_count = 0`, the
+plan and preflight-result hashes, and explicit `PLANNED_NOT_OBSERVED` and
+`LOCKED_NO_EXECUTION_ENTRY` statuses in its summary files.
 
 The NativeInputLifecycleV1 case guard rejects all calls without `-PreflightOnly`
 and rejects `-OwnerApprovedReceiveOnlyRun`, contention, QPC-counting,
