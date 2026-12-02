@@ -897,6 +897,9 @@ try {
             $c1TimedVerified = Assert-C1TimedControlProvenance -Manifest $harnessManifest -RepositoryRoot $root -Role 'case-runner' -AllowHistoricalControl:$HistoricalSourceAllowed
         }
         $harnessManifestHash = Get-Sha256 $HarnessManifestPath
+        if ($isNativeInputLifecycleV1) {
+            $harnessManifest | Add-Member -NotePropertyName manifest_sha256 -NotePropertyValue $harnessManifestHash -Force
+        }
         $manifestFeatures = @($harnessManifest.cargo_features)
         $expectedManifestFeatures = if ($isPlaybackCoreLifecycle) { @($playbackCoreProfile.RequiredFeatures) } else { @('real-input-acceptance') }
         if ($QpcReadCountingEvidenceOnly) { $expectedManifestFeatures += 'qpc-read-counting' }

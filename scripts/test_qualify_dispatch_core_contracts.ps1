@@ -1766,6 +1766,9 @@ $caseRunnerPreflightIndex = $playbackCoreCaseRunnerSource.IndexOf("Write-Output 
 $caseRunnerSinkStartIndex = $playbackCoreCaseRunnerSource.IndexOf('$sinkProcess = Start-Process', [System.StringComparison]::Ordinal)
 $caseRunnerHarnessStartIndex = $playbackCoreCaseRunnerSource.IndexOf('@(& $harness @harnessArgs', [System.StringComparison]::Ordinal)
 $caseRunnerOutputCreateIndex = $playbackCoreCaseRunnerSource.IndexOf('New-Item -ItemType Directory -Force -Path $runDir', [System.StringComparison]::Ordinal)
+$nativeManifestHashAssignmentIndex = $playbackCoreCaseRunnerSource.IndexOf('$harnessManifestHash = Get-Sha256 $HarnessManifestPath', [System.StringComparison]::Ordinal)
+$nativeManifestHashBindingIndex = $playbackCoreCaseRunnerSource.IndexOf('$harnessManifest | Add-Member -NotePropertyName manifest_sha256 -NotePropertyValue $harnessManifestHash -Force', [System.StringComparison]::Ordinal)
+$nativePlanBindingIndex = $playbackCoreCaseRunnerSource.IndexOf('Assert-NativeInputLifecycleV1PlanBinding -Plan $nativePlan -Manifest $harnessManifest', [System.StringComparison]::Ordinal)
 $caseRunnerTimingFloorStartIndex = $playbackCoreCaseRunnerSource.IndexOf('$sessionTimingFloors = if (', [System.StringComparison]::Ordinal)
 $caseRunnerTimingFloorEndIndex = if ($caseRunnerTimingFloorStartIndex -ge 0) {
     $playbackCoreCaseRunnerSource.IndexOf('} elseif ($isChordWidthPilotV1)', $caseRunnerTimingFloorStartIndex, [System.StringComparison]::Ordinal)
@@ -1787,6 +1790,8 @@ if (-not $playbackCoreCaseRunnerSource.Contains('[switch]$PreflightOnly') -or
     -not $playbackCoreCaseRunnerSource.Contains('$expectedObserverMode = if ($TimingObserverForQualification -or $isPlaybackCoreLifecycleV4) { ''qualification-on'' } else { ''off'' }') -or
     -not $playbackCoreCaseRunnerSource.Contains("`$harnessArgs += '--operator-foreground-only'") -or
     -not $playbackCoreCaseRunnerSource.Contains("if (`$isManualForegroundOnly) { `$sinkArgv += '-ManualFocusOnly' }") -or
+    $nativeManifestHashAssignmentIndex -lt 0 -or $nativeManifestHashBindingIndex -le $nativeManifestHashAssignmentIndex -or
+    $nativePlanBindingIndex -le $nativeManifestHashBindingIndex -or
     -not $caseRunnerTimingFloorSource.Contains('-PilotChordWidth $PilotChordWidth') -or
     $playbackCoreCaseRunnerSource.Contains("this run\x27s ReceiveOnly") -or
     $caseRunnerPreflightIndex -lt 0 -or $caseRunnerSinkStartIndex -lt $caseRunnerPreflightIndex -or
