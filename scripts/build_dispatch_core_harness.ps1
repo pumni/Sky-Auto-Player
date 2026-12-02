@@ -4,7 +4,7 @@ param(
     [ValidateSet('frozen')]
     [string]$GuardMode = 'frozen',
     [switch]$QpcReadCounting,
-    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1')]
+    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')]
     [string]$QualificationProfile = 'DispatchCore',
     [ValidateSet('Baseline', 'Candidate')]
     [string]$SourceRole,
@@ -20,15 +20,14 @@ $targetTriple = 'x86_64-pc-windows-msvc'
 $profile = 'dist'
 $isDispatchCleanupM3 = $QualificationProfile -eq 'DispatchCleanupM3'
 $isSessionRedesignProfile = $QualificationProfile -eq 'DispatchSessionRedesignM3'
-$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1')
+$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')
 $isPlaybackCoreLifecycleV4 = $QualificationProfile -eq 'PlaybackCoreLifecycleV4'
-$isNativeInputLifecycleV1 = $QualificationProfile -eq 'NativeInputLifecycleV1'
 $usesSessionQualificationContracts = $isDispatchCleanupM3 -or $isSessionRedesignProfile -or $isPlaybackCoreLifecycle
 $dispatchCleanupM3 = if ($isDispatchCleanupM3) { Get-DispatchCleanupM3Profile } else { $null }
 $sessionRedesignProfile = if ($isSessionRedesignProfile) { Get-DispatchSessionRedesignM3Profile } else { $null }
 $playbackCoreProfile = if ($isPlaybackCoreLifecycle) { Get-PlaybackCoreLifecycleProfileForName -Name $QualificationProfile } else { $null }
 $sourceRootPath = if ($SourceRoot) { [System.IO.Path]::GetFullPath($SourceRoot) } else { $root }
-$rustRoot = if ($isPlaybackCoreLifecycleV4 -or $isNativeInputLifecycleV1) { $sourceRootPath } else { Join-Path $sourceRootPath 'rust' }
+$rustRoot = if ($isPlaybackCoreLifecycleV4) { $sourceRootPath } else { Join-Path $sourceRootPath 'rust' }
 $features = [System.Collections.Generic.List[string]]::new()
 if ($isPlaybackCoreLifecycle) {
     foreach ($feature in $playbackCoreProfile.RequiredFeatures) { $features.Add([string]$feature) }
@@ -37,7 +36,7 @@ if ($isPlaybackCoreLifecycle) {
 }
 if ($QpcReadCounting) { $features.Add('qpc-read-counting') }
 $featureArgument = $features -join ','
-$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1')
+$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')
 $workloadVersion = if ($isDispatchCleanupM3) { $dispatchCleanupM3.WorkloadVersion } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.WorkloadVersion } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.WorkloadVersion } elseif ($QualificationProfile -eq 'FrameSnapshot') { 'frame-snapshot-v1' } elseif ($QualificationProfile -eq 'Scheduler') { 'scheduler-single-owner-v1' } else { 'dispatch-core-646-a1' }
 $baseRevision = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineRevision } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineRevision } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.BaselineRevision } elseif ($QualificationProfile -eq 'FrameSnapshot') { '8a800ff07a5dc362a5ee3aaa59204ff40b6ae327' } elseif ($QualificationProfile -eq 'Scheduler') { 'b9ed666e3ddddc4952831626f1654e1cc9071a10' } else { '843cc0c6a1392dfff0ca4b017551bd1ffb180579' }
 $baseTree = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineTree } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineTree } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.BaselineTree } elseif ($QualificationProfile -eq 'FrameSnapshot') { '48eec424c155e98fa1a81ad018bc832b6e6b964f' } elseif ($QualificationProfile -eq 'Scheduler') { 'f554c41b23a3969d02ed29842d4178f6143c9d86' } else { $null }
@@ -375,7 +374,7 @@ if ($isSessionRedesignProfile) {
     Assert-DispatchSessionRedesignM3ManifestIdentity -Manifest $manifest -ExpectedRole $SourceRole -RepositoryRoot $root | Out-Null
 }
 if ($isPlaybackCoreLifecycle) {
-    $cargoLockPath = if ($isPlaybackCoreLifecycleV4 -or $isNativeInputLifecycleV1) { Join-Path $sourceRootPath 'Cargo.lock' } else { Join-Path $sourceRootPath 'rust\Cargo.lock' }
+    $cargoLockPath = if ($isPlaybackCoreLifecycleV4) { Join-Path $sourceRootPath 'Cargo.lock' } else { Join-Path $sourceRootPath 'rust\Cargo.lock' }
     if (-not (Test-Path -LiteralPath $cargoLockPath -PathType Leaf)) { throw 'PlaybackCoreLifecycle source checkout is missing rust/Cargo.lock' }
     $manifest['baseline_source_revision'] = $playbackCoreProfile.BaselineRevision
     $manifest['baseline_source_tree_sha'] = $playbackCoreProfile.BaselineTree
@@ -402,13 +401,7 @@ if ($isPlaybackCoreLifecycle) {
         characterization_onset_count = $playbackCoreProfile.CharacterizationOnsetCount
         characterization_cadence_us = $playbackCoreProfile.CharacterizationCadenceUs
         timing_receiver = $playbackCoreProfile.TimingReceiver
-        physical_execution_status = if ($isPlaybackCoreLifecycleV4) { 'LOCKED_WP4B_AUTHORIZATION_REQUIRED' } elseif ($isNativeInputLifecycleV1) { 'LOCKED_NO_EXECUTION_ENTRY' } else { 'NOT_RUN' }
-        authored_stream_parity_contract = $playbackCoreProfile.AuthoredStreamParityContract
-        authored_stream_parity_status = if ($isNativeInputLifecycleV1) { 'REQUIRES_BOTH_ROLE_PLAN_DIGEST_PREFLIGHT' } else { 'NOT_APPLICABLE' }
-    }
-    if ($isNativeInputLifecycleV1) {
-        $manifest['qualification_plan'].Remove('characterization_runs_per_width')
-        $manifest['qualification_plan']['characterization_pairs_per_width_load_cell'] = $playbackCoreProfile.CharacterizationPairsPerWidthLoadCell
+        physical_execution_status = if ($isPlaybackCoreLifecycleV4) { 'LOCKED_WP4B_AUTHORIZATION_REQUIRED' } else { 'NOT_RUN' }
     }
     $manifest['cargo_lock_path'] = $cargoLockPath
     $manifest['cargo_lock_sha256'] = Get-Sha256 $cargoLockPath

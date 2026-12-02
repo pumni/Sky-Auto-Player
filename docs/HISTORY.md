@@ -1,5 +1,42 @@
 # Historical source snapshots
 
+## Native input lifecycle experimental archive
+
+Leader Review 06 archived the experimental `NativeInputLifecycleV1` profile at
+the immutable [reviewed source commit
+`c8390ed8`](https://github.com/pumni/Sky-Auto-Player/tree/c8390ed8b5a2a16e8176b7b6a19d6f5679074c87)
+and its [Issue #708 handoff](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358474387).
+Dispatch 07 removed the campaign-only profile and its active qualification
+branches from the live tree. The archived source and issue projections record
+PlanOnly/preflight evidence only: Leader review checked consistency of the 86
+published preflight records; native execution remains `NOT RUN`, G3 remains
+`OPEN`, and the records do not qualify native timing or gameplay.
+
+The temporary design and research files are preserved at that immutable source
+revision:
+
+| Archived file at `c8390ed8` | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [Native input lifecycle specification](https://github.com/pumni/Sky-Auto-Player/blob/c8390ed8b5a2a16e8176b7b6a19d6f5679074c87/docs/native-input-lifecycle-spec.md) | 36,009 | `451585C2F548425AF1DFD1C14C45BEB94A367179CEFA41CF024EAA94AC1FED70` |
+| [Native input lifecycle implementation plan and work orders](https://github.com/pumni/Sky-Auto-Player/blob/c8390ed8b5a2a16e8176b7b6a19d6f5679074c87/docs/native-input-lifecycle-implementation-plan.md) | 22,340 | `CBDD87E6B4FE766B1F22DBA7B09C61E4977069B11C6CABF9B1DBD97765B24EEA` |
+| [Native input lifecycle research readiness](https://github.com/pumni/Sky-Auto-Player/blob/c8390ed8b5a2a16e8176b7b6a19d6f5679074c87/docs/native-input-lifecycle-research-readiness.md) | 19,954 | `0421F6C13594D50123C04EA5B6C8A753FE44B767C41622209D92B665B940AFC5` |
+
+The review inputs are the [binding Leader Review 06 / Dispatch 07
+order](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358855495)
+and the [bounded source handoff](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358474387).
+Published sanitized projections remain in the [PlanOnly plan, parts
+1](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358343061),
+[2](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358357586),
+and [3](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358358751);
+the [preflight results, parts
+1](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358359742)
+and [2](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358360904);
+and [build provenance / authored-stream parity](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358361866).
+These projections are revision-bound evidence; current production cleanup
+behavior and verification guidance remain in
+[playback-engine.md](playback-engine.md) and
+[playback-verification.md](playback-verification.md).
+
 ## Test reliability and verification records
 
 The temporary [SPEC](https://github.com/pumni/Sky-Auto-Player/blob/e48a224b2a40af0395faef23a4a2052db2515e28/docs/test-verification-spec.md)

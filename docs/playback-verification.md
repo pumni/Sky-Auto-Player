@@ -14,6 +14,20 @@ runtime adaptive spin are not deployed. Physical SendInput tests require
 interactive foreground authorization; in unattended CI and automated runs,
 physical SendInput remains **NOT RUN**.
 
+## Dispatch 07 source-only closeout
+
+The experimental `NativeInputLifecycleV1` qualification profile is retired from
+the active script entries. Its reviewed implementation, temporary research
+documents, and sanitized Dispatch 06 projections are archived in
+[HISTORY.md](HISTORY.md) at immutable source `c8390ed8` and
+[Issue #708](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358855495).
+The Leader reviewed consistency of the 86 published PlanOnly preflight rows;
+they contain no native execution evidence. Native qualification remains
+**NOT RUN**, G3 remains **OPEN**, and source-only delivery does not establish
+merge readiness. The historical qualification profiles and their pinned
+contracts remain documented below. The production worker cleanup contract is
+in [playback-engine.md](playback-engine.md).
+
 In `rt-native-acceptance`, isolated safety/cleanup fixtures (`Hold`,
 `CleanupFullRelease`, `StopCleanup`, `SkipCleanup`,
 `PauseResumeActiveCleanup`, `SuspendResume`, `ModifierHeldAfterOwned`) use
@@ -443,55 +457,6 @@ artifact, source, machine, row-order, host, and external-root bindings.
 Physical execution still requires Leader review of the runnable entry gates
 and separate exact owner authorization. No WP1 retry, runtime tuning, WP4C,
 merge, or release is authorized by preparation.
-
-## NativeInputLifecycleV1 current-lineage qualification
-
-`NativeInputLifecycleV1` is a separate current-lineage qualification profile
-for the integrated native input lifecycle. Its immutable control is the
-pre-WP1 source `84f58605f4ac5fe036f51e57951f26ef571ed282`, tree
-`2fe9fe3473f18936bb6497005f53e11201018dd2`, with root `Cargo.lock` SHA-256
-`353efa596b45926e2642ce5359a7bb79bbae231d6463ee1f8ec6bdac48ec0ead`. The
-candidate must be the clean pushed tip of
-`refactor/native-input-lifecycle-reliability`, descended from that control,
-with matching lock and toolchain identities and fresh external `dist` builds
-for both roles.
-
-PlanOnly requires actual baseline and candidate stream-digest evidence from
-the shared pure geometry test, both role manifests, and the exact plan hash.
-It records six alternating AB/BA pairs for each of three widths and two load
-cells (36 pairs / 72 timed role sessions), plus 14 safety rows. The first
-supervised stage is a width-1 Quiet AB pair and one `stop-cleanup` safety row
-per role (four rows total); those rows count toward the later matrix only if
-the independently reviewed execution evidence meets the frozen criteria.
-PlanOnly is planning evidence and does not observe timing or cleanup behavior.
-The evidence package reports `PLAN_ONLY_PREFLIGHT_PASS`, `run_count = 0`, the
-plan and preflight-result hashes, and explicit `PLANNED_NOT_OBSERVED` and
-`LOCKED_NO_OWNER_AND_LEADER_AUTHORIZATION` statuses.
-
-The shared execution entry remains default-denied. Each row requires the exact
-plan and receipt hashes, independently fetched and ordered Owner approval and
-subsequent Leader order for Issue #708, the approved row/stage and machine,
-both role artifact bindings, and the project-owned ReceiveOnly script/host
-identity. Before a later authorized launch, the entry rechecks the clean
-pushed source, receiver and inert-probe identity, exact foreground state and
-fresh receiver runtime evidence; the native child arguments and report,
-observer, and event-window evidence are checked against the same role, row,
-load, pair and artifacts. The receiver is manually foregrounded; the entry
-does not request activation. Campaign admission stops between synchronous
-rows at the approved cap or first failed row, preserving the existing graceful
-cleanup path.
-
-Dispatch 06 exercises only pure argument, plan, report-projection and
-no-launch gate checks. It does not create a receiver or harness process, run
-the campaign, or send physical input. Canary remains locked until a new exact
-Owner approval and subsequent Leader execution order are independently
-verified. Final is blocked because the frozen `focus-loss` rows are
-`NON_COMPARABLE`: safely exercising automated focus activation would violate
-the approved manual-foreground boundary. Do not change historical profiles,
-replace the scenario with an alternate route, weaken report assertions, or
-interpret PlanOnly as native qualification. The profile's current full-matrix
-execution eligibility therefore remains blocked pending a separate Leader
-decision on that row; a passing canary alone cannot authorize Final.
 
 ## Pinned Stage 1 Prepare capacity comparison
 

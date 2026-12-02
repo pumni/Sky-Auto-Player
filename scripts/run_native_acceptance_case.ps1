@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1')]
+    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1')]
     [string]$QualificationProfile = 'DispatchCore',
     [Parameter(Mandatory)]
 [ValidateSet('canonical-single', 'canonical-chord', 'canonical-max-chord', 'hold', 'long-single-sequence', 'dense-alternating', 'chord-sweep', 'near-minimum-retrigger', 'rapid-retrigger', 'short-up-gap-stress', 'mixed-up-down', 'ambiguous-packet', 'preflight-user-held', 'modifier-held-final-boundary', 'modifier-held-after-owned', 'cleanup-full-release', 'focus-loss', 'focus-return-no-resume', 'focus-loss-background-resume', 'target-hwnd-change', 'owner-mismatch', 'owner-query-failure', 'owner-process-termination', 'pause-resume', 'pause-resume-active-cleanup', 'suspend-resume', 'stop-cleanup', 'skip-cleanup', 'supervisor-lease-expiry', 'lease-age-watchdog-delayed', 'noncanonical-profile', 'timing-margin-sweep', 'long-idle', 'hol-interleaved', 'chord-width-pilot-v1')]
@@ -17,18 +17,6 @@ param(
     [switch]$QpcReadCountingEvidenceOnly,
     [string]$HarnessPath,
     [string]$HarnessManifestPath,
-    [string]$NativeInputPlanPath,
-    [string]$ExpectedNativeInputPlanSha256,
-    [string]$NativeInputCaseId,
-    [string]$NativeInputPairId,
-    [ValidateSet('', 'AB', 'BA')]
-    [string]$NativeInputPairOrder = '',
-    [ValidateSet('Quiet', 'Contention')]
-    [string]$NativeInputLoad = 'Quiet',
-    [ValidateSet('Canary', 'Final')]
-    [string]$NativeInputExecutionStage,
-    [string]$ExecutionApprovalReceiptPath,
-    [string]$ExpectedExecutionApprovalReceiptSha256,
     [string]$OutputRoot,
     [switch]$OwnerApprovedReceiveOnlyRun,
     [switch]$PreflightOnly,
@@ -82,40 +70,13 @@ Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_profiles.psm1') -
 Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_report.psm1') -Force
 $isDispatchCleanupM3 = $QualificationProfile -eq 'DispatchCleanupM3'
 $isSessionRedesignProfile = $QualificationProfile -eq 'DispatchSessionRedesignM3'
-$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1')
-$isNativeInputLifecycleV1 = $QualificationProfile -eq 'NativeInputLifecycleV1'
+$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')
 $isPlaybackCoreLifecycleV4 = $QualificationProfile -eq 'PlaybackCoreLifecycleV4'
-$isOperatorFocusScenario = ($isPlaybackCoreLifecycleV4 -and $Scenario -in @('focus-return-no-resume', 'focus-loss-background-resume')) -or
-    ($isNativeInputLifecycleV1 -and $Scenario -eq 'focus-return-no-resume')
-$isManualForegroundOnly = $isPlaybackCoreLifecycleV4 -or $isNativeInputLifecycleV1
+$isOperatorFocusScenario = $isPlaybackCoreLifecycleV4 -and $Scenario -in @('focus-return-no-resume', 'focus-loss-background-resume')
+$isManualForegroundOnly = $isPlaybackCoreLifecycleV4
 $isWp4TimingRow = $isPlaybackCoreLifecycleV4 -and $Scenario -eq 'chord-width-pilot-v1' -and $Workload -eq 'chord-width-pilot-v1'
 $isChordWidthPilotV1 = $QualificationProfile -eq 'ChordWidthPilotV1'
 $isLeanWp1 = $QualificationProfile -eq 'LeanNativePlaybackWp1V1'
-if ($isNativeInputLifecycleV1) {
-    Assert-NativeInputLifecycleV1Invocation -PreflightOnly:$PreflightOnly `
-        -OwnerApprovedReceiveOnlyRun:$OwnerApprovedReceiveOnlyRun -CpuContention:$CpuContention `
-        -QpcReadCountingEvidenceOnly:$QpcReadCountingEvidenceOnly -HistoricalSourceAllowed:$HistoricalSourceAllowed `
-        -TimingObserverForQualification:$TimingObserverForQualification -Scenario $Scenario -Workload $Workload `
-        -LoadCondition $NativeInputLoad -CaseId $NativeInputCaseId -PairId $NativeInputPairId `
-        -PairOrder $NativeInputPairOrder -ExecutionApprovalReceiptPath $ExecutionApprovalReceiptPath `
-        -ExpectedExecutionApprovalReceiptSha256 $ExpectedExecutionApprovalReceiptSha256 `
-        -AdmissionVariant $AdmissionVariant -HolStallUs $HolStallUs -HolCycles $HolCycles `
-        -PilotChordWidth $PilotChordWidth -GameFps $GameFps -TimingMarginUs $TimingMarginUs `
-        -SampleSeconds $SampleSeconds | Out-Null
-    if ([string]::IsNullOrWhiteSpace($NativeInputPlanPath) -or
-        [string]::IsNullOrWhiteSpace($ExpectedNativeInputPlanSha256)) {
-        throw 'NativeInputLifecycleV1 PreflightOnly requires its bound PlanOnly artifact and exact SHA-256'
-    }
-} elseif (-not [string]::IsNullOrWhiteSpace($NativeInputPlanPath) -or
-    -not [string]::IsNullOrWhiteSpace($ExpectedNativeInputPlanSha256) -or
-    -not [string]::IsNullOrWhiteSpace($NativeInputCaseId) -or
-    -not [string]::IsNullOrWhiteSpace($NativeInputPairId) -or
-    -not [string]::IsNullOrWhiteSpace($NativeInputPairOrder) -or
-    -not [string]::IsNullOrWhiteSpace($ExecutionApprovalReceiptPath) -or
-    -not [string]::IsNullOrWhiteSpace($ExpectedExecutionApprovalReceiptSha256) -or
-    -not [string]::IsNullOrWhiteSpace($NativeInputExecutionStage)) {
-    throw 'NativeInputLifecycleV1 plan, row, and approval parameters are restricted to that profile'
-}
 if ($Wp4bObservedInner -and -not $isPlaybackCoreLifecycleV4) {
     throw 'WP4B observed-inner parameters are valid only for PlaybackCoreLifecycleV4'
 }
@@ -137,10 +98,7 @@ if ($PreflightOnly -and -not ($isPlaybackCoreLifecycle -or $isChordWidthPilotV1 
 if ($PreflightOnly -and $OwnerApprovedReceiveOnlyRun) {
     throw '-PreflightOnly cannot be combined with -OwnerApprovedReceiveOnlyRun'
 }
-if ($isNativeInputLifecycleV1) {
-    # The profile-specific invocation guard above admits only its exact pilot and safety rows.
-    # Common session identity validation below remains the independent workload oracle.
-} elseif ($isChordWidthPilotV1 -or $isLeanWp1 -or $isWp4TimingRow) {
+if ($isChordWidthPilotV1 -or $isLeanWp1 -or $isWp4TimingRow) {
     if ($Scenario -ne 'chord-width-pilot-v1' -or $Workload -ne 'chord-width-pilot-v1' -or
         $PilotChordWidth -notin @(1, 5, 15) -or $GameFps -ne 60 -or $TimingMarginUs -ne 500 -or
         $SampleSeconds -ne 15 -or
@@ -176,7 +134,7 @@ $sessionTimingFloors = if ($isDispatchCleanupM3) {
 } elseif ($isPlaybackCoreLifecycle) {
     Assert-PlaybackCoreLifecycleSessionIdentity -Scenario $Scenario -Workload $Workload `
         -TimingMarginUs $TimingMarginUs -GameFps $GameFps -SampleSeconds $SampleSeconds `
-        -ProfileVersion $playbackCoreProfile.Version -PilotChordWidth $PilotChordWidth
+        -ProfileVersion $playbackCoreProfile.Version
 } elseif ($isChordWidthPilotV1) {
     @{ expected_hold_us = 17167; configured_H_us = 17167 }
 } else { $null }
@@ -192,7 +150,7 @@ if ($usesSessionQualificationContracts) {
     }
 }
 $sinkScript = Join-Path $root 'scripts\native_acceptance_sink.ps1'
-$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1', 'ChordWidthPilotV1')
+$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'ChordWidthPilotV1')
 $receiveOnlyObserverVersion = if ($qualifiedProfile) {
     'scheduler-receiveonly-queue-v3-compat3'
 } else {
@@ -867,7 +825,6 @@ try {
             }
         } elseif ($qualifiedProfile) {
             $manifestSourceRoot = [System.IO.Path]::GetFullPath([string]$harnessManifest.source_root)
-            $manifestWorkspaceManifest = if ($isPlaybackCoreLifecycleV4 -or $isNativeInputLifecycleV1) { 'Cargo.toml' } else { 'rust\Cargo.toml' }
             if ($QualificationProfile -eq 'FrameSnapshot') {
                 $expectedRole = [string]$harnessManifest.source_role
                 if ($expectedRole -notin @('Baseline', 'Candidate')) { throw 'FrameSnapshot manifest source role is invalid' }
@@ -878,12 +835,9 @@ try {
                 -not [bool]$harnessManifest.source_tree_clean -or
                 $harnessManifest.base_source_revision -ne $profileBaseRevision -or
                 $harnessManifest.base_source_tree_sha -ne $profileBaseTree -or
-                -not (Test-Path -LiteralPath (Join-Path $manifestSourceRoot $manifestWorkspaceManifest) -PathType Leaf)) {
+                -not (Test-Path -LiteralPath (Join-Path $manifestSourceRoot 'rust\Cargo.toml') -PathType Leaf)) {
                 if ($QualificationProfile -eq 'Scheduler') {
                     throw 'Scheduler manifest role, pinned base, source cleanliness, or source root is invalid'
-                }
-                if ($isNativeInputLifecycleV1) {
-                    throw 'NativeInputLifecycleV1 manifest role, pinned base, source cleanliness, or workspace root is invalid'
                 }
                 throw 'FrameSnapshot manifest role, pinned base, source cleanliness, or source root is invalid'
             }
@@ -918,9 +872,6 @@ try {
             $c1TimedVerified = Assert-C1TimedControlProvenance -Manifest $harnessManifest -RepositoryRoot $root -Role 'case-runner' -AllowHistoricalControl:$HistoricalSourceAllowed
         }
         $harnessManifestHash = Get-Sha256 $HarnessManifestPath
-        if ($isNativeInputLifecycleV1) {
-            $harnessManifest | Add-Member -NotePropertyName manifest_sha256 -NotePropertyValue $harnessManifestHash -Force
-        }
         $manifestFeatures = @($harnessManifest.cargo_features)
         $expectedManifestFeatures = if ($isPlaybackCoreLifecycle) { @($playbackCoreProfile.RequiredFeatures) } else { @('real-input-acceptance') }
         if ($QpcReadCountingEvidenceOnly) { $expectedManifestFeatures += 'qpc-read-counting' }
@@ -983,28 +934,10 @@ try {
             if ([string]::IsNullOrWhiteSpace($Workload)) { throw 'PlaybackCoreLifecycle native cases require an explicit workload identity' }
             Assert-PlaybackCoreLifecycleSessionIdentity -Scenario $Scenario -Workload $Workload `
                 -TimingMarginUs $TimingMarginUs -GameFps $GameFps -SampleSeconds $SampleSeconds `
-                -ProfileVersion $playbackCoreProfile.Version -PilotChordWidth $PilotChordWidth | Out-Null
+                -ProfileVersion $playbackCoreProfile.Version | Out-Null
         }
     }
     if ($PreflightOnly) {
-        if ($isNativeInputLifecycleV1) {
-            Assert-PathOutsideRepository ([System.IO.Path]::GetFullPath($NativeInputPlanPath)) 'NativeInputLifecycleV1 PlanOnly artifact'
-            if (-not (Test-Path -LiteralPath $NativeInputPlanPath -PathType Leaf)) {
-                throw 'NativeInputLifecycleV1 PlanOnly artifact is missing'
-            }
-            $nativePlanHash = Get-Sha256 $NativeInputPlanPath
-            $nativePlan = Get-Content -LiteralPath $NativeInputPlanPath -Raw | ConvertFrom-Json
-            Assert-NativeInputLifecycleV1PlanBinding -Plan $nativePlan -Manifest $harnessManifest `
-                -ActualPlanSha256 $nativePlanHash -ExpectedPlanSha256 $ExpectedNativeInputPlanSha256 `
-                -Scenario $Scenario -Workload $Workload -PilotChordWidth $PilotChordWidth `
-                -CaseId $NativeInputCaseId -PairId $NativeInputPairId -PairOrder $NativeInputPairOrder `
-                -LoadCondition $NativeInputLoad -PreflightOnly `
-                -ActualCaseRunnerSha256 (Get-Sha256 $PSCommandPath) `
-                -ActualQualifierSha256 (Get-Sha256 (Join-Path $PSScriptRoot 'qualify_dispatch_core.ps1')) `
-                -ActualReceiverScriptSha256 (Get-Sha256 $sinkScript) `
-                -ActualReceiverHostSha256 (Get-Sha256 $pwshExecutablePath) | Out-Null
-            $nativePlanCase = @($nativePlan.execution_cases | Where-Object case_id -ceq $NativeInputCaseId)[0]
-        }
         if (Test-Path -LiteralPath $evidenceRoot) {
             throw '-PreflightOnly requires a nonexistent output root so it cannot create or alter case evidence'
         }
@@ -1019,10 +952,9 @@ try {
             $verifiedPlanSha = Assert-ChordWidthPilotV1ExecutionEntryGate
             $pilotGateStatus = ' entry_gate_binding=VERIFIED plan_sha256=' + $verifiedPlanSha
         }
-        $pilotExtra = if ($isChordWidthPilotV1) { ' pilot_chord_width=' + $PilotChordWidth + ' observer_mode=SchedulerQueuedV3Compat3 event_schema=3 manifest_hash_verified_only=true manifest_build_provenance=' + [string]$harnessManifest.build_provenance + $pilotGateStatus } elseif ($isWp4TimingRow) { ' pilot_chord_width=' + $PilotChordWidth + ' planned_timing_receiver=lean-receive-only-v1 execution=LOCKED_WP4B' } elseif ($isNativeInputLifecycleV1) { ' pilot_chord_width=' + $PilotChordWidth + ' plan_sha256=' + $nativePlanHash + ' execution=LOCKED' } else { '' }
+        $pilotExtra = if ($isChordWidthPilotV1) { ' pilot_chord_width=' + $PilotChordWidth + ' observer_mode=SchedulerQueuedV3Compat3 event_schema=3 manifest_hash_verified_only=true manifest_build_provenance=' + [string]$harnessManifest.build_provenance + $pilotGateStatus } elseif ($isWp4TimingRow) { ' pilot_chord_width=' + $PilotChordWidth + ' planned_timing_receiver=lean-receive-only-v1 execution=LOCKED_WP4B' } else { '' }
         Write-Output ('CASE_PREFLIGHT_ONLY PASS profile=' + $QualificationProfile + ' role=' + $harnessManifest.source_role +
             ' schema=' + $harnessManifest.schema_version + ' scenario=' + $Scenario + ' workload=' + $Workload + $pilotExtra +
-            $(if ($isNativeInputLifecycleV1) { ' case_id=' + $NativeInputCaseId + ' load=' + $NativeInputLoad + ' pair_id=' + $NativeInputPairId + ' pair_order=' + $NativeInputPairOrder } else { '' }) +
             ' manifest_sha256=' + $harnessManifestHash + ' binary_sha256=' + $harnessManifest.binary_sha256 +
             ' receiver_started=false harness_started=false output_created=false')
         $resultCode = 0
@@ -1035,58 +967,6 @@ try {
     if ($isChordWidthPilotV1) {
         $verifiedPlanSha = Assert-ChordWidthPilotV1ExecutionEntryGate
         $pilotEntryGateVerified = $true
-    }
-    if ($isNativeInputLifecycleV1) {
-        if ([string]::IsNullOrWhiteSpace($NativeInputExecutionStage) -or
-            [string]::IsNullOrWhiteSpace($ExecutionApprovalReceiptPath) -or
-            $ExpectedExecutionApprovalReceiptSha256 -notmatch '^[0-9a-f]{64}$') {
-            throw 'NativeInputLifecycleV1 execution is default-denied without an exact stage and external Owner/Leader approval receipt binding'
-        }
-        Assert-PathOutsideRepository ([System.IO.Path]::GetFullPath($NativeInputPlanPath)) 'NativeInputLifecycleV1 approved plan'
-        Assert-PathOutsideRepository ([System.IO.Path]::GetFullPath($ExecutionApprovalReceiptPath)) 'NativeInputLifecycleV1 approval receipt'
-        if (-not (Test-Path -LiteralPath $NativeInputPlanPath -PathType Leaf) -or
-            -not (Test-Path -LiteralPath $ExecutionApprovalReceiptPath -PathType Leaf)) {
-            throw 'NativeInputLifecycleV1 approved plan or Owner/Leader receipt is missing'
-        }
-        $nativePlanHash = Get-Sha256 $NativeInputPlanPath
-        $nativePlan = Get-Content -LiteralPath $NativeInputPlanPath -Raw | ConvertFrom-Json
-        $actualReceiptSha = Get-Sha256 $ExecutionApprovalReceiptPath
-        if ($actualReceiptSha -cne $ExpectedExecutionApprovalReceiptSha256) {
-            throw 'NativeInputLifecycleV1 Owner/Leader approval receipt SHA-256 differs from the independently supplied value'
-        }
-        $nativeReceipt = Get-Content -LiteralPath $ExecutionApprovalReceiptPath -Raw | ConvertFrom-Json
-        $nativeMachineContext = Get-NativeInputLifecycleV1MachineContext
-        Assert-NativeInputLifecycleV1PlanBinding -Plan $nativePlan -Manifest $harnessManifest `
-            -ActualPlanSha256 $nativePlanHash -ExpectedPlanSha256 $ExpectedNativeInputPlanSha256 `
-            -Scenario $Scenario -Workload $Workload -PilotChordWidth $PilotChordWidth `
-            -CaseId $NativeInputCaseId -PairId $NativeInputPairId -PairOrder $NativeInputPairOrder `
-            -LoadCondition $NativeInputLoad -ActualCaseRunnerSha256 (Get-Sha256 $PSCommandPath) `
-            -ActualQualifierSha256 (Get-Sha256 (Join-Path $PSScriptRoot 'qualify_dispatch_core.ps1')) `
-            -ActualReceiverScriptSha256 (Get-Sha256 $sinkScript) `
-            -ActualReceiverHostSha256 (Get-Sha256 $pwshExecutablePath) | Out-Null
-        $nativeExecutionIssueEvidence = Get-NativeInputLifecycleV1VerifiedIssueEvidence `
-            -Plan $nativePlan -Receipt $nativeReceipt
-        $nativeExecutionAdmission = Assert-NativeInputLifecycleV1ExecutionApproval `
-            -Plan $nativePlan -Receipt $nativeReceipt -ActualReceiptSha256 $actualReceiptSha `
-            -ExpectedReceiptSha256 $ExpectedExecutionApprovalReceiptSha256 -PlanSha256 $nativePlanHash `
-            -Stage $NativeInputExecutionStage -CaseId $NativeInputCaseId -MachineContext $nativeMachineContext `
-            -VerifiedIssueEvidence $nativeExecutionIssueEvidence
-        $nativePlanCase = @($nativePlan.execution_cases | Where-Object case_id -ceq $NativeInputCaseId)[0]
-        $currentHead = (& git -C $root rev-parse HEAD).Trim()
-        $currentTree = (& git -C $root rev-parse 'HEAD^{tree}').Trim()
-        $currentBranch = (& git -C $root branch --show-current).Trim()
-        $currentDirty = (& git -C $root status --porcelain --untracked-files=all) -join ''
-        $remoteRef = 'refs/heads/' + $playbackCoreProfile.CandidateLineageBranch
-        $remoteRows = @(& git -C $root ls-remote origin $remoteRef)
-        $remoteSha = if ($remoteRows.Count -eq 1 -and $remoteRows[0] -match '^([0-9a-f]{40})\s+') { $Matches[1] } else { '' }
-        if ($LASTEXITCODE -ne 0 -or $currentHead -cne [string]$nativePlan.generated_from.source_revision -or
-            $currentTree -cne [string]$nativePlan.generated_from.source_tree -or
-            $currentBranch -cne $playbackCoreProfile.CandidateLineageBranch -or
-            -not [string]::IsNullOrWhiteSpace($currentDirty) -or
-            $remoteSha -cne [string]$nativePlan.generated_from.remote_tip_revision -or
-            $remoteSha -cne $currentHead) {
-            throw 'NativeInputLifecycleV1 execution requires the exact clean pushed candidate and unchanged remote tip before creating evidence or a receiver'
-        }
     }
     if ($wp4bContext) { Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null }
     New-Item -ItemType Directory -Force -Path $runDir | Out-Null
@@ -1240,25 +1120,6 @@ try {
         $runConfig['seed_mode'] = 'none; deterministic workload definitions do not accept a PRNG seed'
         $runConfig['configured_H_us'] = [long]$sessionTimingFloors.configured_H_us
     }
-    if ($isNativeInputLifecycleV1) {
-        $runConfig['native_input_case_id'] = $NativeInputCaseId
-        $runConfig['native_input_case_kind'] = [string]$nativePlanCase.case_kind
-        $runConfig['native_input_role'] = [string]$nativePlanCase.role
-        $runConfig['native_input_load'] = $NativeInputLoad
-        $runConfig['native_input_cpu_contention_requested'] = [bool]$CpuContention
-        $runConfig['native_input_pair_id'] = $NativeInputPairId
-        $runConfig['native_input_pair_order'] = $NativeInputPairOrder
-        $runConfig['native_input_pilot_chord_width'] = $PilotChordWidth
-        $runConfig['native_input_manifest_sha256'] = $harnessManifestHash
-        $runConfig['native_input_plan_sha256'] = [string]$nativePlanHash
-        $runConfig['native_input_execution_stage'] = $NativeInputExecutionStage
-        $runConfig['owner_approval_receipt_sha256'] = [string]$nativeExecutionAdmission.receipt_sha256
-        $runConfig['leader_execution_order_id'] = [string]$nativeExecutionAdmission.leader_order_id
-        $runConfig['receiver_script_sha256'] = [string]$nativeExecutionAdmission.receiver_script_sha256
-        $runConfig['receiver_host_sha256'] = [string]$nativeExecutionAdmission.receiver_host_sha256
-        $runConfig['execution_admission_status'] = [string]$nativeExecutionAdmission.status
-        $runConfig['execution_eligibility'] = [string]$nativePlanCase.execution_eligibility
-    }
     $runConfig['machine_name'] = [Environment]::MachineName
     $runConfig['os_boot_time_utc'] = $operatingSystem.LastBootUpTime.ToUniversalTime().ToString('O')
     $runConfig | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $runConfigPath -Encoding UTF8
@@ -1269,16 +1130,13 @@ try {
         'run', '--allow-real-input', '--run-id', $runId,
         '--sink-ready', $readyPath, '--sink-events', $eventsPath,
         '--target-hwnd', ([long]$sink.hwnd).ToString([System.Globalization.CultureInfo]::InvariantCulture),
-        '--scenario', $Scenario, '--evidence', $reportPath
+        '--scenario', $Scenario, '--evidence', $reportPath,
+        '--timing-margin-us', [string]$TimingMarginUs,
+        '--game-fps', [string]$GameFps
     )
-    if ($isNativeInputLifecycleV1) {
-        $harnessArgs += @(Get-NativeInputLifecycleV1ChildArgumentTail -Case $nativePlanCase)
-    } else {
-        $harnessArgs += @('--timing-margin-us', [string]$TimingMarginUs, '--game-fps', [string]$GameFps)
-        if ($SampleSeconds) { $harnessArgs += @('--sample-seconds', [string]$SampleSeconds) }
-        if ($isChordWidthPilotV1 -or $isWp4TimingRow) { $harnessArgs += @('--pilot-chord-width', [string]$PilotChordWidth) }
-        if ($TimingObserverForQualification) { $harnessArgs += '--timing-observer-for-qualification' }
-    }
+    if ($SampleSeconds) { $harnessArgs += @('--sample-seconds', [string]$SampleSeconds) }
+    if ($isChordWidthPilotV1 -or $isWp4TimingRow) { $harnessArgs += @('--pilot-chord-width', [string]$PilotChordWidth) }
+    if ($TimingObserverForQualification) { $harnessArgs += '--timing-observer-for-qualification' }
     if ($HolStallUs -gt 0) {
         $harnessArgs += @('--hol-stall-us', [string]$HolStallUs)
         if ($HolCycles -gt 0) {
@@ -1288,16 +1146,14 @@ try {
     if ($harnessManifest -and $harnessManifest.guard_mode) {
         $harnessArgs += @('--guard-mode', [string]$harnessManifest.guard_mode)
     }
-    if (-not $isNativeInputLifecycleV1 -and $AdmissionVariant -ne 'control-a') {
+    if ($AdmissionVariant -ne 'control-a') {
         $harnessArgs += @('--admission-variant', $AdmissionVariant)
     }
     if ($Scenario -in @('focus-loss', 'focus-return-no-resume', 'focus-loss-background-resume')) {
         $harnessArgs += @('--focus-probe-ready', $probeReadyPath, '--focus-probe-events', $probeEventsPath, '--focus-probe-hwnd', ([long]$probe.hwnd).ToString([System.Globalization.CultureInfo]::InvariantCulture))
         if (-not $isOperatorFocusScenario) { $harnessArgs += @('--focus-activation-request', $focusActivationRequestPath) }
     }
-    if ($isPlaybackCoreLifecycleV4 -or ($isNativeInputLifecycleV1 -and $Scenario -eq 'focus-return-no-resume')) {
-        $harnessArgs += '--operator-foreground-only'
-    }
+    if ($isPlaybackCoreLifecycleV4) { $harnessArgs += '--operator-foreground-only' }
     if ($wp4bContext) { Assert-Wp4bLocalBindings -Context $wp4bContext | Out-Null }
     if ($harnessManifest -and (Get-Sha256 $HarnessManifestPath) -ne $harnessManifestHash) {
         throw 'immutable harness manifest changed after identity validation'
@@ -1353,96 +1209,6 @@ try {
             $lastFg = [NativeAcceptanceForegroundPermission]::GetForegroundWindow()
             throw "Failed to bring ReceiveOnly sink (HWND: $targetHwnd) to foreground within 15 seconds (Current foreground HWND: $lastFg). Failing closed to ensure 0 physical sends."
         }
-    }
-    if ($isNativeInputLifecycleV1) {
-        $latestPlanSha = Get-Sha256 $NativeInputPlanPath
-        $latestReceiptSha = Get-Sha256 $ExecutionApprovalReceiptPath
-        $latestManifestSha = Get-Sha256 $HarnessManifestPath
-        $latestBinarySha = Get-Sha256 $harness
-        $latestCaseRunnerSha = Get-Sha256 $PSCommandPath
-        $latestReceiverScriptSha = Get-Sha256 $sinkScript
-        $latestReceiverHostSha = Get-Sha256 $pwshExecutablePath
-        $latestMachineContext = Get-NativeInputLifecycleV1MachineContext
-        $latestHead = (& git -C $root rev-parse HEAD).Trim()
-        $latestTree = (& git -C $root rev-parse 'HEAD^{tree}').Trim()
-        $latestDirty = (& git -C $root status --porcelain --untracked-files=all) -join ''
-        $latestRemoteRows = @(& git -C $root ls-remote origin $remoteRef)
-        $latestRemoteSha = if ($latestRemoteRows.Count -eq 1 -and $latestRemoteRows[0] -match '^([0-9a-f]{40})\s+') { $Matches[1] } else { '' }
-        if ($LASTEXITCODE -ne 0 -or
-            $latestPlanSha -cne $ExpectedNativeInputPlanSha256 -or
-            $latestReceiptSha -cne $ExpectedExecutionApprovalReceiptSha256 -or
-            $latestManifestSha -cne $harnessManifestHash -or
-            $latestBinarySha -cne [string]$harnessManifest.binary_sha256 -or
-            $latestCaseRunnerSha -cne [string]$nativeExecutionAdmission.role_case_runner_sha256 -or
-            $latestReceiverScriptSha -cne [string]$nativeExecutionAdmission.receiver_script_sha256 -or
-            $latestReceiverHostSha -cne [string]$nativeExecutionAdmission.receiver_host_sha256 -or
-            $latestHead -cne [string]$nativePlan.generated_from.source_revision -or
-            $latestTree -cne [string]$nativePlan.generated_from.source_tree -or
-            $latestRemoteSha -cne $latestHead -or
-            -not [string]::IsNullOrWhiteSpace($latestDirty) -or
-            $foregroundPermissionGranted -or
-            [NativeAcceptanceForegroundPermission]::GetForegroundWindow() -ne ([IntPtr][long]$sink.hwnd) -or
-            $sinkProcess.HasExited) {
-            throw 'NativeInputLifecycleV1 final pre-launch admission failed: plan/receipt/source/artifact/session/foreground/receiver identity changed'
-        }
-        Assert-SinkIdentity $sink $sessionId $receiveOnlyObserverVersion
-        $latestReceipt = Get-Content -LiteralPath $ExecutionApprovalReceiptPath -Raw | ConvertFrom-Json
-        $latestIssueEvidence = Get-NativeInputLifecycleV1VerifiedIssueEvidence `
-            -Plan $nativePlan -Receipt $latestReceipt
-        $nativeExecutionAdmission = Assert-NativeInputLifecycleV1ExecutionApproval `
-            -Plan $nativePlan -Receipt $latestReceipt -ActualReceiptSha256 $latestReceiptSha `
-            -ExpectedReceiptSha256 $ExpectedExecutionApprovalReceiptSha256 -PlanSha256 $latestPlanSha `
-            -Stage $NativeInputExecutionStage -CaseId $NativeInputCaseId -MachineContext $latestMachineContext `
-            -VerifiedIssueEvidence $latestIssueEvidence
-        if ($Scenario -eq 'focus-return-no-resume') {
-            if ($null -eq $probe -or $null -eq $probeProcess -or $probeProcess.HasExited) {
-                throw 'NativeInputLifecycleV1 focus-return safety row failed fresh inert-probe process admission'
-            }
-            $probeProcess.Refresh()
-            if ($probeProcess.HasExited) {
-                throw 'NativeInputLifecycleV1 focus-return safety row inert probe exited during final admission'
-            }
-            $probeStartFiletime = [long]$probeProcess.StartTime.ToUniversalTime().ToFileTimeUtc()
-            $probeWindow = [NativeAcceptanceForegroundPermission]::ObserveWp1Window(
-                [IntPtr][long]$probe.hwnd, [uint32]$probe.pid)
-            $probeRecords = @(Get-Content -LiteralPath $probeEventsPath | ForEach-Object { $_ | ConvertFrom-Json })
-            $probeHeader = if ($probeRecords.Count -gt 0) { $probeRecords[0] } else { $null }
-            if ($probe.schema_version -ne 3 -or $probe.event_schema_version -ne 3 -or
-                $probe.run_id -cne $runId -or $probe.role -cne 'InertFocusProbe' -or
-                $probe.sink_kind -cne 'SkyAutoPlayer.NativeAcceptanceFocusProbe' -or
-                $probe.target_class -cne 'project-owned-inert-focus-probe' -or
-                $probe.target_name -cne 'Sky Auto Player — Native Acceptance Focus Probe' -or
-                $probe.title -cne 'Sky Auto Player — Native Acceptance Focus Probe' -or
-                [bool]$probe.game_target -or $probe.process -cne 'native_acceptance_sink.ps1' -or
-                $probe.input_policy -cne 'receives_only; benchmark must use SendInput' -or
-                [int]$probe.pid -ne $probeProcess.Id -or [long]$probe.hwnd -ne [long]$probeProcess.MainWindowHandle -or
-                $probeProcess.MainWindowTitle -cne 'Sky Auto Player — Native Acceptance Focus Probe' -or
-                [long]$probe.process_start_time_filetime -ne $probeStartFiletime -or
-                $probeProcess.SessionId -ne $sessionId -or
-                -not [string]::Equals($probeProcess.Path, $pwshExecutablePath, [System.StringComparison]::OrdinalIgnoreCase) -or
-                [long]$probeWindow.OwnerPid -ne [long]$probe.pid -or
-                $probeWindow.ThreadId -le 0 -or [string]::IsNullOrWhiteSpace($probeWindow.WindowClass) -or
-                $probeHeader.kind -cne 'stream_start' -or $probeHeader.run_id -cne $runId -or
-                $probeHeader.event_log_id -cne $probe.event_log_id -or [long]$probeHeader.sequence -ne 0) {
-                throw 'NativeInputLifecycleV1 focus-return safety row failed fresh inert-probe PID/HWND/start/image/session/class/log admission'
-            }
-        } elseif ($probeProcess) {
-            throw 'NativeInputLifecycleV1 non-focus rows reject any focus-probe process'
-        }
-        $runConfig['receiver_runtime_admission'] = [ordered]@{
-            status = 'FRESH_IDENTITY_VERIFIED_BEFORE_SENDER_LAUNCH'
-            role = [string]$sink.role; target_class = [string]$sink.target_class
-            target_name = [string]$sink.target_name; game_target = [bool]$sink.game_target
-            pid = [int]$sink.pid; hwnd = [long]$sink.hwnd
-            process_start_time_filetime = [long]$sink.process_start_time_filetime
-            event_log_id = [string]$sink.event_log_id; session_id = $sessionId
-            observer_version = [string]$receiveOnlyObserverVersion
-            machine_context = $latestMachineContext
-            manual_foreground_only = $true
-            automatic_activation_requested = $false
-            focus_probe = if ($probe) { [ordered]@{ role = [string]$probe.role; target_class = [string]$probe.target_class; game_target = [bool]$probe.game_target; pid = [int]$probe.pid; hwnd = [long]$probe.hwnd; event_log_id = [string]$probe.event_log_id } } else { $null }
-        }
-        $runConfig | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $runConfigPath -Encoding UTF8
     }
     # For WP4B the structured final admission and receipt are immediately
     # adjacent to the sender launch; no foreground activation is requested.
@@ -1659,7 +1425,6 @@ try {
         harness_source_role = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'source_role' } else { $null }
         harness_binary_path = if ($harnessManifest) { $harnessManifest.binary_path } else { $null }
         harness_binary_sha256 = if ($harnessManifest) { $harnessManifest.binary_sha256 } else { $null }
-        harness_manifest_sha256 = $harnessManifestHash
         performance_timing_margin_us = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'performance_timing_margin_us' } else { $null }
         safety_timing_margin_us = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'safety_timing_margin_us' } else { $null }
         harness_control_kind = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'control_kind' } else { $null }

@@ -29,7 +29,7 @@ function Get-QualificationReportRowLabel {
         if ($Role -eq 'control') { return 'DispatchSessionRedesignM3-Baseline' }
         return 'DispatchSessionRedesignM3-Candidate'
     }
-    if ($Profile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')) {
+    if ($Profile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')) {
         if ($Role -eq 'control') { return ($Profile + '-Baseline') }
         return ($Profile + '-Candidate')
     }
@@ -45,13 +45,13 @@ function Get-QualificationReportRowLabel {
 function Get-QualificationReportSchemaVersion {
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1')]
+        [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')]
         [string]$Profile
     )
     # Schema v2 removes the retired post-cleanup delay fields from the shared
     # qualification report projection. All profiles using that projection must
     # advertise the same report schema, independently of their manifest schema.
-    if ($Profile -in @('DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1')) { return 2 }
+    if ($Profile -in @('DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')) { return 2 }
     1
 }
 
@@ -132,15 +132,12 @@ function Assert-PlaybackCoreLifecycleSessionIdentity {
         [Parameter(Mandatory)] [ValidateScript({ $_ -eq 500 })] [int]$TimingMarginUs,
         [Parameter(Mandatory)] [ValidateSet(60)] [int]$GameFps,
         [int]$SampleSeconds,
-        [ValidateSet(1, 2, 3, 4, 5)] [int]$ProfileVersion = 1,
-        [int]$PilotChordWidth = 0
+        [ValidateSet(1, 2, 3, 4)] [int]$ProfileVersion = 1
     )
     $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
     $performance = $Workload -in $profile.PerformanceWorkloads -and
         $Scenario -eq $Workload -and $SampleSeconds -eq 15 -and
-        (($ProfileVersion -notin @(4, 5)) -or
-            ($ProfileVersion -eq 4 -and $Workload -eq 'chord-width-pilot-v1') -or
-            ($ProfileVersion -eq 5 -and $Workload -eq 'chord-width-pilot-v1' -and $PilotChordWidth -in @(1, 5, 15)))
+        ($ProfileVersion -ne 4 -or $Workload -eq 'chord-width-pilot-v1')
     $safety = $Workload -eq 'safety-smoke' -and
         $Scenario -in $profile.SafetyScenarios -and $SampleSeconds -eq 0
     if (-not ($performance -or $safety)) {
@@ -565,73 +562,9 @@ function Get-PlaybackCoreLifecycleStageSummary {
     $summary
 }
 
-function Get-NativeInputLifecycleV1StageSummary {
-    param(
-        [Parameter(Mandatory)] [ValidateSet('Canary', 'Final')] [string]$Stage,
-        [Parameter(Mandatory)] [int]$TimingMarginUs,
-        [Parameter(Mandatory)] [int]$Pairs,
-        [Parameter(Mandatory)] [int]$SampleSeconds,
-        [string[]]$SafetyScenarios = @(),
-        [string[]]$PerformanceWorkloads = @(),
-        [string[]]$LoadCells = @()
-    )
-    $profile = Get-PlaybackCoreLifecycleProfile -Version 5
-    if ($TimingMarginUs -ne 500 -or $Pairs -ne 6 -or $SampleSeconds -ne 15 -or
-        (@($SafetyScenarios) -join '|') -ne (@($profile.SafetyScenarios) -join '|') -or
-        (@($PerformanceWorkloads) -join '|') -ne 'chord-width-pilot-v1' -or
-        (@($LoadCells) -join '|') -ne 'Quiet|Contention') {
-        throw 'NativeInputLifecycleV1 stage projection must match the frozen width/load/pair and safety matrix'
-    }
-    $canary = @(
-        'perf-w1-quiet-p01-baseline', 'perf-w1-quiet-p01-candidate',
-        'safety-stop-cleanup-baseline', 'safety-stop-cleanup-candidate'
-    )
-    $performanceSessions = if ($Stage -eq 'Canary') { 2 } else { 72 }
-    $safetySessions = if ($Stage -eq 'Canary') { 2 } else { 14 }
-    $candidateSessions = if ($Stage -eq 'Canary') { 2 } else { 43 }
-    $controlSessions = if ($Stage -eq 'Canary') { 2 } else { 43 }
-    $summary = [ordered]@{
-        stage = $Stage
-        stage_kind = if ($Stage -eq 'Canary') { 'one width-1 Quiet AB pair plus Stop-cleanup row for each role; stop on first failure' } else { 'frozen 36-pair role matrix and 14 role safety rows; Final remains blocked while focus-loss is NON_COMPARABLE' }
-        qualification_profile = $profile.Name
-        workload_version = $profile.WorkloadVersion
-        planned_session_count = $performanceSessions + $safetySessions
-        candidate_session_count = $candidateSessions
-        control_session_count = $controlSessions
-        candidate_role = 'Candidate'
-        control_role = 'Baseline'
-        role_scope = if ($Stage -eq 'Canary') { 'Baseline/Candidate one paired performance cell and one Stop-cleanup case per role' } else { 'Baseline/Candidate paired performance matrix and role-specific safety rows' }
-        workloads = @('safety-smoke') + @($PerformanceWorkloads)
-        scenarios = @($SafetyScenarios) + @($PerformanceWorkloads)
-        workload_summary = if ($Stage -eq 'Canary') { 'width-1 Quiet pair plus Stop-cleanup for both roles' } else { '36 paired width/load cells plus 14 role safety rows' }
-        load_cells = @($LoadCells)
-        game_fps = 60
-        game_fps_values = @(60)
-        game_fps_summary = '60 FPS workload configuration'
-        timing_margin_us = 500
-        timing_margin_values_us = @(500)
-        timing_margin_summary = '500 us'
-        performance_timing_margin_us = 500
-        safety_timing_margin_us = 500
-        configured_H_us = 17167
-        configured_H_mode = '17167 us on the frozen 60 FPS, 500 us margin performance workload; scenario-defined safety H'
-        configured_H_summary = '17167 us for timed performance rows; scenario-defined production H for safety rows'
-        pairs = if ($Stage -eq 'Canary') { 1 } else { 6 }
-        pair_order = if ($Stage -eq 'Canary') { 'first AB pair: Baseline then Candidate' } else { 'AB/BA alternating for six pairs per width/load cell' }
-        timed_performance_sample_seconds = 15
-        timed_performance_samples = $performanceSessions
-        sample_scope = if ($Stage -eq 'Canary') { '15 seconds for each of two paired timed sessions; Stop-cleanup cases untimed' } else { '15 seconds for all 72 paired performance sessions; safety rows untimed' }
-        canary_case_ids = $canary
-        non_comparable_rows = @('safety-focus-loss-baseline', 'safety-focus-loss-candidate')
-        maximum_case_count = if ($Stage -eq 'Canary') { 4 } else { 86 }
-        wall_clock_admission_cap_seconds = if ($Stage -eq 'Canary') { 300 } else { 6880 }
-    }
-    $summary
-}
-
 function New-QualificationReportProjection {
     param(
-        [Parameter(Mandatory)] [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')] [string]$Profile,
+        [Parameter(Mandatory)] [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')] [string]$Profile,
         [Parameter(Mandatory)] $Candidate,
         $Control,
         [Parameter(Mandatory)] [ValidateSet('Canary', 'Smoke', 'Compare', 'Final')] [string]$Stage,
@@ -649,7 +582,6 @@ function New-QualificationReportProjection {
         'PlaybackCoreLifecycle' { 'PlaybackCoreLifecycle-Candidate' }
         'PlaybackCoreLifecycleV2' { 'PlaybackCoreLifecycleV2-Candidate' }
         'PlaybackCoreLifecycleV3' { 'PlaybackCoreLifecycleV3-Candidate' }
-        'NativeInputLifecycleV1' { 'NativeInputLifecycleV1-Candidate' }
         'Scheduler' { 'Scheduler-Candidate' }
         default { 'Candidate-R2' }
     }
@@ -661,7 +593,7 @@ function New-QualificationReportProjection {
         'DispatchCleanupM3-Baseline'
     } elseif ($Profile -eq 'DispatchSessionRedesignM3') {
         'DispatchSessionRedesignM3-Baseline'
-    } elseif ($Profile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')) {
+    } elseif ($Profile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')) {
         $Profile + '-Baseline'
     } elseif ($Profile -eq 'Scheduler') {
         'C0-Scheduler-Baseline'
@@ -678,7 +610,7 @@ function New-QualificationReportProjection {
         'DispatchCleanupM3-Baseline'
     } elseif ($Profile -eq 'DispatchSessionRedesignM3') {
         'DispatchSessionRedesignM3-Baseline'
-    } elseif ($Profile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')) {
+    } elseif ($Profile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')) {
         $Profile + '-Baseline'
     } elseif ([bool](Get-ReportOptionalProperty $Control 'c1_timed_verified')) {
         'C1-TIMED-R2'
@@ -691,7 +623,7 @@ function New-QualificationReportProjection {
         'DispatchCleanupM3-Candidate '
     } elseif ($Profile -eq 'DispatchSessionRedesignM3') {
         'DispatchSessionRedesignM3-Candidate '
-    } elseif ($Profile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')) {
+    } elseif ($Profile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')) {
         $Profile + '-Candidate '
     } else { '' }
     $candidateMargins = [ordered]@{
@@ -715,10 +647,6 @@ function New-QualificationReportProjection {
         Get-PlaybackCoreLifecycleStageSummary -Stage $Stage -TimingMarginUs $TimingMarginUs -Pairs $Pairs `
             -SampleSeconds $SampleSeconds -SafetyScenarios $SafetyScenarios -PerformanceWorkloads $PerformanceWorkloads `
             -LoadCells @('Quiet', 'Contention') -ProfileVersion $(if ($Profile -eq 'PlaybackCoreLifecycle') { 1 } elseif ($Profile -eq 'PlaybackCoreLifecycleV2') { 2 } else { 3 })
-    } elseif ($Profile -eq 'NativeInputLifecycleV1') {
-        Get-NativeInputLifecycleV1StageSummary -Stage $Stage -TimingMarginUs $TimingMarginUs -Pairs $Pairs `
-            -SampleSeconds $SampleSeconds -SafetyScenarios $SafetyScenarios -PerformanceWorkloads $PerformanceWorkloads `
-            -LoadCells @('Quiet', 'Contention')
     } else { $null }
     $summaryParameters = if ($m3StageSummary) {
         [ordered]@{
@@ -770,8 +698,8 @@ function New-QualificationReportProjection {
             quiet = 'no benchmark CPU workers'
             contention = 'two hidden pwsh busy workers at BelowNormal priority'
             sink = 'project-owned ReceiveOnly sink, identity verified by PID/HWND/start time/event-log ID'
-            receiveonly_observer_mode = if ($Profile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')) { 'SchedulerQueuedV3Compat3' } else { 'LegacyInline' }
-            receiveonly_observer_version = if ($Profile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1')) { 'scheduler-receiveonly-queue-v3-compat3' } else { $null }
+            receiveonly_observer_mode = if ($Profile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')) { 'SchedulerQueuedV3Compat3' } else { 'LegacyInline' }
+            receiveonly_observer_version = if ($Profile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')) { 'scheduler-receiveonly-queue-v3-compat3' } else { $null }
         }
     }
     $manifestParameters = if ($m3StageSummary) {
@@ -829,7 +757,7 @@ function New-QualificationReportProjection {
 
     $markdownStageLines = @()
     if ($m3StageSummary) {
-        $m3ProfileName = if ($Profile -in @('DispatchSessionRedesignM3', 'NativeInputLifecycleV1')) { $Profile } elseif ($Profile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')) { $Profile } else { 'DispatchCleanupM3' }
+        $m3ProfileName = if ($Profile -eq 'DispatchSessionRedesignM3') { 'DispatchSessionRedesignM3' } elseif ($Profile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')) { $Profile } else { 'DispatchCleanupM3' }
         $markdownStageLines = [string[]]@(
             '- Qualification: ' + $m3ProfileName + ' / ' + $m3StageSummary.stage + ' (' + $m3StageSummary.stage_kind + '); workload version ' + $m3StageSummary.workload_version,
             '- Planned sessions: ' + $m3StageSummary.planned_session_count + '; candidate: ' + $m3StageSummary.candidate_session_count + '; baseline/control: ' + $m3StageSummary.control_session_count,

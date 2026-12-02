@@ -27,6 +27,57 @@ foreach ($scriptName in @('build_dispatch_core_harness.ps1', 'run_native_accepta
 }
 
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$removedNativeLifecycleProfile = 'NativeInputLifecycleV1'
+$profileAdmissionRoot = Join-Path $env:TEMP ('retired-native-profile-admission-' + [guid]::NewGuid().ToString('N'))
+$profileAdmissionCases = @(
+    [pscustomobject]@{
+        Name = 'qualifier'
+        ScriptPath = Join-Path $PSScriptRoot 'qualify_dispatch_core.ps1'
+        OutputRoot = Join-Path $profileAdmissionRoot 'qualifier-output'
+        Arguments = @{
+            Stage = 'Canary'
+            CandidateManifest = Join-Path $profileAdmissionRoot 'candidate.json'
+            PlanOnly = $true
+        }
+    },
+    [pscustomobject]@{
+        Name = 'case runner'
+        ScriptPath = Join-Path $PSScriptRoot 'run_native_acceptance_case.ps1'
+        OutputRoot = Join-Path $profileAdmissionRoot 'case-output'
+        Arguments = @{
+            Scenario = 'canonical-single'
+            Workload = 'canonical-single'
+            TimingMarginUs = 500
+            PreflightOnly = $true
+        }
+    }
+)
+foreach ($profileAdmissionCase in $profileAdmissionCases) {
+    $parameterRejectedProfile = $false
+    $profileAdmissionArguments = @{
+        QualificationProfile = $removedNativeLifecycleProfile
+        OutputRoot = $profileAdmissionCase.OutputRoot
+    }
+    foreach ($parameterName in $profileAdmissionCase.Arguments.Keys) {
+        $profileAdmissionArguments[$parameterName] = $profileAdmissionCase.Arguments[$parameterName]
+    }
+    try {
+        & $profileAdmissionCase.ScriptPath @profileAdmissionArguments
+    } catch {
+        $parameterRejectedProfile =
+            $_.FullyQualifiedErrorId -like 'ParameterArgumentValidationError,*' -and
+            $_.Exception.Message.Contains($removedNativeLifecycleProfile)
+    }
+    if (-not $parameterRejectedProfile) {
+        throw ("$($profileAdmissionCase.Name) did not reject retired profile '$removedNativeLifecycleProfile' during parameter binding")
+    }
+    if (Test-Path -LiteralPath $profileAdmissionCase.OutputRoot) {
+        Remove-Item -LiteralPath $profileAdmissionCase.OutputRoot -Recurse -Force
+        throw ("$($profileAdmissionCase.Name) created an output root before rejecting retired profile '$removedNativeLifecycleProfile'")
+    }
+}
+Write-Host 'PASS: NativeInputLifecycleV1 is rejected by both active script entries during parameter binding, before output creation'
+
 $fixtureRoot = Join-Path $env:TEMP ('native-v3-compat3-contract-' + [guid]::NewGuid().ToString('N'))
 $fixtureTestName = 'native_reader_accepts_powershell_v3_compat3_fixture_and_rolling_window'
 $previousFixtureRoot = $env:SKY_NATIVE_V3_COMPAT3_FIXTURE_ROOT
@@ -66,14 +117,11 @@ $requiredFunctions = @(
     'Get-MetricPath',
     'Get-ComparisonDescription',
     'Get-PairedMetrics',
-    'Get-NativeInputLifecycleV1MetricSnapshot',
-    'Get-NativeInputLifecycleV1PairedDiagnostics',
     'Get-DeadlineCrossingToPreCallSample',
     'Get-TelemetryDownChordIdentity',
     'Get-TimingMetrics',
     'Get-PlaybackCoreLifecycleTimedRowDisposition',
     'Invoke-NativeCaseFailStopSequence',
-    'Invoke-NativeInputLifecycleV1Campaign',
     'Assert-SchedulerManifestIdentity',
     'Assert-SchedulerObserverPairMode',
     'Assert-QualificationTimingMargin'
@@ -543,9 +591,9 @@ try { Assert-FrameSnapshotManifestIdentity -Manifest $wrongFramePinnedHash -Expe
 if (-not $wrongFrameHashRejected) { throw 'FrameSnapshot accepted a baseline source tree hash other than the pinned tree' }
 
 $frameBuilderSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build_dispatch_core_harness.ps1') -Raw
-$m3ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'NativeInputLifecycleV1'\)"
-$m3V4ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1'\)"
-$caseRunnerProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1'\)"
+$m3ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3'\)"
+$m3V4ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4'\)"
+$caseRunnerProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1'\)"
 if ($frameBuilderSource -notmatch $m3V4ProfileSet -or
     $acceptanceSource -notmatch $caseRunnerProfileSet) {
     throw 'FrameSnapshot profile is missing from an immutable build or case-runner boundary'
@@ -576,7 +624,7 @@ $wrongM3SafetyMarginRejected = $false
 try { Assert-QualificationTimingMargin -RequestedStage Canary -Profile DispatchCleanupM3 -MarginUs 0 -PairCount 1 -SampleDurationSeconds 0 } catch { $wrongM3SafetyMarginRejected = $true }
 if (-not $wrongM3SafetyMarginRejected) { throw 'DispatchCleanupM3 Canary accepted a non-safety margin' }
 if ($qualifierSource -notmatch "ValidateSet\('Canary', 'Smoke', 'Compare', 'Final'\)" -or
-    -not $qualifierSource.Contains("if (`$Stage -eq 'Canary' -and `$QualificationProfile -notin @('FrameSnapshot', 'DispatchCleanupM3', 'NativeInputLifecycleV1'))")) {
+    -not $qualifierSource.Contains("if (`$Stage -eq 'Canary' -and `$QualificationProfile -notin @('FrameSnapshot', 'DispatchCleanupM3'))")) {
     throw 'FrameSnapshot or DispatchCleanupM3 canary stage is missing its profile boundary'
 }
 
@@ -590,7 +638,6 @@ $reportSchemaSelectionFixtures = @(
     @{ Profile = 'PlaybackCoreLifecycleV2'; Expected = 2 },
     @{ Profile = 'PlaybackCoreLifecycleV3'; Expected = 2 },
     @{ Profile = 'PlaybackCoreLifecycleV4'; Expected = 2 },
-    @{ Profile = 'NativeInputLifecycleV1'; Expected = 2 },
     @{ Profile = 'DispatchCore'; Expected = 1 },
     @{ Profile = 'Scheduler'; Expected = 1 }
 )
@@ -608,7 +655,6 @@ if ($successReportSchemaFixture.DispatchCleanupM3 -ne 2 -or
     $successReportSchemaFixture.PlaybackCoreLifecycleV2 -ne 2 -or
     $successReportSchemaFixture.PlaybackCoreLifecycleV3 -ne 2 -or
     $successReportSchemaFixture.PlaybackCoreLifecycleV4 -ne 2 -or
-    $successReportSchemaFixture.NativeInputLifecycleV1 -ne 2 -or
     -not $qualifierSource.Contains('$qualificationReportSchemaVersion = Get-QualificationReportSchemaVersion -Profile $QualificationProfile') -or
     -not $qualifierSource.Contains('schema_version = $qualificationReportSchemaVersion')) {
     throw 'shared current report projection schema v2 boundary changed or leaked into unrelated profiles'
@@ -1769,22 +1815,10 @@ $caseRunnerPreflightIndex = $playbackCoreCaseRunnerSource.IndexOf("Write-Output 
 $caseRunnerSinkStartIndex = $playbackCoreCaseRunnerSource.IndexOf('$sinkProcess = Start-Process', [System.StringComparison]::Ordinal)
 $caseRunnerHarnessStartIndex = $playbackCoreCaseRunnerSource.IndexOf('@(& $harness @harnessArgs', [System.StringComparison]::Ordinal)
 $caseRunnerOutputCreateIndex = $playbackCoreCaseRunnerSource.IndexOf('New-Item -ItemType Directory -Force -Path $runDir', [System.StringComparison]::Ordinal)
-$nativeManifestHashAssignmentIndex = $playbackCoreCaseRunnerSource.IndexOf('$harnessManifestHash = Get-Sha256 $HarnessManifestPath', [System.StringComparison]::Ordinal)
-$nativeManifestHashBindingIndex = $playbackCoreCaseRunnerSource.IndexOf('$harnessManifest | Add-Member -NotePropertyName manifest_sha256 -NotePropertyValue $harnessManifestHash -Force', [System.StringComparison]::Ordinal)
-$nativePlanBindingIndex = $playbackCoreCaseRunnerSource.IndexOf('Assert-NativeInputLifecycleV1PlanBinding -Plan $nativePlan -Manifest $harnessManifest', [System.StringComparison]::Ordinal)
-$caseRunnerTimingFloorStartIndex = $playbackCoreCaseRunnerSource.IndexOf('$sessionTimingFloors = if (', [System.StringComparison]::Ordinal)
-$caseRunnerTimingFloorEndIndex = if ($caseRunnerTimingFloorStartIndex -ge 0) {
-    $playbackCoreCaseRunnerSource.IndexOf('} elseif ($isChordWidthPilotV1)', $caseRunnerTimingFloorStartIndex, [System.StringComparison]::Ordinal)
-} else { -1 }
-$caseRunnerTimingFloorSource = if ($caseRunnerTimingFloorStartIndex -ge 0 -and $caseRunnerTimingFloorEndIndex -gt $caseRunnerTimingFloorStartIndex) {
-    $playbackCoreCaseRunnerSource.Substring($caseRunnerTimingFloorStartIndex, $caseRunnerTimingFloorEndIndex - $caseRunnerTimingFloorStartIndex)
-} else { '' }
 if (-not $playbackCoreCaseRunnerSource.Contains('[switch]$PreflightOnly') -or
     -not $playbackCoreCaseRunnerSource.Contains('$expectedHarnessManifestSchemaVersion = if ($isPlaybackCoreLifecycle)') -or
     -not $playbackCoreCaseRunnerSource.Contains('$playbackCoreProfile.HarnessManifestSchemaVersion') -or
     -not $playbackCoreCaseRunnerSource.Contains('$sessionRedesignProfile.HarnessManifestSchemaVersion') -or
-    -not $playbackCoreCaseRunnerSource.Contains("'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1', 'ChordWidthPilotV1'") -or
-    -not $playbackCoreCaseRunnerSource.Contains("`$manifestWorkspaceManifest = if (`$isPlaybackCoreLifecycleV4 -or `$isNativeInputLifecycleV1) { 'Cargo.toml' } else { 'rust\Cargo.toml' }") -or
     $playbackCoreCaseRunnerSource.Contains('$harnessManifest.schema_version -ne 1') -or
     -not $playbackCoreCaseRunnerSource.Contains('$harnessManifest.qualification_profile -ne $QualificationProfile') -or
     -not $playbackCoreCaseRunnerSource.Contains('if ($PreflightOnly -and $OwnerApprovedReceiveOnlyRun)') -or
@@ -1793,9 +1827,6 @@ if (-not $playbackCoreCaseRunnerSource.Contains('[switch]$PreflightOnly') -or
     -not $playbackCoreCaseRunnerSource.Contains('$expectedObserverMode = if ($TimingObserverForQualification -or $isPlaybackCoreLifecycleV4) { ''qualification-on'' } else { ''off'' }') -or
     -not $playbackCoreCaseRunnerSource.Contains("`$harnessArgs += '--operator-foreground-only'") -or
     -not $playbackCoreCaseRunnerSource.Contains("if (`$isManualForegroundOnly) { `$sinkArgv += '-ManualFocusOnly' }") -or
-    $nativeManifestHashAssignmentIndex -lt 0 -or $nativeManifestHashBindingIndex -le $nativeManifestHashAssignmentIndex -or
-    $nativePlanBindingIndex -le $nativeManifestHashBindingIndex -or
-    -not $caseRunnerTimingFloorSource.Contains('-PilotChordWidth $PilotChordWidth') -or
     $playbackCoreCaseRunnerSource.Contains("this run\x27s ReceiveOnly") -or
     $caseRunnerPreflightIndex -lt 0 -or $caseRunnerSinkStartIndex -lt $caseRunnerPreflightIndex -or
     $caseRunnerHarnessStartIndex -lt $caseRunnerPreflightIndex -or $caseRunnerOutputCreateIndex -lt $caseRunnerPreflightIndex) {
@@ -1831,7 +1862,7 @@ if (-not $playbackCoreProfileSource.Contains("Name = switch (`$Version)") -or
     -not $playbackCoreProfileSource.Contains("LineageAnchorRevision = if (`$Version -eq 3)") -or
     -not $playbackCoreProfileSource.Contains('Assert-PlaybackCoreLifecycleV3BaselineSuccessor') -or
     -not $playbackCoreProfileSource.Contains('Assert-PlaybackCoreLifecycleV3LockfileBytes') -or
-    -not $playbackCoreProfileSource.Contains("CandidateLineageBranch = if (`$Version -eq 1) { 'refactor/playback-core-lifecycle' } elseif (`$Version -eq 4) { 'refactor/lean-native-playback-core' } elseif (`$Version -eq 5) { 'refactor/native-input-lifecycle-reliability' } else { 'refactor/playback-remove-release-gap' }") -or
+    -not $playbackCoreProfileSource.Contains("CandidateLineageBranch = if (`$Version -eq 1) { 'refactor/playback-core-lifecycle' } elseif (`$Version -eq 4) { 'refactor/lean-native-playback-core' } else { 'refactor/playback-remove-release-gap' }") -or
     -not $playbackCoreProfileSource.Contains("'near-minimum-retrigger'") -or
     -not $playbackCoreBuilderSource.Contains('Assert-PlaybackCoreLifecycleSourceCheckout') -or
     -not $playbackCoreBuilderSource.Contains("['qualification_plan'] = [ordered]@{") -or
@@ -1878,25 +1909,10 @@ if (-not $playbackCoreProfileSource.Contains("Name = switch (`$Version)") -or
     throw 'PlaybackCoreLifecycle exact-source provenance, worker event boundaries, actual raw-call evidence, or no-send dry-run boundary is incomplete'
 }
 
-if (-not $playbackCoreRunnerSource.Contains("disposition = 'PLAN_ONLY_PREFLIGHT_PASS'") -or
-    -not $playbackCoreRunnerSource.Contains("plan_status = 'PLANNED_NOT_OBSERVED'") -or
-    -not $playbackCoreRunnerSource.Contains("physical_execution_status = 'LOCKED_NO_OWNER_AND_LEADER_AUTHORIZATION'") -or
-    -not $playbackCoreRunnerSource.Contains("execution_gate_status = 'REQUIRES_EXTERNAL_OWNER_RECEIPT_AND_SUBSEQUENT_LEADER_ORDER'") -or
-    -not $playbackCoreRunnerSource.Contains('preflight_case_count = $preflightResults.Count') -or
-    -not $playbackCoreRunnerSource.Contains('Invoke-NativeInputLifecycleV1Campaign') -or
-    -not $playbackCoreRunnerSource.Contains('Get-NativeInputLifecycleV1CaseRunnerArgumentTail') -or
-    -not $playbackCoreRunnerSource.Contains('Get-NativeInputLifecycleV1VerifiedIssueEvidence') -or
-    -not $playbackCoreRunnerSource.Contains('active_row_interrupted = $false') -or
-    -not $playbackCoreRunnerSource.Contains('preflight_results_sha256 = $preflightResultsSha256') -or
-    -not $playbackCoreRunnerSource.Contains("'# NativeInputLifecycleV1 PlanOnly preflight'")) {
-    throw 'NativeInputLifecycleV1 PlanOnly summary must report successful nonphysical preflight and explicit unobserved/locked status'
-}
-
 $pclV1Profile = Get-PlaybackCoreLifecycleProfile
 $pclV2Profile = Get-PlaybackCoreLifecycleProfile -Version 2
 $pclV3Profile = Get-PlaybackCoreLifecycleProfile -Version 3
 $pclV4Profile = Get-PlaybackCoreLifecycleProfile -Version 4
-$nativeInputProfile = Get-PlaybackCoreLifecycleProfile -Version 5
 if ($pclV1Profile.Name -ne 'PlaybackCoreLifecycle' -or
     $pclV1Profile.BaselineRevision -ne '2544daa13eb23fdf03bd922e65b96fcffaba421c' -or
     $pclV1Profile.CandidateLineageBranch -ne 'refactor/playback-core-lifecycle' -or
@@ -1936,33 +1952,7 @@ if ($pclV1Profile.Name -ne 'PlaybackCoreLifecycle' -or
     $pclV4Profile.TimingReceiver -ne 'lean-receive-only-v1' -or
     -not $pclV4Profile.PreflightOnly -or
     $pclV4Profile.SafetyScenarios.Count -ne 23 -or
-    (Get-PlaybackCoreLifecycleProfileForName -Name 'PlaybackCoreLifecycleV4').Version -ne 4 -or
-    $nativeInputProfile.Name -ne 'NativeInputLifecycleV1' -or
-    $nativeInputProfile.WorkloadVersion -ne 'native-input-lifecycle-v1' -or
-    $nativeInputProfile.HarnessManifestSchemaVersion -ne 6 -or
-    $nativeInputProfile.BaselineRevision -ne '84f58605f4ac5fe036f51e57951f26ef571ed282' -or
-    $nativeInputProfile.BaselineTree -ne '2fe9fe3473f18936bb6497005f53e11201018dd2' -or
-    $nativeInputProfile.BaselineCargoLockSha256 -ne '353efa596b45926e2642ce5359a7bb79bbae231d6463ee1f8ec6bdac48ec0ead' -or
-    $nativeInputProfile.CandidateLineageBranch -ne 'refactor/native-input-lifecycle-reliability' -or
-    $nativeInputProfile.PairCount -ne 6 -or
-    ($nativeInputProfile.CharacterizationWidths -join ',') -ne '1,5,15' -or
-    $nativeInputProfile.CharacterizationRunsPerWidth -ne 0 -or
-    $nativeInputProfile.CharacterizationPairsPerWidthLoadCell -ne 6 -or
-    $nativeInputProfile.LoadCells.Count -ne 2 -or
-    $nativeInputProfile.PerformanceWorkloads -isnot [array] -or
-    $nativeInputProfile.PerformanceWorkloads.Count -ne 1 -or
-    $nativeInputProfile.PerformanceWorkloads[0] -ne 'chord-width-pilot-v1' -or
-    $nativeInputProfile.CharacterizationWidthOrder -isnot [array] -or
-    $nativeInputProfile.CharacterizationWidthOrder.Count -ne 1 -or
-    $nativeInputProfile.CharacterizationWidthOrder[0] -ne 'AB/BA alternating; six pairs per width and load cell' -or
-    $nativeInputProfile.CharacterizationOnsetCount -ne 150 -or
-    $nativeInputProfile.CharacterizationCadenceUs -ne 100000 -or
-    $nativeInputProfile.AuthoredStreamParityContract -ne 'chord-width-pilot-v1-geometry-digest-v1' -or
-    -not $nativeInputProfile.PreflightOnly -or
-    (@($nativeInputProfile.RunnerProvenancePaths | Select-Object -Unique).Count -ne $nativeInputProfile.RunnerProvenancePaths.Count) -or
-    -not $nativeInputProfile.RunnerProvenancePaths.Contains('crates/sky_player/src/bin/acceptance/benchmark_schedule_tests.rs') -or
-    -not $nativeInputProfile.RunnerProvenancePaths.Contains('crates/sky_player/src/bin/acceptance/scenarios.rs') -or
-    (Get-PlaybackCoreLifecycleProfileForName -Name 'NativeInputLifecycleV1').Version -ne 5) {
+    (Get-PlaybackCoreLifecycleProfileForName -Name 'PlaybackCoreLifecycleV4').Version -ne 4) {
     throw 'Historical PlaybackCoreLifecycle profiles drifted or the WP4 V4 profile is not pinned to the accepted WP3 source and finite plan'
 }
 
@@ -2515,672 +2505,6 @@ try { [void](Assert-PlaybackCoreLifecycleSessionIdentity -Scenario 'pause-resume
 if (-not $pclV1ActivePauseRejected -or
     (Assert-PlaybackCoreLifecycleSessionIdentity -Scenario 'pause-resume-active-cleanup' -Workload 'safety-smoke' -TimingMarginUs 500 -GameFps 60 -SampleSeconds 0 -ProfileVersion 2).scenario -ne 'pause-resume-active-cleanup') {
     throw 'PlaybackCoreLifecycleV2 did not isolate active-key pause cleanup to its candidate-only safety contract'
-}
-$nativeInputIdentity = Assert-PlaybackCoreLifecycleSessionIdentity -Scenario 'chord-width-pilot-v1' `
-    -Workload 'chord-width-pilot-v1' -TimingMarginUs 500 -GameFps 60 -SampleSeconds 15 `
-    -ProfileVersion 5 -PilotChordWidth 5
-if ($nativeInputIdentity.configured_H_us -ne 17167 -or
-    -not (Assert-QualificationTimingMargin -RequestedStage Final -Profile NativeInputLifecycleV1 `
-        -MarginUs 500 -PairCount 6 -SampleDurationSeconds 15)) {
-    throw 'NativeInputLifecycleV1 lost its bounded 60 FPS/500 us workload or six-pair configuration'
-}
-$nativeSchedule = New-NativeInputLifecycleV1CaseSchedule -Profile $nativeInputProfile
-if ($nativeSchedule.performance_pair_count -ne 36 -or $nativeSchedule.performance_role_session_count -ne 72 -or
-    $nativeSchedule.safety_row_count -ne 14 -or $nativeSchedule.planned_case_count -ne 86 -or
-    $nativeSchedule.execution_cases.Count -ne 86 -or
-    (@($nativeSchedule.execution_cases | Where-Object { $_.execution_eligibility -eq 'NON_COMPARABLE' }).Count -ne 2) -or
-    (@($nativeSchedule.execution_cases | Where-Object { $_.case_kind -eq 'performance' -and $_.timing_margin_us -ne 500 }).Count -ne 0)) {
-    throw 'NativeInputLifecycleV1 schedule does not match the frozen 36-pair/72-session plus 14-row matrix'
-}
-$canaryPerformance = @($nativeSchedule.execution_cases | Where-Object case_id -in $nativeSchedule.canary_case_ids | Where-Object case_kind -eq 'performance')
-$canarySafety = @($nativeSchedule.execution_cases | Where-Object case_id -in $nativeSchedule.canary_case_ids | Where-Object case_kind -eq 'safety')
-if ($nativeSchedule.canary_case_ids.Count -ne 4 -or $canaryPerformance.Count -ne 2 -or
-    $canarySafety.Count -ne 2 -or @($canarySafety | Where-Object scenario -ne 'stop-cleanup').Count -ne 0 -or
-    @($canaryPerformance | Where-Object { $_.pilot_chord_width -ne 1 -or $_.load -ne 'Quiet' -or $_.pair_id -ne 'perf-w1-quiet-p01' }).Count -ne 0) {
-    throw 'NativeInputLifecycleV1 canary must be one width-1 Quiet AB pair plus one Stop-cleanup row per role'
-}
-
-$caseRunnerHash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'run_native_acceptance_case.ps1') -Algorithm SHA256).Hash.ToLowerInvariant()
-$qualifierHash = (Get-FileHash -LiteralPath $runnerPath -Algorithm SHA256).Hash.ToLowerInvariant()
-$receiverScriptHash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'native_acceptance_sink.ps1') -Algorithm SHA256).Hash.ToLowerInvariant()
-$receiverHostPath = (Get-Process -Id $PID).Path
-$receiverHostHash = (Get-FileHash -LiteralPath $receiverHostPath -Algorithm SHA256).Hash.ToLowerInvariant()
-function New-NativeInputPlanBindingFixture {
-    $target = 'x86_64-pc-windows-msvc'
-    $rustc = "release: 1.99.1`nhost: x86_64-pc-windows-msvc"
-    $cargo = 'cargo 1.99.1'
-    $candidateRevision = '1111111111111111111111111111111111111111'
-    $candidateTree = '2222222222222222222222222222222222222222'
-    $provenance = @(
-        [pscustomobject]@{ source_path = 'scripts/run_native_acceptance_case.ps1'; sha256 = $caseRunnerHash },
-        [pscustomobject]@{ source_path = 'scripts/qualify_dispatch_core.ps1'; sha256 = $qualifierHash },
-        [pscustomobject]@{ source_path = 'scripts/native_acceptance_sink.ps1'; sha256 = $receiverScriptHash }
-    )
-    $baselineManifest = [pscustomobject]@{
-        source_role = 'Baseline'; source_revision = $nativeInputProfile.BaselineRevision
-        source_tree_sha = $nativeInputProfile.BaselineTree; source_tree_clean = $true
-        cargo_lock_sha256 = $nativeInputProfile.BaselineCargoLockSha256
-        binary_sha256 = 'c' * 64; manifest_sha256 = 'a' * 64
-        target = $target; rustc_version = $rustc; cargo_version = $cargo; source_branch = ''
-        runner_script_provenance = $provenance
-    }
-    $candidateManifest = [pscustomobject]@{
-        source_role = 'Candidate'; source_revision = $candidateRevision
-        source_tree_sha = $candidateTree; source_tree_clean = $true
-        cargo_lock_sha256 = $nativeInputProfile.BaselineCargoLockSha256
-        binary_sha256 = 'd' * 64; manifest_sha256 = 'b' * 64
-        target = $target; rustc_version = $rustc; cargo_version = $cargo
-        source_branch = $nativeInputProfile.CandidateLineageBranch
-        runner_script_provenance = $provenance
-    }
-    $bindings = @(
-        (New-NativeInputLifecycleV1RoleBinding -Role Baseline -Manifest $baselineManifest -ReceiverHostSha256 $receiverHostHash),
-        (New-NativeInputLifecycleV1RoleBinding -Role Candidate -Manifest $candidateManifest -ReceiverHostSha256 $receiverHostHash)
-    )
-    $schedule = New-NativeInputLifecycleV1CaseSchedule -Profile $nativeInputProfile
-    $machine = [ordered]@{
-        machine_name_sha256 = '1' * 64; machine_guid_sha256 = '2' * 64; windows_build = '26100'
-        user_sid_sha256 = '3' * 64; session_id = 1; session_name = 'Console'
-        boot_time_utc = '2026-12-03T00:00:00.0000000Z'; user_interactive = $true
-    }
-    $plan = [pscustomobject]@{
-        schema_version = 2; qualification_profile = $nativeInputProfile.Name
-        workload_version = $nativeInputProfile.WorkloadVersion; mode = 'PlanOnly'
-        plan_status = 'PLANNED_NOT_OBSERVED'
-        physical_execution_status = 'LOCKED_NO_OWNER_AND_LEADER_AUTHORIZATION'
-        execution_gate_status = 'REQUIRES_EXTERNAL_OWNER_RECEIPT_AND_SUBSEQUENT_LEADER_ORDER'
-        native_attempts = 0; receiver_started = $false; harness_started = $false; sendinput_calls = 0
-        generated_from = [pscustomobject]@{
-            branch = $nativeInputProfile.CandidateLineageBranch
-            source_revision = $candidateRevision; source_tree = $candidateTree
-            remote_tip_revision = $candidateRevision; remote_tip_verified = $true
-        }
-        machine_session_context = $machine; role_bindings = $bindings
-        receiver_contract = [pscustomobject]@{
-            role = 'ReceiveOnly'; target_class = 'project-owned-non-game-receive-only'
-            target_name = 'Sky Auto Player — Native Acceptance Sink'; game_target = $false
-            input_policy = 'receives_only'; observer_mode = $nativeInputProfile.ObserverMode
-            observer_version = $nativeInputProfile.ObserverVersion
-            event_schema_version = $nativeInputProfile.ObserverEventSchemaVersion
-            script_sha256 = $receiverScriptHash; host_sha256 = $receiverHostHash
-            foreground_policy = 'manual foreground only; no activation request'
-        }
-        authored_stream_parity_contract = $nativeInputProfile.AuthoredStreamParityContract
-        authored_stream_parity_status = 'PASS'; authored_stream_parity_sha256 = 'e' * 64
-        safety_scenarios = @($nativeInputProfile.SafetyScenarios); safety_status = 'PLANNED_NOT_OBSERVED'
-        performance_plan = [pscustomobject]@{
-            workload = 'chord-width-pilot-v1'; widths = @(1,5,15); loads = @('Quiet','Contention')
-            pairs_per_width_load_cell = 6; pair_count = 36; role_sessions = 72
-            pair_order_count = 6; pair_order = 'AB/BA alternating'
-            onset_count = $nativeInputProfile.CharacterizationOnsetCount
-            cadence_us = $nativeInputProfile.CharacterizationCadenceUs; sample_seconds = 15
-            game_fps = 60; timing_margin_us = 500; configured_H_us = 17167
-            observer_mode = $nativeInputProfile.ObserverMode; observer_version = $nativeInputProfile.ObserverVersion
-            expected_width_1_events = 300; expected_width_5_events = 1500; expected_width_15_events = 4500
-            status = 'PLANNED_NOT_OBSERVED'
-        }
-        execution_cases = @($schedule.execution_cases); preflight_cases = @($schedule.execution_cases)
-        canary_case_ids = @($schedule.canary_case_ids); planned_case_count = $schedule.planned_case_count
-    }
-    $manifest = $baselineManifest
-    [pscustomobject]@{ plan = $plan; manifest = $manifest; candidate_manifest = $candidateManifest; plan_sha = 'f' * 64; schedule = $schedule }
-}
-$nativePlanFixture = New-NativeInputPlanBindingFixture
-$nativePerfCase = @($nativePlanFixture.plan.execution_cases | Where-Object case_id -ceq 'perf-w5-quiet-p01-baseline')[0]
-Assert-NativeInputLifecycleV1PlanBinding -Plan $nativePlanFixture.plan -Manifest $nativePlanFixture.manifest `
-    -ActualPlanSha256 $nativePlanFixture.plan_sha -ExpectedPlanSha256 $nativePlanFixture.plan_sha `
-    -Scenario $nativePerfCase.scenario -Workload $nativePerfCase.workload -PilotChordWidth $nativePerfCase.pilot_chord_width `
-    -CaseId $nativePerfCase.case_id -PairId $nativePerfCase.pair_id -PairOrder $nativePerfCase.pair_order `
-    -LoadCondition $nativePerfCase.load -ActualCaseRunnerSha256 $caseRunnerHash `
-    -ActualQualifierSha256 $qualifierHash -ActualReceiverScriptSha256 $receiverScriptHash `
-    -ActualReceiverHostSha256 $receiverHostHash | Out-Null
-$nativeCandidatePerfCase = @($nativePlanFixture.plan.execution_cases | Where-Object {
-    $_.pair_id -ceq 'perf-w5-contention-p01' -and $_.role -ceq 'Candidate'
-})[0]
-$nativeCandidateManifest = $nativePlanFixture.candidate_manifest
-Assert-NativeInputLifecycleV1PlanBinding -Plan $nativePlanFixture.plan -Manifest $nativeCandidateManifest `
-    -ActualPlanSha256 $nativePlanFixture.plan_sha -ExpectedPlanSha256 $nativePlanFixture.plan_sha `
-    -Scenario $nativeCandidatePerfCase.scenario -Workload $nativeCandidatePerfCase.workload `
-    -PilotChordWidth $nativeCandidatePerfCase.pilot_chord_width -CaseId $nativeCandidatePerfCase.case_id `
-    -PairId $nativeCandidatePerfCase.pair_id -PairOrder $nativeCandidatePerfCase.pair_order `
-    -LoadCondition $nativeCandidatePerfCase.load -ActualCaseRunnerSha256 $caseRunnerHash `
-    -ActualQualifierSha256 $qualifierHash -ActualReceiverScriptSha256 $receiverScriptHash `
-    -ActualReceiverHostSha256 $receiverHostHash | Out-Null
-
-function Test-NativePlanBindingRejected {
-    param(
-        [Parameter(Mandatory)] $Plan,
-        [Parameter(Mandatory)] $Manifest,
-        [Parameter(Mandatory)] $Case,
-        [string]$ActualPlanSha256 = $nativePlanFixture.plan_sha,
-        [string]$ExpectedPlanSha256 = $nativePlanFixture.plan_sha,
-        [string]$CaseId = [string]$Case.case_id,
-        [string]$PairOrder = [string]$Case.pair_order
-    )
-    try {
-        Assert-NativeInputLifecycleV1PlanBinding -Plan $Plan -Manifest $Manifest `
-            -ActualPlanSha256 $ActualPlanSha256 -ExpectedPlanSha256 $ExpectedPlanSha256 `
-            -Scenario $Case.scenario -Workload $Case.workload -PilotChordWidth $Case.pilot_chord_width `
-            -CaseId $CaseId -PairId $Case.pair_id -PairOrder $PairOrder -LoadCondition $Case.load `
-            -ActualCaseRunnerSha256 $caseRunnerHash -ActualQualifierSha256 $qualifierHash `
-            -ActualReceiverScriptSha256 $receiverScriptHash -ActualReceiverHostSha256 $receiverHostHash | Out-Null
-    } catch { return $true }
-    $false
-}
-$nativeWrongRoleRejected = Test-NativePlanBindingRejected -Plan $nativePlanFixture.plan `
-    -Manifest $nativeCandidateManifest -Case $nativePerfCase
-$nativeStalePlanRejected = Test-NativePlanBindingRejected -Plan $nativePlanFixture.plan `
-    -Manifest $nativePlanFixture.manifest -Case $nativePerfCase -ActualPlanSha256 ('0' * 64)
-$nativeWrongOrderRejected = Test-NativePlanBindingRejected -Plan $nativePlanFixture.plan `
-    -Manifest $nativePlanFixture.manifest -Case $nativePerfCase -PairOrder 'BA'
-$nativeUnknownRowRejected = Test-NativePlanBindingRejected -Plan $nativePlanFixture.plan `
-    -Manifest $nativePlanFixture.manifest -Case $nativePerfCase -CaseId 'perf-w5-quiet-p01-extra'
-$nativeDuplicateCasePlan = $nativePlanFixture.plan | ConvertTo-Json -Depth 24 | ConvertFrom-Json
-$nativeDuplicateCasePlan.execution_cases = @($nativeDuplicateCasePlan.execution_cases) + @($nativeDuplicateCasePlan.execution_cases[0])
-$nativeDuplicateCaseRejected = Test-NativePlanBindingRejected -Plan $nativeDuplicateCasePlan `
-    -Manifest $nativePlanFixture.manifest -Case $nativePerfCase
-$nativeChangedReceiverPlan = $nativePlanFixture.plan | ConvertTo-Json -Depth 24 | ConvertFrom-Json
-$nativeChangedReceiverPlan.receiver_contract.target_name = 'Unexpected Receiver'
-$nativeChangedReceiverRejected = Test-NativePlanBindingRejected -Plan $nativeChangedReceiverPlan `
-    -Manifest $nativePlanFixture.manifest -Case $nativePerfCase
-if (-not $nativeWrongRoleRejected -or -not $nativeStalePlanRejected -or -not $nativeWrongOrderRejected -or
-    -not $nativeUnknownRowRejected -or -not $nativeDuplicateCaseRejected -or -not $nativeChangedReceiverRejected) {
-    throw 'NativeInputLifecycleV1 plan admission accepted stale/mixed role, wrong row/order, duplicate row, or altered receiver bindings'
-}
-
-$nativeInvocationCommon = @{
-    PreflightOnly = $true; TimingObserverForQualification = $true; Scenario = $nativePerfCase.scenario
-    Workload = $nativePerfCase.workload; LoadCondition = 'Quiet'; CaseId = $nativePerfCase.case_id
-    PairId = $nativePerfCase.pair_id; PairOrder = $nativePerfCase.pair_order
-    PilotChordWidth = 5; GameFps = 60; TimingMarginUs = 500; SampleSeconds = 15
-}
-if (-not (Assert-NativeInputLifecycleV1Invocation @nativeInvocationCommon)) {
-    throw 'NativeInputLifecycleV1 rejected its exact nonphysical paired preflight'
-}
-$nativeStopCase = @($nativeSchedule.execution_cases | Where-Object { $_.case_kind -eq 'safety' -and $_.scenario -eq 'stop-cleanup' -and $_.role -eq 'Baseline' })[0]
-Assert-NativeInputLifecycleV1Invocation -PreflightOnly -TimingObserverForQualification `
-    -Scenario $nativeStopCase.scenario -Workload $nativeStopCase.workload -LoadCondition 'Quiet' `
-    -CaseId $nativeStopCase.case_id -PilotChordWidth 0 -GameFps 60 -TimingMarginUs 500 -SampleSeconds 0 | Out-Null
-$nativeInvocationRejections = @(
-    @{ Name = 'OwnerApproved flag on preflight'; Change = { param($invocation) $invocation['OwnerApprovedReceiveOnlyRun'] = $true } },
-    @{ Name = 'contention switch mismatch'; Change = { param($invocation) $invocation['CpuContention'] = $true } },
-    @{ Name = 'QPC counting'; Change = { param($invocation) $invocation['QpcReadCountingEvidenceOnly'] = $true } },
-    @{ Name = 'alternate admission'; Change = { param($invocation) $invocation['AdmissionVariant'] = 'control-b' } },
-    @{ Name = 'HOL stall'; Change = { param($invocation) $invocation['HolStallUs'] = 100 } },
-    @{ Name = 'HOL cycles'; Change = { param($invocation) $invocation['HolCycles'] = 1 } },
-    @{ Name = 'historical source override'; Change = { param($invocation) $invocation['HistoricalSourceAllowed'] = $true } },
-    @{ Name = 'unsupported width'; Change = { param($invocation) $invocation['PilotChordWidth'] = 3 } },
-    @{ Name = 'unsupported workload'; Change = { param($invocation) $invocation['Workload'] = 'mixed-up-down' } },
-    @{ Name = 'invalid pair order'; Change = { param($invocation) $invocation['PairOrder'] = 'AA' } }
-)
-foreach ($rejection in $nativeInvocationRejections) {
-    $invocationArgs = @{} + $nativeInvocationCommon
-    $null = & $rejection.Change $invocationArgs
-    $rejected = $false
-    try { Assert-NativeInputLifecycleV1Invocation @invocationArgs | Out-Null } catch { $rejected = $true }
-    if (-not $rejected) { throw ('NativeInputLifecycleV1 accepted forbidden invocation: ' + $rejection.Name) }
-}
-$nativeFocusLossRejected = $false
-try {
-    Assert-NativeInputLifecycleV1Invocation -OwnerApprovedReceiveOnlyRun -TimingObserverForQualification `
-        -Scenario 'focus-loss' -Workload 'safety-smoke' -LoadCondition 'Quiet' -CaseId 'safety-focus-loss-baseline' `
-        -PilotChordWidth 0 -GameFps 60 -TimingMarginUs 500 -SampleSeconds 0 `
-        -ExecutionApprovalReceiptPath 'C:\external\receipt.json' -ExpectedExecutionApprovalReceiptSha256 ('a' * 64) | Out-Null
-} catch { $nativeFocusLossRejected = $true }
-if (-not $nativeFocusLossRejected) { throw 'NativeInputLifecycleV1 admitted the forbidden automated focus-loss execution path' }
-
-$nativePlanHash = $nativePlanFixture.plan_sha
-$nativeCanaryCaseId = [string]$nativeSchedule.canary_case_ids[0]
-$nativeReceipt = [ordered]@{
-    schema_version = 1; qualification_profile = 'NativeInputLifecycleV1'; plan_sha256 = $nativePlanHash
-    owner_approval = [ordered]@{
-        status = 'APPROVED'; owner = 'owner-test'
-        source_url = 'https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7001'
-        binding_sha256 = ''
-    }
-    leader_execution_order = [ordered]@{
-        status = 'AUTHORIZED'; leader = 'leader-test'; order_id = 'dispatch06-canary'
-        source_url = 'https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7002'
-        ordered_after_source_revision = $nativePlanFixture.plan.generated_from.source_revision
-        binding_sha256 = ''
-    }
-    execution_scope = [ordered]@{
-        profile = 'NativeInputLifecycleV1'; stage = 'Canary'; case_ids = @($nativeSchedule.canary_case_ids)
-        canonical_scan_codes = @('0x15','0x16','0x17','0x18','0x19','0x23','0x24','0x25','0x26','0x27','0x31','0x32','0x33','0x34','0x35')
-        widths = @(1); game_execution_allowed = $false; receive_only_only = $true
-        manual_foreground_only = $true; stop_on_first_failure = $true; automatic_retry = $false
-        other_input_allowed = $false; wall_clock_admission_cap_seconds = 300
-    }
-    machine_session_context = $nativePlanFixture.plan.machine_session_context
-    role_bindings = @($nativePlanFixture.plan.role_bindings)
-    receiver = [ordered]@{
-        role = 'ReceiveOnly'; target_class = 'project-owned-non-game-receive-only'
-        target_name = 'Sky Auto Player — Native Acceptance Sink'; game_target = $false
-        input_policy = 'receives_only'; observer_version = $nativeInputProfile.ObserverVersion
-        event_schema_version = $nativeInputProfile.ObserverEventSchemaVersion
-        script_sha256 = $receiverScriptHash; host_sha256 = $receiverHostHash
-    }
-    focus_probe = $null
-}
-$nativeReceipt.owner_approval.binding_sha256 = Get-NativeInputLifecycleV1OwnerBindingSha256 `
-    -Plan $nativePlanFixture.plan -Receipt $nativeReceipt -Stage 'Canary'
-$nativeReceipt.leader_execution_order.binding_sha256 = Get-NativeInputLifecycleV1LeaderBindingSha256 `
-    -Plan $nativePlanFixture.plan -Receipt $nativeReceipt
-$nativeVerifiedIssueFixture = [pscustomobject]@{
-    status = 'VERIFIED_FROM_GITHUB'; owner_comment_id = 7001; owner_login = 'owner-test'
-    owner_author_association = 'OWNER'; leader_comment_id = 7002; leader_login = 'leader-test'
-    leader_author_association = 'OWNER'
-    owner_created_at = '2026-12-03T01:00:00.0000000Z'
-    leader_created_at = '2026-12-03T02:00:00.0000000Z'
-    owner_binding_sha256 = [string]$nativeReceipt.owner_approval.binding_sha256
-    leader_binding_sha256 = [string]$nativeReceipt.leader_execution_order.binding_sha256
-}
-Assert-NativeInputLifecycleV1ExecutionApproval -Plan $nativePlanFixture.plan -Receipt $nativeReceipt `
-    -ActualReceiptSha256 ('9' * 64) -ExpectedReceiptSha256 ('9' * 64) -PlanSha256 $nativePlanHash `
-    -Stage Canary -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context `
-    -VerifiedIssueEvidence $nativeVerifiedIssueFixture | Out-Null
-$nativeSyntheticApprovalRejected = $false
-$nativeBadVerifiedEvidence = $nativeVerifiedIssueFixture | Select-Object *
-$nativeBadVerifiedEvidence.status = 'UNVERIFIED'
-try {
-    Assert-NativeInputLifecycleV1ExecutionApproval -Plan $nativePlanFixture.plan -Receipt $nativeReceipt `
-        -ActualReceiptSha256 ('9' * 64) -ExpectedReceiptSha256 ('9' * 64) -PlanSha256 $nativePlanHash `
-        -Stage Canary -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context `
-        -VerifiedIssueEvidence $nativeBadVerifiedEvidence | Out-Null
-} catch { $nativeSyntheticApprovalRejected = $true }
-if (-not $nativeSyntheticApprovalRejected) { throw 'NativeInputLifecycleV1 accepted a synthetic approval evidence status' }
-$nativeScopeMutationRejected = $false
-$nativeReceipt.execution_scope.game_execution_allowed = $true
-try {
-    Assert-NativeInputLifecycleV1ExecutionApproval -Plan $nativePlanFixture.plan -Receipt $nativeReceipt `
-        -ActualReceiptSha256 ('9' * 64) -ExpectedReceiptSha256 ('9' * 64) -PlanSha256 $nativePlanHash `
-        -Stage Canary -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context `
-        -VerifiedIssueEvidence $nativeVerifiedIssueFixture | Out-Null
-} catch { $nativeScopeMutationRejected = $true }
-if (-not $nativeScopeMutationRejected) { throw 'NativeInputLifecycleV1 accepted Owner/Leader game-execution authorization' }
-$nativeReceipt.execution_scope.game_execution_allowed = $false
-function Test-NativeApprovalRejected {
-    param(
-        [Parameter(Mandatory)] $Plan,
-        [Parameter(Mandatory)] $Receipt,
-        [Parameter(Mandatory)] $CaseId,
-        [Parameter(Mandatory)] $MachineContext,
-        [Parameter(Mandatory)] $VerifiedIssueEvidence
-    )
-    try {
-        Assert-NativeInputLifecycleV1ExecutionApproval -Plan $Plan -Receipt $Receipt `
-            -ActualReceiptSha256 ('9' * 64) -ExpectedReceiptSha256 ('9' * 64) `
-            -PlanSha256 $nativePlanHash -Stage Canary -CaseId $CaseId `
-            -MachineContext $MachineContext -VerifiedIssueEvidence $VerifiedIssueEvidence | Out-Null
-    } catch { return $true }
-    $false
-}
-$nativeDuplicateReceipt = $nativeReceipt | ConvertTo-Json -Depth 24 | ConvertFrom-Json
-$nativeDuplicateReceipt.execution_scope.case_ids = @($nativeDuplicateReceipt.execution_scope.case_ids) + @($nativeDuplicateReceipt.execution_scope.case_ids[0])
-$nativeWrongOrderReceipt = $nativeReceipt | ConvertTo-Json -Depth 24 | ConvertFrom-Json
-$nativeWrongOrderReceipt.execution_scope.case_ids = @($nativeWrongOrderReceipt.execution_scope.case_ids[1..3]) + @($nativeWrongOrderReceipt.execution_scope.case_ids[0])
-$nativeCrossRoleReceipt = $nativeReceipt | ConvertTo-Json -Depth 24 | ConvertFrom-Json
-$nativeCrossRoleReceipt.role_bindings[1].binary_sha256 = '0' * 64
-$nativeChangedReceiverReceipt = $nativeReceipt | ConvertTo-Json -Depth 24 | ConvertFrom-Json
-$nativeChangedReceiverReceipt.receiver.target_name = 'Unexpected Receiver'
-$nativeStalePlanReceipt = $nativeReceipt | ConvertTo-Json -Depth 24 | ConvertFrom-Json
-$nativeStalePlanReceipt.plan_sha256 = '0' * 64
-$nativeWrongMachine = [ordered]@{}
-foreach ($machineProperty in $nativePlanFixture.plan.machine_session_context.Keys) {
-    $nativeWrongMachine[$machineProperty] = $nativePlanFixture.plan.machine_session_context[$machineProperty]
-}
-$nativeWrongMachine.machine_guid_sha256 = '0' * 64
-$nativeWrongVerifiedIssue = $nativeVerifiedIssueFixture | Select-Object *
-$nativeWrongVerifiedIssue.owner_binding_sha256 = '0' * 64
-$nativeUntrustedOwnerAssociation = $nativeVerifiedIssueFixture | Select-Object *
-$nativeUntrustedOwnerAssociation.owner_author_association = 'CONTRIBUTOR'
-$nativeOverbroadScopeReceipt = $nativeReceipt | ConvertTo-Json -Depth 24 | ConvertFrom-Json
-$nativeOverbroadScopeReceipt.execution_scope.widths = @(1,5,15)
-if (-not (Test-NativeApprovalRejected -Plan $nativePlanFixture.plan -Receipt $nativeDuplicateReceipt `
-        -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context -VerifiedIssueEvidence $nativeVerifiedIssueFixture) -or
-    -not (Test-NativeApprovalRejected -Plan $nativePlanFixture.plan -Receipt $nativeWrongOrderReceipt `
-        -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context -VerifiedIssueEvidence $nativeVerifiedIssueFixture) -or
-    -not (Test-NativeApprovalRejected -Plan $nativePlanFixture.plan -Receipt $nativeCrossRoleReceipt `
-        -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context -VerifiedIssueEvidence $nativeVerifiedIssueFixture) -or
-    -not (Test-NativeApprovalRejected -Plan $nativePlanFixture.plan -Receipt $nativeChangedReceiverReceipt `
-        -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context -VerifiedIssueEvidence $nativeVerifiedIssueFixture) -or
-    -not (Test-NativeApprovalRejected -Plan $nativePlanFixture.plan -Receipt $nativeStalePlanReceipt `
-        -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context -VerifiedIssueEvidence $nativeVerifiedIssueFixture) -or
-    -not (Test-NativeApprovalRejected -Plan $nativePlanFixture.plan -Receipt $nativeReceipt `
-        -CaseId $nativeCanaryCaseId -MachineContext $nativeWrongMachine -VerifiedIssueEvidence $nativeVerifiedIssueFixture) -or
-    -not (Test-NativeApprovalRejected -Plan $nativePlanFixture.plan -Receipt $nativeReceipt `
-        -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context -VerifiedIssueEvidence $nativeWrongVerifiedIssue) -or
-    -not (Test-NativeApprovalRejected -Plan $nativePlanFixture.plan -Receipt $nativeOverbroadScopeReceipt `
-        -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context -VerifiedIssueEvidence $nativeVerifiedIssueFixture) -or
-    -not (Test-NativeApprovalRejected -Plan $nativePlanFixture.plan -Receipt $nativeReceipt `
-        -CaseId $nativeCanaryCaseId -MachineContext $nativePlanFixture.plan.machine_session_context -VerifiedIssueEvidence $nativeUntrustedOwnerAssociation)) {
-    throw 'NativeInputLifecycleV1 approval accepted duplicate/reordered rows, mixed role, stale plan, altered receiver/machine, mismatched authority, or overbroad scope'
-}
-$nativeInvalidApprovalUrlRejected = $false
-try {
-    $badReceipt = [pscustomobject]@{
-        owner_approval = [pscustomobject]@{ source_url = 'https://example.invalid/issues/708#issuecomment-1' }
-        leader_execution_order = [pscustomobject]@{ source_url = 'https://example.invalid/issues/708#issuecomment-2' }
-    }
-    Get-NativeInputLifecycleV1VerifiedIssueEvidence -Plan $nativePlanFixture.plan -Receipt $badReceipt | Out-Null
-} catch { $nativeInvalidApprovalUrlRejected = $true }
-if (-not $nativeInvalidApprovalUrlRejected) { throw 'NativeInputLifecycleV1 accepted an approval URL outside exact Issue #708 before independent verification' }
-
-$nativePreflightTail = @(Get-NativeInputLifecycleV1CaseRunnerArgumentTail -Case $nativeCandidatePerfCase `
-    -PlanPath 'C:\external\plan.json' -ExpectedPlanSha256 $nativePlanHash -Stage Canary -PreflightOnly)
-$nativeActualTail = @(Get-NativeInputLifecycleV1CaseRunnerArgumentTail -Case $nativeCandidatePerfCase `
-    -PlanPath 'C:\external\plan.json' -ExpectedPlanSha256 $nativePlanHash -Stage Canary `
-    -ExecutionApprovalReceiptPath 'C:\external\receipt.json' -ExpectedExecutionApprovalReceiptSha256 ('9' * 64))
-$nativeSafetyTail = @(Get-NativeInputLifecycleV1CaseRunnerArgumentTail -Case $nativeStopCase `
-    -PlanPath 'C:\external\plan.json' -ExpectedPlanSha256 $nativePlanHash -Stage Canary -PreflightOnly)
-$nativeFocusArgv = @(Get-NativeInputLifecycleV1ChildArgumentTail -Case (@($nativeSchedule.execution_cases | Where-Object scenario -eq 'focus-return-no-resume')[0]))
-if ($nativePreflightTail -notcontains '-CpuContention' -or
-    $nativePreflightTail -notcontains '-NativeInputPairOrder' -or
-    $nativePreflightTail -notcontains '-PreflightOnly' -or
-    $nativePreflightTail -contains '-OwnerApprovedReceiveOnlyRun' -or
-    $nativePreflightTail -contains '-ExecutionApprovalReceiptPath' -or
-    $nativeActualTail -notcontains '-CpuContention' -or
-    $nativeActualTail -notcontains '-OwnerApprovedReceiveOnlyRun' -or
-    $nativeActualTail -notcontains '-ExecutionApprovalReceiptPath' -or
-    $nativeSafetyTail -contains '-CpuContention' -or $nativeSafetyTail -contains '-NativeInputPairId' -or
-    $nativeFocusArgv -notcontains '--operator-foreground-only') {
-    throw 'NativeInputLifecycleV1 pure argument projections do not preserve load, pair, focus, and receipt boundaries'
-}
-$nativeCanaryProjection = New-QualificationReportProjection -Profile NativeInputLifecycleV1 `
-    -Candidate $nativePlanFixture.candidate_manifest -Control $nativePlanFixture.manifest -Stage Canary `
-    -Pairs 6 -SampleSeconds 15 -TimingMarginUs 500 -SafetyScenarios $nativeInputProfile.SafetyScenarios `
-    -PerformanceWorkloads $nativeInputProfile.PerformanceWorkloads
-$nativeFinalProjection = New-QualificationReportProjection -Profile NativeInputLifecycleV1 `
-    -Candidate $nativePlanFixture.candidate_manifest -Control $nativePlanFixture.manifest -Stage Final `
-    -Pairs 6 -SampleSeconds 15 -TimingMarginUs 500 -SafetyScenarios $nativeInputProfile.SafetyScenarios `
-    -PerformanceWorkloads $nativeInputProfile.PerformanceWorkloads
-if ($nativeCanaryProjection.StageSummary.planned_session_count -ne 4 -or
-    $nativeCanaryProjection.StageSummary.control_session_count -ne 2 -or
-    $nativeCanaryProjection.StageSummary.candidate_session_count -ne 2 -or
-    $nativeFinalProjection.StageSummary.planned_session_count -ne 86 -or
-    $nativeCanaryProjection.CandidateLabel -ne 'NativeInputLifecycleV1-Candidate' -or
-    $nativeCanaryProjection.ControlLabel -ne 'NativeInputLifecycleV1-Baseline') {
-    throw 'NativeInputLifecycleV1 Canary/Final report projection differs from the frozen case schedule'
-}
-$nativeMarginRejected = $false
-try { Assert-QualificationTimingMargin -RequestedStage Canary -Profile NativeInputLifecycleV1 -MarginUs 0 -PairCount 6 -SampleDurationSeconds 15 | Out-Null } catch { $nativeMarginRejected = $true }
-if (-not $nativeMarginRejected) { throw 'NativeInputLifecycleV1 Canary accepted a non-frozen timing margin' }
-
-$campaignInvoked = [System.Collections.Generic.List[string]]::new()
-$mockCampaign = Invoke-NativeInputLifecycleV1Campaign -Cases @('PASS-1','FAIL-2','PASS-3') `
-    -AdmissionCapSeconds 300 -InvokeCase {
-        param($case)
-        $campaignInvoked.Add($case)
-        [pscustomobject]@{ case_exit_code = if ($case -eq 'FAIL-2') { 1 } else { 0 }; status = if ($case -eq 'FAIL-2') { 'FAIL' } else { 'PASS' } }
-    }
-if (-not $mockCampaign.stopped_at_first_native_failure -or $campaignInvoked.Count -ne 2 -or
-    $campaignInvoked[1] -ne 'FAIL-2' -or $mockCampaign.attempted_rows.Count -ne 2) {
-    throw 'NativeInputLifecycleV1 campaign mock did not stop after the first completed failing row'
-}
-$capInvoked = [System.Collections.Generic.List[string]]::new()
-$mockCappedCampaign = Invoke-NativeInputLifecycleV1Campaign -Cases @('SLOW-1','NEXT-2') `
-    -AdmissionCapSeconds 1 -InvokeCase {
-        param($case)
-        $capInvoked.Add($case)
-        if ($case -eq 'SLOW-1') { Start-Sleep -Milliseconds 1100 }
-        [pscustomobject]@{ case_exit_code = 0; status = 'PASS' }
-    }
-if (-not $mockCappedCampaign.admission_cap_reached -or $capInvoked.Count -ne 1 -or
-    $mockCappedCampaign.attempted_rows.Count -ne 1 -or $mockCappedCampaign.next_case_admitted) {
-    throw 'NativeInputLifecycleV1 admission cap interrupted an active mock row or admitted a subsequent row'
-}
-
-$script:runRows = [System.Collections.Generic.List[object]]::new()
-$nativeReceiverMetric = [pscustomobject]@{ p50 = 10; p95 = 20; p99 = 30; max = 40; sample_count = 150; sample_dropped = 0 }
-$script:runRows.Add([pscustomobject]@{
-    pair_id = 'perf-w1-quiet-p01'; pair_order = 'AB'; cell_id = 'w1/quiet'; pilot_chord_width = 1; load = 'Quiet'; role = 'control'; status = 'PASS'
-    worker_cpu_time_us = 100; process_cpu_time_us = 200; spin_time_us = $null; spin_time_available = $false; spin_time_complete = $false; spin_duty_cycle_ppm = $null
-    receiver_metrics = [ordered]@{ per_key_receive_hold_us = $nativeReceiverMetric; chord_common_receive_hold_us = $nativeReceiverMetric; down_chord_receive_skew_us = $nativeReceiverMetric; observer_handler_latency_us = $nativeReceiverMetric }
-})
-$script:runRows.Add([pscustomobject]@{
-    pair_id = 'perf-w1-quiet-p01'; pair_order = 'AB'; cell_id = 'w1/quiet'; pilot_chord_width = 1; load = 'Quiet'; role = 'candidate'; status = 'PASS'
-    worker_cpu_time_us = 110; process_cpu_time_us = 210; spin_time_us = $null; spin_time_available = $false; spin_time_complete = $false; spin_duty_cycle_ppm = $null
-    receiver_metrics = [ordered]@{ per_key_receive_hold_us = $nativeReceiverMetric; chord_common_receive_hold_us = $nativeReceiverMetric; down_chord_receive_skew_us = $nativeReceiverMetric; observer_handler_latency_us = $nativeReceiverMetric }
-})
-$nativeDiagnosticFixture = Get-NativeInputLifecycleV1PairedDiagnostics
-$missingSpinDiagnostic = @($nativeDiagnosticFixture.paired_sessions | Where-Object { $_.pair_id -eq 'perf-w1-quiet-p01' -and $_.metric -eq 'spin_time_us' })[0]
-$availableReceiverDiagnostic = @($nativeDiagnosticFixture.paired_sessions | Where-Object { $_.pair_id -eq 'perf-w1-quiet-p01' -and $_.metric -eq 'receiver.down_chord_receive_skew_us' })[0]
-$missingPairDiagnostic = @($nativeDiagnosticFixture.paired_sessions | Where-Object { $_.pair_id -eq 'perf-w1-quiet-p02' -and $_.metric -eq 'receiver.down_chord_receive_skew_us' })[0]
-$incompleteCellDiagnostic = @($nativeDiagnosticFixture.cell_summary | Where-Object { $_.cell_id -eq 'w1/quiet' -and $_.metric -eq 'receiver.down_chord_receive_skew_us' })[0]
-if ($missingSpinDiagnostic.available -or $null -ne $missingSpinDiagnostic.control_value_us -or
-    -not $availableReceiverDiagnostic.available -or
-    $nativeDiagnosticFixture.paired_sessions.Count -ne 288 -or
-    $nativeDiagnosticFixture.cell_summary.Count -ne 48 -or
-    $missingPairDiagnostic.pair_observed -or $missingPairDiagnostic.available -or
-    $missingPairDiagnostic.unavailable_reason -ne 'missing_or_duplicate_role_row' -or
-    $incompleteCellDiagnostic.planned_pairs -ne 6 -or $incompleteCellDiagnostic.observed_pairs -ne 1 -or
-    $incompleteCellDiagnostic.available_pairs -ne 1 -or $incompleteCellDiagnostic.missing_pairs -ne 5 -or
-    $incompleteCellDiagnostic.screen_complete -or
-    (@($nativeDiagnosticFixture.cell_summary | Where-Object metric -eq 'spin_time_us')[0].available_pairs) -ne 0) {
-    throw 'NativeInputLifecycleV1 paired diagnostics omitted planned pairs, fabricated missing spin values, or hid incomplete cells'
-}
-
-function New-NativeRunEvidenceProjectionFixture {
-    $case = @($nativeSchedule.execution_cases | Where-Object case_id -ceq $nativeCanaryCaseId)[0]
-    $binding = @($nativePlanFixture.plan.role_bindings | Where-Object role -ceq $case.role)[0]
-    $frequency = 10000000L
-    $epoch = 10000000L
-    $holdTicks = 171670L
-    $scans = @(0x15,0x16,0x17,0x18,0x19,0x23,0x24,0x25,0x26,0x27,0x31,0x32,0x33,0x34,0x35)
-    $trace = [System.Collections.Generic.List[object]]::new()
-    $upSlots = [System.Collections.Generic.List[object]]::new()
-    $events = [System.Collections.Generic.List[object]]::new()
-    $eventSequence = 1L
-    for ($onset = 0; $onset -lt 150; $onset++) {
-        $slot = $onset % $scans.Count
-        $bit = [int][Math]::Pow(2, $slot)
-        $actionOffset = (50000L + $onset * 100000L) * 10L
-        $downDue = $epoch + $actionOffset
-        $downPre = $downDue + 300L
-        $downCompletion = $downPre + 250L
-        $upFloor = $downCompletion + $holdTicks
-        $upOffset = $actionOffset + $holdTicks
-        $upPre = $upFloor + 280L
-        $upCompletion = $upPre + 240L
-        $downTraceIndex = 2 * $onset
-        $upTraceIndex = $downTraceIndex + 1
-        $trace.Add([pscustomobject][ordered]@{
-            trace_record_index = $downTraceIndex; transport_anomaly = $false; send_status = 0
-            sent_count = 1; requested_count = 1; down_mask = $bit; up_mask = 0; hold_floor_mask = 0
-            source_action_index = $onset; authored_offset_ticks = $actionOffset
-            physical_eligibility_qpc_available = $true; physical_eligibility_qpc_ticks = $downDue
-            sendinput_completion_qpc_available = $true; sendinput_completion_qpc_ticks = $downCompletion
-        })
-        $trace.Add([pscustomobject][ordered]@{
-            trace_record_index = $upTraceIndex; transport_anomaly = $false; send_status = 0
-            sent_count = 1; requested_count = 1; down_mask = 0; up_mask = $bit; hold_floor_mask = $bit
-            source_action_index = $onset; authored_offset_ticks = $upOffset
-            physical_eligibility_qpc_available = $true; physical_eligibility_qpc_ticks = $upFloor
-            sendinput_completion_qpc_available = $true; sendinput_completion_qpc_ticks = $upCompletion
-        })
-        $upSlots.Add([pscustomobject][ordered]@{
-            trace_record_index = $upTraceIndex; slot = $slot; scan_code = $scans[$slot]
-            source_action_index = $onset; authored_offset_ticks = $upOffset
-            up_not_before_offset_ticks = $upFloor - $epoch
-            floor_displacement_ticks = ($upFloor - $epoch) - $upOffset
-            pre_call_qpc_ticks = $upPre; completion_qpc_ticks = $upCompletion
-            residual_ticks = $upPre - $upFloor; confirmed = $true
-        })
-        $events.Add([pscustomobject][ordered]@{
-            event_log_id = 'native-v1-projection-test'; role = 'ReceiveOnly'
-            observer_mode = 'SchedulerQueuedV3Compat3'; observer_version = 'scheduler-receiveonly-queue-v3-compat3'
-            target_pid = 4242; target_hwnd = 123456L; foreground_pid = 4242; foreground_hwnd = 123456L
-            sequence = $eventSequence; kind = 'key_press'; scan_code = $scans[$slot]
-            observed_qpc_ticks = $downPre + 100L
-        })
-        $eventSequence++
-        $events.Add([pscustomobject][ordered]@{
-            event_log_id = 'native-v1-projection-test'; role = 'ReceiveOnly'
-            observer_mode = 'SchedulerQueuedV3Compat3'; observer_version = 'scheduler-receiveonly-queue-v3-compat3'
-            target_pid = 4242; target_hwnd = 123456L; foreground_pid = 4242; foreground_hwnd = 123456L
-            sequence = $eventSequence; kind = 'key_release'; scan_code = $scans[$slot]
-            observed_qpc_ticks = $upPre + 120L
-        })
-        $eventSequence++
-    }
-    $machine = [pscustomobject]@{
-        machine_name_sha256 = '1' * 64; machine_guid_sha256 = '2' * 64
-        user_sid_sha256 = '3' * 64; user_interactive = $true
-    }
-    $runId = 'native-v1-no-launch-projection-fixture'
-    $manifestSha = [string]$binding.manifest_sha256
-    $runConfig = [pscustomobject]@{
-        run_id = $runId; native_input_case_id = $case.case_id; native_input_role = $case.role
-        native_input_load = $case.load; native_input_pair_id = $case.pair_id
-        native_input_pair_order = $case.pair_order; native_input_case_kind = $case.case_kind
-        native_input_execution_stage = 'Canary'; native_input_pilot_chord_width = $case.pilot_chord_width
-        native_input_manifest_sha256 = $manifestSha; native_input_plan_sha256 = $nativePlanHash
-        owner_approval_receipt_sha256 = '9' * 64; native_input_cpu_contention_requested = $false
-        configured_H_us = 17167; harness_source_revision = $binding.source_revision
-        harness_source_tree_sha = $binding.source_tree; harness_binary_sha256 = $binding.binary_sha256
-        cargo_lock_sha256 = $binding.cargo_lock_sha256; execution_admission_status = 'APPROVED_FOR_THIS_ROW'
-        receiver_runtime_admission = [pscustomobject]@{
-            status = 'FRESH_IDENTITY_VERIFIED_BEFORE_SENDER_LAUNCH'; role = 'ReceiveOnly'
-            target_class = 'project-owned-non-game-receive-only'
-            target_name = 'Sky Auto Player — Native Acceptance Sink'; game_target = $false
-            pid = 4242; hwnd = 123456L; process_start_time_filetime = 134100000000000000L
-            event_log_id = 'native-v1-projection-test'; observer_version = 'scheduler-receiveonly-queue-v3-compat3'
-            session_id = 1; manual_foreground_only = $true; automatic_activation_requested = $false
-            machine_context = $machine
-        }
-    }
-    $invocation = [pscustomobject]@{
-        run_id = $runId; harness_source_role = $case.role
-        harness_source_revision = $binding.source_revision; harness_source_tree_sha = $binding.source_tree
-        harness_binary_sha256 = $binding.binary_sha256; harness_manifest_sha256 = $manifestSha
-        receiveonly_observer_version = 'scheduler-receiveonly-queue-v3-compat3'; report_window_match = $true
-    }
-    $telemetry = [pscustomobject]@{
-        schema_version = 28; qpc_frequency_hz = $frequency; attempted = 300; accepted = 300
-        truncated = $false; dropped = 0; observer_queue_dropped = 0
-        records = $trace.ToArray(); up_slot_accounting_status = 'valid'
-        up_slot_records_expected = 150; up_slot_records_dropped = 0
-        up_slot_records_not_captured_by_mode = 0; up_slot_records = $upSlots.ToArray()
-        timing_semantics = [pscustomobject]@{ sender_completion_boundary = 'sendinput_completion_qpc' }
-    }
-    $details = [pscustomobject]@{
-        expected_sink_event_count = 300; observed_sink_event_count = 300
-        active_count = 0; possibly_active_count = 0; final_release_obligation_mask = 0
-        production_hold_floor_violation_count = 0; production_forensics_anomaly_count = 0
-        production_structural_anomaly_count = 0; production_same_key_overlap_forensics_count = 0
-        production_anchor_overwrite_count = 0; production_unmatched_up_count = 0
-        keys_dropped = 0; chord_split_events = 0; sendinput_partial_events = 0
-        sendinput_zero_progress_failures = 0; precision_packet_attempts = 300
-        expected_down_key_count = 150; expected_up_key_count = 150
-        scenario_hold_us = 17167; native_timing_telemetry_available = $true
-        native_timing_telemetry = $telemetry
-    }
-    $report = [pscustomobject]@{ run_id = $runId; scenario = $case.scenario; status = 'PASS'; details = $details }
-    $window = [pscustomobject]@{
-        sequence_contiguous = $true; report_window_match = $true; event_log_id = 'native-v1-projection-test'
-        expected_event_count = 300; observed_event_count = 300; raw_events = $events.ToArray()
-    }
-    $observer = [pscustomobject]@{
-        qpc_frequency_hz = $frequency; schema_version = 1; run_id = $runId; role = 'ReceiveOnly'
-        event_log_id = 'native-v1-projection-test'; observer_mode = 'SchedulerQueuedV3Compat3'
-        observer_version = 'scheduler-receiveonly-queue-v3-compat3'; queue_overflow = $false
-        queue_dropped = 0; writer_failures = 0; observer_internal_failures = 0
-        events_seen = 300; events_enqueued = 300; events_written = 300; queue_drained = $true
-        stream_header_flushed = $true; events_flushed = $true; observer_startup_failures = 0
-        handler_latency_count = 300; handler_latency_sample_count = 300; handler_latency_sample_dropped = 0
-        handler_latency_p50_us = 10; handler_latency_p95_us = 20; handler_latency_p99_us = 30
-        handler_latency_max_us = 40
-    }
-    [pscustomobject]@{
-        Case = $case; RunConfig = $runConfig; Invocation = $invocation; Report = $report
-        Window = $window; Observer = $observer; RoleBinding = $binding
-        ManifestSha256 = $manifestSha; PlanSha256 = $nativePlanHash; ReceiptSha256 = '9' * 64
-    }
-}
-function Copy-NativeRunEvidenceProjectionFixture {
-    param([Parameter(Mandatory)] $Fixture)
-    $Fixture | ConvertTo-Json -Depth 32 | ConvertFrom-Json
-}
-$nativeRunEvidenceFixture = New-NativeRunEvidenceProjectionFixture
-$nativeRunEvidenceProjection = Assert-NativeInputLifecycleV1RunEvidence `
-    -Case $nativeRunEvidenceFixture.Case -RunConfig $nativeRunEvidenceFixture.RunConfig `
-    -Invocation $nativeRunEvidenceFixture.Invocation -Report $nativeRunEvidenceFixture.Report `
-    -Window $nativeRunEvidenceFixture.Window -ObserverSummary $nativeRunEvidenceFixture.Observer `
-    -RoleBinding $nativeRunEvidenceFixture.RoleBinding -ExpectedStage Canary `
-    -ExpectedPlanSha256 $nativeRunEvidenceFixture.PlanSha256 `
-    -ExpectedManifestSha256 $nativeRunEvidenceFixture.ManifestSha256 `
-    -ExpectedApprovalReceiptSha256 $nativeRunEvidenceFixture.ReceiptSha256
-if ($nativeRunEvidenceProjection.case_id -ne $nativeCanaryCaseId -or
-    $nativeRunEvidenceProjection.receiver_metrics.per_key_receive_hold_us.sample_count -ne 150 -or
-    $nativeRunEvidenceProjection.receiver_metrics.chord_common_receive_hold_us.sample_count -ne 150) {
-    throw 'NativeInputLifecycleV1 no-launch run-evidence projection lost paired authored/receiver metrics'
-}
-$nativeBadHoldFixture = Copy-NativeRunEvidenceProjectionFixture $nativeRunEvidenceFixture
-$nativeBadHoldFixture.Report.details.native_timing_telemetry.up_slot_records[0].up_not_before_offset_ticks--
-$nativeBadHoldRejected = $false
-try {
-    Assert-NativeInputLifecycleV1RunEvidence -Case $nativeBadHoldFixture.Case -RunConfig $nativeBadHoldFixture.RunConfig `
-        -Invocation $nativeBadHoldFixture.Invocation -Report $nativeBadHoldFixture.Report -Window $nativeBadHoldFixture.Window `
-        -ObserverSummary $nativeBadHoldFixture.Observer -RoleBinding $nativeBadHoldFixture.RoleBinding `
-        -ExpectedStage Canary -ExpectedPlanSha256 $nativeBadHoldFixture.PlanSha256 `
-        -ExpectedManifestSha256 $nativeBadHoldFixture.ManifestSha256 `
-        -ExpectedApprovalReceiptSha256 $nativeBadHoldFixture.ReceiptSha256 | Out-Null
-} catch { $nativeBadHoldRejected = $true }
-$nativeBadForegroundFixture = Copy-NativeRunEvidenceProjectionFixture $nativeRunEvidenceFixture
-$nativeBadForegroundFixture.Window.raw_events[0].foreground_pid = 99
-$nativeBadForegroundRejected = $false
-try {
-    Assert-NativeInputLifecycleV1RunEvidence -Case $nativeBadForegroundFixture.Case -RunConfig $nativeBadForegroundFixture.RunConfig `
-        -Invocation $nativeBadForegroundFixture.Invocation -Report $nativeBadForegroundFixture.Report -Window $nativeBadForegroundFixture.Window `
-        -ObserverSummary $nativeBadForegroundFixture.Observer -RoleBinding $nativeBadForegroundFixture.RoleBinding `
-        -ExpectedStage Canary -ExpectedPlanSha256 $nativeBadForegroundFixture.PlanSha256 `
-        -ExpectedManifestSha256 $nativeBadForegroundFixture.ManifestSha256 `
-        -ExpectedApprovalReceiptSha256 $nativeBadForegroundFixture.ReceiptSha256 | Out-Null
-} catch { $nativeBadForegroundRejected = $true }
-$nativeDuplicateUpSlotFixture = Copy-NativeRunEvidenceProjectionFixture $nativeRunEvidenceFixture
-$nativeDuplicateUpSlotFixture.Report.details.native_timing_telemetry.up_slot_records[1].trace_record_index = 1
-$nativeDuplicateUpSlotFixture.Report.details.native_timing_telemetry.up_slot_records[1].slot = 0
-$nativeDuplicateUpSlotFixture.Report.details.native_timing_telemetry.up_slot_records[1].scan_code = 0x15
-$nativeDuplicateUpSlotFixture.Report.details.native_timing_telemetry.up_slot_records[1].source_action_index = 0
-$nativeDuplicateUpSlotRejected = $false
-try {
-    Assert-NativeInputLifecycleV1RunEvidence -Case $nativeDuplicateUpSlotFixture.Case -RunConfig $nativeDuplicateUpSlotFixture.RunConfig `
-        -Invocation $nativeDuplicateUpSlotFixture.Invocation -Report $nativeDuplicateUpSlotFixture.Report -Window $nativeDuplicateUpSlotFixture.Window `
-        -ObserverSummary $nativeDuplicateUpSlotFixture.Observer -RoleBinding $nativeDuplicateUpSlotFixture.RoleBinding `
-        -ExpectedStage Canary -ExpectedPlanSha256 $nativeDuplicateUpSlotFixture.PlanSha256 `
-        -ExpectedManifestSha256 $nativeDuplicateUpSlotFixture.ManifestSha256 `
-        -ExpectedApprovalReceiptSha256 $nativeDuplicateUpSlotFixture.ReceiptSha256 | Out-Null
-} catch { $nativeDuplicateUpSlotRejected = $true }
-if (-not $nativeBadHoldRejected -or -not $nativeBadForegroundRejected -or -not $nativeDuplicateUpSlotRejected) {
-    throw 'NativeInputLifecycleV1 no-launch evidence validation accepted a mutated completion-H floor, duplicate Up slot, or receiver foreground identity'
-}
-
-$nativeCaseRunnerSourceForGate = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'run_native_acceptance_case.ps1') -Raw
-$nativeOuterGateIndex = $playbackCoreRunnerSource.IndexOf('$verifiedIssueEvidence = Get-NativeInputLifecycleV1VerifiedIssueEvidence', [System.StringComparison]::Ordinal)
-$nativeOutputCreationIndex = $playbackCoreRunnerSource.IndexOf('if (-not $PlanOnly -and $isNativeInputLifecycleV1 -and -not (Test-Path -LiteralPath $evidenceRoot))', [System.StringComparison]::Ordinal)
-$nativeChildStartIndex = $nativeCaseRunnerSourceForGate.IndexOf('$sinkProcess = Start-Process', [System.StringComparison]::Ordinal)
-$nativeCaseGateIndex = $nativeCaseRunnerSourceForGate.IndexOf('$nativeExecutionIssueEvidence = Get-NativeInputLifecycleV1VerifiedIssueEvidence', [System.StringComparison]::Ordinal)
-$nativeFinalGateIndex = $nativeCaseRunnerSourceForGate.LastIndexOf('$latestIssueEvidence = Get-NativeInputLifecycleV1VerifiedIssueEvidence', [System.StringComparison]::Ordinal)
-$nativeHarnessLaunchIndex = $nativeCaseRunnerSourceForGate.IndexOf('& $harness @harnessArgs', [System.StringComparison]::Ordinal)
-if ($nativeOuterGateIndex -lt 0 -or $nativeOutputCreationIndex -le $nativeOuterGateIndex -or
-    $nativeCaseGateIndex -lt 0 -or $nativeChildStartIndex -lt $nativeCaseGateIndex -or
-    $nativeFinalGateIndex -lt $nativeChildStartIndex -or $nativeHarnessLaunchIndex -lt $nativeFinalGateIndex -or
-    -not $nativeCaseRunnerSourceForGate.Contains('process_start_time_filetime') -or
-    -not $nativeCaseRunnerSourceForGate.Contains('probeWindow.OwnerPid')) {
-    throw 'NativeInputLifecycleV1 execution gates do not independently bind approvals and fresh receiver/probe identity before output and sender launch'
-}
-$nativeEntryGateOutput = Join-Path $env:TEMP ('dispatch06-native-denied-' + [guid]::NewGuid().ToString('N'))
-$nativeEntryGateRejected = $false
-try {
-    & (Join-Path $PSScriptRoot 'qualify_dispatch_core.ps1') `
-        -QualificationProfile NativeInputLifecycleV1 -Stage Canary `
-        -CandidateManifest (Join-Path $env:TEMP 'dispatch06-unread-candidate-manifest.json') `
-        -OutputRoot $nativeEntryGateOutput
-} catch {
-    $nativeEntryGateRejected = $_.Exception.Message -match 'execution is default-denied'
-}
-if (-not $nativeEntryGateRejected -or (Test-Path -LiteralPath $nativeEntryGateOutput)) {
-    throw 'NativeInputLifecycleV1 actual CLI entry did not deny missing external authorization before creating output'
 }
 $pclRevision = '1111111111111111111111111111111111111111'
 $pclTree = '2222222222222222222222222222222222222222'

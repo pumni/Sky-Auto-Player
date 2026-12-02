@@ -499,10 +499,6 @@ function Assert-PlaybackCoreLifecycleManifestIdentity {
         throw 'V1/V2 PlaybackCoreLifecycle manifests must not carry V3 successor-lineage fields'
     }
 
-    if ($profile.Version -eq 5 -and $cargoLockSha256 -ne $profile.BaselineCargoLockSha256) {
-        throw 'NativeInputLifecycleV1 manifest Cargo.lock hash must match the immutable pre-WP1 baseline lock'
-    }
-
     if ($profile.Version -eq 4) {
         $widths = @((Get-ManifestProperty $qualificationPlan 'characterization_widths'))
         $widthOrders = @((Get-ManifestProperty $qualificationPlan 'characterization_width_order'))
@@ -527,46 +523,6 @@ function Assert-PlaybackCoreLifecycleManifestIdentity {
             throw 'PlaybackCoreLifecycleV4 minimal receiver artifact or counterbalanced characterization plan is invalid'
         }
     }
-    if ($profile.Version -eq 5) {
-        $widths = @((Get-ManifestProperty $qualificationPlan 'characterization_widths'))
-        $loads = @((Get-ManifestProperty $qualificationPlan 'loads'))
-        $workloads = @((Get-ManifestProperty $qualificationPlan 'performance_workloads'))
-        $safetyScenarios = @((Get-ManifestProperty $qualificationPlan 'safety_scenarios'))
-        $widthOrder = @((Get-ManifestProperty $qualificationPlan 'characterization_width_order'))
-        $statistics = @((Get-ManifestProperty $qualificationPlan 'statistics'))
-        $metrics = @((Get-ManifestProperty $qualificationPlan 'metrics'))
-        $widthsMatch = $widths.Count -eq $profile.CharacterizationWidths.Count -and
-            (@(Compare-Object -ReferenceObject @($profile.CharacterizationWidths) -DifferenceObject $widths -SyncWindow 0)).Count -eq 0
-        $loadsMatch = $loads.Count -eq $profile.LoadCells.Count -and
-            (@(Compare-Object -ReferenceObject @($profile.LoadCells) -DifferenceObject $loads -SyncWindow 0)).Count -eq 0
-        $workloadsMatch = $workloads.Count -eq $profile.PerformanceWorkloads.Count -and
-            (@(Compare-Object -ReferenceObject @($profile.PerformanceWorkloads) -DifferenceObject $workloads -SyncWindow 0)).Count -eq 0
-        $safetyMatch = $safetyScenarios.Count -eq $profile.SafetyScenarios.Count -and
-            (@(Compare-Object -ReferenceObject @($profile.SafetyScenarios) -DifferenceObject $safetyScenarios -SyncWindow 0)).Count -eq 0
-        $widthOrderMatch = $widthOrder.Count -eq $profile.CharacterizationWidthOrder.Count -and
-            (@(Compare-Object -ReferenceObject @($profile.CharacterizationWidthOrder) -DifferenceObject $widthOrder -SyncWindow 0)).Count -eq 0
-        $statisticsMatch = $statistics.Count -eq $profile.Statistics.Count -and
-            (@(Compare-Object -ReferenceObject @($profile.Statistics) -DifferenceObject $statistics -SyncWindow 0)).Count -eq 0
-        $metricsMatch = $metrics.Count -eq $profile.Metrics.Count -and
-            (@(Compare-Object -ReferenceObject @($profile.Metrics) -DifferenceObject $metrics -SyncWindow 0)).Count -eq 0
-        if (-not $widthsMatch -or -not $loadsMatch -or -not $workloadsMatch -or
-            -not $safetyMatch -or -not $widthOrderMatch -or -not $statisticsMatch -or -not $metricsMatch -or
-            (Get-ManifestProperty $qualificationPlan 'pair_count') -ne $profile.PairCount -or
-            (Get-ManifestProperty $qualificationPlan 'pair_order') -cne $profile.PairOrder -or
-            (Get-ManifestProperty $qualificationPlan 'sample_seconds') -ne $profile.SampleSeconds -or
-            (Get-ManifestProperty $qualificationPlan 'characterization_pairs_per_width_load_cell') -ne $profile.CharacterizationPairsPerWidthLoadCell -or
-            (Get-ManifestProperty $qualificationPlan 'characterization_onset_count') -ne 150 -or
-            (Get-ManifestProperty $qualificationPlan 'characterization_cadence_us') -ne 100000 -or
-            (Get-ManifestProperty $qualificationPlan 'native_status') -cne 'NOT_RUN' -or
-            $null -ne (Get-ManifestProperty $qualificationPlan 'timing_receiver') -or
-            (Get-ManifestProperty $qualificationPlan 'physical_execution_status') -ne 'LOCKED_NO_EXECUTION_ENTRY' -or
-            (Get-ManifestProperty $qualificationPlan 'authored_stream_parity_contract') -ne $profile.AuthoredStreamParityContract -or
-            (Get-ManifestProperty $qualificationPlan 'authored_stream_parity_status') -ne 'REQUIRES_BOTH_ROLE_PLAN_DIGEST_PREFLIGHT' -or
-            (Get-ManifestProperty $Manifest 'minimal_receiver_path') -or
-            (Get-ManifestProperty $Manifest 'minimal_receiver_sha256')) {
-            throw 'NativeInputLifecycleV1 manifest must bind its exact workload matrix, provenance, authored-stream contract, and unconditional execution lock without a receiver artifact'
-        }
-    }
 
     foreach ($checkout in @($sourceCheckout, $runnerCheckout)) {
         foreach ($key in @('root', 'top_level', 'git_dir', 'git_common_dir', 'revision', 'tree', 'branch', 'clean')) {
@@ -586,7 +542,7 @@ function Assert-PlaybackCoreLifecycleManifestIdentity {
     if ($ExpectedRole -eq 'Candidate' -and $sourceRoot -ne $runnerRoot) {
         throw 'PlaybackCoreLifecycle candidate source must be the exact runner checkout'
     }
-    $expectedCargoLockPath = [System.IO.Path]::GetFullPath((Join-Path $sourceRoot $(if ($profile.Version -in @(4, 5)) { 'Cargo.lock' } else { 'rust\Cargo.lock' })))
+    $expectedCargoLockPath = [System.IO.Path]::GetFullPath((Join-Path $sourceRoot $(if ($profile.Version -eq 4) { 'Cargo.lock' } else { 'rust\Cargo.lock' })))
     if ($profile.Version -eq 3) {
         Assert-PlaybackCoreLifecycleV3LockfileBytes -RepositoryRoot $sourceRoot -SourceRole $ExpectedRole | Out-Null
     }
@@ -833,7 +789,7 @@ function Assert-ImmutableHarnessManifestIntegrity {
             }
         }
     }
-    if ((Get-ManifestProperty $Manifest 'qualification_profile') -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'NativeInputLifecycleV1')) {
+    if ((Get-ManifestProperty $Manifest 'qualification_profile') -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')) {
         Assert-PlaybackCoreLifecycleManifestIdentity -Manifest $Manifest -ExpectedRole ([string](Get-ManifestProperty $Manifest 'source_role')) | Out-Null
         $manifestOutputRoot = [System.IO.Path]::GetFullPath([string](Get-ManifestProperty $Manifest 'output_root'))
         if (-not [string]::Equals($manifestOutputRoot, [System.IO.Path]::GetDirectoryName($manifestFullPath), [System.StringComparison]::OrdinalIgnoreCase)) {
