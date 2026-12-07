@@ -95,6 +95,7 @@ pub struct ProductionDispatchTestHarness {
     pub(crate) observer: crate::engine::worker::dispatch::PendingObservationQueue,
     pub(crate) interrupt: Arc<OwnedEvent>,
     mock_sender_start_qpc: Arc<AtomicU64>,
+    mock_sender_live_clock_for_benchmark: Arc<AtomicBool>,
 }
 
 impl ProductionDispatchTestHarness {
@@ -126,12 +127,16 @@ impl ProductionDispatchTestHarness {
         hwnd: isize,
         authority: Arc<sky_dispatch_win32::focus::WindowIdentityAuthority>,
     ) -> Self {
-        Self::create_with_frequency_and_owner(
+        let mut harness = Self::create_with_frequency_and_owner(
             chords,
             qpc_frequency_checked().expect("QPC frequency"),
             Some((hwnd, authority)),
         )
-        .expect("live-window mock harness construction")
+        .expect("live-window mock harness construction");
+        harness
+            .mock_sender_live_clock_for_benchmark
+            .store(true, Ordering::Release);
+        harness
     }
 
     pub fn new_lifecycle_sequence_for_test(
@@ -308,6 +313,7 @@ impl ProductionDispatchTestHarness {
                     .ok_or_else(|| "failed to create test interrupt event".to_string())?,
             ),
             mock_sender_start_qpc: Arc::new(AtomicU64::new(0)),
+            mock_sender_live_clock_for_benchmark: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -589,13 +595,18 @@ impl ProductionDispatchTestHarness {
         let captured = Arc::new(Mutex::new(Vec::with_capacity(8)));
         let capture = Arc::clone(&captured);
         let sender_start = Arc::clone(&self.mock_sender_start_qpc);
+        let live_clock_for_benchmark = Arc::clone(&self.mock_sender_live_clock_for_benchmark);
         let latencies = Arc::new(latency_us.to_vec());
         let next_latency = Arc::new(AtomicUsize::new(0));
         let clock = self.resources.clock;
         self.resources.backend.set_packet_emitter(move |packet| {
             let index = next_latency.fetch_add(1, Ordering::Relaxed);
             let latency_us = latencies.get(index).copied().unwrap_or(0);
-            let started_ticks = QpcTicks::from_raw(sender_start.load(Ordering::Acquire));
+            let started_ticks = if live_clock_for_benchmark.load(Ordering::Acquire) {
+                clock.now().expect("live mock sender start QPC")
+            } else {
+                QpcTicks::from_raw(sender_start.load(Ordering::Acquire))
+            };
             let completed_ticks = started_ticks
                 .checked_add_duration(
                     clock

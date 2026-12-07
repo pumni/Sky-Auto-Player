@@ -1162,8 +1162,6 @@ fn wp1r_dispatch_unmeasured_candidate(
     harness: &mut ProductionDispatchTestHarness,
     candidate: crate::engine::worker::DispatchCandidate,
 ) {
-    let sender_start = harness.qpc_now_for_test().expect("mock sender start");
-    harness.set_mock_sender_start_qpc_for_test(sender_start);
     assert_eq!(
         harness.dispatch_candidate_for_test(candidate, false),
         crate::engine::worker::DispatchOutcome::Dispatched,
@@ -1277,7 +1275,6 @@ fn wp1r_measured_direct_gate_sample(
     sky_dispatch_win32::focus::reset_foreground_query_count();
     sky_dispatch_win32::focus::reset_process_identity_counts_for_test();
     sky_dispatch_win32::input::reset_async_key_state_query_count_for_test();
-    harness.set_mock_sender_start_qpc_for_test(clock.now().expect("measured mock sender start"));
     assert_eq!(
         harness.dispatch_candidate_for_test(candidate, true),
         crate::engine::worker::DispatchOutcome::Dispatched,
