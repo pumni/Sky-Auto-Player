@@ -348,3 +348,207 @@ measurement decisions are resolved; only then dispatch a separately
 authorized package. Native ReceiveOnly: **NOT RUN**. Live Sky gameplay:
 **NOT RUN**. CI is informational and is queried for the exact pushed HEAD in
 the PR handoff.
+
+## WP1-R superseding correction (append-only)
+
+This section supersedes the preceding C5 worker observer labels, inherited
+wait-policy characterization, short worker cases, and incomplete F1–F6
+baseline. The preceding report remains unchanged as revision-bound C5 history;
+its values and conclusions are not WP1-R evidence.
+
+### Source and synchronization
+
+- Reviewed C5: `48b9a8d00455eb255c8196d0b6652f8e39534c41`.
+- Leader-review `origin/main`: `33d4b07367d6726613bad1f4e6c495cb19c6d1d0`.
+- Ordinary merge commit: `ae02b6f411d91b4c54059f3b4dff92fd503e4a10`, tree
+  `a774da4ba1ce8e2072af6c22be0ab4136ae7b24b`, with C5 and that `main` as its
+  parents. Fetched `origin/main` again before handoff; it remained the same
+  SHA and is an ancestor of the branch.
+- Rust and Cargo remain pinned to `1.100.1`.
+- Main already contains `serde_json 1.0.157` and the related cargo-vet audit.
+  No serde update or duplicate audit was made. Relative to `origin/main`, the
+  only `Cargo.lock` change is removal of the `sky_dispatch_win32` edge from
+  `sky_native_adapters`; `supply-chain/audits.toml` has no branch delta.
+- Worker measurements were captured at
+  `d0bf1a6df06e1356dab8248206122b3c39d9b3e4` (tree
+  `d95b0efc1382029332755aed1ca3635b9ab6eb0c`). The later `c70b9def` change
+  made the outer elapsed and process-CPU field names spell out their existing
+  pre-plan through telemetry-extraction interval; it did not change that
+  interval or worker policy. The corrected foreground run passed at
+  `0a8fccbd448623344e547e6405d3bd0123cbbd72`.
+
+### Corrected worker benchmark
+
+The corrected worker case sets `DispatchProfile::Production`, clears the
+test spin-threshold override, and selects `ProductionFixed`. Before creating
+each session it checks `EffectiveRuntimePolicy`; after session creation it
+asserts effective observer state, telemetry mode/capacity, the effective
+`1000 us` spin threshold, and acquired `event+high_resolution_timer` strategy.
+The labels are `qualification_observer_off` and
+`qualification_observer_on`; each agrees with effective policy. The old
+`observer_off` label and inherited `LegacyTestWideSpin` `20000 us` setting are
+not used. The existing correctness-test option helper was not changed; these
+overrides live only in the benchmark case.
+
+The run completed 132 sessions: 96 quiet and 36 with bounded load. Each
+condition has six balanced AB/BA observer pairs, 150 authored onsets per
+session, mock transport, validated packet order/status/release obligations,
+zero observer drops, and zero physical `SendInput` calls. Width 1 includes
+dense and sparse cases; widths 5 and 15 include dense, sparse, and mixed
+cases. The bounded-load cases use width 15 for all three workloads. The load
+thread is unpinned and alternates 5 ms busy / 5 ms sleeping, approximately
+half of one logical core.
+
+The timing comparison below is descriptive. Full-session time starts before
+plan construction and ends after join, snapshot, and telemetry extraction;
+the paired delta also includes harness work. Playback-wall deltas are small
+and variable. These measurements do not establish a causal observer cost or
+speedup. Worker CPU is the dispatch worker thread. Process CPU covers the
+pre-plan through telemetry-extraction interval, including harness and bounded
+load-thread work. The spin fraction is time spent spinning divided by playback
+wall time; it is not CPU utilization.
+
+| Load | Width | Workload | Packets/run | Paired full-session delta, median (range) us | Paired playback-wall delta, median us | Worker CPU, observer-on median (range) us | Process CPU, observer-on median us | Spin fraction, observer-on ppm |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quiet | 1 | Dense | 300 | 82,217 (78,637–83,449) | 1,544 | 117,188 (93,750–140,625) | 296,875 | 35,112 |
+| Quiet | 1 | Sparse | 300 | 81,282 (78,251–97,026) | 1,234 | 117,188 (0–453,125) | 718,750 | 12,138 |
+| Quiet | 5 | Dense | 300 | 98,368 (94,107–102,120) | 2,396 | 101,562 (62,500–140,625) | 273,438 | 35,168 |
+| Quiet | 5 | Sparse | 300 | 95,395 (94,580–97,881) | 1,177 | 429,688 (0–468,750) | 976,562 | 12,157 |
+| Quiet | 5 | Mixed | 226 | 66,910 (64,920–68,125) | 562 | 85,938 (62,500–125,000) | 390,625 | 6,987 |
+| Quiet | 15 | Dense | 300 | 134,739 (131,687–161,051) | 1,973 | 93,750 (93,750–140,625) | 351,562 | 35,108 |
+| Quiet | 15 | Sparse | 300 | 132,584 (130,429–162,911) | 942 | 203,125 (0–453,125) | 859,375 | 12,194 |
+| Quiet | 15 | Mixed | 226 | 86,498 (84,776–92,130) | 434 | 54,688 (31,250–93,750) | 367,188 | 6,891 |
+| Bounded load | 15 | Dense | 300 | 155,267 (148,518–162,267) | 2,049 | 101,562 (78,125–156,250) | 1,718,750 | 36,552 |
+| Bounded load | 15 | Sparse | 300 | 146,221 (144,607–150,737) | 972 | 101,562 (0–437,500) | 7,851,562 | 12,664 |
+| Bounded load | 15 | Mixed | 226 | 96,242 (89,973–98,886) | 894 | 78,125 (62,500–125,000) | 3,453,125 | 7,392 |
+
+Observer-on event quantiles below are computed per run and summarized across
+the six run quantiles; runs and widths are never pooled. The `max` column is
+the largest event maximum among the six runs. Wake-to-gate statistics include
+only available wake timestamps at or before target crossing. The raw-file
+audit separately counts before/at/after and missing timestamps: every
+available wake was before target; there were zero at-target and zero
+after-target wakes. Each dense condition has 906 available of 1,800 packets
+(894 missing); each mixed condition has 456 of 1,356 packets (900 missing);
+each sparse condition has 1,800 of 1,800 available. No condition had a
+missing target timestamp.
+
+| Load | Width | Workload | Wake to final-gate start p50 / p95 / p99 / max us | Final-gate duration p50 / p95 / p99 / max us |
+| --- | ---: | --- | --- | --- |
+| Quiet | 1 | Dense | 36.5 / 50.5 / 55 / 114 | 4 / 7.5 / 9 / 70 |
+| Quiet | 1 | Sparse | 36 / 48 / 53 / 154 | 7 / 14.5 / 16 / 110 |
+| Quiet | 5 | Dense | 38.5 / 52 / 59 / 78 | 4 / 8 / 10 / 31 |
+| Quiet | 5 | Sparse | 36 / 50 / 54 / 104 | 7 / 13.5 / 16 / 34 |
+| Quiet | 5 | Mixed | 34 / 47 / 54 / 79 | 7 / 13 / 16 / 111 |
+| Quiet | 15 | Dense | 42 / 58 / 61 / 335 | 4 / 8.5 / 10 / 23 |
+| Quiet | 15 | Sparse | 37 / 52.5 / 58.5 / 86 | 7 / 13.5 / 16 / 41 |
+| Quiet | 15 | Mixed | 33 / 48 / 53 / 60 | 8 / 13 / 16 / 28 |
+| Bounded load | 15 | Dense | 35 / 52 / 60.5 / 78 | 4 / 7 / 8.5 / 11 |
+| Bounded load | 15 | Sparse | 31.5 / 49.5 / 59.5 / 147 | 7 / 12 / 15 / 26 |
+| Bounded load | 15 | Mixed | 28.5 / 42.5 / 52.5 / 60 | 6 / 11.5 / 14.5 / 41 |
+
+The 66 external observer-on telemetry files contain 13,512 quiet and 4,956
+bounded-load packet records. Mixed cases use a calibrated synthetic 25 ms
+mock completion offset: their `pre-call` to mock-completion median is about
+25.4 ms. It is mock transport time, not receiver or physical input latency.
+The [worker summary](WP1-R-worker-summary.json) contains all per-condition
+paired values, run quantiles, policy checks, and wake-availability counts.
+
+### Foreground and admission baseline
+
+The visible project window was manually focused by the owner. The probe
+verified project ownership in memory; no HWND, PID, title, or process identity
+is included in this report or its tracked summaries. No focus override,
+`SetForegroundWindow`, input capture, or physical `SendInput` was used.
+QPC frequency was 10 MHz (0.1 us per tick). Each F1–F4 group warms each API
+256 times, then measures 1,000 blocks of 16 calls. Fractional per-call QPC
+ticks are retained from block totals; QPC-pair overhead is reported and not
+subtracted. The table shows p50 / p95 / p99 / maximum per-call us. Because a
+single QPC tick is 0.1 us, values below that are block-average estimates, not
+individually resolvable calls.
+
+| Load | F1 GetForegroundWindow | F2 fresh HWND/PID match | F3 retained liveness | F4 liveness + five real modifier queries |
+| --- | --- | --- | --- | --- |
+| Quiet | 0.025 / 0.025 / 0.031 / 0.038 | 0.119 / 0.125 / 0.150 / 0.400 | 0.244 / 0.250 / 0.250 / 0.469 | 1.688 / 1.781 / 5.419 / 39.425 |
+| Bounded load | 0.025 / 0.031 / 0.031 / 0.363 | 0.106 / 0.131 / 0.150 / 0.169 | 0.244 / 0.250 / 0.294 / 0.819 | 1.750 / 1.763 / 1.988 / 3.581 |
+
+F2 made exactly 16,000 timed foreground queries and 16,000 owner-PID queries
+per group; its 1,000 separate focus-stability checks bring foreground calls
+to 17,000. F3 made 16,000 retained liveness checks using
+`WaitForSingleObject`, with zero `GetProcessTimes` calls. F4 made 16,000
+liveness checks and 80,000 actual `GetAsyncKeyState` queries. QPC-pair
+overhead was p50 0 and p95/p99 1 tick (0.1 us).
+
+F5/F6 used the existing production dispatch test harness, real foreground and
+owner authority, real modifier APIs, and mock packet transport. There are 100
+healthy samples per Down, Up-only, and Mixed gate. Every measured gate made
+one foreground-owner query and one retained process-liveness check backed by
+one `WaitForSingleObject`; Down and Mixed each made five modifier queries,
+and Up-only made zero. All packet statuses were complete and physical calls
+were zero. Quantiles are p50 / p95 / p99 / max us:
+
+| Packet type | Final-gate duration | Candidate-to-pre-call | Gate-end to pre-call |
+| --- | --- | --- | --- |
+| Down | 34.6 / 44.1 / 145.1 / 239.8 | 44.4 / 56 / 158.8 / 259.1 | 1.3 / 1.8 / 9.3 / 11.5 |
+| Up-only | 24.9 / 30.1 / 30.8 / 44.5 | 85 / 93.8 / 94.8 / 138.3 | 6.6 / 8 / 8.1 / 11 |
+| Mixed | 59.1 / 173.9 / 289.7 / 313.5 | 120.7 / 238.1 / 356.4 / 379.8 | 7 / 7.9 / 8.8 / 43.6 |
+
+The candidate-to-pre-call interval begins before scheduler evaluation and
+candidate preparation. Mock completion was immediate in these F5/F6 samples.
+A deliberately wrong expected owner PID for the same actual project window
+was rejected in a separate negative control (one foreground query, one owner
+query); it is not part of healthy timing. The Mixed modifier-block fallback
+was not exercised. The [foreground summary](WP1-R-foreground-summary.json)
+and [sanitized representative samples](WP1-R-representative-samples.json)
+include the recorded counts and sample boundaries without window identity.
+
+The initial foreground pass used integer division for the 16-call block
+averages and is invalid; its F1 zero value is withdrawn. Its raw artifact is
+preserved externally and hashed in the
+[external artifact manifest](WP1-R-external-artifact-manifest.json). One
+subsequent harness attempt stopped before writing raw samples because an
+unmeasured Mixed cleanup requested an Up before the production scheduler's
+release deadline. The setup-only cleanup margin was increased and the complete
+corrected run then passed. Neither excluded attempt contributes timing rows.
+
+### Dependency and deletion audit
+
+- Removed the unused direct `sky_dispatch_win32` dependency from
+  `sky_native_adapters` and its single `Cargo.lock` package edge. The locked
+  all-features tree for `sky_native_adapters` passes and contains no such
+  dependency; `rg -n 'sky_dispatch_win32' crates/sky_native_adapters` returns
+  no matches. The offline adapter crate check passed before commit.
+- Removed the obsolete `wp1_matrix` bench target and
+  `crates/sky_dispatch_win32/benches/wp1_matrix.rs` (610 lines). The exact
+  residual search
+  `rg -n --glob '!docs/evidence/**' --glob '!target/**' 'wp1_matrix|wp1_full_worker_nonphysical_benchmark_when_enabled|SKY_WP1_WORKER_BENCH|run_wp1_worker_case' crates apps scripts .github Cargo.toml`
+  returns no matches.
+- `wait_for_hint` is retained: the production consumer remains
+  `apps/desktop/src-tauri/src/native_runtime/playback/retirement.rs:290`,
+  alongside its declaration and unit test.
+- Old references in this file's C5 section remain intentionally as historical
+  evidence. They are not current benchmark code or current residuals.
+
+### Verification
+
+| Command | Result |
+| --- | --- |
+| `cargo test --locked --manifest-path Cargo.toml -p sky_player --features test-support wp1r_corrected_worker_nonphysical_benchmark_when_enabled -- --nocapture --test-threads=1` | Exit 0; corrected full matrix, 1 test passed. 96 quiet + 36 bounded-load sessions. |
+| `cargo test --locked --manifest-path Cargo.toml -p sky_player --features test-support wp1r_project_window_foreground_and_admission_baseline_when_enabled -- --nocapture --test-threads=1` | Exit 0 at the foreground source SHA above; 1 test passed, 300 direct gate samples. |
+| `node scripts/rust-pin.mjs verify` | Exit 0; rustc and cargo `1.100.1`. |
+| `cargo fmt --all -- --check` and `git diff --check` | Exit 0. |
+| `cargo tree --locked -e features --all-features -p sky_native_adapters` | Exit 0; no `sky_dispatch_win32` path. |
+| `cargo test --locked --manifest-path Cargo.toml -p sky_player --features test-support --test rt_dispatch_no_alloc -- --test-threads=1` | Exit 0; 8 passed. |
+| `cargo test --locked --manifest-path xtask/Cargo.toml audits::security::tests -- --test-threads=1` | Exit 0; 9 passed, 375 filtered. |
+| `cargo check --locked --manifest-path Cargo.toml -p sky_player -p sky_dispatch_win32 --all-targets --features sky_player/real-input-acceptance` | Exit 0; compile-only. Acceptance was not run. |
+| `pwsh -NoProfile -File scripts/test_qualify_dispatch_core_contracts.ps1` | Exit 0; parser, paired evidence/provenance, lifecycle, cleanup, fail-stop and related fixture contracts passed. |
+| Website with pinned Bun 1.4.4: frozen install, `check`, `lint`, `format:check`, `test:unit`, `build`, `verify:dist`, `verify:seo`, `test:e2e` | All exit 0; 10 unit tests and 117 E2E tests passed; 18 pages built; dist and SEO verification passed (0 SEO errors/warnings). Astro check reported 0 errors, 0 warnings, 1 hint. |
+| `cargo xtask check all` | Run after this append on the exact final tested SHA; its aggregate and nested results are recorded in the top-level WP1-R handoff on PR #713. No CI wait. |
+
+Full worker and foreground result summaries are tracked in this directory;
+full worker traces, command logs, and the invalid foreground pass remain
+external. The manifest hashes 73 external artifacts and records its own
+SHA-256 in the PR handoff. No compiler comparison or song corpus was rerun.
+Physical input, ReceiveOnly qualification, gameplay, and ETW capture remain
+**NOT RUN**; G3 remains open. No production timing, focus, hold, cleanup, or
+scheduling policy was changed.

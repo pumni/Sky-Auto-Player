@@ -1,0 +1,310 @@
+{
+  "schema_version": 1,
+  "measured_source_commit": "0a8fccbd448623344e547e6405d3bd0123cbbd72",
+  "measured_source_tree": "19eb3a263ed6ce7ad542bb546d477da4fb000650",
+  "test": "wp1r_project_window_foreground_and_admission_baseline_when_enabled",
+  "target": "visible project-owned window, manually focused; process/window identity verified in memory and omitted here",
+  "focus": {
+    "manual_focus_only": true,
+    "foreground_override_used": false,
+    "setforegroundwindow_used": false,
+    "input_capture_used": false
+  },
+  "qpc_frequency_hz": 10000000,
+  "qpc_tick_us": 0.1,
+  "per_call_method": "1000 blocks x 16 calls; aggregate QPC block ticks divided by 16 with fractional ticks retained; QPC pair overhead is reported and not subtracted",
+  "foreground_groups": [
+    {
+      "load_mode": "quiet",
+      "qpc_frequency_hz": 10000000,
+      "warmup_calls_per_api": 256,
+      "blocks": 1000,
+      "calls_per_block": 16,
+      "qpc_pair_overhead_ticks": {
+        "max": 1,
+        "p50": 0,
+        "p95": 1,
+        "p99": 1,
+        "sample_count": 1000
+      },
+      "f1_getforegroundwindow_per_call_qpc_ticks": {
+        "block_total_qpc_ticks": {
+          "max": 6,
+          "p50": 4,
+          "p95": 4,
+          "p99": 5,
+          "sample_count": 1000
+        },
+        "calls_per_block": 16,
+        "fractional_qpc_ticks_retained": true,
+        "max": 0.375,
+        "p50": 0.25,
+        "p95": 0.25,
+        "p99": 0.3125,
+        "sample_count": 1000
+      },
+      "f1_timed_calls": 16000,
+      "f1_focus_stability_calls": 1000,
+      "f2_hwnd_pid_match_per_call_qpc_ticks": {
+        "block_total_qpc_ticks": {
+          "max": 64,
+          "p50": 19,
+          "p95": 20,
+          "p99": 24,
+          "sample_count": 1000
+        },
+        "calls_per_block": 16,
+        "fractional_qpc_ticks_retained": true,
+        "max": 4.0,
+        "p50": 1.1875,
+        "p95": 1.25,
+        "p99": 1.5,
+        "sample_count": 1000
+      },
+      "f2_real_foreground_queries": 16000,
+      "f2_owner_pid_queries": 16000,
+      "f3_retained_liveness_per_call_qpc_ticks": {
+        "block_total_qpc_ticks": {
+          "max": 75,
+          "p50": 39,
+          "p95": 40,
+          "p99": 40,
+          "sample_count": 1000
+        },
+        "calls_per_block": 16,
+        "fractional_qpc_ticks_retained": true,
+        "max": 4.6875,
+        "p50": 2.4375,
+        "p95": 2.5,
+        "p99": 2.5,
+        "sample_count": 1000
+      },
+      "f3_waitforsingleobject_calls": 16000,
+      "f3_getprocesstimes_calls": 0,
+      "f4_liveness_plus_five_modifiers_per_call_qpc_ticks": {
+        "block_total_qpc_ticks": {
+          "max": 6308,
+          "p50": 270,
+          "p95": 285,
+          "p99": 867,
+          "sample_count": 1000
+        },
+        "calls_per_block": 16,
+        "fractional_qpc_ticks_retained": true,
+        "max": 394.25,
+        "p50": 16.875,
+        "p95": 17.8125,
+        "p99": 54.1875,
+        "sample_count": 1000
+      },
+      "f4_waitforsingleobject_calls": 16000,
+      "f4_getasynckeystate_calls": 80000
+    },
+    {
+      "load_mode": "one_core_approx_50pct_bounded",
+      "qpc_frequency_hz": 10000000,
+      "warmup_calls_per_api": 256,
+      "blocks": 1000,
+      "calls_per_block": 16,
+      "qpc_pair_overhead_ticks": {
+        "max": 1,
+        "p50": 0,
+        "p95": 1,
+        "p99": 1,
+        "sample_count": 1000
+      },
+      "f1_getforegroundwindow_per_call_qpc_ticks": {
+        "block_total_qpc_ticks": {
+          "max": 58,
+          "p50": 4,
+          "p95": 5,
+          "p99": 5,
+          "sample_count": 1000
+        },
+        "calls_per_block": 16,
+        "fractional_qpc_ticks_retained": true,
+        "max": 3.625,
+        "p50": 0.25,
+        "p95": 0.3125,
+        "p99": 0.3125,
+        "sample_count": 1000
+      },
+      "f1_timed_calls": 16000,
+      "f1_focus_stability_calls": 1000,
+      "f2_hwnd_pid_match_per_call_qpc_ticks": {
+        "block_total_qpc_ticks": {
+          "max": 27,
+          "p50": 17,
+          "p95": 21,
+          "p99": 24,
+          "sample_count": 1000
+        },
+        "calls_per_block": 16,
+        "fractional_qpc_ticks_retained": true,
+        "max": 1.6875,
+        "p50": 1.0625,
+        "p95": 1.3125,
+        "p99": 1.5,
+        "sample_count": 1000
+      },
+      "f2_real_foreground_queries": 16000,
+      "f2_owner_pid_queries": 16000,
+      "f3_retained_liveness_per_call_qpc_ticks": {
+        "block_total_qpc_ticks": {
+          "max": 131,
+          "p50": 39,
+          "p95": 40,
+          "p99": 47,
+          "sample_count": 1000
+        },
+        "calls_per_block": 16,
+        "fractional_qpc_ticks_retained": true,
+        "max": 8.1875,
+        "p50": 2.4375,
+        "p95": 2.5,
+        "p99": 2.9375,
+        "sample_count": 1000
+      },
+      "f3_waitforsingleobject_calls": 16000,
+      "f3_getprocesstimes_calls": 0,
+      "f4_liveness_plus_five_modifiers_per_call_qpc_ticks": {
+        "block_total_qpc_ticks": {
+          "max": 573,
+          "p50": 280,
+          "p95": 282,
+          "p99": 318,
+          "sample_count": 1000
+        },
+        "calls_per_block": 16,
+        "fractional_qpc_ticks_retained": true,
+        "max": 35.8125,
+        "p50": 17.5,
+        "p95": 17.625,
+        "p99": 19.875,
+        "sample_count": 1000
+      },
+      "f4_waitforsingleobject_calls": 16000,
+      "f4_getasynckeystate_calls": 80000
+    }
+  ],
+  "direct_final_gate_quantiles_qpc_ticks": [
+    {
+      "packet_type": "down_only",
+      "sample_count": 100,
+      "final_gate": {
+        "max": 2398,
+        "p50": 346,
+        "p95": 441,
+        "p99": 1451,
+        "sample_count": 100
+      },
+      "candidate_to_precall": {
+        "max": 2591,
+        "p50": 444,
+        "p95": 560,
+        "p99": 1588,
+        "sample_count": 100
+      },
+      "gate_to_precall": {
+        "max": 115,
+        "p50": 13,
+        "p95": 18,
+        "p99": 93,
+        "sample_count": 100
+      },
+      "precall_to_mock_completion": {
+        "max": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "sample_count": 100
+      },
+      "foreground_owner_queries_per_gate": 1,
+      "retained_liveness_checks_per_gate": 1,
+      "modifier_queries_per_gate": 5,
+      "physical_sendinput_calls": 0
+    },
+    {
+      "packet_type": "up_only",
+      "sample_count": 100,
+      "final_gate": {
+        "max": 445,
+        "p50": 249,
+        "p95": 301,
+        "p99": 308,
+        "sample_count": 100
+      },
+      "candidate_to_precall": {
+        "max": 1383,
+        "p50": 850,
+        "p95": 938,
+        "p99": 948,
+        "sample_count": 100
+      },
+      "gate_to_precall": {
+        "max": 110,
+        "p50": 66,
+        "p95": 80,
+        "p99": 81,
+        "sample_count": 100
+      },
+      "precall_to_mock_completion": {
+        "max": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "sample_count": 100
+      },
+      "foreground_owner_queries_per_gate": 1,
+      "retained_liveness_checks_per_gate": 1,
+      "modifier_queries_per_gate": 0,
+      "physical_sendinput_calls": 0
+    },
+    {
+      "packet_type": "mixed",
+      "sample_count": 100,
+      "final_gate": {
+        "max": 3135,
+        "p50": 591,
+        "p95": 1739,
+        "p99": 2897,
+        "sample_count": 100
+      },
+      "candidate_to_precall": {
+        "max": 3798,
+        "p50": 1207,
+        "p95": 2381,
+        "p99": 3564,
+        "sample_count": 100
+      },
+      "gate_to_precall": {
+        "max": 436,
+        "p50": 70,
+        "p95": 79,
+        "p99": 88,
+        "sample_count": 100
+      },
+      "precall_to_mock_completion": {
+        "max": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "sample_count": 100
+      },
+      "foreground_owner_queries_per_gate": 1,
+      "retained_liveness_checks_per_gate": 1,
+      "modifier_queries_per_gate": 5,
+      "physical_sendinput_calls": 0
+    }
+  ],
+  "direct_gate_query_boundary": "existing ProductionDispatchTestHarness with real owner authority, real foreground query and modifier APIs, mock packet transport",
+  "mixed_admission_fallback": "not exercised; all mixed samples passed normal admission with no supported modifier held",
+  "mismatched_owner_rejection": {
+    "included_in_healthy_timing_samples": false,
+    "mismatch_kind": "wrong_expected_owner_for_same_project_hwnd",
+    "owner_pid_queries": 1,
+    "physical_sendinput_calls": 0,
+    "real_foreground_queries": 1,
+    "result": "mismatch_rejected"
+  }
+}
