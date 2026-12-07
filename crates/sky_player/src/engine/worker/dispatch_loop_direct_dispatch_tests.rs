@@ -182,12 +182,43 @@ fn wp1r_ticks_to_us(ticks: u64, qpc_frequency_hz: u64) -> u64 {
     .unwrap_or(u64::MAX)
 }
 
+fn wp1r_signed_delta_ticks(later: u64, earlier: u64) -> i64 {
+    i64::try_from(i128::from(later) - i128::from(earlier))
+        .expect("QPC delta fits a signed 64-bit sample")
+}
+
+fn wp1r_signed_quantiles(samples: &mut [i64]) -> serde_json::Value {
+    samples.sort_unstable();
+    let percentile = |percentile: usize| {
+        if samples.is_empty() {
+            return None;
+        }
+        let rank = percentile.saturating_mul(samples.len()).saturating_add(99) / 100;
+        samples
+            .get(rank.saturating_sub(1).min(samples.len() - 1))
+            .copied()
+    };
+    serde_json::json!({
+        "sample_count": samples.len(),
+        "p50": percentile(50),
+        "p95": percentile(95),
+        "p99": percentile(99),
+        "min": samples.first().copied(),
+        "max": samples.last().copied(),
+    })
+}
+
 fn wp1r_event_quantiles(telemetry: &serde_json::Value, qpc_frequency_hz: u64) -> serde_json::Value {
     let mut wake_to_gate_us = Vec::new();
     let mut gate_us = Vec::new();
     let mut gate_to_pre_call_us = Vec::new();
     let mut pre_call_to_completion_us = Vec::new();
-    let mut wake_to_pre_call_us = Vec::new();
+    let mut gate_start_to_pre_call_us = Vec::new();
+    let mut send_minus_deadline_ticks = Vec::new();
+    let mut wake_minus_deadline_ticks = Vec::new();
+    let mut no_wake_count = 0usize;
+    let mut timer_arm_sample_count = 0usize;
+    let mut timer_return_sample_count = 0usize;
     let records = telemetry["records"]
         .as_array()
         .expect("native telemetry records array");
@@ -197,29 +228,51 @@ fn wp1r_event_quantiles(telemetry: &serde_json::Value, qpc_frequency_hz: u64) ->
             continue;
         }
         relevant_records += 1;
-        let Some(target) = record["target_crossing_qpc_ticks"].as_u64() else {
-            continue;
-        };
-        let Some(policy) = record["final_policy_qpc_ticks"].as_u64() else {
-            continue;
-        };
+        if record["timer_arm_qpc_available"] == true {
+            timer_arm_sample_count += 1;
+        }
+        if record["timer_return_qpc_available"] == true {
+            timer_return_sample_count += 1;
+        }
         let Some(pre_call) = record["pre_call_qpc_ticks"].as_u64() else {
             continue;
         };
         let Some(completion) = record["sendinput_completion_qpc_ticks"].as_u64() else {
             continue;
         };
-        assert!(target <= policy && policy <= pre_call && pre_call <= completion);
-        gate_us.push(wp1r_ticks_to_us(policy - target, qpc_frequency_hz));
-        gate_to_pre_call_us.push(wp1r_ticks_to_us(pre_call - policy, qpc_frequency_hz));
         pre_call_to_completion_us.push(wp1r_ticks_to_us(completion - pre_call, qpc_frequency_hz));
-        wake_to_pre_call_us.push(wp1r_ticks_to_us(pre_call - target, qpc_frequency_hz));
+
+        if record["physical_eligibility_qpc_available"] == true {
+            let deadline = record["physical_eligibility_qpc_ticks"]
+                .as_u64()
+                .expect("available physical eligibility QPC");
+            send_minus_deadline_ticks.push(wp1r_signed_delta_ticks(pre_call, deadline));
+            if record["wake_qpc_available"] == true {
+                let wake = record["wake_qpc_ticks"]
+                    .as_u64()
+                    .expect("available wake QPC");
+                wake_minus_deadline_ticks.push(wp1r_signed_delta_ticks(wake, deadline));
+            } else {
+                no_wake_count += 1;
+            }
+        }
+
+        let Some(gate_start) = record["target_crossing_qpc_ticks"].as_u64() else {
+            continue;
+        };
+        let Some(policy) = record["final_policy_qpc_ticks"].as_u64() else {
+            continue;
+        };
+        assert!(gate_start <= policy && policy <= pre_call && pre_call <= completion);
+        gate_us.push(wp1r_ticks_to_us(policy - gate_start, qpc_frequency_hz));
+        gate_to_pre_call_us.push(wp1r_ticks_to_us(pre_call - policy, qpc_frequency_hz));
+        gate_start_to_pre_call_us.push(wp1r_ticks_to_us(pre_call - gate_start, qpc_frequency_hz));
         if record["wake_qpc_available"] == true {
             let wake = record["wake_qpc_ticks"]
                 .as_u64()
                 .expect("available wake QPC");
-            if wake <= target {
-                wake_to_gate_us.push(wp1r_ticks_to_us(target - wake, qpc_frequency_hz));
+            if wake <= gate_start {
+                wake_to_gate_us.push(wp1r_ticks_to_us(gate_start - wake, qpc_frequency_hz));
             }
         }
     }
@@ -228,8 +281,23 @@ fn wp1r_event_quantiles(telemetry: &serde_json::Value, qpc_frequency_hz: u64) ->
         "wake_to_final_gate_start_us": wp1r_quantiles(&mut wake_to_gate_us),
         "final_gate_us": wp1r_quantiles(&mut gate_us),
         "final_gate_to_precall_us": wp1r_quantiles(&mut gate_to_pre_call_us),
+        "gate_start_to_pre_call_us": wp1r_quantiles(&mut gate_start_to_pre_call_us),
         "precall_to_mock_completion_us": wp1r_quantiles(&mut pre_call_to_completion_us),
-        "target_crossing_to_mock_completion_us": wp1r_quantiles(&mut wake_to_pre_call_us),
+        "authored_deadline_relative_qpc_ticks": {
+            "D": "physical_eligibility_qpc_ticks (current physical not-before target)",
+            "S": "pre_call_qpc_ticks (mock transport boundary)",
+            "W": "wake_qpc_ticks when available",
+            "S_minus_D": wp1r_signed_quantiles(&mut send_minus_deadline_ticks),
+            "W_minus_D": wp1r_signed_quantiles(&mut wake_minus_deadline_ticks),
+            "no_wake_count": no_wake_count,
+        },
+        "wait_observations": {
+            "successful_packet_records": relevant_records,
+            "timer_arm_sample_count": timer_arm_sample_count,
+            "timer_return_sample_count": timer_return_sample_count,
+            "records_without_timer_arm_sample_count": relevant_records.saturating_sub(timer_arm_sample_count),
+        },
+        "wake_to_gate_definition": "final gate start minus wake; not a deadline-relative delta",
     })
 }
 
@@ -274,6 +342,7 @@ struct Wp1rWorkerCase<'a> {
     scan_codes: &'a [u16],
     hold_us: u64,
     mock_latency_base_us: u64,
+    spin_threshold_override_us: Option<u64>,
     observer: bool,
     run_order: &'a str,
     pair_index: usize,
@@ -288,6 +357,7 @@ fn run_wp1r_worker_case(case: Wp1rWorkerCase<'_>) -> serde_json::Value {
         scan_codes,
         hold_us,
         mock_latency_base_us,
+        spin_threshold_override_us,
         observer,
         run_order,
         pair_index,
@@ -314,7 +384,7 @@ fn run_wp1r_worker_case(case: Wp1rWorkerCase<'_>) -> serde_json::Value {
     );
     options.profile = DispatchProfile::Production;
     options.timing_observer_for_qualification = observer;
-    options.wait.test_spin_threshold_us = None;
+    options.wait.test_spin_threshold_us = spin_threshold_override_us;
     options.wait.test_wait_policy = TestWaitPolicy::ProductionFixed;
     options.telemetry.mode = TelemetryMode::Ring;
     options.telemetry.capacity = WP1R_TELEMETRY_CAPACITY;
@@ -473,8 +543,18 @@ fn run_wp1r_worker_case(case: Wp1rWorkerCase<'_>) -> serde_json::Value {
     );
     assert_eq!(snapshot.requested_wait_policy, "production_fixed");
     assert_eq!(snapshot.effective_wait_policy, "production_fixed");
-    assert_eq!(snapshot.effective_spin_threshold_us, 1_000);
-    assert_eq!(snapshot.spin_threshold_source, "production_fixed_1000us");
+    assert_eq!(
+        snapshot.effective_spin_threshold_us,
+        spin_threshold_override_us.unwrap_or(1_000)
+    );
+    assert_eq!(
+        snapshot.spin_threshold_source,
+        if spin_threshold_override_us.is_some() {
+            "test_fixed_override"
+        } else {
+            "production_fixed_1000us"
+        }
+    );
     assert_eq!(
         snapshot.wait_strategy_acquired,
         "event+high_resolution_timer"
@@ -546,6 +626,7 @@ fn run_wp1r_worker_case(case: Wp1rWorkerCase<'_>) -> serde_json::Value {
         "effective_wait_policy": snapshot.effective_wait_policy,
         "effective_spin_threshold_us": snapshot.effective_spin_threshold_us,
         "spin_threshold_source": snapshot.spin_threshold_source,
+        "spin_threshold_override_us": spin_threshold_override_us,
         "actual_wait_strategy_acquired": snapshot.wait_strategy_acquired,
         "run_order": run_order,
         "pair_index": pair_index + 1,
@@ -572,6 +653,11 @@ fn run_wp1r_worker_case(case: Wp1rWorkerCase<'_>) -> serde_json::Value {
         "packet_statuses": statuses.iter().map(|status| format!("{status:?}")).collect::<Vec<_>>(),
         "status": snapshot.status,
         "release_obligation_mask": snapshot.final_release_obligation_mask,
+        "generation_accounting": {
+            "activated": snapshot.generation_accounting.activated,
+            "released": snapshot.generation_accounting.released,
+            "cancelled": snapshot.generation_accounting.cancelled,
+        },
         "mock_send_calls": send_calls.load(Ordering::SeqCst),
         "physical_sendinput_calls": 0,
     });
@@ -585,6 +671,7 @@ fn run_wp1r_worker_case(case: Wp1rWorkerCase<'_>) -> serde_json::Value {
         "spin_time_us": snapshot.spin_time_us,
         "playback_wall_time_us": snapshot.playback_wall_time_us,
         "idle_wake_count": snapshot.idle_wake_count,
+        "wait_interrupted_count": snapshot.wait_interrupted_count,
         "wait_planned_gap_max_us": snapshot.wait_planned_gap_max_us,
         "wait_planned_gap_hot_count": snapshot.wait_planned_gap_hot_count,
         "wait_planned_gap_cold_count": snapshot.wait_planned_gap_cold_count,
@@ -651,6 +738,7 @@ fn wp1r_calibrated_mixed_interval_us(keys: &[u16], hold_us: u64, load_mode: &str
         scan_codes: keys,
         hold_us,
         mock_latency_base_us: 25_000,
+        spin_threshold_override_us: None,
         observer: true,
         run_order: "calibration",
         pair_index: 0,
@@ -795,6 +883,7 @@ fn wp1r_corrected_worker_nonphysical_benchmark_when_enabled() {
                     scan_codes: keys,
                     hold_us,
                     mock_latency_base_us,
+                    spin_threshold_override_us: None,
                     observer,
                     run_order: "warmup",
                     pair_index: 0,
@@ -828,6 +917,7 @@ fn wp1r_corrected_worker_nonphysical_benchmark_when_enabled() {
                         scan_codes: keys,
                         hold_us,
                         mock_latency_base_us,
+                        spin_threshold_override_us: None,
                         observer,
                         run_order,
                         pair_index,
@@ -865,6 +955,146 @@ fn wp1r_corrected_worker_nonphysical_benchmark_when_enabled() {
             "raw_telemetry_directory": std::env::var("SKY_WP1R_WORKER_RAW_DIR").ok(),
             "cases": cases,
         })
+    );
+}
+
+#[test]
+fn wp1r_targeted_worker_case_when_enabled() {
+    if std::env::var_os("SKY_WP1R_TARGETED_WORKER").is_none() {
+        return;
+    }
+
+    let targeted_case =
+        std::env::var("SKY_WP1R_WORKER_CASE").expect("targeted worker case selector");
+    let (width, workload) = match targeted_case.as_str() {
+        "width1_sparse" => (1, "sparse_100ms"),
+        "width15_dense" => (15, "dense_repeat_i_eq_h"),
+        "width15_sparse" => (15, "sparse_100ms"),
+        "width15_mixed" => (15, "alternating_disjoint_mixed"),
+        _ => panic!("unsupported targeted worker case {targeted_case}"),
+    };
+    let observer = match std::env::var("SKY_WP1R_WORKER_OBSERVER").as_deref() {
+        Ok("off") => false,
+        Ok("on") => true,
+        _ => panic!("SKY_WP1R_WORKER_OBSERVER must be off or on"),
+    };
+    let spin_threshold_us = match std::env::var("SKY_WP1R_FIXED_SPIN_US").as_deref() {
+        Ok("250") => Some(250),
+        Ok("500") => Some(500),
+        Ok("1000") | Err(_) => None,
+        _ => panic!("SKY_WP1R_FIXED_SPIN_US must be 250, 500, or 1000"),
+    };
+    let load_mode = if std::env::var_os("SKY_WP1R_WORKER_BENCH_LOAD").is_some() {
+        assert_eq!(width, 15, "the bounded-load lane uses width 15 only");
+        "one_core_approx_50pct_bounded"
+    } else {
+        "quiet"
+    };
+    let bounded_load = (load_mode != "quiet").then(Wp1rBoundedLoad::start);
+
+    let hold_us = 17_167;
+    let authored_interval_us = match workload {
+        "dense_repeat_i_eq_h" => hold_us,
+        "sparse_100ms" => 100_000,
+        // Hold plus the fixed synthetic transport delay gives each source
+        // variant identical mixed-packet geometry; no per-run recalibration.
+        "alternating_disjoint_mixed" => hold_us + 25_000,
+        _ => unreachable!(),
+    };
+    let mock_latency_base_us = if workload == "alternating_disjoint_mixed" {
+        25_000
+    } else {
+        0
+    };
+    let scan_codes = &PHYSICAL_INSTRUMENT_SCAN_CODES[..width];
+    let chords = wp1r_build_worker_chords(
+        workload,
+        scan_codes,
+        WP1R_WORKER_CHORD_COUNT,
+        authored_interval_us,
+    );
+    let run_order =
+        std::env::var("SKY_WP1R_WORKER_RUN_ORDER").unwrap_or_else(|_| "single".to_string());
+    let pair_index = std::env::var("SKY_WP1R_WORKER_PAIR_INDEX")
+        .ok()
+        .map(|value| value.parse::<usize>().expect("numeric pair index"))
+        .unwrap_or(0);
+    let mut result = run_wp1r_worker_case(Wp1rWorkerCase {
+        name: workload,
+        chords: &chords,
+        scan_codes,
+        hold_us,
+        mock_latency_base_us,
+        spin_threshold_override_us: spin_threshold_us,
+        observer,
+        run_order: &run_order,
+        pair_index,
+        load_mode,
+        save_raw: observer,
+    });
+    drop(bounded_load);
+    result["targeted_case"] = serde_json::json!(targeted_case);
+    result["authored_interval_us"] = serde_json::json!(authored_interval_us);
+    result["requested_spin_arm_us"] = serde_json::json!(spin_threshold_us.unwrap_or(1_000));
+    result["onsets_per_run"] = serde_json::json!(WP1R_WORKER_CHORD_COUNT);
+    println!("WP1R_TARGETED_WORKER_JSON={result}");
+}
+
+#[test]
+fn wp1r_event_quantiles_keep_gate_completion_and_authored_deadline_distinct() {
+    let telemetry = serde_json::json!({
+        "records": [
+            {
+                "sendinput_completion_qpc_available": true,
+                "send_status": 0,
+                "timer_arm_qpc_available": true,
+                "timer_return_qpc_available": false,
+                "physical_eligibility_qpc_available": true,
+                "physical_eligibility_qpc_ticks": 100,
+                "target_crossing_qpc_ticks": 110,
+                "final_policy_qpc_ticks": 115,
+                "pre_call_qpc_ticks": 120,
+                "sendinput_completion_qpc_ticks": 125,
+                "wake_qpc_available": true,
+                "wake_qpc_ticks": 90
+            },
+            {
+                "sendinput_completion_qpc_available": true,
+                "send_status": 0,
+                "timer_arm_qpc_available": false,
+                "timer_return_qpc_available": false,
+                "physical_eligibility_qpc_available": true,
+                "physical_eligibility_qpc_ticks": 200,
+                "target_crossing_qpc_ticks": 210,
+                "final_policy_qpc_ticks": 215,
+                "pre_call_qpc_ticks": 220,
+                "sendinput_completion_qpc_ticks": 225,
+                "wake_qpc_available": false
+            }
+        ]
+    });
+    let result = wp1r_event_quantiles(&telemetry, 1_000_000);
+
+    assert_eq!(result["gate_start_to_pre_call_us"]["p50"], 10);
+    assert_eq!(result["precall_to_mock_completion_us"]["p50"], 5);
+    assert_eq!(
+        result["authored_deadline_relative_qpc_ticks"]["S_minus_D"]["p50"],
+        20
+    );
+    assert_eq!(
+        result["authored_deadline_relative_qpc_ticks"]["W_minus_D"]["p50"],
+        -10
+    );
+    assert_eq!(
+        result["authored_deadline_relative_qpc_ticks"]["no_wake_count"],
+        1
+    );
+    assert_eq!(result["wait_observations"]["timer_arm_sample_count"], 1);
+    assert_eq!(result["wait_observations"]["timer_return_sample_count"], 0);
+    assert!(
+        result
+            .get("target_crossing_to_mock_completion_us")
+            .is_none()
     );
 }
 
@@ -1483,7 +1713,6 @@ fn wp1r_project_window_foreground_and_admission_baseline_when_enabled() {
         sky_dispatch_win32::focus::retain_window_identity(hwnd)
             .expect("retain read-only identity for focused project window"),
     );
-    authority.use_real_process_identity_for_test();
     let identity = authority.identity();
     assert_eq!(identity.hwnd, hwnd);
     assert_eq!(

@@ -186,10 +186,9 @@ impl ReleaseOwnerProof {
     }
 }
 
-pub use modifier_guard::{
-    MODIFIER_QUERY_INCONCLUSIVE, ModifierKeyObservation, ModifierMask,
-    observe_current_modifier_keys,
-};
+#[cfg(feature = "test-support")]
+pub use modifier_guard::observe_current_modifier_keys;
+pub use modifier_guard::{MODIFIER_QUERY_INCONCLUSIVE, ModifierKeyObservation, ModifierMask};
 pub use outcome::{
     CleanupDrainDecision, CleanupFocusWithheld, CleanupFocusWithheldStage, GuardedReleaseOutcome,
     PacketPreparationError, PacketRetryReason, PhysicalKeyPreflightError, PhysicalPacket,

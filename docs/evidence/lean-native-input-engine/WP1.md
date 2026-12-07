@@ -559,3 +559,18 @@ SHA-256 in the PR handoff. No compiler comparison or song corpus was rerun.
 Physical input, ReceiveOnly qualification, gameplay, and ETW capture remain
 **NOT RUN**; G3 remains open. No production timing, focus, hold, cleanup, or
 scheduling policy was changed.
+
+## Dispatch 03 metric interpretation correction
+
+The historical `WP1-R-worker-summary.json` field named
+`target_crossing_to_mock_completion_us` was calculated as
+`pre_call_qpc_ticks - target_crossing_qpc_ticks`. It therefore measures
+final-gate-start to mock pre-call, not mock completion. The separate
+`precall_to_mock_completion_us` field continues to measure mock completion
+after the pre-call sample. Keep every historical raw value and summary record
+unchanged; interpret the mislabeled field as
+`gate_start_to_pre_call_us`. The Dispatch 03 harness emits that corrected
+label, preserves mock pre-call-to-completion as a separate interval, and adds
+signed `S-D` and `W-D` samples relative to the exported physical-eligibility
+target, with missing wakes counted separately. This correction
+does not change the recorded measurements or their source data.

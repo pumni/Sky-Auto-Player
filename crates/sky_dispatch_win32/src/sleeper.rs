@@ -1,4 +1,4 @@
-//! Microsecond-accurate hybrid sleeper and adaptive spin reprobe measurement.
+//! Standalone QPC sleeper retained for compatibility; playback uses `HybridWaiter`.
 
 use crate::clock::{
     DurationTicks, QpcError, QpcTicks, qpc_now_ticks, qpc_ticks_to_us, qpc_us_to_ticks,
@@ -59,22 +59,6 @@ pub fn sleep_until_ticks(target_ticks: QpcTicks, spin_margin_us: u64) -> Result<
         }
         std::hint::spin_loop();
     }
-}
-
-/// Measures spin-loop reprobe / yield overhead over 100 iterations.
-pub fn measure_spin_overhead_us() -> Result<u64, QpcError> {
-    let mut total_overhead_us = 0;
-    const ITERATIONS: u32 = 100;
-
-    for _ in 0..ITERATIONS {
-        let t0 = qpc_now_ticks()?;
-        std::hint::spin_loop();
-        let t1 = qpc_now_ticks()?;
-        total_overhead_us +=
-            qpc_ticks_to_us(QpcTicks::from_raw(t1.as_u64().saturating_sub(t0.as_u64())))?;
-    }
-
-    Ok((total_overhead_us / ITERATIONS as u64).max(1))
 }
 
 #[cfg(all(test, feature = "test-support", windows))]

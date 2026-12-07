@@ -1,8 +1,17 @@
-#[cfg(feature = "test-support")]
+#[cfg(all(test, feature = "test-support"))]
 use super::WINDOW_IDENTITY_AUTHORITY_DROP_COUNT;
 use super::filetime_ticks;
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+#[cfg(all(test, feature = "test-support"))]
+use std::sync::Arc;
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicU8, Ordering};
+
+#[cfg(windows)]
+type RetainedProcessHandle = OwnedHandle;
+#[cfg(not(windows))]
+type RetainedProcessHandle = ();
 
 #[cfg(feature = "test-support")]
 std::thread_local! {
@@ -67,15 +76,45 @@ pub struct WindowIdentity {
 /// opened with only `PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` and
 /// remains owned by the session target until its worker and supervisor have
 /// exited. The control plane verifies the full image identity periodically;
-/// final musical admission uses a zero-time wait and checks the retained
-/// process creation time without allocating, beside its fresh foreground
-/// HWND/PID query.
+/// final musical admission uses a zero-time wait to prove liveness beside its
+/// fresh foreground HWND/PID query. Full process creation-time and image-path
+/// checks remain in supervisor continuity checks.
 pub struct WindowIdentityAuthority {
     pub(super) identity: WindowIdentity,
     pub(super) image_identity: String,
-    pub(super) process_handle: Option<isize>,
+    pub(super) process_handle: Option<RetainedProcessHandle>,
+    // Kept after `process_handle` so tests observe final authority release
+    // only after an OwnedHandle field has closed.
+    #[cfg(all(test, feature = "test-support"))]
+    pub(super) _drop_counter: AuthorityDropCounter,
     #[cfg(feature = "test-support")]
-    pub(super) process_identity_test_override: AtomicU8,
+    pub(super) process_identity_test_override: Option<AtomicU8>,
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[derive(Default)]
+pub(super) struct AuthorityDropCounter {
+    observer: Option<Arc<std::sync::atomic::AtomicU64>>,
+}
+
+#[cfg(all(test, feature = "test-support"))]
+impl AuthorityDropCounter {
+    pub(super) fn with_observer(observer: Arc<std::sync::atomic::AtomicU64>) -> Self {
+        Self {
+            observer: Some(observer),
+        }
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[cfg(all(test, feature = "test-support"))]
+impl Drop for AuthorityDropCounter {
+    fn drop(&mut self) {
+        WINDOW_IDENTITY_AUTHORITY_DROP_COUNT.fetch_add(1, Ordering::AcqRel);
+        if let Some(observer) = self.observer.as_ref() {
+            observer.fetch_add(1, Ordering::AcqRel);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,16 +126,6 @@ pub enum WindowIdentityContinuity {
     ProcessIdentityMismatch,
     QueryUnavailable,
 }
-
-// SAFETY: this owns an OpenProcess handle, which can be moved between
-// threads and closed on any thread. Moving the authority transfers its sole
-// close obligation; synthetic authorities own no handle.
-unsafe impl Send for WindowIdentityAuthority {}
-// SAFETY: shared methods read immutable identity data and borrow the same
-// process handle for concurrent kernel queries. Test overrides are atomic.
-// Shared owners keep the authority live; Drop has unique access and closes
-// the handle only after the final owner releases it.
-unsafe impl Sync for WindowIdentityAuthority {}
 
 impl WindowIdentityAuthority {
     pub fn identity(&self) -> &WindowIdentity {
@@ -119,7 +148,9 @@ impl WindowIdentityAuthority {
             },
             image_identity: "C:\\Sky\\sky-test.exe".to_string(),
             process_handle: None,
-            process_identity_test_override: AtomicU8::new(0),
+            #[cfg(all(test, feature = "test-support"))]
+            _drop_counter: AuthorityDropCounter::default(),
+            process_identity_test_override: Some(AtomicU8::new(0)),
         }
     }
 
@@ -127,37 +158,35 @@ impl WindowIdentityAuthority {
     /// tests. `Continuous` is the default for a synthetic authority.
     #[cfg(feature = "test-support")]
     pub fn set_process_identity_status_for_test(&self, status: WindowIdentityContinuity) {
-        self.process_identity_test_override.store(
-            match status {
-                WindowIdentityContinuity::Continuous => 0,
-                WindowIdentityContinuity::ProcessTerminated => 1,
-                WindowIdentityContinuity::OwnerMismatch => 2,
-                WindowIdentityContinuity::WindowUnavailable => 3,
-                WindowIdentityContinuity::ProcessIdentityMismatch => 4,
-                WindowIdentityContinuity::QueryUnavailable => 5,
-            },
-            Ordering::Release,
-        );
-    }
-
-    /// Disable the synthetic final-liveness result so test-support
-    /// qualification can exercise a retained real process handle.
-    #[cfg(feature = "test-support")]
-    pub fn use_real_process_identity_for_test(&self) {
         self.process_identity_test_override
-            .store(u8::MAX, Ordering::Release);
+            .as_ref()
+            .expect("synthetic authority has a process status override")
+            .store(
+                match status {
+                    WindowIdentityContinuity::Continuous => 0,
+                    WindowIdentityContinuity::ProcessTerminated => 1,
+                    WindowIdentityContinuity::OwnerMismatch => 2,
+                    WindowIdentityContinuity::WindowUnavailable => 3,
+                    WindowIdentityContinuity::ProcessIdentityMismatch => 4,
+                    WindowIdentityContinuity::QueryUnavailable => 5,
+                },
+                Ordering::Release,
+            );
     }
 
     #[cfg(feature = "test-support")]
     fn process_identity_test_status(&self) -> Option<WindowIdentityContinuity> {
-        match self.process_identity_test_override.load(Ordering::Acquire) {
+        match self
+            .process_identity_test_override
+            .as_ref()?
+            .load(Ordering::Acquire)
+        {
             0 => Some(WindowIdentityContinuity::Continuous),
             1 => Some(WindowIdentityContinuity::ProcessTerminated),
             2 => Some(WindowIdentityContinuity::OwnerMismatch),
             3 => Some(WindowIdentityContinuity::WindowUnavailable),
             4 => Some(WindowIdentityContinuity::ProcessIdentityMismatch),
             5 => Some(WindowIdentityContinuity::QueryUnavailable),
-            u8::MAX => None,
             _ => None,
         }
     }
@@ -192,7 +221,7 @@ impl WindowIdentityAuthority {
             use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
             use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
-            let Some(handle) = self.process_handle else {
+            let Some(handle) = self.process_handle.as_ref() else {
                 #[cfg(feature = "test-support")]
                 {
                     return WindowIdentityContinuity::Continuous;
@@ -202,7 +231,7 @@ impl WindowIdentityAuthority {
                     return WindowIdentityContinuity::QueryUnavailable;
                 }
             };
-            let handle = handle as windows_sys::Win32::Foundation::HANDLE;
+            let handle = handle.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
             #[cfg(feature = "test-support")]
             PROCESS_WAIT_CALL_COUNT.with(|count| count.set(count.get().saturating_add(1)));
             // SAFETY: the retained handle was opened with SYNCHRONIZE and is
@@ -229,7 +258,7 @@ impl WindowIdentityAuthority {
                 GetProcessTimes, QueryFullProcessImageNameW, WaitForSingleObject,
             };
 
-            let Some(handle) = self.process_handle else {
+            let Some(handle) = self.process_handle.as_ref() else {
                 #[cfg(feature = "test-support")]
                 {
                     return WindowIdentityContinuity::Continuous;
@@ -239,7 +268,7 @@ impl WindowIdentityAuthority {
                     return WindowIdentityContinuity::QueryUnavailable;
                 }
             };
-            let handle = handle as windows_sys::Win32::Foundation::HANDLE;
+            let handle = handle.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
             // SAFETY: the retained handle includes SYNCHRONIZE; zero-time
             // wait distinguishes a signaled process from a query failure.
             match unsafe { WaitForSingleObject(handle, 0) } {
@@ -345,9 +374,8 @@ pub fn terminate_receive_only_sink_process_for_test(
     identity: &WindowIdentity,
     expected_image_identity: &str,
 ) -> Result<u32, String> {
-    use windows_sys::Win32::Foundation::{
-        CloseHandle, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
-    };
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use windows_sys::Win32::Foundation::{FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
@@ -380,11 +408,15 @@ pub fn terminate_receive_only_sink_process_for_test(
     if process.is_null() {
         return Err("could not open the retained ReceiveOnly process for termination".into());
     }
+    // SAFETY: OpenProcess returned a non-null owned process handle; the
+    // standard owner now holds its single close obligation.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let process_handle = process.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
 
-    let result = (|| {
+    (|| {
         // SAFETY: `process` was opened with SYNCHRONIZE. A zero-time wait
         // must report timeout for a process that is still live.
-        match unsafe { WaitForSingleObject(process, 0) } {
+        match unsafe { WaitForSingleObject(process_handle, 0) } {
             WAIT_TIMEOUT => {}
             WAIT_OBJECT_0 => {
                 return Err("ReceiveOnly process exited before the termination fixture".into());
@@ -408,8 +440,15 @@ pub fn terminate_receive_only_sink_process_for_test(
             dwHighDateTime: 0,
         };
         // SAFETY: Each output points to a live, writable FILETIME value.
-        if unsafe { GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) }
-            == 0
+        if unsafe {
+            GetProcessTimes(
+                process_handle,
+                &mut creation,
+                &mut exit,
+                &mut kernel,
+                &mut user,
+            )
+        } == 0
             || filetime_ticks(creation) != identity.process_start_time_filetime
         {
             return Err("ReceiveOnly process creation identity changed before termination".into());
@@ -418,8 +457,9 @@ pub fn terminate_receive_only_sink_process_for_test(
         let mut image = [0u16; 4096];
         let mut image_length = image.len() as u32;
         // SAFETY: `image` is writable and its capacity is supplied to Win32.
-        if unsafe { QueryFullProcessImageNameW(process, 0, image.as_mut_ptr(), &mut image_length) }
-            == 0
+        if unsafe {
+            QueryFullProcessImageNameW(process_handle, 0, image.as_mut_ptr(), &mut image_length)
+        } == 0
         {
             return Err("ReceiveOnly process image could not be revalidated".into());
         }
@@ -433,20 +473,20 @@ pub fn terminate_receive_only_sink_process_for_test(
         // SAFETY: This deliberately terminates only the project-owned sink
         // process whose title, PID incarnation, image path, and window
         // identity were verified above.
-        if unsafe { TerminateProcess(process, TEST_EXIT_CODE) } == 0 {
+        if unsafe { TerminateProcess(process_handle, TEST_EXIT_CODE) } == 0 {
             return Err(
                 "TerminateProcess failed for the identity-verified ReceiveOnly sink".into(),
             );
         }
         // SAFETY: `process` is a valid synchronization handle.
-        if unsafe { WaitForSingleObject(process, 5_000) } != WAIT_OBJECT_0 {
+        if unsafe { WaitForSingleObject(process_handle, 5_000) } != WAIT_OBJECT_0 {
             return Err(
                 "ReceiveOnly process did not signal termination within five seconds".into(),
             );
         }
         let mut exit_code = 0u32;
         // SAFETY: `exit_code` is writable and `process` is signaled.
-        if unsafe { GetExitCodeProcess(process, &mut exit_code) } == 0
+        if unsafe { GetExitCodeProcess(process_handle, &mut exit_code) } == 0
             || exit_code != TEST_EXIT_CODE
         {
             return Err(
@@ -454,34 +494,13 @@ pub fn terminate_receive_only_sink_process_for_test(
             );
         }
         Ok(exit_code)
-    })();
-
-    // SAFETY: This function opened `process` and closes it exactly once here.
-    unsafe { CloseHandle(process as HANDLE) };
-    result
-}
-
-impl Drop for WindowIdentityAuthority {
-    fn drop(&mut self) {
-        #[cfg(feature = "test-support")]
-        WINDOW_IDENTITY_AUTHORITY_DROP_COUNT.fetch_add(1, Ordering::AcqRel);
-        #[cfg(windows)]
-        if let Some(handle) = self.process_handle.take() {
-            // SAFETY: this authority exclusively owns the process handle and
-            // Drop is the single close point for the retained session handle.
-            unsafe {
-                windows_sys::Win32::Foundation::CloseHandle(
-                    handle as windows_sys::Win32::Foundation::HANDLE,
-                );
-            }
-        }
-    }
+    })()
 }
 
 #[cfg(windows)]
 pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, String> {
     use std::path::Path;
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND};
+    use windows_sys::Win32::Foundation::{FILETIME, HWND};
     use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -512,10 +531,14 @@ pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, St
     if process.is_null() {
         return Err("window owner process could not be opened".to_string());
     }
+    // SAFETY: OpenProcess returned a non-null owned process handle; the
+    // standard owner is established before any later fallible identity query.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let process_handle = process.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
     let result = (|| {
         // SAFETY: the retained handle has SYNCHRONIZE and this zero-time wait
         // does not block target discovery.
-        match unsafe { WaitForSingleObject(process, 0) } {
+        match unsafe { WaitForSingleObject(process_handle, 0) } {
             WAIT_TIMEOUT => {}
             WAIT_OBJECT_0 => return Err("window owner process is not live".to_string()),
             _ => return Err("window owner process liveness could not be queried".to_string()),
@@ -554,7 +577,7 @@ pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, St
         // FILETIME is a distinct writable output slot.
         if unsafe {
             GetProcessTimes(
-                process,
+                process_handle,
                 &mut creation_time,
                 &mut exit_time,
                 &mut kernel_time,
@@ -569,7 +592,12 @@ pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, St
         // SAFETY: process remains open with query rights; image_length supplies
         // the writable UTF-16 capacity and receives the written length.
         if unsafe {
-            QueryFullProcessImageNameW(process, 0, image_path.as_mut_ptr(), &mut image_length)
+            QueryFullProcessImageNameW(
+                process_handle,
+                0,
+                image_path.as_mut_ptr(),
+                &mut image_length,
+            )
         } == 0
         {
             return Err("process image path could not be read".to_string());
@@ -605,16 +633,13 @@ pub fn retain_window_identity(hwnd: isize) -> Result<WindowIdentityAuthority, St
         Ok((identity, image_identity)) => Ok(WindowIdentityAuthority {
             identity,
             image_identity,
-            process_handle: Some(process as isize),
+            process_handle: Some(process),
+            #[cfg(all(test, feature = "test-support"))]
+            _drop_counter: AuthorityDropCounter::default(),
             #[cfg(feature = "test-support")]
-            process_identity_test_override: AtomicU8::new(u8::MAX),
+            process_identity_test_override: None,
         }),
-        Err(error) => {
-            // SAFETY: identity capture failed before transfer; this is the sole owner
-            // of the non-null OpenProcess handle and all queries have returned.
-            unsafe { CloseHandle(process) };
-            Err(error)
-        }
+        Err(error) => Err(error),
     }
 }
 

@@ -237,10 +237,4 @@ mod tests {
             drop(guard);
         }
     }
-
-    #[test]
-    fn test_measure_spin_overhead() {
-        let overhead = sleeper::measure_spin_overhead_us().expect("QPC");
-        assert!(overhead >= 1);
-    }
 }

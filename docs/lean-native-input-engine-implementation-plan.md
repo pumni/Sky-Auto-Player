@@ -1,6 +1,6 @@
 # Lean Native Input Engine — implementation plan and Leader dispatch
 
-Status: **WP1 AUTHORIZED (nonphysical only); WP2–WP6 LOCKED pending written Leader dispatch.** No self-approval. Companion [SPEC v1.0](lean-native-input-engine-spec.md) is binding. B0=69627bab0dcfde51e5be8d6ca85f3a6a3bd856b4. One branch refactor/lean-native-input-engine, one draft PR to main. No extra branches; detached read-only baseline worktrees allowed. Owner runs CLI locally. Leader reviews exact pushed SHA, not CI status or CLI's self-report alone. Push coherent commits as soon as package/evidence is ready; do not wait for CI. Do not alter main, force push, rebase published history, merge or release.
+Status: **WP1 and WP1-R ACCEPTED; WP2 CLOSED (retain the existing foreground/admission architecture); WP3 IMPLEMENTED, AWAITING LEADER REVIEW; WP4 BOUNDED NONPHYSICAL EXPERIMENTS COMPLETE, AWAITING LEADER REVIEW; WP5–WP6 LOCKED.** This status and the [WP3/WP4 evidence](evidence/lean-native-input-engine/WP3-WP4.md) are bound to [Leader Dispatch 03 review](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7492373493). Accepted baseline R0=`ebee447ff35112ccd4b95ca2615492db3c7823b4`. No production spin threshold was selected or changed. No self-approval. Companion [SPEC v1.0](lean-native-input-engine-spec.md) is binding. One branch `refactor/lean-native-input-engine`, one draft PR to main. Detached read-only baseline worktrees are allowed. Leader reviews exact pushed SHA, not CI status or CLI's self-report alone. Push coherent commits and one complete handoff without waiting for CI. Do not alter main, force push, rebase published history, merge or release.
 
 ## 1. Delivery strategy
 
@@ -8,14 +8,14 @@ Work packages are complete vertical slices across all required crates, desktop c
 
 | Package | Whole outcome | State |
 | --- | --- | --- |
-| WP1 | Immutable baseline + compiler-only migration + complete nonphysical critical-path baseline and corpus slack characterization | AUTHORIZED |
-| WP2 | Evidence-led admission/foreground simplification end-to-end, or documented no-change decision | LOCKED |
-| WP3 | Rust-native ownership/data/dispatch work elimination, observer and lifecycle integration | LOCKED |
-| WP4 | Fixed spin / codegen / Windows scheduling controlled experiments and selected simplification only | LOCKED |
+| WP1 | Immutable baseline + compiler-only migration + complete nonphysical critical-path baseline and corpus slack characterization | ACCEPTED |
+| WP2 | Evidence-led admission/foreground simplification end-to-end, or documented no-change decision | CLOSED — retain existing architecture |
+| WP3 | Rust-native ownership/data/dispatch work elimination, observer and lifecycle integration | IMPLEMENTED — awaiting Dispatch 03 Leader review |
+| WP4 | Fixed spin / codegen / Windows scheduling controlled experiments and selected simplification only | BOUNDED NONPHYSICAL EXPERIMENTS COMPLETE — results submitted; no production tuning |
 | WP5 | Whole-system integration and deletion audit; final static/nonphysical qualification | LOCKED |
 | WP6 | Owner-approved new native ReceiveOnly qualification and final readiness review | LOCKED |
 
-No mandatory code changes in WP2–WP4 if evidence shows no benefit. No proliferation of profiles or permanent lab frameworks. Benchmark first, Leader chooses, then implement. WP1 baseline covers the earlier proposed WP0/WP1/WP2 research setup as one coherent package.
+No WP2 change is authorized; the existing foreground/admission architecture is retained. Dispatch 03 authorizes the WP3 ownership modernization and only the bounded fixed-spin measurements described below. The experiments report results and recommendations; they do not select or apply a production threshold. Do not add profiles or permanent benchmark frameworks. WP1 baseline covers the earlier proposed WP0/WP1/WP2 research setup as one coherent package.
 
 ## 2. WP1 — binding immediate work order
 
@@ -69,17 +69,17 @@ Do not execute an unsafe test solely because a broad test command was suggested:
 
 Deliver concise revision-bound docs/evidence/lean-native-input-engine/WP1.md (or one compact report in PR if repository evidence policy prefers), with measured source/commit and artifact hashes, call graph, table F1–F6, timing breakdown, compiler comparison, corpus summary, all missing evidence, ranked candidate decisions and deletion inventory. No binary/raw ETL/private logs committed. If report commit changes HEAD, identify measured code commit and report-only diff. Push coherent milestones and report at exact HEAD in draft PR. No waiting for CI. Stop at WP1 boundary. Leader reviews code and evidence before unlocking WP2. Native ReceiveOnly: NOT RUN. Gameplay: NOT RUN. G3: OPEN unless separately qualified.
 
-## 3. Locked WP2 — foreground/admission whole slice
+## 3. Closed WP2 — retain foreground/admission architecture
 
-Leader will select specific candidates from WP1 evidence. Preserve all SPEC authority invariants. Work across focus/window_identity/watcher, engine admission/worker, desktop monitor, cleanup/resume/recovery adapters, tests and docs. Prefer deleting proven redundant mechanisms over replacing with new abstractions. Measure exact actual API count and spans; no stale authorization. Condvar consolidation only if consumer audit proves remaining wake/timeout/shutdown semantics, including A→B→A and dropped-event fallback. No new input hooks or cache-only modifier/foreground. Retained handle zero-wait and fresh HWND/PID remain unless explicitly changed by Leader. Correct documentation drift. Compare against C0/accepted WP1 same pin, use F1–F6 and full-worker tests, exact normalized traces and adversarial focus/control/owner/modifier/lifecycle scenarios. Include no-allocation, thread wake/fallback and bounded cleanup. Remove replaced private wrappers, fields, aliases, branches, test seam and docs; no dual implementation. If no justified change, submit no-change evidence and close. Do not implement before authorization.
+Dispatch 03 closed WP2 with a retain decision. Preserve all SPEC authority invariants and the existing foreground/admission architecture. No focus/watcher/engine admission/desktop monitor/recovery redesign is authorized in this package. The retained handle zero-time liveness check and fresh HWND/PID query remain in place.
 
-## 4. Locked WP3 — Rust-native whole slice
+## 4. Authorized WP3 — Rust-native ownership whole slice
 
-Leader selects from measured inventory. Scope resource ownership (OwnedHandle/BorrowedHandle where appropriate, cfg(nonwindows) and test seams), worker-owned immutable data and checked typed tick path, stack packet build, commit/diagnostic work placement, post-send accounting, existing observer and supervisor consumers. Keep one sender; no new dependencies/allocator, no semantic policy change, no speculative staging, no blanket inline or unsafe unchecked optimizations. Verify close exactly once across startup failure, unwind, worker join, timer/event/thread resource lifetime; do not wrap pseudo-handles in OwnedHandle. Observer-off production and diagnostic-on measured separately. Only specialize queue if actual topology and evidence justify it and Leader approves. Use source-level deletion audit and same-pin comparison, all callers/tests/contracts updated. No abandoned scaffolding.
+Dispatch 03 authorizes the resource-ownership slice from the measured inventory: standard owned handles for Win32 closeable resources, borrowed handles for API calls, cfg(nonwindows) and test seams, plus existing observer and supervisor consumers. Keep one sender; no new dependencies/allocator, no semantic policy change, no speculative staging, no blanket inline or unsafe unchecked optimizations. Verify close exactly once across startup failure, unwind, worker join, timer/event/thread resource lifetime; do not wrap pseudo-handles in OwnedHandle. Observer-off production and diagnostic-on measured separately. No unrelated data layout, queue, tick, or packet redesign. Use source-level deletion audit and same-pin comparison, all callers/tests/contracts updated. No abandoned scaffolding.
 
-## 5. Locked WP4 — Windows scheduling and codegen experiment
+## 5. Bounded WP4 — fixed-spin nonphysical experiment
 
-Keep accepted WP3 as control; fixed 1000us spin and current priority/QoS are baseline. Test fixed 250/500/1000us (100/0/2000 only if separately selected), quiet/load and sparse/dense; CPU spin time, wake and sender tails, interrupt reaction, timer arms and paused idle. No adaptive calibration, no process QoS/affinity/registry/HPET/realtime. Compare MMCSS variants only if authorized and no global priority changes. Build codegen comparison separately: Rust 1.100.1 dist Thin LTO vs Fat LTO; conventional instrumentation PGO only if profiling justifies and representative training separate from held-out measurement; stable documented rustc options, matching LLVM profile tools. No simultaneous changes to isolate causal effects; native CPU lab-only. Include portability, build size/time, artifact metadata, panic/overflow/security consistency. ETW/WPA scope approval before tracing; use separate trace/nontrace runs to attribute Running/Ready/Waiting and DPC/ISR. CLI may report alternatives but cannot choose winner. After Leader selection remove rejected experimental flags, private scripts and paths without live consumer. No new runtime switch to retain old mechanism. If gains within noise, retain baseline.
+Use the accepted WP3 candidate and the existing test-only override to measure fixed 250, 500, and 1000 us, with the no-override production-fixed 1000 us control. Use the bounded quiet/load, width-1 sparse and width-15 dense/sparse/mixed cases, balanced repeated runs, actual high-resolution timer, and existing production-like wait path. Record signed S-D/W-D tails, wake error, worker CPU/spin time, timer arms, interrupts, paused idle and observer-on/off. Do not choose or apply a production threshold. No adaptive calibration, process QoS/affinity/registry/HPET/realtime, MMCSS variant, PGO, Fat LTO, ETW/WPA, or new runtime policy. No full WP1-R campaign rerun. Preserve raw historical evidence and report all runs and limits.
 
 ## 6. Locked WP5 — integration and permanent deletion audit
 
@@ -117,6 +117,15 @@ Post ONE top-level draft PR comment, not a scatter of file comments. No need to 
 
 Leader reviews exact pushed HEAD/diff and affected actual source, tests/consumer reachability, evidence and deletion search, not merely summary. Verdict ACCEPT (only authorized scope; next dispatch explicit), CHANGES_REQUIRED (binding correction list), BLOCKED (decision/measurement/authorization missing). New relevant code push invalidates prior review for changed scope. Owner brings PR URL + exact SHA back to Leader chat; no assumption of autonomous background monitoring. Final merge authority Owner.
 
-## 9. CLI immediate instruction
+## 9. Historical WP1 CLI instruction — superseded
 
-Execute WP1 A–D as one vertical package; make compiler migration, measurements, minimal harness/test changes and evidence coherent, but do not choose production optimization or touch locked work. Push to the single branch and post one handoff immediately when ready, without waiting for CI. Preserve local user changes. Do not use real SendInput in WP1. If there are no safe native prerequisites or tools, record precise blockers and finish all independent nonphysical work. No self-approval. Await Leader's next explicit review dispatch.
+The earlier WP1 instruction above is historical and was completed and accepted. The current authorization is Dispatch 03 below; it supersedes the prior WP2–WP6 lock statuses and the stop-at-WP1 instruction.
+
+## 10. Dispatch 03 — current authorized implementation package
+
+Execute sections A–E of the binding [Leader review](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7492373493) as one integrated WP3/WP4 work package on the accepted R0 source. Replace manual Win32 handle ownership with standard Rust owned handles across relevant constructors, wrappers, lifecycle consumers and tests; preserve API errors, `GetLastError` timing, exactly-once release, handle rights, thread confinement and all playback semantics. Gate test-only exports, remove the sentinel identity seam, and delete the retired adaptive estimator while retaining the `WaitGuardMode::Frozen` parser and adaptive rejection. Correct the mislabeled benchmark metric and append a historical interpretation correction without editing raw records. Build verified optimized `dist` binaries from R0 and candidate with identical harness bytes, then run the bounded source comparison and fixed-spin matrix. Complete deletion/consumer audits, regression and required verification gates. Physical input, ReceiveOnly, gameplay and ETW remain unauthorized. Push coherent commits and post one exact-SHA handoff without waiting for CI. WP5–WP6 remain locked.
+
+Dispatch 03 implementation and the bounded nonphysical measurements are
+complete. Review the [WP3/WP4 evidence report](evidence/lean-native-input-engine/WP3-WP4.md)
+and the exact-SHA handoff on PR #713. WP3/WP4 are awaiting Leader review; this
+does not accept the package or select production tuning. WP5–WP6 remain locked.
