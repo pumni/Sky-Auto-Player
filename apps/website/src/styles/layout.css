@@ -35,11 +35,16 @@
     --stack-gap: var(--space-8);
   }
 
-  /* Page-style heading shared by Guides hub and FAQ. */
+  /*
+   * Font-independent measures. `ch` is the advance of "0" in the active face,
+   * so a `ch` limit would resize when the webfont swapped in and move fragment
+   * targets after the browser had scrolled to them. These rem values are what
+   * the previous `ch` limits resolved to with Inter active.
+   */
   .page-heading {
     display: grid;
     gap: var(--space-3);
-    max-inline-size: 62ch;
+    max-inline-size: 37.852rem;
   }
 
   .page-heading__eyebrow {
@@ -65,7 +70,7 @@
   .section-heading {
     display: grid;
     gap: var(--space-2);
-    max-inline-size: 52ch;
+    max-inline-size: 56rem;
   }
 
   .section-heading__eyebrow {

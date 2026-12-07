@@ -213,7 +213,15 @@ const structuredData = [
     }
 
     .guide-page__header h1 {
-      max-inline-size: 30ch;
+      /*
+       * Font-independent measures. A `ch` here would be the advance of "0" in
+       * whatever face is active, so the measured column would resize when the
+       * webfont swapped in — after the browser had already scrolled to a
+       * fragment target. These rem values are the widths `ch` resolved to with
+       * Inter active (30ch ≈ 60.03rem at 48px/650), so the rendering is the same
+       * and the geometry no longer depends on when the font arrives.
+       */
+      max-inline-size: 60rem;
       margin-block: 0 var(--space-3);
       font-size: var(--type-page);
       line-height: var(--leading-heading);
@@ -226,7 +234,7 @@ const structuredData = [
     }
 
     .guide-page__summary {
-      max-inline-size: 65ch;
+      max-inline-size: 48.75rem;
       margin-block-end: var(--space-3);
       color: var(--muted-foreground);
       font-size: var(--type-lead);
@@ -248,9 +256,15 @@ const structuredData = [
       padding-block: var(--space-2) var(--section-gap);
     }
 
+    /*
+     * Font-independent measure: `72ch` resolved to 45.422rem (~726.75px) with
+     * Inter active. Keeping the column on a fixed length stops the article from
+     * re-wrapping when the webfont swaps in, which otherwise moved a fragment
+     * target after the browser had scrolled to it.
+     */
     .guide-page__content {
       min-inline-size: 0;
-      max-inline-size: 72ch;
+      max-inline-size: 45.422rem;
     }
 
     .guide-page__prose {
@@ -271,15 +285,16 @@ const structuredData = [
       letter-spacing: -0.015em;
     }
 
+    /* `70ch` resolved to 44.16rem with Inter active. */
     .guide-page__prose :global(p) {
-      max-inline-size: 70ch;
+      max-inline-size: 44.16rem;
       margin-block-end: var(--space-4);
       color: var(--muted-foreground);
     }
 
     .guide-page__prose :global(ul),
     .guide-page__prose :global(ol) {
-      max-inline-size: 70ch;
+      max-inline-size: 44.16rem;
       margin-block-end: var(--space-6);
       padding-inline-start: 1.35em;
       color: var(--muted-foreground);
@@ -353,7 +368,7 @@ const structuredData = [
     }
 
     .guide-page__prose :global(blockquote) {
-      max-inline-size: 70ch;
+      max-inline-size: 44.16rem;
       margin-inline: 0;
       border-inline-start: 2px solid var(--border);
       padding-inline-start: var(--space-4);
