@@ -191,15 +191,14 @@ pub(super) fn adapter_dependency_boundary(manifest: &Value, workspace: &Value) -
             "sky_player" => {
                 return Err("sky_native_adapters must not depend on sky_player".into());
             }
-            "sky_dispatch_win32" => {
+            "sky_dispatch_win32"
                 if dependency.kind != "dependencies"
-                    || dependency.target.as_deref() != Some("cfg(windows)")
-                {
-                    return Err(
-                        "sky_native_adapters may depend on sky_dispatch_win32 only as a Windows normal dependency"
-                            .into(),
-                    );
-                }
+                    || dependency.target.as_deref() != Some("cfg(windows)") =>
+            {
+                return Err(
+                    "sky_native_adapters may depend on sky_dispatch_win32 only as a Windows normal dependency"
+                        .into(),
+                );
             }
             _ => {}
         }
