@@ -37,7 +37,7 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
         <h2 id="trust-download-title">{data.title}</h2>
         <p class="trust-download__platform">{data.platformSummary}</p>
         <div class="trust-download__cta-action">
-          <a class="btn btn--outline btn--lg trust-download__button" href={SITE.stableReleaseUrl}>
+          <a class="btn btn--primary btn--lg trust-download__button" href={SITE.stableReleaseUrl}>
             <span>{data.releaseLinkLabel}</span>
             <span aria-hidden="true">↗</span>
           </a>
@@ -143,13 +143,12 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
       display: block;
       inline-size: 2rem;
       block-size: 2rem;
-      margin-block-end: var(--space-4);
+      margin-block-end: var(--space-3);
       color: var(--primary);
     }
 
     .trust-download__release h2 {
       margin: 0;
-      max-inline-size: 17ch;
       font-size: var(--type-section);
       line-height: var(--leading-heading);
       letter-spacing: var(--tracking-tight);
@@ -167,7 +166,7 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
       display: grid;
       justify-items: start;
       gap: var(--space-2);
-      margin-block-start: var(--space-6);
+      margin-block-start: var(--space-4);
     }
 
     .trust-download__button {
@@ -178,7 +177,7 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
 
     .trust-download__destination {
       margin: 0;
-      color: var(--tertiary-foreground);
+      color: var(--muted-foreground);
       font-size: var(--type-caption);
     }
 
@@ -256,14 +255,9 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
       display: grid;
       justify-items: start;
       gap: var(--space-1);
-      margin-block-start: 0;
     }
 
     .trust-download__safety-action .trust-download__warning {
-      margin-block-start: 0;
-    }
-
-    .trust-download__safety-action .link-inline {
       margin-block-start: 0;
     }
 
@@ -274,10 +268,10 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
     }
 
     .trust-download__support-intro p {
-      max-inline-size: 42ch;
+      max-inline-size: 65ch;
       margin: 0;
       color: var(--muted-foreground);
-      font-size: var(--type-control);
+      font-size: var(--type-body);
       line-height: var(--leading-body);
     }
 
@@ -325,10 +319,6 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
 
       .trust-download__safety-content h3 {
         grid-column: 1 / -1;
-      }
-
-      .trust-download__safety-action {
-        margin-block-start: 0;
       }
     }
 

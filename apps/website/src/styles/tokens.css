@@ -28,9 +28,8 @@
  *
  * The match is exact at regular weight only: bold Inter is ~3.7% wider than
  * bold Arial and this face declares no weight range, so bold headings can still
- * reflow on the swap. The one break-sensitive bold string is the narrow hero
- * headline; `Hero.astro` pins its accent line below 640px so its height is the
- * same in both faces.
+ * reflow on the swap. `Hero.astro` gives the accent phrase its own line below
+ * 640px to avoid relying on font metrics for the break between title fragments.
  */
 @font-face {
   font-family: 'Inter Fallback';

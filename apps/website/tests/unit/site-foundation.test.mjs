@@ -110,10 +110,20 @@ test('the signature demo uses the approved event intervals, keys, and visible ti
 });
 
 test('the hero leads with concise product value and both locales disclose the release journey', () => {
-  expect([homeEn.hero.titleStart, homeEn.hero.titleEnd].join(' ')).toBe('Your music. Into Sky.');
+  expect([homeEn.hero.titleStart, homeEn.hero.titleEnd].join(' ')).toBe('Your music in Sky');
   expect([homeVi.hero.titleStart, homeVi.hero.titleEnd].join(' ')).toBe(
-    'Âm nhạc của bạn. Trong Sky.',
+    'Âm nhạc của bạn trong Sky',
   );
+  for (const home of [homeEn, homeVi]) {
+    for (const heading of [
+      home.hero.titleStart,
+      home.hero.titleEnd,
+      home.playback.title,
+      home.quickStart.title,
+    ]) {
+      expect(heading).not.toMatch(/[.!?]$/);
+    }
+  }
   expect(homeEn.downloadCta).toBe('Download for Windows');
   expect(homeVi.downloadCta).toBe('Tải cho Windows');
   expect(homeEn.hero.meta).toContain('GitHub Releases');

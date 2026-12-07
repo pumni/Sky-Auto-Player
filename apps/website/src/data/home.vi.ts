@@ -10,8 +10,8 @@ export const homeVi: HomeContent = {
   },
   hero: {
     eyebrow: 'Miễn phí và mã nguồn mở',
-    titleStart: 'Âm nhạc của bạn.',
-    titleEnd: 'Trong Sky.',
+    titleStart: 'Âm nhạc của bạn',
+    titleEnd: 'trong Sky',
     description:
       'Tự động chơi nhạc trong Sky: Children of the Light từ bài có sẵn hoặc sheet nhạc của bạn.',
     secondaryCta: 'Bắt đầu',
@@ -23,7 +23,7 @@ export const homeVi: HomeContent = {
     title: 'Khám phá trình phát',
     fullSizeLabel: 'Xem ảnh đầy đủ',
     captureNote:
-      'Giao diện minh họa · Dữ liệu mẫu · Mô phỏng trong trình duyệt, không phải ảnh chụp ứng dụng',
+      'Dữ liệu mẫu · Mô phỏng trong trình duyệt, không phải ảnh chụp ứng dụng',
     features: [
       {
         title: 'Dùng bản nhạc của riêng bạn',
@@ -38,8 +38,7 @@ export const homeVi: HomeContent = {
     ],
     shot: {
       alt: 'Ảnh xem trước bằng browser mock của cửa sổ Workbench desktop với Library Navigator, Track Browser và Inspector đang mở cùng lúc, hiển thị bài hát mẫu Blue Bird đã chọn và chi tiết sheet.',
-      caption:
-        'Một cửa sổ, cả ba khung: duyệt thư viện, chọn bài và xem chi tiết sheet trước khi phát.',
+      caption: 'Duyệt bài hát và kiểm tra chi tiết sheet trong cùng một cửa sổ.',
       src: '/assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp',
       width: 1366,
       height: 768,
@@ -48,7 +47,7 @@ export const homeVi: HomeContent = {
   playback: {
     kicker: 'Điều khiển phát nhạc',
     demoTitle: 'Minh họa phát nhạc',
-    title: 'Chủ động với nhịp điệu.',
+    title: 'Chủ động với nhịp điệu',
     description:
       'Phát nốt đơn, hợp âm và nốt ngân theo sheet nhạc. Tùy chỉnh tốc độ và thời gian giữ phím.',
     dryRunTitle: 'Chạy thử trước khi chơi',
@@ -74,8 +73,8 @@ export const homeVi: HomeContent = {
   },
   quickStart: {
     eyebrow: 'Bắt đầu sử dụng',
-    title: 'Từ sheet đến bản nhạc.',
-    description: 'Cài đặt trình phát, chọn bản nhạc và chơi trong Sky chỉ với ba bước.',
+    title: 'Từ sheet đến bản nhạc',
+    description: 'Bắt đầu chơi nhạc chỉ với ba bước.',
     items: [
       {
         title: 'Cài đặt ứng dụng',
@@ -117,8 +116,7 @@ export const homeVi: HomeContent = {
     safetyTitle: 'An toàn tài khoản',
     safetyLink: 'Đọc về rủi ro tài khoản',
     supportLabel: 'Bạn cần trợ giúp?',
-    supportDescription:
-      'Tìm câu trả lời trước khi chơi hoặc khắc phục sự cố để tiếp tục phát nhạc.',
+    supportDescription: 'Tìm câu trả lời và khắc phục các sự cố phát nhạc thường gặp.',
     supportLinks: [
       {
         label: 'Câu hỏi thường gặp',

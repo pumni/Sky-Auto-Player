@@ -182,9 +182,7 @@ const timingGuide = withBase(
 <style>
   @layer components {
     .playback {
-      padding-block: var(--section-gap);
-      border-block: 0;
-      background: var(--background);
+      padding-block-start: var(--section-gap);
     }
 
     .playback-demo__layout {
@@ -216,9 +214,9 @@ const timingGuide = withBase(
     .playback-demo__stage {
       display: grid;
       align-content: start;
-      gap: var(--space-6);
+      gap: var(--space-4);
       min-inline-size: 0;
-      padding: clamp(1rem, 2.5vw, 2rem);
+      padding: clamp(1rem, 2vw, 1.5rem);
       border: 1px solid var(--border);
       border-radius: var(--radius-panel);
       background: var(--card);
@@ -300,7 +298,6 @@ const timingGuide = withBase(
     .playback-timeline__legend li[aria-current='step'] {
       border-inline-start-color: var(--primary);
       color: var(--foreground);
-      font-weight: 600;
     }
 
     .playback-timeline__legend li[aria-current='step'] strong {
@@ -338,12 +335,12 @@ const timingGuide = withBase(
 
     .playback-key {
       display: grid;
-      min-block-size: 3rem;
+      min-block-size: 2.75rem;
       place-items: center;
       border: 1px solid var(--border);
       box-shadow: inset 0 -2px var(--border);
       border-radius: var(--radius-control);
-      background: var(--card);
+      background: var(--background);
       color: var(--muted-foreground);
       font: 500 var(--type-control)/1 var(--font-code);
       font-variant-numeric: tabular-nums;
@@ -359,7 +356,6 @@ const timingGuide = withBase(
       box-shadow: inset 0 -3px var(--primary);
       background: var(--accent);
       color: var(--primary-hover);
-      font-weight: 650;
     }
 
     .playback-demo__controls-wrap {
@@ -381,10 +377,6 @@ const timingGuide = withBase(
       flex-wrap: wrap;
       align-items: center;
       gap: var(--space-2);
-    }
-
-    .playback-demo__play {
-      background: var(--accent);
     }
 
     .playback-demo__step {
@@ -452,7 +444,7 @@ const timingGuide = withBase(
       max-inline-size: 44ch;
       margin: 0;
       color: var(--muted-foreground);
-      font-size: var(--type-caption);
+      font-size: var(--type-body);
       line-height: var(--leading-body);
     }
 
@@ -462,7 +454,6 @@ const timingGuide = withBase(
       }
 
       .playback-key {
-        min-block-size: 2.75rem;
         font-size: var(--type-caption);
       }
 
@@ -498,11 +489,6 @@ const timingGuide = withBase(
     }
 
     @media (forced-colors: active) {
-      .playback {
-        border-color: CanvasText;
-        background: Canvas;
-      }
-
       .playback-demo__stage,
       .playback-demo__note,
       .playback-demo__support {

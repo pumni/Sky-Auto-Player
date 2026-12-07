@@ -72,11 +72,7 @@ const { content } = Astro.props;
     }
 
     .home__product {
-      padding-block-end: clamp(1.25rem, 2.5vw, 1.75rem);
-    }
-
-    .home__features {
-      padding-block-end: clamp(0.5rem, 1.5vw, 1rem);
+      padding-block-end: var(--space-6);
     }
 
     .home__feature-grid {
@@ -89,12 +85,13 @@ const { content } = Astro.props;
     .home__feature {
       display: grid;
       grid-template-columns: 1.5rem minmax(0, 1fr);
-      gap: var(--space-4);
+      gap: var(--space-3);
     }
 
     .home__feature svg {
       inline-size: 1.5rem;
       block-size: 1.5rem;
+      margin-block-start: 0.125rem;
       color: var(--primary);
     }
 
@@ -105,8 +102,8 @@ const { content } = Astro.props;
     }
 
     .home__feature p {
-      max-inline-size: 46ch;
-      margin: var(--space-2) 0 0;
+      max-inline-size: 52ch;
+      margin: var(--space-1) 0 0;
       color: var(--muted-foreground);
       font-size: var(--type-body);
       line-height: var(--leading-body);

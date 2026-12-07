@@ -10,19 +10,18 @@ export const homeEn: HomeContent = {
   },
   hero: {
     eyebrow: 'Free and open source',
-    titleStart: 'Your music.',
-    titleEnd: 'Into Sky.',
+    titleStart: 'Your music',
+    titleEnd: 'in Sky',
     description:
       'Automatically play music in Sky: Children of the Light. Choose a built-in song or import your own sheet.',
-    secondaryCta: 'Getting started',
+    secondaryCta: 'Get started',
     meta: 'Windows 11 x64 · GitHub Releases',
     riskNote: 'Unofficial project. Automated playback may conflict with Sky’s Terms of Service.',
   },
   product: {
     title: 'Explore the player',
-    fullSizeLabel: 'Full size',
-    captureNote:
-      'Desktop interface preview · Sample data · Rendered in browser, not a native capture',
+    fullSizeLabel: 'View full size',
+    captureNote: 'Sample data · Browser preview, not a native capture',
     features: [
       {
         title: 'Bring your own sheets',
@@ -37,8 +36,7 @@ export const homeEn: HomeContent = {
     ],
     shot: {
       alt: 'Browser mock preview of the desktop Workbench window with the Library Navigator, Track Browser and docked Inspector open together, showing the selected example song Blue Bird and its sheet details.',
-      caption:
-        'One window, all three panes: browse the library, pick a song and review its sheet details before playback.',
+      caption: 'Browse songs and inspect sheet details in one workspace.',
       src: '/assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp',
       width: 1366,
       height: 768,
@@ -47,7 +45,7 @@ export const homeEn: HomeContent = {
   playback: {
     kicker: 'Playback & timing',
     demoTitle: 'Playback demo',
-    title: 'Make the timing yours.',
+    title: 'Make the timing yours',
     description: 'Play notes, chords and holds from the sheet. Adjust tempo and key-hold duration.',
     dryRunTitle: 'Try your settings first',
     dryRunNote:
@@ -73,8 +71,8 @@ export const homeEn: HomeContent = {
   },
   quickStart: {
     eyebrow: 'Getting started',
-    title: 'From sheet to song.',
-    description: 'Set up the player, choose your music and play it in Sky in three steps.',
+    title: 'From sheet to song',
+    description: 'Get started in three simple steps.',
     items: [
       {
         title: 'Install',
@@ -82,7 +80,7 @@ export const homeEn: HomeContent = {
       },
       {
         title: 'Choose a song',
-        description: 'Choose a built-in song or import a compatible sheet.',
+        description: 'Pick a built-in song or import a compatible sheet.',
       },
       {
         title: 'Play in Sky',
@@ -115,7 +113,7 @@ export const homeEn: HomeContent = {
     safetyTitle: 'Account safety',
     safetyLink: 'Read about account risk',
     supportLabel: 'Need a hand?',
-    supportDescription: 'Find answers before your first song or get back to playing.',
+    supportDescription: 'Find answers and solve common playback problems.',
     supportLinks: [
       {
         label: 'Common questions',

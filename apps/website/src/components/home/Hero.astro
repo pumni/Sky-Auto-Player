@@ -23,7 +23,7 @@ const { data, downloadCta } = Astro.props;
     <a class="btn btn--primary btn--lg hero__primary" href={SITE.stableReleaseUrl}>
       {downloadCta}
     </a>
-    <a class="btn btn--ghost hero__secondary" href="#how-it-works">
+    <a class="btn btn--outline btn--lg hero__secondary" href="#how-it-works">
       {data.secondaryCta}
       <span aria-hidden="true">↓</span>
     </a>
@@ -40,7 +40,7 @@ const { data, downloadCta } = Astro.props;
     .hero {
       display: grid;
       justify-items: center;
-      gap: 0.75rem;
+      gap: var(--space-3);
       max-inline-size: 56.25rem;
       margin-inline: auto;
       text-align: center;
@@ -49,7 +49,7 @@ const { data, downloadCta } = Astro.props;
     .hero__eyebrow {
       display: inline-flex;
       align-items: center;
-      gap: 0.55rem;
+      gap: var(--space-2);
       margin: 0;
       color: var(--muted-foreground);
       font-size: var(--type-caption);
@@ -75,6 +75,7 @@ const { data, downloadCta } = Astro.props;
 
     .hero__title-accent {
       color: var(--primary);
+      white-space: nowrap;
     }
 
     .hero__description {
@@ -95,10 +96,6 @@ const { data, downloadCta } = Astro.props;
       margin-block-start: var(--space-1);
     }
 
-    .hero__secondary {
-      padding-inline: var(--space-2);
-    }
-
     /* Platform and risk read as one quiet note block under the CTAs. */
     .hero__notes {
       display: grid;
@@ -117,19 +114,14 @@ const { data, downloadCta } = Astro.props;
       max-inline-size: 46rem;
       margin: 0;
       color: var(--muted-foreground);
-      font-size: 0.8125rem;
+      font-size: var(--type-caption);
       line-height: var(--leading-ui);
       text-wrap: pretty;
     }
 
     @media (max-width: 39.99rem) {
-      /*
-       * Below 640px the headline already wraps: "Your music." and the gold
-       * phrase never share a line in either face. Pinning that break makes the
-       * headline height identical before and after the Inter swap, so a deep
-       * link such as `/#product` no longer settles 40px above its clearance
-       * when the fallback face reflows on swap. Above this breakpoint the
-       * headline stays one line and needs no pinning.
+      /* Keep the accent phrase on its own line on narrow screens, rather
+       * than letting a webfont swap decide the wrap between title fragments.
        */
       .hero__title-accent {
         display: block;

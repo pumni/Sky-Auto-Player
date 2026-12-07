@@ -35,23 +35,19 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
         <h2 id="product-title" class="product-showcase__title">
           {data.title}
         </h2>
-        <a
-          class="link-inline product-showcase__full-size"
-          data-product-full-size
-          href={shot.src}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <span>{data.fullSizeLabel}</span>
-          <span aria-hidden="true">↗</span>
-        </a>
+        <p class="product-showcase__caption-copy" data-product-caption>{shot.caption}</p>
+        <p class="product-showcase__provenance">{data.captureNote}</p>
       </div>
-      <div class="product-showcase__caption-details">
-        <span class="product-showcase__caption-copy" data-product-caption>
-          {shot.caption}
-        </span>
-        <span class="product-showcase__provenance">{data.captureNote}</span>
-      </div>
+      <a
+        class="link-inline product-showcase__full-size"
+        data-product-full-size
+        href={shot.src}
+        target="_blank"
+        rel="noreferrer"
+      >
+        <span>{data.fullSizeLabel}</span>
+        <span aria-hidden="true">↗</span>
+      </a>
     </figcaption>
   </figure>
 </section>
@@ -66,11 +62,9 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
      * viewport for the product rather than a separate control row.
      */
     .product-showcase__head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: var(--space-2) var(--space-4);
+      display: grid;
+      gap: var(--space-1);
+      min-inline-size: 0;
     }
 
     .product-showcase__title {
@@ -81,6 +75,8 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
     }
 
     .product-showcase__full-size {
+      justify-self: end;
+      align-self: start;
       font-size: var(--type-caption);
       line-height: var(--leading-ui);
       white-space: nowrap;
@@ -88,7 +84,7 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
 
     .product-showcase__figure {
       display: grid;
-      gap: var(--space-3);
+      gap: var(--space-4);
       margin: 0;
       min-inline-size: 0;
     }
@@ -111,28 +107,20 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
 
     .product-showcase__caption {
       display: grid;
-      gap: var(--space-1);
-    }
-
-    .product-showcase__caption-details {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr) auto;
       align-items: start;
-      gap: var(--space-1) var(--space-6);
+      gap: var(--space-2) var(--space-6);
       color: var(--muted-foreground);
       font-size: var(--type-caption);
       line-height: var(--leading-ui);
     }
 
     .product-showcase__caption-copy {
-      min-inline-size: 0;
-      color: var(--foreground);
+      font-size: var(--type-body);
     }
 
     .product-showcase__provenance {
-      color: var(--muted-foreground);
-      line-height: var(--leading-ui);
-      text-align: end;
+      color: var(--tertiary-foreground);
     }
 
     @media (max-width: 39.99rem) {
@@ -140,13 +128,13 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
         border-radius: var(--radius-card);
       }
 
-      .product-showcase__caption-details {
+      .product-showcase__caption {
         grid-template-columns: minmax(0, 1fr);
         gap: var(--space-1);
       }
 
-      .product-showcase__provenance {
-        text-align: start;
+      .product-showcase__full-size {
+        justify-self: start;
       }
     }
 

@@ -17,7 +17,7 @@ const { data } = Astro.props;
 >
   <div class="rail">
     <div class="measure quick-start__layout">
-      <header class="section-heading quick-start__heading">
+      <header class="section-heading">
         <p class="section-heading__eyebrow">{data.eyebrow}</p>
         <h2 id="quick-start-title" class="section-heading__title">
           {data.title}
@@ -80,11 +80,7 @@ const { data } = Astro.props;
 
     .quick-start__layout {
       display: grid;
-      gap: var(--space-8);
-    }
-
-    .quick-start__heading {
-      max-inline-size: 56rem;
+      gap: var(--space-6);
     }
 
     .quick-start__steps {
@@ -215,20 +211,29 @@ const { data } = Astro.props;
         row-gap: 0;
         align-items: start;
         border-block-end: 1px solid var(--line-faint);
-        padding-block-end: var(--space-8);
+        padding-block-end: var(--space-6);
       }
 
       .quick-start__step {
         grid-template-columns: 2.5rem minmax(0, 1fr);
         column-gap: var(--space-4);
         align-content: start;
-        padding-block: var(--space-8);
+        row-gap: var(--space-4);
+        padding-block: var(--space-6) 0;
         border-block-end: 0;
+      }
+
+      .quick-start__number {
+        grid-row: 1;
+      }
+
+      .quick-start__step h3 {
+        align-self: center;
+        padding-block-start: 0;
       }
 
       .quick-start__step-content {
         grid-column: 1 / -1;
-        margin-block-start: var(--space-2);
       }
     }
 

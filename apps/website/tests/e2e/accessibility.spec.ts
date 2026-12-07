@@ -15,8 +15,8 @@ test.describe('accessibility and responsive contracts', () => {
   }
 
   for (const locale of [
-    { route: '/', heading: 'Your music. Into Sky.', cta: 'Download for Windows' },
-    { route: '/vi/', heading: 'Âm nhạc của bạn. Trong Sky.', cta: 'Tải cho Windows' },
+    { route: '/', heading: 'Your music in Sky', cta: 'Download for Windows' },
+    { route: '/vi/', heading: 'Âm nhạc của bạn trong Sky', cta: 'Tải cho Windows' },
   ]) {
     test(`${locale.route} keeps the five-chapter narrative, anchors, and release journey`, async ({
       page,
@@ -38,7 +38,7 @@ test.describe('accessibility and responsive contracts', () => {
         .toEqual(homepageSections);
       await expect(page.locator('.hero__primary')).toContainText(locale.cta);
       await expect(page.locator('.hero__primary')).toHaveAttribute('href', releaseUrl);
-      await expect(page.locator('.site-header .btn--primary, main .btn--primary')).toHaveCount(2);
+      await expect(page.locator('.site-header .btn--primary, main .btn--primary')).toHaveCount(3);
       await expect(page.locator('.site-header .header-download')).toBeVisible();
       await expect(page.locator('.site-header .locale-link')).toBeVisible();
       await expect(page.locator('.trust-download__button')).toHaveAttribute('href', releaseUrl);
@@ -257,7 +257,7 @@ test.describe('accessibility and responsive contracts', () => {
           /*
            * `--section-gap` is a `clamp()` expression, so reading the custom
            * property only yields the unresolved source text. Resolve it through
-           * a real element: `.playback` applies `padding-block: var(--section-gap)`.
+           * the playback band's leading padding.
            */
           sectionGap: Number.parseFloat(
             getComputedStyle(document.querySelector<HTMLElement>('#playback')!).paddingBlockStart,
@@ -482,6 +482,8 @@ test.describe('accessibility and responsive contracts', () => {
                 href: link.getAttribute('href'),
               }),
             ),
+            chapterGap:
+              bounds('.quick-start__layout').top - bounds('.playback-demo__layout').bottom,
             closingGap:
               bounds('.trust-download__layout').top - bounds('.quick-start__steps').bottom,
             playbackHeader: bounds('.playback-demo__header'),
@@ -600,6 +602,7 @@ test.describe('accessibility and responsive contracts', () => {
           for (const step of geometry.steps) {
             expect(step.content.left).toBeCloseTo(step.row.left, 0);
             expect(step.content.top).toBeGreaterThanOrEqual(step.heading.bottom);
+            expect(step.content.top).toBeCloseTo(firstStep.content.top, 0);
           }
         } else if (viewport.width >= 768) {
           // Wide stacked steps: number, heading and description read as one row.
@@ -639,12 +642,14 @@ test.describe('accessibility and responsive contracts', () => {
          * rhythm derives that gap from `--section-gap`, so the normative check
          * is the spec's section-gap range (40–56px below 1024, 64–96px above).
          */
-        if (viewport.width >= 1024) {
-          expect(geometry.closingGap).toBeGreaterThanOrEqual(64 - 1);
-          expect(geometry.closingGap).toBeLessThanOrEqual(96 + 1);
-        } else {
-          expect(geometry.closingGap).toBeGreaterThanOrEqual(40 - 1);
-          expect(geometry.closingGap).toBeLessThanOrEqual(56 + 1);
+        for (const gap of [geometry.chapterGap, geometry.closingGap]) {
+          if (viewport.width >= 1024) {
+            expect(gap).toBeGreaterThanOrEqual(64 - 1);
+            expect(gap).toBeLessThanOrEqual(96 + 1);
+          } else {
+            expect(gap).toBeGreaterThanOrEqual(40 - 1);
+            expect(gap).toBeLessThanOrEqual(56 + 1);
+          }
         }
         expect(geometry.panel.left).toBeGreaterThanOrEqual(geometry.rail[3].left - 1);
         expect(geometry.panel.right).toBeLessThanOrEqual(geometry.rail[3].right + 1);
@@ -807,14 +812,12 @@ test.describe('accessibility and responsive contracts', () => {
   for (const locale of [
     {
       route: '/',
-      caption:
-        'One window, all three panes: browse the library, pick a song and review its sheet details before playback.',
-      fullSize: 'Full size',
+      caption: 'Browse songs and inspect sheet details in one workspace.',
+      fullSize: 'View full size',
     },
     {
       route: '/vi/',
-      caption:
-        'Một cửa sổ, cả ba khung: duyệt thư viện, chọn bài và xem chi tiết sheet trước khi phát.',
+      caption: 'Duyệt bài hát và kiểm tra chi tiết sheet trong cùng một cửa sổ.',
       fullSize: 'Xem ảnh đầy đủ',
     },
   ]) {
@@ -1309,7 +1312,7 @@ test.describe('accessibility and responsive contracts', () => {
     page,
   }) => {
     await page.goto('/Sky-Auto-Player/vi/');
-    await expect(page.locator('main h1')).toHaveText('Âm nhạc của bạn. Trong Sky.');
+    await expect(page.locator('main h1')).toHaveText('Âm nhạc của bạn trong Sky');
     const primaryAction = page.locator('.hero__actions .btn').first();
     await primaryAction.focus();
     await expect(primaryAction).toBeFocused();
