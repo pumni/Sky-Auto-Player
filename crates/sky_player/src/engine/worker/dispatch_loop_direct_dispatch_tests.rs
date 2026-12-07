@@ -104,6 +104,208 @@ fn direct_dispatch_worker_1_5_15_width_and_dense_same_key_repeat_i_eq_h() {
     }
 }
 
+fn run_wp1_worker_case(
+    name: &str,
+    chords: &[OnsetChordInput],
+    scan_codes: &[u16],
+    hold_us: u64,
+    mock_latency_base_us: u64,
+    observer: bool,
+) -> serde_json::Value {
+    let clock = sky_dispatch_win32::clock::QpcClock::initialize().expect("host QPC");
+    let started = clock.now().expect("QPC before mock worker session");
+    let process_cpu_started = sky_dispatch_win32::cpu::current_process_cpu_time_us();
+    let (packets, snapshot) =
+        run_mock_worker_packets(chords, scan_codes, hold_us, mock_latency_base_us, observer);
+    let completed = clock.now().expect("QPC after mock worker session");
+    let elapsed_ticks = completed
+        .checked_duration_since(started)
+        .expect("QPC session timing ordering")
+        .as_u64();
+    let process_cpu_us =
+        sky_dispatch_win32::cpu::current_process_cpu_time_us().saturating_sub(process_cpu_started);
+    serde_json::json!({
+        "case": name,
+        "observer": observer,
+        "mock_latency_base_us": mock_latency_base_us,
+        "chord_count": chords.len(),
+        "max_authored_chord_width": chords
+            .iter()
+            .map(|chord| chord.scan_codes.len())
+            .max()
+            .unwrap_or_default(),
+        "mock_backend_only": true,
+        "sendinput_calls": 0,
+        "packets": packets.len(),
+        "status": snapshot.status,
+        "release_obligation_mask": snapshot.final_release_obligation_mask,
+        "elapsed_from_plan_build_through_join_qpc_ticks": elapsed_ticks,
+        "qpc_frequency_hz": clock.frequency_hz().get(),
+        "caller_process_cpu_us": process_cpu_us,
+        "worker_cpu_us": snapshot.worker_cpu_time_us,
+        "worker_process_cpu_us": snapshot.process_cpu_time_us,
+        "spin_duty_cycle_ppm": snapshot.spin_duty_cycle_ppm,
+        "wait_strategy": snapshot.wait_strategy_acquired,
+        "idle_wake_count": snapshot.idle_wake_count,
+        "wait_planned_gap_max_us": snapshot.wait_planned_gap_max_us,
+        "wait_planned_gap_hot_count": snapshot.wait_planned_gap_hot_count,
+        "wait_planned_gap_cold_count": snapshot.wait_planned_gap_cold_count,
+        "physical_target_to_wake_max_us": snapshot.physical_target_to_wake_max_us,
+        "wake_to_send_max_us": snapshot.wake_to_send_max_us,
+        "wake_to_final_policy_max_us": snapshot.wake_to_final_policy_max_us,
+        "final_policy_to_pre_call_max_us": snapshot.final_policy_to_pre_call_max_us,
+        "sendinput_duration_max_us": snapshot.sendinput_duration_max_us,
+        "core_post_send_max_us": snapshot.core_post_send_max_us,
+        "observer_duration_max_us": snapshot.observer_duration_max_us,
+        "observer_dropped_samples": snapshot.observer_dropped_samples,
+        "startup_latency_us": snapshot.startup_latency_us,
+        "wait_window_sample_count": snapshot.wait_window_sample_count,
+        "core_post_send_window_sample_count": snapshot.core_post_send_window_sample_count,
+        "sendinput_window_sample_count": snapshot.sendinput_window_sample_count,
+    })
+}
+
+#[test]
+fn wp1_full_worker_nonphysical_benchmark_when_enabled() {
+    if std::env::var_os("SKY_WP1_WORKER_BENCH").is_none() {
+        return;
+    }
+
+    let hold_us = 17_167;
+    let mut cases = Vec::new();
+    for width in [1_usize, 5, 15] {
+        let keys = &PHYSICAL_INSTRUMENT_SCAN_CODES[..width];
+        for observer in [false, true] {
+            for interval_us in [hold_us, hold_us + 1_000] {
+                let chords = [
+                    OnsetChordInput {
+                        source_action_index: 0,
+                        scheduled_us: 0,
+                        scan_codes: keys.iter().copied().collect(),
+                    },
+                    OnsetChordInput {
+                        source_action_index: 1,
+                        scheduled_us: interval_us,
+                        scan_codes: keys.iter().copied().collect(),
+                    },
+                ];
+                cases.push(run_wp1_worker_case(
+                    if interval_us == hold_us {
+                        "dense_repeat_i_eq_h"
+                    } else {
+                        "dense_repeat_i_eq_h_plus_1ms"
+                    },
+                    &chords,
+                    keys,
+                    hold_us,
+                    0,
+                    observer,
+                ));
+            }
+        }
+
+        let sparse = [
+            OnsetChordInput {
+                source_action_index: 0,
+                scheduled_us: 0,
+                scan_codes: keys.iter().copied().collect(),
+            },
+            OnsetChordInput {
+                source_action_index: 1,
+                scheduled_us: 100_000,
+                scan_codes: keys.iter().copied().collect(),
+            },
+        ];
+        cases.push(run_wp1_worker_case(
+            "sparse_100ms",
+            &sparse,
+            keys,
+            hold_us,
+            0,
+            false,
+        ));
+    }
+
+    let mixed = [
+        OnsetChordInput {
+            source_action_index: 0,
+            scheduled_us: 0,
+            scan_codes: smallvec::smallvec![PHYSICAL_INSTRUMENT_SCAN_CODES[0]],
+        },
+        OnsetChordInput {
+            source_action_index: 1,
+            scheduled_us: hold_us,
+            scan_codes: PHYSICAL_INSTRUMENT_SCAN_CODES[1..]
+                .iter()
+                .copied()
+                .collect(),
+        },
+    ];
+    cases.push(run_wp1_worker_case(
+        "disjoint_mixed",
+        &mixed,
+        &PHYSICAL_INSTRUMENT_SCAN_CODES,
+        hold_us,
+        0,
+        true,
+    ));
+
+    let late_wake = [
+        OnsetChordInput {
+            source_action_index: 0,
+            scheduled_us: 0,
+            scan_codes: smallvec::smallvec![PHYSICAL_INSTRUMENT_SCAN_CODES[0]],
+        },
+        OnsetChordInput {
+            source_action_index: 1,
+            scheduled_us: hold_us,
+            scan_codes: smallvec::smallvec![PHYSICAL_INSTRUMENT_SCAN_CODES[0]],
+        },
+    ];
+    cases.push(run_wp1_worker_case(
+        "mock_transport_25ms_late_wake",
+        &late_wake,
+        &PHYSICAL_INSTRUMENT_SCAN_CODES[..1],
+        hold_us,
+        25_000,
+        true,
+    ));
+
+    let long_idle = [
+        OnsetChordInput {
+            source_action_index: 0,
+            scheduled_us: 0,
+            scan_codes: smallvec::smallvec![PHYSICAL_INSTRUMENT_SCAN_CODES[0]],
+        },
+        OnsetChordInput {
+            source_action_index: 1,
+            scheduled_us: 500_000,
+            scan_codes: smallvec::smallvec![PHYSICAL_INSTRUMENT_SCAN_CODES[1]],
+        },
+    ];
+    cases.push(run_wp1_worker_case(
+        "long_idle_500ms",
+        &long_idle,
+        &PHYSICAL_INSTRUMENT_SCAN_CODES[..2],
+        hold_us,
+        0,
+        false,
+    ));
+
+    println!(
+        "WP1_WORKER_BENCH_JSON={}",
+        serde_json::json!({
+            "schema_version": 1,
+            "benchmark": "wp1_full_worker_nonphysical",
+            "session_path": "NativeDispatchSession worker thread + production HybridWaiter + mock transport",
+            "qpc_frequency_hz": sky_dispatch_win32::clock::qpc_frequency_checked().expect("QPC frequency"),
+            "target_authority": "test-support synthetic target; focus-owner Win32 branch not reached",
+            "sendinput_calls": 0,
+            "cases": cases,
+        })
+    );
+}
+
 #[test]
 fn direct_dispatch_worker_blocked_overlap_commits_up_before_repeat_down_on_late_wake() {
     // 25ms mock transport latency pushes completion + H well past Chord 1's authored onset,

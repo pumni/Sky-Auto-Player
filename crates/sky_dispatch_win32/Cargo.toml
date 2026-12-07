@@ -38,5 +38,10 @@ name = "lean-receive-only"
 path = "examples/lean_receive_only.rs"
 required-features = ["test-support"]
 
+[[bench]]
+name = "wp1_matrix"
+harness = false
+required-features = ["test-support"]
+
 [lints]
 workspace = true
