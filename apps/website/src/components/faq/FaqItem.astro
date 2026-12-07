@@ -9,9 +9,25 @@ const { faq } = Astro.props;
 const { Content } = await render(faq);
 ---
 
-<details class="faq-item" id={faq.data.key} data-faq-item>
-  <summary data-faq-question>{faq.data.question}</summary>
-  <div class="faq-answer">
+<details class="disclosure faq-item" id={faq.data.key} data-faq-item>
+  <summary class="disclosure__summary" data-faq-question>
+    <span>{faq.data.question}</span>
+    <svg
+      class="disclosure__chevron"
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  </summary>
+  <div class="disclosure__panel prose faq-answer">
     <Content />
   </div>
 </details>
@@ -19,72 +35,47 @@ const { Content } = await render(faq);
 <style>
   @layer components {
     .faq-item {
-      border-bottom: 1px solid var(--line-faint);
-      padding-block: var(--space-2);
-    }
-    .faq-item summary {
-      display: flex;
-      min-block-size: 44px;
-      align-items: center;
-      font-weight: 600;
-      font-size: var(--type-body);
-      cursor: pointer;
-      list-style: none;
-      position: relative;
-      padding-inline-end: var(--space-6);
-    }
-    .faq-item summary::-webkit-details-marker {
-      display: none;
-    }
-    .faq-item summary::after {
-      content: '+';
-      position: absolute;
-      inset-inline-end: 0;
-      top: 50%;
-      transform: translateY(-50%);
-      font-size: 1.5rem;
-      color: var(--color-text-secondary);
-    }
-    .faq-item[open] summary::after {
-      content: '−';
-    }
-    @media (prefers-reduced-motion: no-preference) {
-      .faq-item[open] .faq-answer {
-        animation: faq-answer-in var(--duration-fast) var(--ease-out);
-      }
-      @keyframes faq-answer-in {
-        from {
-          opacity: 0;
-        }
-      }
+      border-block-end: 1px solid var(--line-faint);
     }
 
     .faq-answer {
       max-inline-size: 72ch;
-      margin-top: var(--space-4);
-      color: var(--color-text-secondary);
-    }
-    .faq-answer :global(a) {
-      color: var(--color-action);
-      text-decoration: underline;
-    }
-    .faq-answer :global(p) {
-      margin-bottom: var(--space-4);
-    }
-    .faq-answer :global(p:last-child) {
-      margin-bottom: 0;
-    }
-    .faq-answer :global(code) {
-      font-family: var(--font-mono);
-      background: var(--color-surface-quiet);
-      padding: 0.1em 0.3em;
-      border-radius: 3px;
-      font-size: 0.9em;
+      padding-block-end: var(--space-4);
+      color: var(--muted-foreground);
     }
 
-    @media (forced-colors: active) {
-      .faq-item summary::after {
-        color: CanvasText;
+    .faq-answer :global(p) {
+      margin-block-end: var(--space-4);
+    }
+
+    .faq-answer :global(p:last-child) {
+      margin-block-end: 0;
+    }
+
+    .faq-answer :global(ul),
+    .faq-answer :global(ol) {
+      margin-block-end: var(--space-4);
+      padding-inline-start: 1.35em;
+    }
+
+    .faq-answer :global(code) {
+      font-family: var(--font-code);
+      background: var(--muted);
+      padding: 0.1em 0.3em;
+      border-radius: var(--radius-control);
+      font-size: 0.9em;
+      color: var(--foreground);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .faq-item[open] .faq-answer {
+        animation: faq-answer-in var(--duration-base) var(--ease-standard);
+      }
+
+      @keyframes faq-answer-in {
+        from {
+          opacity: 0;
+        }
       }
     }
   }

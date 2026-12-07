@@ -8,14 +8,6 @@ export const homeEn: HomeContent = {
     description:
       'A free, open-source music sheet player for Sky on Windows 11. Bring your own sheets or choose from the built-in song library.',
   },
-  navigation: {
-    overview: 'Product',
-    howItWorks: 'Getting started',
-    guides: 'Guides',
-    faq: 'FAQ',
-    github: 'GitHub',
-    release: 'Download',
-  },
   hero: {
     eyebrow: 'Free and open source',
     titleStart: 'Your music.',

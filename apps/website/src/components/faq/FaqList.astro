@@ -18,10 +18,14 @@ const { groups } = Astro.props;
 <div class="faq-list">
   {groups.map((group) => (
     <section class="faq-list__group" id={group.id} aria-labelledby={`${group.id}-title`}>
-      <h2 id={`${group.id}-title`}>{group.label}</h2>
-      {group.faqs.map((faq) => (
-        <FaqItem faq={faq} />
-      ))}
+      <h2 class="faq-list__title" id={`${group.id}-title`}>
+        {group.label}
+      </h2>
+      <div class="faq-list__items">
+        {group.faqs.map((faq) => (
+          <FaqItem faq={faq} />
+        ))}
+      </div>
     </section>
   ))}
 </div>
@@ -33,14 +37,18 @@ const { groups } = Astro.props;
     }
 
     .faq-list__group + .faq-list__group {
-      margin-block-start: clamp(2rem, 4vw, 3.5rem);
+      margin-block-start: var(--space-12);
     }
 
-    .faq-list__group h2 {
+    .faq-list__title {
       margin-block-end: var(--space-2);
-      font-family: var(--font-body);
-      font-size: var(--type-h3);
+      font-size: var(--type-card);
       font-weight: 650;
+      letter-spacing: -0.015em;
+    }
+
+    .faq-list__items {
+      border-block-start: 1px solid var(--line-faint);
     }
   }
 </style>

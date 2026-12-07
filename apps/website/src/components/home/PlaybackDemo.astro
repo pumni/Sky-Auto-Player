@@ -26,13 +26,13 @@ const timingGuide = withBase(
 
 <section
   id="playback"
-  class="playback-demo"
+  class="playback"
   aria-labelledby="playback-title"
   data-home-section="playback"
 >
-  <div class="container playback-demo__layout">
+  <div class="rail playback-demo__layout">
     <header class="playback-demo__header">
-      <p class="playback-demo__kicker">{data.kicker}</p>
+      <p class="section-heading__eyebrow">{data.kicker}</p>
       <h2 id="playback-title">{data.title}</h2>
       <p class="playback-demo__description">{data.description}</p>
     </header>
@@ -60,6 +60,7 @@ const timingGuide = withBase(
           </span>
         </div>
       </div>
+
       <div class="playback-timeline" style={`--playback-columns: ${timelineColumns}`}>
         <div
           class="playback-timeline__track"
@@ -129,11 +130,7 @@ const timingGuide = withBase(
           hidden
           data-demo-controls
         >
-          <button
-            class="button button--secondary playback-demo__play"
-            type="button"
-            data-action="play"
-          >
+          <button class="btn btn--outline playback-demo__play" type="button" data-action="play">
             {data.play}
           </button>
           <button
@@ -158,154 +155,96 @@ const timingGuide = withBase(
           {data.manualOnly}
         </p>
       </div>
+
       <p class="sr-only" role="status" aria-live="polite" data-demo-status>
         {data.initialStatus}
       </p>
+
       <div class="playback-demo__note">
         <p class="playback-demo__timing-note" id="timing-model">
           {data.demoNote}
         </p>
-        <a class="playback-demo__timing-link" href={timingGuide}>
-          {data.timingLinkLabel}
+        <a class="link-inline playback-demo__timing-link" href={timingGuide}>
+          <span>{data.timingLinkLabel}</span>
+          <span aria-hidden="true">→</span>
         </a>
       </div>
     </div>
 
     <aside class="playback-demo__support">
-      <div class="playback-demo__dry-run">
-        <h3>{data.dryRunTitle}</h3>
-        <p>{data.dryRunNote}</p>
-      </div>
+      <h3>{data.dryRunTitle}</h3>
+      <p>{data.dryRunNote}</p>
     </aside>
   </div>
 </section>
 
 <style>
   @layer components {
-    .playback-demo {
-      padding-block: var(--home-band-space);
-      background: var(--color-surface-quiet);
-      border-block: 1px solid var(--line-default);
+    .playback {
+      padding-block: var(--section-gap);
+      border-block: 1px solid var(--line-faint);
+      background: var(--card);
     }
+
     .playback-demo__layout {
       display: grid;
-      gap: 1.875rem;
+      align-content: start;
+      gap: var(--space-8);
     }
-    .playback-demo__kicker {
-      margin: 0 0 1rem;
-      font-size: 0.875rem;
-      color: var(--color-text-secondary);
-      font-weight: 550;
+
+    .playback-demo__header {
+      display: grid;
+      gap: var(--space-2);
+      max-inline-size: 46ch;
     }
+
     .playback-demo__header h2 {
       margin: 0;
-      font-size: var(--home-heading);
-      line-height: 1.12;
-      letter-spacing: -0.045em;
+      font-size: var(--type-section);
+      line-height: var(--leading-heading);
     }
+
     .playback-demo__description {
-      max-inline-size: 47ch;
-      margin: 1.125rem 0 0;
-      color: var(--color-text-secondary);
-      font-size: var(--home-lead);
-      line-height: 1.65;
+      margin: 0;
+      color: var(--muted-foreground);
+      font-size: var(--type-lead);
+      line-height: var(--leading-body);
     }
+
     .playback-demo__stage {
       display: grid;
-      gap: 1.25rem;
-      align-items: start;
+      align-content: start;
+      gap: var(--space-6);
       min-inline-size: 0;
-      padding: clamp(1rem, 2.5vw, 2.125rem);
-      border: 1px solid #414649;
-      border-radius: 1.0625rem;
-      background: var(--color-page);
+      padding: clamp(1rem, 2.5vw, 2rem);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-panel);
+      background: var(--background);
     }
+
     .playback-demo__instrument-header {
       display: flex;
-      justify-content: space-between;
-      align-items: center;
       flex-wrap: wrap;
-      gap: 0.5rem;
-      font-size: 1rem;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      font-size: var(--type-body);
     }
+
     .playback-demo__time {
       display: flex;
       gap: 0.25rem;
-      margin: 0;
-      color: var(--color-text-secondary);
-      font: 500 0.875rem/1.4 var(--font-mono);
+      color: var(--muted-foreground);
+      font: 500 var(--type-caption)/1.4 var(--font-code);
+      font-variant-numeric: tabular-nums;
     }
-    .playback-demo__support {
-      padding-block-start: 1.5rem;
-      border-block-start: 1px solid var(--line-default);
-    }
-    .playback-demo__dry-run h3 {
-      margin: 0;
-      font-size: 1.125rem;
-    }
-    .playback-demo__dry-run p,
-    .playback-demo__timing-note {
-      max-inline-size: 55ch;
-      margin: 0.5rem 0 0;
-      color: var(--color-text-secondary);
-      font-size: 1rem;
-      line-height: 1.65;
-    }
-    .playback-demo__note {
-      display: grid;
-      justify-items: start;
-      gap: 0.125rem;
-      border-block-start: 1px solid var(--line-default);
-      padding-block-start: 1rem;
-    }
-    .playback-demo__timing-note {
-      font-size: 0.875rem;
-      margin: 0;
-    }
-    .playback-demo__timing-link {
-      display: inline-flex;
-      min-block-size: 44px;
-      align-items: center;
-      color: var(--color-text-primary);
-      font-size: 0.875rem;
-      text-decoration: underline;
-      text-decoration-color: var(--color-info);
-      text-underline-offset: 0.22em;
-    }
-    @media (min-width: 64rem) {
-      .playback-demo__layout {
-        grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
-        grid-template-rows: 1fr 1fr;
-        column-gap: clamp(2.25rem, 6vw, 5.875rem);
-        row-gap: 2rem;
-      }
-      .playback-demo__header {
-        grid-column: 1;
-        grid-row: 1;
-        align-self: end;
-      }
-      .playback-demo__stage {
-        grid-column: 2;
-        grid-row: 1 / span 2;
-        align-self: center;
-      }
-      .playback-demo__support {
-        grid-column: 1;
-        grid-row: 2;
-        align-self: start;
-      }
-    }
-    @media (max-width: 21.875rem) {
-      .playback-demo__stage {
-        padding: 0.75rem;
-      }
-    }
+
     .playback-timeline__track {
       position: relative;
       block-size: 0.625rem;
       overflow: hidden;
       border-radius: 999px;
-      background: var(--color-surface-quiet);
+      background: var(--muted);
     }
 
     .playback-timeline__segments {
@@ -317,12 +256,12 @@ const timingGuide = withBase(
     }
 
     .playback-timeline__segment {
-      background: var(--color-surface-active);
+      background: var(--accent);
     }
 
     .playback-timeline__segment[aria-current='step'] {
-      background: var(--color-action);
-      box-shadow: inset 0 -2px var(--color-text-primary);
+      background: var(--primary);
+      box-shadow: inset 0 -2px var(--foreground);
     }
 
     .playback-timeline__playhead {
@@ -330,99 +269,94 @@ const timingGuide = withBase(
       inset: 0 auto 0 0;
       inline-size: 3px;
       border-radius: 999px;
-      background: var(--color-text-primary);
+      background: var(--foreground);
       transform: translateX(0);
     }
 
     .playback-timeline__legend {
       display: grid;
       grid-template-columns: var(--playback-columns);
-      gap: 0.75rem 0.35rem;
-      margin: 1.125rem 0 0;
+      gap: var(--space-3) 0.4rem;
+      margin: var(--space-4) 0 0;
       padding: 0;
       list-style: none;
     }
 
-    @media (max-width: 30rem) {
-      .playback-timeline__legend {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-      }
-    }
-
     .playback-timeline__legend li {
-      min-block-size: 2.75rem;
       display: grid;
-      gap: 0.25rem;
+      min-block-size: 2.75rem;
+      align-content: start;
+      gap: 0.2rem;
       min-inline-size: 0;
-      padding-inline-start: 0.5rem;
+      padding-inline-start: var(--space-2);
       border-inline-start: 2px solid transparent;
-      color: var(--color-text-secondary);
-      font-size: 0.875rem;
+      color: var(--muted-foreground);
+      font-size: var(--type-caption);
       line-height: 1.35;
     }
 
     .playback-timeline__legend li[aria-current='step'] {
-      border-inline-start-color: var(--color-action);
-      color: var(--color-text-primary);
+      border-inline-start-color: var(--primary);
+      color: var(--foreground);
       font-weight: 600;
     }
 
     .playback-timeline__legend li[aria-current='step'] strong {
       text-decoration: underline;
-      text-decoration-color: var(--color-action);
+      text-decoration-color: var(--primary);
       text-decoration-thickness: 2px;
       text-underline-offset: 0.18em;
     }
 
     .playback-timeline__legend strong {
-      color: var(--color-text-primary);
+      color: var(--foreground);
       font-weight: 600;
+    }
+
+    .playback-timeline__keys {
+      font-family: var(--font-code);
+      font-size: var(--type-micro);
     }
 
     .playback-timeline__key-token {
       white-space: nowrap;
     }
 
-    .playback-keyboard {
-      margin: 0;
-    }
-
     .playback-keyboard__label {
-      margin-block-end: 0.75rem;
-      color: var(--color-text-secondary);
-      font-size: var(--type-small);
+      margin-block-end: var(--space-3);
+      color: var(--muted-foreground);
+      font-size: var(--type-caption);
     }
 
     .playback-keyboard__keys {
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 0.5rem;
+      gap: var(--space-2);
     }
 
     .playback-key {
       display: grid;
-      min-block-size: 3.125rem;
+      min-block-size: 3rem;
       place-items: center;
-      border: 1px solid var(--line-default);
-      box-shadow: inset 0 -2px var(--line-default);
-      border-radius: 0.5rem;
-      background: var(--color-surface-quiet);
-      color: var(--color-text-secondary);
-      font-size: 0.9375rem;
+      border: 1px solid var(--border);
+      box-shadow: inset 0 -2px var(--border);
+      border-radius: var(--radius-control);
+      background: var(--card);
+      color: var(--muted-foreground);
+      font: 500 var(--type-control)/1 var(--font-code);
       font-variant-numeric: tabular-nums;
       transition:
-        background-color var(--duration-press) var(--ease-standard),
-        color var(--duration-press) var(--ease-standard),
-        border-color var(--duration-press) var(--ease-standard),
-        box-shadow var(--duration-press) var(--ease-standard);
-      font-family: var(--font-mono);
+        background-color var(--duration-fast) var(--ease-standard),
+        color var(--duration-fast) var(--ease-standard),
+        border-color var(--duration-fast) var(--ease-standard),
+        box-shadow var(--duration-fast) var(--ease-standard);
     }
 
     .playback-key.is-active {
-      border-color: var(--color-action);
-      box-shadow: inset 0 -3px var(--color-action);
-      background: var(--color-surface-active);
-      color: var(--color-action-hover);
+      border-color: var(--primary);
+      box-shadow: inset 0 -3px var(--primary);
+      background: var(--accent);
+      color: var(--primary-hover);
       font-weight: 650;
     }
 
@@ -430,7 +364,7 @@ const timingGuide = withBase(
       display: flex;
       flex-wrap: wrap;
       align-items: start;
-      gap: 1rem;
+      gap: var(--space-4);
     }
 
     .playback-demo__controls[hidden],
@@ -441,18 +375,14 @@ const timingGuide = withBase(
 
     .playback-demo__controls {
       display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      flex-wrap: wrap;
       max-inline-size: 100%;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-2);
     }
 
     .playback-demo__play {
-      min-block-size: 2.75rem;
-      min-inline-size: 0;
-      border-radius: var(--radius-sm);
-      background: var(--color-surface-active);
-      font-size: 0.875rem;
+      background: var(--accent);
     }
 
     .playback-demo__step {
@@ -460,63 +390,128 @@ const timingGuide = withBase(
       inline-size: 2.75rem;
       block-size: 2.75rem;
       place-items: center;
-      border: 1px solid var(--color-interactive-border);
-      border-radius: var(--radius-sm);
-      background: transparent;
-      color: var(--color-text-primary);
-      cursor: pointer;
+      border: 1px solid var(--control-border);
+      border-radius: var(--radius-control);
+      color: var(--foreground);
       font-size: 1.2rem;
-    }
-
-    .playback-demo__step[aria-disabled='true'] {
-      color: var(--color-text-tertiary);
-      cursor: default;
+      transition: background-color var(--duration-fast) var(--ease-standard);
     }
 
     .playback-demo__step:hover:not([aria-disabled='true']) {
-      border-color: var(--color-interactive-border);
-      background: var(--color-surface-quiet);
+      background: var(--accent);
+    }
+
+    .playback-demo__step[aria-disabled='true'] {
+      color: var(--tertiary-foreground);
+      cursor: default;
     }
 
     .playback-demo__motion-note {
       margin: 0;
-      color: var(--color-text-secondary);
-      font-size: var(--type-small);
-      line-height: 1.5;
+      color: var(--muted-foreground);
+      font-size: var(--type-caption);
+      line-height: var(--leading-ui);
+    }
+
+    .playback-demo__note {
+      display: grid;
+      justify-items: start;
+      gap: var(--space-1);
+      border-block-start: 1px solid var(--line-faint);
+      padding-block-start: var(--space-3);
+    }
+
+    .playback-demo__timing-note {
+      margin: 0;
+      color: var(--muted-foreground);
+      font-size: var(--type-caption);
+      line-height: var(--leading-ui);
+    }
+
+    .playback-demo__timing-link {
+      font-size: var(--type-caption);
+    }
+
+    .playback-demo__support {
+      display: grid;
+      gap: var(--space-2);
+      padding-block-start: var(--space-6);
+      border-block-start: 1px solid var(--line-faint);
+    }
+
+    .playback-demo__support h3 {
+      margin: 0;
+      font-size: var(--type-card);
+    }
+
+    .playback-demo__support p {
+      max-inline-size: 52ch;
+      margin: 0;
+      color: var(--muted-foreground);
+      font-size: var(--type-body);
+      line-height: var(--leading-body);
     }
 
     @media (max-width: 30rem) {
+      .playback-timeline__legend {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
       .playback-key {
         min-block-size: 2.75rem;
-        font-size: var(--type-small);
+        font-size: var(--type-caption);
       }
 
       .playback-demo__controls {
-        gap: 0.5rem;
         inline-size: 100%;
         flex-wrap: nowrap;
       }
 
       .playback-demo__play {
-        min-inline-size: 0;
         flex: 1 1 auto;
       }
 
       .playback-demo__step {
-        inline-size: 2.75rem;
-        block-size: 2.75rem;
         flex: 0 0 44px;
       }
     }
 
-    @media (forced-colors: active) {
-      .playback-demo {
-        background: Canvas;
-        border-color: CanvasText;
+    @media (min-width: 64rem) {
+      .playback-demo__layout {
+        grid-template-columns: minmax(0, 0.72fr) minmax(0, 1fr);
+        grid-template-rows: auto 1fr;
+        align-items: start;
+        column-gap: var(--space-12);
+        row-gap: var(--space-8);
       }
+
+      .playback-demo__header {
+        grid-column: 1;
+        grid-row: 1;
+      }
+
+      .playback-demo__stage {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+      }
+
+      .playback-demo__support {
+        grid-column: 1;
+        grid-row: 2;
+        padding-block-start: 0;
+        border-block-start: 0;
+      }
+    }
+
+    @media (forced-colors: active) {
+      .playback {
+        border-color: CanvasText;
+        background: Canvas;
+      }
+
       .playback-demo__stage,
-      .playback-demo__support,
-      .playback-demo__note {
+      .playback-demo__note,
+      .playback-demo__support {
         border-color: CanvasText;
       }
 

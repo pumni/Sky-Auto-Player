@@ -1,12 +1,6 @@
 ---
 import '@fontsource-variable/inter/wght.css';
-import '@fontsource-variable/playfair-display/wght.css';
-import '../styles/tokens.css';
-import '../styles/reset.css';
-import '../styles/global.css';
-import '../styles/layout.css';
-import '../styles/components.css';
-import '../styles/utilities.css';
+import '../styles/site.css';
 
 import { SITE, type Locale } from '../data/site';
 import SiteHeader from '../components/layout/SiteHeader.astro';
@@ -40,7 +34,6 @@ interface Props {
 const { locale, seo, structuredData } = Astro.props;
 const isVi = locale === 'vi';
 const currentPath = Astro.url.pathname;
-const isHome = [withBase('/'), withBase('/vi/')].includes(currentPath);
 const canonicalUrl = seo.canonical ?? new URL(currentPath, SITE.productionOrigin).href;
 const hreflangEn = new URL(localizedPath(currentPath, 'en'), SITE.productionOrigin).href;
 const hreflangVi = new URL(localizedPath(currentPath, 'vi'), SITE.productionOrigin).href;
@@ -110,7 +103,7 @@ const structuredDataJson = structuredData ? JSON.stringify(structuredData) : nul
       <script is:inline type="application/ld+json" set:html={structuredDataJson} />
     )}
   </head>
-  <body class:list={[isHome && 'site-home']}>
+  <body>
     <a class="skip-link" href="#main-content">
       {isVi ? 'Chuyển đến nội dung chính' : 'Skip to content'}
     </a>
@@ -119,5 +112,48 @@ const structuredDataJson = structuredData ? JSON.stringify(structuredData) : nul
       <slot />
     </main>
     <SiteFooter locale={locale} />
+    <script>
+      /*
+       * Same-document fragment links move keyboard focus to their destination.
+       *
+       * Browsers scroll to a fragment but only focus the target when it is
+       * natively focusable, so a keyboard user following "Getting started"
+       * would be left with focus on the link they just activated. This makes
+       * the destination the active element (adding a programmatic
+       * `tabindex="-1"` where needed) without interfering with modified clicks,
+       * new tabs, downloads or cross-document navigation.
+       */
+      document.addEventListener('click', (event) => {
+        if (event.defaultPrevented || !(event instanceof MouseEvent)) return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
+        if (!(event.target instanceof Element)) return;
+        const anchor = event.target.closest('a[href]');
+        if (!(anchor instanceof HTMLAnchorElement)) return;
+        if (anchor.target === '_blank' || anchor.hasAttribute('download')) return;
+
+        const destination = new URL(anchor.href, window.location.href);
+        const current = new URL(window.location.href);
+        if (
+          destination.origin !== current.origin ||
+          destination.pathname !== current.pathname ||
+          destination.search !== current.search ||
+          !destination.hash
+        ) {
+          return;
+        }
+
+        let id: string;
+        try {
+          id = decodeURIComponent(destination.hash.slice(1));
+        } catch {
+          return;
+        }
+        const target = document.getElementById(id);
+        if (!target) return;
+        if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+        target.focus({ preventScroll: true });
+      });
+    </script>
   </body>
 </html>

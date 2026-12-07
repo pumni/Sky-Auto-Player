@@ -4,14 +4,6 @@ export interface HomeContent {
   locale: Locale;
   downloadCta: string;
   seo: { title: string; description: string };
-  navigation: {
-    overview: string;
-    howItWorks: string;
-    guides: string;
-    faq: string;
-    github: string;
-    release: string;
-  };
   hero: {
     eyebrow: string;
     titleStart: string;

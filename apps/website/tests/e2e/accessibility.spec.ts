@@ -38,11 +38,9 @@ test.describe('accessibility and responsive contracts', () => {
         .toEqual(homepageSections);
       await expect(page.locator('.hero__primary')).toContainText(locale.cta);
       await expect(page.locator('.hero__primary')).toHaveAttribute('href', releaseUrl);
-      await expect(
-        page.locator('.site-header .button--primary, main .button--primary'),
-      ).toHaveCount(1);
-      await expect(page.locator('.header-download')).toHaveCount(0);
-      await expect(page.locator('.home-language')).toBeVisible();
+      await expect(page.locator('.site-header .btn--primary, main .btn--primary')).toHaveCount(2);
+      await expect(page.locator('.site-header .header-download')).toBeVisible();
+      await expect(page.locator('.site-header .locale-link')).toBeVisible();
       await expect(page.locator('.trust-download__button')).toHaveAttribute('href', releaseUrl);
       await expect(page.locator('#formats code')).toHaveText(['.json', '.skysheet', '.txt']);
       await expect(page.locator('.quick-start__formats-note')).toContainText('JSON');
@@ -87,23 +85,31 @@ test.describe('accessibility and responsive contracts', () => {
       browser,
     }) => {
       const viewport = { width, height: width === 390 ? 844 : width === 1024 ? 768 : 900 };
-      const desktop = width >= 1024;
-      const clearance = desktop ? { min: 85, max: 105 } : { min: 16, max: 32 };
       const home = '/Sky-Auto-Player/';
+      /*
+       * Fragment clearance is owned by the single scroll container's
+       * `scroll-padding-block-start`. Measure it from the document instead of
+       * pinning a literal, so the check stays honest if the token changes.
+       */
       const readAnchor = async (targetPage: typeof page, id: string) => {
         await targetPage.evaluate(() => document.fonts.ready);
         await expect
           .poll(async () =>
-            targetPage.locator('#' + id).evaluate((target, { min, max }) => {
+            targetPage.locator('#' + id).evaluate((target) => {
+              const padding = Number.parseFloat(
+                getComputedStyle(document.documentElement).scrollPaddingTop,
+              );
               const top = target.getBoundingClientRect().top;
               const maximum = document.documentElement.scrollHeight - innerHeight;
               const documentTop = scrollY + top;
+              // Either the target sits just below the scroll padding, or the
+              // document cannot scroll far enough to reach it (start/end clamp).
               return (
-                (top >= min && top <= max) ||
-                (documentTop <= max && scrollY <= 1) ||
-                (documentTop - max >= maximum && maximum - scrollY <= 1)
+                (top >= padding - 1 && top <= padding + 25) ||
+                (documentTop <= padding + 25 && scrollY <= 1) ||
+                (documentTop - padding - 25 >= maximum && maximum - scrollY <= 1)
               );
-            }, clearance),
+            }),
           )
           .toBe(true);
       };
@@ -111,15 +117,10 @@ test.describe('accessibility and responsive contracts', () => {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.goto(home);
+      // The unified shell no longer puts in-page anchors in the header nav, so
+      // enter the first fragment through the hero's real secondary CTA.
       await page.locator('.hero__secondary').press('Enter');
       await expect(page).toHaveURL(/#how-it-works$/);
-      await readAnchor(page, 'how-it-works');
-      if (!desktop) await page.locator('.menu-toggle').click();
-      await page.locator('.site-nav a[href$="#product"]').press('Enter');
-      await expect(page.locator('#product')).toBeFocused();
-      await readAnchor(page, 'product');
-      if (!desktop) await page.locator('.menu-toggle').click();
-      await page.locator('.site-nav a[href$="#how-it-works"]').press('Enter');
       await expect(page.locator('#how-it-works')).toBeFocused();
       await readAnchor(page, 'how-it-works');
 
@@ -184,84 +185,147 @@ test.describe('accessibility and responsive contracts', () => {
       await page.setViewportSize({ width: 320, height: 844 });
       await page.goto(`/Sky-Auto-Player${route}`);
       const rightEdge = await page.evaluate(() => {
-        const brandText = document.querySelector('.brand > span:last-child')!;
-        const languageAction = document.querySelector('.site-actions')!;
+        const brandText = document.querySelector('.site-header__brand > span:last-child')!;
+        const menuToggle = document.querySelector('.menu-toggle')!;
         return {
           brandText: brandText.getBoundingClientRect().right,
-          languageAction: languageAction.getBoundingClientRect().left,
+          menuToggle: menuToggle.getBoundingClientRect().left,
         };
       });
-      expect(rightEdge.brandText).toBeLessThanOrEqual(rightEdge.languageAction);
+      expect(rightEdge.brandText).toBeLessThanOrEqual(rightEdge.menuToggle);
     });
   }
 
-  test('Home band spacing, shared alignment, and FAQ spacing hold at responsive widths', async ({
+  /*
+   * Retired contract: the previous test measured four bespoke band gaps
+   * (`.product-showcase__features`, `.home-intro__layout`, …) and FAQ
+   * margin-bottom values. Those selectors described the old composition. This
+   * replaces them with the normative rhythm in the design spec: every Home band
+   * shares the one rail, section gaps fall in the specified ranges, and the
+   * document does not overflow.
+   */
+  test('Home bands share one rail and section rhythm stays within spec ranges', async ({
     page,
   }) => {
     const widths = [320, 390, 768, 1024, 1440, 1920];
-    const faqSpacing = [48, 48, 48, 61.44, 86.4, 96];
     await page.goto('/Sky-Auto-Player/');
     for (const width of widths) {
       await page.setViewportSize({ width, height: 900 });
-      const spacing = await page.evaluate(() => {
-        const bounds = (selector: string) =>
-          document.querySelector(selector)!.getBoundingClientRect();
-        const contentGaps = [
-          bounds('.product-showcase__features').top -
-            Math.max(bounds('#top').bottom, bounds('#product').bottom),
-          bounds('#playback').top - bounds('.product-showcase__features').bottom,
-          bounds('.quick-start__layout').top - bounds('#playback').bottom,
-          bounds('.trust-download__layout').top - bounds('.quick-start__steps').bottom,
-        ];
-        const footer = document.querySelector('.site-footer__layout')!.getBoundingClientRect();
-        const rails = [
-          '.home-intro__layout',
-          '.playback-demo__layout',
-          '.quick-start__layout',
-          '.trust-download__layout',
-        ].map((selector) => {
-          const rect = document.querySelector(selector)!.getBoundingClientRect();
-          return { left: rect.left, right: rect.right, width: rect.width };
-        });
+      const layout = await page.evaluate(() => {
+        const rect = (selector: string) => {
+          const element = document.querySelector(selector);
+          if (!element) return null;
+          const box = element.getBoundingClientRect();
+          return {
+            left: box.left,
+            right: box.right,
+            top: box.top,
+            bottom: box.bottom,
+            width: box.width,
+          };
+        };
+        /*
+         * Bands are the direct element children of `.home`. The ejected module
+         * script is a `display: none` child with a synthetic 0×0 box, so it is
+         * filtered out rather than measured as a band.
+         */
+        const bandElements = [...document.querySelectorAll<HTMLElement>('.home > *')].filter(
+          (element) => element.tagName !== 'SCRIPT',
+        );
+        const bands = bandElements.map((element) => element.getBoundingClientRect());
+        const gaps = [];
+        for (let index = 1; index < bands.length; index += 1) {
+          gaps.push(bands[index].top - bands[index - 1].bottom);
+        }
         return {
-          gaps: contentGaps,
-          footerLeft: footer.left,
-          footerWidth: footer.width,
-          rails,
+          gaps,
+          /*
+           * Each Home band carries its content in one rail: the band *is* the
+           * rail when it owns its own padding, otherwise the rail is its single
+           * content wrapper. Resolving per band (rather than per section id)
+           * keeps the assertion honest — every band, including the hero band,
+           * must resolve to the same rail.
+           */
+          rails: bandElements.map((element) => {
+            const rail = element.classList.contains('rail')
+              ? element
+              : element.querySelector<HTMLElement>('.rail');
+            const box = (rail ?? element).getBoundingClientRect();
+            return { left: box.left, right: box.right, width: box.width };
+          }),
+          footer: rect('.site-footer__layout')!,
+          /*
+           * `--section-gap` is a `clamp()` expression, so reading the custom
+           * property only yields the unresolved source text. Resolve it through
+           * a real element: `.playback` applies `padding-block: var(--section-gap)`.
+           */
+          sectionGap: Number.parseFloat(
+            getComputedStyle(document.querySelector<HTMLElement>('#playback')!).paddingBlockStart,
+          ),
+          documentWidth: document.documentElement.scrollWidth,
           viewport: document.documentElement.clientWidth,
         };
       });
-      expect(spacing.gaps).toHaveLength(4);
-      const [opening, firstBand, secondBand, closing] = spacing.gaps;
-      const band = Math.min(116, Math.max(64, width * 0.08));
-      const closingBand = Math.min(80, Math.max(48, width * 0.05));
-      expect(opening).toBeGreaterThanOrEqual(27);
-      expect(opening).toBeLessThanOrEqual(77);
-      expect(Math.abs(firstBand)).toBeLessThanOrEqual(2);
-      expect(secondBand).toBeGreaterThanOrEqual(band - 1);
-      expect(secondBand).toBeLessThanOrEqual(band + 2);
-      expect(closing).toBeGreaterThanOrEqual(closingBand - 1);
-      expect(closing).toBeLessThanOrEqual(closingBand + 2);
-      expect(spacing.footerLeft).toBeGreaterThanOrEqual(16);
-      expect(spacing.footerWidth).toBeLessThanOrEqual(1280.5);
-      const rail = spacing.rails[0];
-      expect(rail.left).toBeGreaterThanOrEqual(16);
-      expect(rail.right).toBeLessThanOrEqual(spacing.viewport - 16);
-      for (const aligned of spacing.rails.slice(1)) {
-        expect(Math.abs(aligned.left - rail.left)).toBeLessThanOrEqual(1);
-        expect(Math.abs(aligned.right - rail.right)).toBeLessThanOrEqual(1);
-        expect(Math.abs(aligned.width - rail.width)).toBeLessThanOrEqual(1);
-      }
-      if (width === 1440 || width === 1920) expect(rail.width).toBeCloseTo(1280, 0);
-    }
 
-    await page.goto('/Sky-Auto-Player/faq/');
-    for (let index = 0; index < widths.length; index += 1) {
-      await page.setViewportSize({ width: widths[index], height: 900 });
-      const defaultSpacing = await page
-        .locator('.faq-layout')
-        .evaluate((element) => Number.parseFloat(getComputedStyle(element).marginBottom));
-      expect(Math.abs(defaultSpacing - faqSpacing[index])).toBeLessThan(0.2);
+      expect(layout.documentWidth).toBeLessThanOrEqual(layout.viewport + 1);
+
+      // Bands do not overlap.
+      for (const gap of layout.gaps) expect(gap).toBeGreaterThanOrEqual(0);
+
+      /*
+       * Section rhythm comes from the single `--section-gap` token. The spec
+       * range is 40–56px below 1024 and 64–96px from 1024 up.
+       */
+      if (width >= 1024) {
+        expect(layout.sectionGap).toBeGreaterThanOrEqual(64);
+        expect(layout.sectionGap).toBeLessThanOrEqual(96);
+      } else {
+        expect(layout.sectionGap).toBeGreaterThanOrEqual(40);
+        expect(layout.sectionGap).toBeLessThanOrEqual(56);
+      }
+
+      // All bands resolve to the same outer rail.
+      const [rail] = layout.rails;
+      for (const aligned of layout.rails.slice(1)) {
+        expect(Math.abs(aligned.left - rail.left), `${width}px rail left`).toBeLessThanOrEqual(1);
+        expect(Math.abs(aligned.right - rail.right), `${width}px rail right`).toBeLessThanOrEqual(
+          1,
+        );
+        expect(Math.abs(aligned.width - rail.width), `${width}px rail width`).toBeLessThanOrEqual(
+          1,
+        );
+      }
+
+      // Gutter floor, and the rail clamps at 1280px from 1440px up.
+      expect(rail.left).toBeGreaterThanOrEqual(15.5);
+      expect(rail.right).toBeLessThanOrEqual(layout.viewport - 15.5);
+      if (width >= 1440) expect(rail.width).toBeCloseTo(1280, 0);
+
+      // Footer shares the same rail as page content.
+      expect(Math.abs(layout.footer.left - rail.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(layout.footer.right - rail.right)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test('FAQ and guide pages use the shared page heading and one content rail', async ({ page }) => {
+    for (const route of ['/faq/', '/vi/faq/', '/guides/', '/vi/guides/']) {
+      for (const width of [320, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`/Sky-Auto-Player${route}`);
+        const geometry = await page.evaluate(() => {
+          const rail = document.querySelector('.rail')!.getBoundingClientRect();
+          return {
+            rail: { left: rail.left, right: rail.right, width: rail.width },
+            headingVisible: Boolean(document.querySelector('.page-heading__title')),
+            documentWidth: document.documentElement.scrollWidth,
+            viewport: document.documentElement.clientWidth,
+          };
+        });
+        expect(geometry.headingVisible, route).toBe(true);
+        expect(geometry.documentWidth).toBeLessThanOrEqual(geometry.viewport + 1);
+        expect(geometry.rail.left).toBeGreaterThanOrEqual(15.5);
+        if (width >= 1440) expect(geometry.rail.width).toBeCloseTo(1280, 0);
+      }
     }
   });
 
@@ -374,14 +438,14 @@ test.describe('accessibility and responsive contracts', () => {
           const safetyList = bounds('.trust-download__safety .trust-download__detail-list');
           const safetyAction = bounds('.trust-download__safety-action');
           const safetyWarning = bounds('.trust-download__safety-action .trust-download__warning');
-          const safetyLink = bounds('.trust-download__safety-link');
+          const safetyLink = bounds('.trust-download__safety-action .link-inline');
           const support = bounds('.trust-download__support');
           const supportList = bounds('.trust-download__support-links');
           return {
             documentWidth: document.documentElement.scrollWidth,
             viewportWidth: document.documentElement.clientWidth,
             rail: [
-              bounds('.home-intro__layout'),
+              bounds('.home__intro'),
               bounds('.playback-demo__layout'),
               bounds('.quick-start__layout'),
               bounds('.trust-download__layout'),
@@ -389,7 +453,7 @@ test.describe('accessibility and responsive contracts', () => {
             productImage: bounds('[data-product-image]'),
             hero: bounds('#top'),
             product: bounds('#product'),
-            productSelector: bounds('.product-selector'),
+            productSelector: bounds('.product-showcase__head'),
             quickStartLayout: bounds('.quick-start__layout'),
             quickStartSteps: bounds('.quick-start__steps'),
             steps,
@@ -424,7 +488,7 @@ test.describe('accessibility and responsive contracts', () => {
             supportList,
             helpLinks,
             navigation: bounds('.site-nav'),
-            headerRail: bounds('.site-header__inner'),
+            headerRail: bounds('.site-header__bar'),
           };
         });
 
@@ -510,8 +574,19 @@ test.describe('accessibility and responsive contracts', () => {
         expect(geometry.formats.top).toBeGreaterThan(secondStep.heading.top);
         expect(geometry.formats.bottom).toBeLessThanOrEqual(secondStep.row.bottom);
 
-        const expectedClosingGap = Math.min(80, Math.max(48, viewport.width * 0.05));
-        expect(Math.abs(geometry.closingGap - expectedClosingGap)).toBeLessThanOrEqual(1);
+        /*
+         * Retired contract: the previous composition test asserted a bespoke
+         * closing band gap of `min(80, max(48, width * 0.05))`. The unified
+         * rhythm derives that gap from `--section-gap`, so the normative check
+         * is the spec's section-gap range (40–56px below 1024, 64–96px above).
+         */
+        if (viewport.width >= 1024) {
+          expect(geometry.closingGap).toBeGreaterThanOrEqual(64 - 1);
+          expect(geometry.closingGap).toBeLessThanOrEqual(96 + 1);
+        } else {
+          expect(geometry.closingGap).toBeGreaterThanOrEqual(40 - 1);
+          expect(geometry.closingGap).toBeLessThanOrEqual(56 + 1);
+        }
         expect(geometry.panel.left).toBeGreaterThanOrEqual(geometry.rail[3].left - 1);
         expect(geometry.panel.right).toBeLessThanOrEqual(geometry.rail[3].right + 1);
         expect(geometry.support.top).toBeGreaterThanOrEqual(geometry.panel.bottom);
@@ -580,7 +655,7 @@ test.describe('accessibility and responsive contracts', () => {
           const action = rect('.hero__primary');
           const secondary = rect('.hero__secondary');
           const preview = rect('[data-product-image]');
-          const selector = rect('.product-selector');
+          const selector = rect('.product-showcase__head');
           const product = rect('#product');
           return {
             centerOffset: (hero.left + hero.right - preview.left - preview.right) / 2,
@@ -650,12 +725,43 @@ test.describe('accessibility and responsive contracts', () => {
     await expect(group.getByRole('button')).toHaveCount(3);
     const library = group.getByRole('button', { name: 'Library' });
     await expect(library).toHaveAttribute('aria-pressed', 'true');
-    await expect(library).toHaveCSS('border-radius', '0px');
-    await expect(library).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(library).toHaveCSS('border-bottom-style', 'solid');
-    await expect(library).toHaveCSS('border-bottom-width', '2px');
     await expect(library).toHaveCSS('min-height', '44px');
-    expect(await group.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe('none');
+
+    /*
+     * Retired contract: the old selector drew selection as a 2px underline on a
+     * transparent button with square corners. The unified segmented control
+     * draws selection as a filled accent surface with a solid border and
+     * rounded corners, inside a bordered group. These checks describe that
+     * shape without pinning the raw palette: the selected item differs in
+     * background from an unselected sibling, keeps identical border geometry,
+     * and both stay at the 44px target.
+     */
+    const selectedStyle = await library.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        radius: style.borderTopLeftRadius,
+        borderWidth: style.borderTopWidth,
+        borderStyle: style.borderTopStyle,
+        background: style.backgroundColor,
+      };
+    });
+    const siblingStyle = await group
+      .getByRole('button', { name: 'Song details' })
+      .evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          borderWidth: style.borderTopWidth,
+          borderStyle: style.borderTopStyle,
+          background: style.backgroundColor,
+        };
+      });
+    expect(selectedStyle.radius).toBe('6px');
+    expect(selectedStyle.borderStyle).toBe('solid');
+    expect(selectedStyle.background).not.toBe(siblingStyle.background);
+    expect(selectedStyle.borderWidth).toBe(siblingStyle.borderWidth);
+    expect(selectedStyle.borderStyle).toBe(siblingStyle.borderStyle);
+    await expect(group).toHaveCSS('border-top-style', 'solid');
+    await expect(group).toHaveCSS('border-top-width', '1px');
     await expect(image).toHaveAttribute('src', /desktop-library-browser-preview-1366x768\.png/);
     await expect(image).toHaveAttribute('alt', /song library/);
     await expect(fullSize).toHaveAttribute('href', /desktop-library-browser-preview-1366x768\.png/);
@@ -720,8 +826,20 @@ test.describe('accessibility and responsive contracts', () => {
     await expect(page.locator('[data-product-caption]')).toHaveText(
       'Adjust playback defaults and key-hold duration.',
     );
-    await expect(settings).toHaveCSS('border-bottom-style', 'solid');
-    await expect(settings).toHaveCSS('border-bottom-width', '2px');
+    /*
+     * Selected state is a filled accent surface with a solid border, not the
+     * retired 2px underline. Compare against the committed sibling so the check
+     * describes contrast of the selection, not a raw palette value.
+     */
+    const settingsStyle = await settings.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { borderStyle: style.borderTopStyle, background: style.backgroundColor };
+    });
+    const settingsSibling = await group
+      .getByRole('button', { name: 'Library' })
+      .evaluate((element) => getComputedStyle(element).backgroundColor);
+    expect(settingsStyle.borderStyle).toBe('solid');
+    expect(settingsStyle.background).not.toBe(settingsSibling);
     const focusStyle = await settings.evaluate((element) => {
       const style = getComputedStyle(element);
       return {
@@ -732,13 +850,18 @@ test.describe('accessibility and responsive contracts', () => {
     expect(focusStyle.outlineStyle).not.toBe('none');
     expect(focusStyle.outlineWidth).toBeGreaterThanOrEqual(2);
     await page.emulateMedia({ forcedColors: 'active' });
-    const forcedColors = await settings.evaluate((element) => ({
-      active: matchMedia('(forced-colors: active)').matches,
-      indicator: getComputedStyle(element).borderBottomColor,
-      baseline: getComputedStyle(element.parentElement!).boxShadow,
-    }));
+    const forcedColors = await settings.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        active: matchMedia('(forced-colors: active)').matches,
+        outlined: style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) > 0,
+        outlineColor: style.outlineColor,
+        baseline: getComputedStyle(element.parentElement!).boxShadow,
+      };
+    });
     expect(forcedColors.active).toBe(true);
-    expect(forcedColors.indicator).not.toBe('rgba(0, 0, 0, 0)');
+    expect(forcedColors.outlined).toBe(true);
+    expect(forcedColors.outlineColor).not.toBe('rgba(0, 0, 0, 0)');
     expect(forcedColors.baseline).toBe('none');
   });
 
@@ -788,9 +911,23 @@ test.describe('accessibility and responsive contracts', () => {
       await detail.click();
       await expect(page.locator('[data-product-status]')).toHaveText('Đang tải ảnh xem trước…');
       await expect(detail).toHaveAttribute('data-pending', '');
-      await expect(detail).toHaveCSS('border-bottom-style', 'dashed');
-      await expect(detail).toHaveCSS('border-bottom-width', '2px');
-      await expect(detail).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      /*
+       * Retired contract: a pending load was drawn as a dashed 2px bottom
+       * underline. The unified segmented control marks pending with a dashed
+       * border around the whole item, and the pending item is not the selected
+       * one. (Background is not asserted: the pointer is still hovering the
+       * item it just clicked, so hover tint is legitimately present.)
+       */
+      await expect(detail).toHaveCSS('border-top-style', 'dashed');
+      const pendingStyle = await detail.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          style: style.borderTopStyle,
+          pressed: element.getAttribute('aria-pressed'),
+        };
+      });
+      expect(pendingStyle.style).toBe('dashed');
+      expect(pendingStyle.pressed).toBe('false');
       await expect(library).toHaveAttribute('aria-pressed', 'true');
       await expect(detail).toHaveAttribute('aria-pressed', 'false');
       await expect(page.locator('[data-product-image]')).toHaveAttribute('src', /desktop-library/);
@@ -1305,11 +1442,16 @@ test.describe('accessibility and responsive contracts', () => {
     await page.goto('/Sky-Auto-Player/');
     await expect(page.locator('main h1')).toBeVisible();
     await expect(page.locator('.site-nav')).toBeVisible();
-    await expect(page.locator('.header-download')).toHaveCount(0);
-    await expect(page.locator('.home-language')).toBeVisible();
+    await expect(page.locator('.header-download')).toHaveCount(1);
+    await expect(page.locator('.site-header .locale-link')).toBeVisible();
     await expect(page.locator('.menu-toggle')).toBeHidden();
     await expect(page.locator('.site-nav')).toHaveCSS('position', 'static');
-    await expect(page.locator('.product-selector')).toBeHidden();
+    /*
+     * Without JavaScript the React island never hydrates, so `data-enhanced` is
+     * absent and the wrapper around the toggle group stays hidden; the direct
+     * fallback links are the path.
+     */
+    await expect(page.locator('.product-showcase__controls')).toBeHidden();
     await expect(page.locator('.product-showcase__fallback a')).toHaveCount(3);
     await expect(page.locator('[data-product-image]')).toHaveAttribute(
       'src',
@@ -1345,7 +1487,7 @@ test.describe('accessibility and responsive contracts', () => {
       document.documentElement.style.zoom = '2';
     });
     await expect(page.locator('main h1')).toBeVisible();
-    await expect(page.locator('.hero__actions .button').first()).toBeVisible();
+    await expect(page.locator('.hero__actions .btn').first()).toBeVisible();
   });
 
   test('visible microcopy keeps a readable 12px floor', async ({ page }) => {
@@ -1379,7 +1521,7 @@ test.describe('accessibility and responsive contracts', () => {
   }) => {
     await page.goto('/Sky-Auto-Player/vi/');
     await expect(page.locator('main h1')).toHaveText('Âm nhạc của bạn. Trong Sky.');
-    const primaryAction = page.locator('.hero__actions .button').first();
+    const primaryAction = page.locator('.hero__actions .btn').first();
     await primaryAction.focus();
     await expect(primaryAction).toBeFocused();
     const focusStyle = await primaryAction.evaluate((element) => {
@@ -1398,7 +1540,7 @@ test.describe('accessibility and responsive contracts', () => {
   }) => {
     for (const route of ['/', '/vi/']) {
       await page.goto('/Sky-Auto-Player' + route);
-      const features = page.locator('.home-intro .product-showcase__features');
+      const features = page.locator('.home__features');
       await expect(features.getByRole('heading', { level: 3 })).toHaveText(
         route === '/'
           ? ['Bring your own sheets', 'Check compatibility before playing']
@@ -1596,7 +1738,13 @@ test.describe('accessibility and responsive contracts', () => {
         );
         expect(linksMatchHeadings).toBe(true);
         await expect(page.locator('.related-guides')).toBeVisible();
-        await expect(page.locator('.guide-page__cta')).toHaveCount(0);
+        /*
+         * Retired contract: guide pages used to carry a bespoke `.guide-page__cta`
+         * block. The unified system has no per-page CTA variant, so the normative
+         * check is that the article does not duplicate the shell's primary
+         * Download action inside its body.
+         */
+        await expect(page.locator('.guide-page__content .btn--primary')).toHaveCount(0);
         const widthMetrics = await page.evaluate(() => ({
           document: document.documentElement.scrollWidth,
           viewport: document.documentElement.clientWidth,
@@ -1665,7 +1813,8 @@ test.describe('accessibility and responsive contracts', () => {
         const articles = await entries.evaluateAll((rows) =>
           rows.map((row) => ({
             url: row.querySelector('a')!.href,
-            summary: row.querySelector('p')!.textContent!.trim(),
+            // Card summary is a span in the unified link-card recipe.
+            summary: row.querySelector('.link-card__summary')!.textContent!.trim(),
           })),
         );
         const detail = await context.newPage();

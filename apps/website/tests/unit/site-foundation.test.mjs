@@ -32,7 +32,7 @@ function valueShape(value) {
   return typeof value;
 }
 
-const sourceFiles = filesBelow(sourcePath, /.(?:astro|css|js|mjs|ts)$/);
+const sourceFiles = filesBelow(sourcePath, /\.(?:astro|css|js|mjs|ts|tsx)$/);
 const sourceText = sourceFiles.map((path) => readFileSync(path, 'utf8')).join('\n');
 
 test('English and Vietnamese homepage data keep every section structurally aligned', () => {
@@ -186,9 +186,17 @@ test('every shared foundation token is reachable from a live consumer', () => {
     dependencies.set(match[1], properties);
   }
 
-  const reachable = new Set(
-    [...outsideTokens.matchAll(/var\(\s*(--[\w-]+)/g)].map((match) => match[1]),
-  );
+  // Roots are the tokens a live consumer reads: hand-written rules through
+  // `var(...)`, plus the names exported by `@theme inline` for Tailwind's
+  // utility generator (a utility such as `bg-card` is a real consumer even
+  // though the reference lives in generated CSS, not in this source tree).
+  const reachable = new Set([
+    ...[...outsideTokens.matchAll(/var\(\s*(--[\w-]+)/g)].map((match) => match[1]),
+    ...tokenSource
+      .slice(tokenSource.indexOf('@theme inline'), tokenSource.indexOf('@layer tokens'))
+      .matchAll(/^\s*(--[\w-]+)\s*:/gm)
+      .map((match) => match[1]),
+  ]);
   const pending = [...reachable];
   while (pending.length > 0) {
     for (const dependency of dependencies.get(pending.pop()) || []) {
@@ -201,14 +209,17 @@ test('every shared foundation token is reachable from a live consumer', () => {
   expect([...dependencies.keys()].filter((property) => !reachable.has(property))).toEqual([]);
 });
 
-test('fallback colors and the declared cascade remain available before optional OKLCH overrides', () => {
+test('the cascade order and dark fallback palette resolve before the optional OKLCH override', () => {
   const tokens = readFileSync(new URL('../../src/styles/tokens.css', import.meta.url), 'utf8');
-  expect(tokens).toMatch(
+  const entry = readFileSync(new URL('../../src/styles/site.css', import.meta.url), 'utf8');
+  expect(entry).toMatch(
     /@layer reset, tokens, theme, base, layout, patterns, components, utilities;/,
   );
-  expect(tokens.indexOf('--color-page: var(--night-0)')).toBeLessThan(tokens.indexOf('@supports'));
-  expect(tokens.indexOf('--night-0: #111315')).toBeLessThan(tokens.indexOf('@supports'));
-  expect(tokens.indexOf('--color-action: var(--gold-1)')).toBeLessThan(tokens.indexOf('@supports'));
+  expect(tokens.indexOf('--graphite-950: #111315')).toBeLessThan(tokens.indexOf('@supports'));
+  expect(tokens.indexOf('--background: var(--graphite-950)')).toBeLessThan(
+    tokens.indexOf('@supports'),
+  );
+  expect(tokens.indexOf('--primary: var(--gold-300)')).toBeLessThan(tokens.indexOf('@supports'));
   expect(tokens).toContain('@supports (color: oklch(50% 0.1 100))');
 });
 

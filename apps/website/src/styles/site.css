@@ -1,0 +1,25 @@
+/*
+ * Single stylesheet entry.
+ *
+ * Declares the one cascade order in the project, then pulls in Tailwind's
+ * theme + utility generators and the hand-written layers. Preflight is
+ * deliberately omitted: the project keeps its own reset.
+ *
+ * `source(none)` disables the default whole-repository scan, which otherwise
+ * emits utilities for prose words such as "table" or "static". Only the TSX
+ * that actually authors utility classes is scanned; Astro markup uses the
+ * shared recipe classes in `components.css`.
+ */
+@layer reset, tokens, theme, base, layout, patterns, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+
+@source '../components/ui/**/*.tsx';
+
+@import './tokens.css';
+@import './reset.css';
+@import './global.css';
+@import './layout.css';
+@import './components.css';
+@import './utilities.css';

@@ -8,14 +8,6 @@ export const homeVi: HomeContent = {
     description:
       'Trình phát sheet nhạc miễn phí, mã nguồn mở cho Sky trên Windows 11. Dùng sheet của bạn hoặc chọn bài từ thư viện tích hợp.',
   },
-  navigation: {
-    overview: 'Sản phẩm',
-    howItWorks: 'Bắt đầu',
-    guides: 'Hướng dẫn',
-    faq: 'FAQ',
-    github: 'GitHub',
-    release: 'Tải xuống',
-  },
   hero: {
     eyebrow: 'Miễn phí và mã nguồn mở',
     titleStart: 'Âm nhạc của bạn.',

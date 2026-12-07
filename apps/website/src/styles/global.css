@@ -1,15 +1,55 @@
 @layer base {
   html {
-    background: var(--color-page);
-    scroll-padding-block-start: 1.5rem;
+    background: var(--background);
+    color-scheme: dark;
     scroll-behavior: smooth;
+    scroll-padding-block-start: 1.5rem;
     scrollbar-gutter: stable;
+    -webkit-text-size-adjust: 100%;
   }
 
+  /* One scroll container owns the sticky-header fragment clearance. */
   @media (min-width: 64rem) {
     html {
-      scroll-padding-block-start: 5.5rem;
+      scroll-padding-block-start: 5rem;
     }
+  }
+
+  body {
+    min-width: 20rem;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-body);
+    font-size: var(--type-body);
+    line-height: var(--leading-body);
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    color: var(--foreground);
+    font-weight: 650;
+    line-height: var(--leading-heading);
+    letter-spacing: var(--tracking-tight);
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: var(--focus-ring-offset);
+    border-radius: 2px;
+  }
+
+  ::selection {
+    background: var(--primary);
+    color: var(--primary-foreground);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -22,83 +62,9 @@
     *::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
-      transition: none !important;
+      transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
-  }
-
-  body {
-    min-width: 20rem;
-    background: var(--color-page);
-    color: var(--color-text-primary);
-    font-family: var(--font-body);
-    font-size: var(--type-body);
-    line-height: var(--leading-body);
-    font-synthesis: none;
-    text-rendering: optimizeLegibility;
-  }
-
-  h1,
-  h2,
-  h3 {
-    color: var(--color-text-primary);
-    font-family: var(--font-display);
-    font-weight: 600;
-    line-height: var(--leading-heading);
-    text-wrap: balance;
-  }
-
-  .ui-heading--narrative {
-    font-family: var(--font-display);
-    font-weight: 600;
-  }
-
-  .ui-heading--technical {
-    font-family: var(--font-body);
-    font-weight: 650;
-    letter-spacing: -0.025em;
-  }
-
-  h1 {
-    font-size: var(--type-hero);
-    line-height: var(--leading-display);
-    letter-spacing: -0.04em;
-  }
-
-  h2 {
-    font-size: var(--type-h2);
-  }
-
-  h3 {
-    font-family: var(--font-body);
-    font-size: var(--type-h3);
-    line-height: var(--leading-ui);
-  }
-
-  p {
-    text-wrap: pretty;
-  }
-
-  button,
-  input,
-  textarea,
-  select {
-    font: inherit;
-  }
-
-  :lang(vi) {
-    --leading-display: 1.04;
-  }
-
-  ::selection {
-    background: var(--color-action);
-    color: var(--color-text-on-action);
-  }
-
-  :focus-visible {
-    outline: 2px solid var(--color-focus);
-    outline-offset: 3px;
-    border-radius: 2px;
   }
 
   @media (forced-colors: active) {
@@ -113,22 +79,27 @@
 }
 
 @layer patterns {
-  .ui-prose a {
-    color: var(--color-text-primary);
+  .prose {
+    color: var(--muted-foreground);
+    font-size: var(--type-body);
+    line-height: var(--leading-body);
+  }
+
+  .prose > * + * {
+    margin-block-start: var(--space-4);
+  }
+
+  .prose a {
+    color: var(--foreground);
     text-decoration: underline;
-    text-decoration-color: var(--color-text-tertiary);
+    text-decoration-color: var(--tertiary-foreground);
     text-decoration-thickness: 1px;
     text-underline-offset: 0.2em;
-    text-decoration-skip-ink: auto;
     transition: text-decoration-color var(--duration-fast) var(--ease-standard);
   }
 
-  .ui-prose a:hover,
-  .ui-prose a:focus-visible {
-    text-decoration-color: var(--color-focus);
-  }
-
-  .ui-prose a:focus-visible {
-    outline-offset: 2px;
+  .prose a:hover,
+  .prose a:focus-visible {
+    text-decoration-color: var(--ring);
   }
 }

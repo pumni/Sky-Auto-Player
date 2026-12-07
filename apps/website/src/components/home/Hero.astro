@@ -8,159 +8,139 @@ interface Props {
   locale: 'en' | 'vi';
 }
 
-const { data, downloadCta, locale } = Astro.props;
+const { data, downloadCta } = Astro.props;
 ---
 
-<section
-  id="top"
-  class:list={['hero', locale === 'vi' && 'hero--vi']}
-  aria-labelledby="hero-title"
-  data-home-section="hero"
->
-  <p class="hero__eyebrow">{data.eyebrow}</p>
-  <h1 id="hero-title">
-    {data.titleStart} <span>{data.titleEnd}</span>
+<section id="top" class="hero" aria-labelledby="hero-title" data-home-section="hero">
+  <p class="hero__eyebrow">
+    <span class="hero__dot" aria-hidden="true"></span>
+    {data.eyebrow}
+  </p>
+  <h1 id="hero-title" class="hero__title">
+    {data.titleStart} <span class="hero__title-accent">{data.titleEnd}</span>
   </h1>
-  <div class="hero__copy">
-    <p class="hero__description">{data.description}</p>
-    <div class="hero__actions">
-      <a class="button button--primary hero__primary" href={SITE.stableReleaseUrl}>
-        {downloadCta}
-      </a>
-      <a class="button hero__secondary" href="#how-it-works">
-        {data.secondaryCta}
-        <span aria-hidden="true">↓</span>
-      </a>
-    </div>
-    <p class="hero__meta">{data.meta}</p>
-    <p class="hero__risk">{data.riskNote}</p>
+  <p class="hero__description">{data.description}</p>
+  <div class="hero__actions">
+    <a class="btn btn--primary btn--lg hero__primary" href={SITE.stableReleaseUrl}>
+      {downloadCta}
+    </a>
+    <a class="btn btn--ghost hero__secondary" href="#how-it-works">
+      {data.secondaryCta}
+      <span aria-hidden="true">↓</span>
+    </a>
   </div>
+  <p class="hero__meta">{data.meta}</p>
+  <p class="hero__risk">{data.riskNote}</p>
 </section>
 
 <style>
   @layer components {
     .hero {
+      display: grid;
+      align-content: start;
+      gap: var(--space-4);
       min-inline-size: 0;
     }
+
     .hero__eyebrow {
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      gap: 0.5625rem;
-      margin: 0 0 1.5rem;
-      font-size: 0.875rem;
-      color: var(--color-text-secondary);
+      gap: 0.55rem;
+      margin: 0;
+      color: var(--muted-foreground);
+      font-size: var(--type-caption);
       font-weight: 600;
     }
-    .hero__eyebrow::before {
-      content: '';
+
+    .hero__dot {
       inline-size: 7px;
       block-size: 7px;
       flex: none;
       border-radius: 50%;
-      background: var(--color-action);
+      background: var(--primary);
     }
-    .hero h1 {
+
+    .hero__title {
       margin: 0;
-      font-size: clamp(3rem, 5.3vw, 5.125rem);
-      font-family: var(--font-body);
-      font-weight: 650;
-      line-height: 1.05;
-      letter-spacing: -0.065em;
+      font-size: var(--type-hero);
+      line-height: var(--leading-hero);
+      letter-spacing: -0.04em;
       text-wrap: balance;
     }
-    .hero h1 span {
-      color: var(--color-action);
+
+    .hero__title-accent {
+      color: var(--primary);
     }
-    .hero--vi h1 {
-      font-size: clamp(2.75rem, 4.8vw, 4.75rem);
-      line-height: 1.12;
-      letter-spacing: -0.045em;
-    }
+
     .hero__description {
-      max-inline-size: 38ch;
-      margin: 1.5rem 0 0;
-      color: var(--color-text-secondary);
-      font-size: var(--home-lead);
-      line-height: 1.58;
+      max-inline-size: 44ch;
+      margin: 0;
+      color: var(--muted-foreground);
+      font-size: var(--type-lead);
+      line-height: 1.6;
     }
+
     .hero__actions {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 0.3125rem 1.25rem;
-      margin-block-start: 1.875rem;
+      gap: var(--space-2) var(--space-4);
+      margin-block-start: var(--space-2);
     }
-    .hero__primary {
-      min-block-size: 54px;
-      padding-inline: 1.3125rem;
-      border-radius: 0.5625rem;
-      font-size: 0.9375rem;
-    }
+
     .hero__secondary {
-      color: var(--color-text-primary);
-      gap: 0.5rem;
-      padding-inline: 0;
-      text-decoration: none;
-      font-size: 0.875rem;
+      padding-inline: var(--space-2);
     }
-    .hero__secondary:hover {
-      color: var(--color-action);
-    }
-    .hero__meta,
-    .hero__risk {
-      color: var(--color-text-secondary);
-      font-size: 0.875rem;
-      line-height: 1.55;
-      margin: 1rem 0 0;
-    }
+
     .hero__meta {
-      color: var(--color-text-primary);
+      margin: 0;
+      color: var(--foreground);
+      font-size: var(--type-caption);
+      line-height: var(--leading-ui);
     }
+
     .hero__risk {
-      margin-block-start: 0.75rem;
-      max-inline-size: 49ch;
+      max-inline-size: 50ch;
+      margin: 0;
+      color: var(--muted-foreground);
+      font-size: var(--type-micro);
+      line-height: var(--leading-ui);
     }
+
     @media (min-width: 64rem) {
       .hero {
-        padding-block-start: 1.5rem;
+        padding-block-start: var(--space-4);
       }
-      .hero h1 span {
+
+      .hero__title-accent {
         display: block;
       }
     }
+
     @media (max-width: 39.99rem) {
-      .hero h1,
-      .hero--vi h1 {
-        font-size: clamp(2.5rem, 10vw, 3.4375rem);
-        line-height: 1.1;
+      .hero {
+        gap: var(--space-3);
       }
-      .hero__eyebrow {
-        margin-block-end: 1rem;
-        font-size: 0.8125rem;
+
+      .hero__title {
+        font-size: clamp(2.25rem, 9vw, 3rem);
+        line-height: 1.12;
+        letter-spacing: -0.03em;
       }
+
       .hero__description {
-        margin-block-start: 1.0625rem;
-        font-size: 1rem;
+        font-size: var(--type-body);
       }
+
       .hero__actions {
-        margin-block-start: 1.375rem;
-        gap: 0.3125rem 1rem;
-      }
-      .hero__primary {
-        min-block-size: 48px;
-        padding-inline: 1rem;
-        font-size: 0.875rem;
-      }
-      .hero__meta,
-      .hero__risk {
-        font-size: 0.75rem;
-        margin-block-start: 0.5rem;
+        margin-block-start: var(--space-1);
       }
     }
-    @media (max-width: 21.875rem) {
-      .hero h1,
-      .hero--vi h1 {
-        font-size: 2.375rem;
+
+    @media (forced-colors: active) {
+      .hero__title-accent,
+      .hero__dot {
+        color: CanvasText;
       }
     }
   }

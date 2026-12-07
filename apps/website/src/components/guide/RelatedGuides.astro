@@ -18,10 +18,25 @@ const guideBase = locale === 'vi' ? '/vi/guides/' : '/guides/';
 
 <section class="related-guides" aria-labelledby="related-guides-title">
   <h2 id="related-guides-title">{locale === 'vi' ? 'Hướng dẫn liên quan' : 'Related guides'}</h2>
-  <ul>
+  <ul class="related-guides__list" role="list">
     {guides.map((guide) => (
       <li>
-        <a href={withBase(`${guideBase}${guide.slug}/`)}>{guide.title}</a>
+        <a class="related-guides__link" href={withBase(`${guideBase}${guide.slug}/`)}>
+          <span>{guide.title}</span>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M5 12h14m-5-6 6 6-6 6" />
+          </svg>
+        </a>
       </li>
     ))}
   </ul>
@@ -30,19 +45,19 @@ const guideBase = locale === 'vi' ? '/vi/guides/' : '/guides/';
 <style>
   @layer components {
     .related-guides {
-      margin-block-start: var(--space-7);
+      margin-block-start: var(--space-12);
       border-block-start: 1px solid var(--line-faint);
       padding-block-start: var(--space-4);
     }
 
     .related-guides h2 {
-      margin-block-end: var(--space-2);
-      font-family: var(--font-body);
+      margin-block-end: var(--space-3);
       font-size: var(--type-body);
       font-weight: 650;
+      letter-spacing: 0;
     }
 
-    .related-guides ul {
+    .related-guides__list {
       display: grid;
       gap: 0.2rem;
       margin: 0;
@@ -50,17 +65,46 @@ const guideBase = locale === 'vi' ? '/vi/guides/' : '/guides/';
       list-style: none;
     }
 
-    .related-guides a {
-      display: inline-flex;
+    .related-guides__link {
+      display: flex;
       min-block-size: 44px;
       align-items: center;
-      color: var(--color-text-secondary);
-      font-size: var(--type-small);
+      justify-content: space-between;
+      gap: var(--space-3);
+      color: var(--muted-foreground);
+      font-size: var(--type-caption);
       text-underline-offset: 0.2em;
+      transition: color var(--duration-fast) var(--ease-standard);
     }
 
-    .related-guides a:hover {
-      color: var(--color-text-primary);
+    .related-guides__link svg {
+      flex: 0 0 auto;
+      color: var(--tertiary-foreground);
+    }
+
+    .related-guides__link:hover,
+    .related-guides__link:focus-visible {
+      color: var(--foreground);
+    }
+
+    .related-guides__link:hover span,
+    .related-guides__link:focus-visible span {
+      text-decoration: underline;
+    }
+
+    .related-guides__link:hover svg,
+    .related-guides__link:focus-visible svg {
+      color: var(--primary);
+    }
+
+    @media (forced-colors: active) {
+      .related-guides {
+        border-color: CanvasText;
+      }
+
+      .related-guides__link {
+        color: LinkText;
+      }
     }
   }
 </style>

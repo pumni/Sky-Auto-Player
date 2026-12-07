@@ -158,12 +158,22 @@ test.describe('published route and asset contracts', () => {
     }
   });
 
+  /*
+   * Retired contract: "stable download actions and release history have distinct
+   * destinations" asserted that Home alone had no header Download. The unified
+   * shell shows the same gold Download on every route, so the assertion becomes
+   * "one header Download everywhere, identical destination, distinct from the
+   * release-history link".
+   */
   test('stable download actions and release history have distinct destinations', async ({
     page,
   }) => {
     for (const root of ['/Sky-Auto-Player/', '/Sky-Auto-Player/vi/']) {
       await page.goto(root);
-      await expect(page.locator('.header-download')).toHaveCount(0);
+      await expect(page.locator('.site-header .header-download')).toHaveAttribute(
+        'href',
+        stableReleaseUrl,
+      );
       for (const selector of ['.hero__primary', '.trust-download__button']) {
         await expect(page.locator(selector)).toHaveAttribute('href', stableReleaseUrl);
       }
@@ -171,7 +181,10 @@ test.describe('published route and asset contracts', () => {
       await expect(page.locator('main')).not.toContainText(/\bv?\d+\.\d+\.\d+\b/);
       for (const route of ['faq/', 'guides/windows-setup/']) {
         await page.goto(root + route);
-        await expect(page.locator('.header-download')).toHaveAttribute('href', stableReleaseUrl);
+        await expect(page.locator('.site-header .header-download')).toHaveAttribute(
+          'href',
+          stableReleaseUrl,
+        );
         expect(
           await page.locator('main a[href="' + stableReleaseUrl + '"]').count(),
         ).toBeGreaterThan(0);

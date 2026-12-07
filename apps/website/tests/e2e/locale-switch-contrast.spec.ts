@@ -38,23 +38,31 @@ async function contrastRatio(page: Page, selector: string) {
   });
 }
 
+/*
+ * Retired contract: the Home-only language control (`.home-language`) and the
+ * documentation-only locale switcher (`.locale-switch__option`). The unified
+ * shell exposes one `.locale-link` on every route, so contrast is measured on
+ * that single control in both locales and on both page families.
+ */
 test.describe('computed contrast in the localized global shell', () => {
   for (const route of ['/', '/vi/'] as const) {
-    test(route + ' selected language and release action have readable text', async ({ page }) => {
+    test(route + ' locale link and release action have readable text', async ({ page }) => {
       await page.goto(origin + route);
-      await expect(page.locator('.home-language')).toBeVisible();
-      expect(await contrastRatio(page, '.home-language')).toBeGreaterThanOrEqual(4.5);
-      await expect(page.locator('.header-download')).toHaveCount(0);
-      await page.goto(origin + route + 'faq/');
-      const activeLanguage = page.locator(".locale-switch__option[aria-current='page']");
-      const releases = page.locator('.header-download');
+      const localeLink = page.locator('.site-header .locale-link');
+      await expect(localeLink).toBeVisible();
+      expect(await contrastRatio(page, '.site-header .locale-link')).toBeGreaterThanOrEqual(4.5);
+      await expect(page.locator('.site-header .header-download')).toBeVisible();
+      expect(await contrastRatio(page, '.site-header .header-download')).toBeGreaterThanOrEqual(
+        4.5,
+      );
 
-      await expect(activeLanguage).toBeVisible();
-      await expect(releases).toBeVisible();
-      expect(
-        await contrastRatio(page, ".locale-switch__option[aria-current='page']"),
-      ).toBeGreaterThanOrEqual(4.5);
-      expect(await contrastRatio(page, '.header-download')).toBeGreaterThanOrEqual(4.5);
+      await page.goto(origin + route + 'faq/');
+      await expect(page.locator('.site-header .locale-link')).toBeVisible();
+      await expect(page.locator('.site-header .header-download')).toBeVisible();
+      expect(await contrastRatio(page, '.site-header .locale-link')).toBeGreaterThanOrEqual(4.5);
+      expect(await contrastRatio(page, '.site-header .header-download')).toBeGreaterThanOrEqual(
+        4.5,
+      );
     });
   }
 });
