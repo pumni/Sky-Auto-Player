@@ -1945,6 +1945,15 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         }
                     }
                     if resources.backend.release_obligation_mask() != 0 {
+                        // Focus can return between the earlier paused-cleanup gate and
+                        // Resume preflight. Expose the same test admission boundary
+                        // before either path performs a fresh cleanup authority sample.
+                        #[cfg(any(test, feature = "test-support"))]
+                        if let Some(hook) = core.runtime.startup_ordering_hook.as_ref() {
+                            hook.visit_startup_checkpoint(
+                                super::super::config::StartupCheckpoint::PauseCleanupAdmission,
+                            );
+                        }
                         let cleanup_wake_generation = interrupt.signal_generation();
                         match suspend_live_input_for_dispatch_with_control(
                             &mut resources.backend,
