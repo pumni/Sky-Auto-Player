@@ -200,9 +200,9 @@ impl MaterializedInstrumentKeyProfile {
 
     pub(crate) fn scan_codes_from_mask(&self, mask: u16) -> SmallVec<[u16; MAX_KEYS]> {
         let mut scan_codes = SmallVec::new();
-        for slot in 0..MAX_KEYS {
+        for (slot, key) in self.keys.iter().enumerate().take(MAX_KEYS) {
             if mask & (1u16 << slot) != 0 {
-                scan_codes.push(self.keys[slot].scan_code);
+                scan_codes.push(key.scan_code);
             }
         }
         scan_codes

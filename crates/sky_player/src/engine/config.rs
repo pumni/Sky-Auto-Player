@@ -756,16 +756,14 @@ impl Default for WaitOptions {
 
 impl WaitOptions {
     pub(crate) fn production_wait_policy(&self, backend_is_production: bool) -> bool {
-        if backend_is_production {
-            return true;
-        }
         #[cfg(any(test, feature = "test-support"))]
         {
-            matches!(self.test_wait_policy, TestWaitPolicy::ProductionFixed)
+            backend_is_production
+                || matches!(self.test_wait_policy, TestWaitPolicy::ProductionFixed)
         }
         #[cfg(not(any(test, feature = "test-support")))]
         {
-            false
+            backend_is_production
         }
     }
 

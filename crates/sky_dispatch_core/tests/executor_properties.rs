@@ -114,19 +114,19 @@ impl MathematicalOracle {
 
     fn commit(&mut self, up_mask: u16, down_mask: u16, completion_qpc: u64) {
         assert_eq!(up_mask & down_mask, 0);
-        for slot in 0..MAX_KEYS {
+        for (slot, deadline) in self.active_deadlines.iter_mut().enumerate() {
             if (up_mask & (1u16 << slot)) != 0 {
-                assert!(self.active_deadlines[slot].is_some());
-                self.active_deadlines[slot] = None;
+                assert!(deadline.is_some());
+                *deadline = None;
             }
         }
         if down_mask != 0 {
             let (_, expected_mask) = self.chords[self.cursor];
             assert_eq!(down_mask, expected_mask);
-            for slot in 0..MAX_KEYS {
+            for (slot, deadline) in self.active_deadlines.iter_mut().enumerate() {
                 if (down_mask & (1u16 << slot)) != 0 {
-                    assert!(self.active_deadlines[slot].is_none());
-                    self.active_deadlines[slot] = Some(completion_qpc + self.hold_ticks);
+                    assert!(deadline.is_none());
+                    *deadline = Some(completion_qpc + self.hold_ticks);
                 }
             }
             self.cursor += 1;
