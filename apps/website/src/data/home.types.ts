@@ -69,6 +69,8 @@ export interface HomeContent {
     secondsAbbreviation: string;
   };
   trust: {
+    beforeDownloadTitle: string;
+    beforeDownloadDescription: string;
     title: string;
     platformSummary: string;
     releaseLinkLabel: string;

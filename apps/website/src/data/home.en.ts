@@ -72,20 +72,20 @@ export const homeEn: HomeContent = {
   quickStart: {
     eyebrow: 'Getting started',
     title: 'From sheet to song',
-    description: 'Get started in three simple steps.',
+    description: 'Set up the player, choose your music and start playing in Sky.',
     items: [
       {
         title: 'Install',
-        description: 'Get the stable Windows installer from official GitHub Releases.',
+        description: 'Install the stable Windows release from the official GitHub Releases page.',
       },
       {
         title: 'Choose a song',
-        description: 'Pick a built-in song or import a compatible sheet.',
+        description: 'Choose from the built-in library or import a compatible music sheet.',
       },
       {
         title: 'Play in Sky',
         description:
-          'Open a compatible 15-key instrument in Sky. Choose a song, press Play in the app and return focus to the Sky window.',
+          'Open a compatible 15-key instrument in Sky. Press Play in the app, then return focus to Sky.',
       },
     ],
     setupGuideLabel: 'Read the setup guide',
@@ -97,9 +97,12 @@ export const homeEn: HomeContent = {
     formatsHref: '/guides/sheet-formats/',
   },
   trust: {
+    beforeDownloadTitle: 'Before you download',
+    beforeDownloadDescription:
+      'Know which installer to use and understand the limits of automated playback.',
     title: 'Ready to play?',
     platformSummary: 'Windows 11 x64 · Free and open source',
-    releaseLinkLabel: 'View stable release',
+    releaseLinkLabel: 'Download for Windows',
     releaseDestinationNote: 'Opens GitHub Releases',
     installationTitle: 'Choose the right installer',
     installerGuidance: 'Choose the stable Windows installer ending in',
@@ -113,7 +116,7 @@ export const homeEn: HomeContent = {
     safetyTitle: 'Account safety',
     safetyLink: 'Read about account risk',
     supportLabel: 'Need a hand?',
-    supportDescription: 'Find answers and solve common playback problems.',
+    supportDescription: 'Find answers before you start, or get help if playback does not work as expected.',
     supportLinks: [
       {
         label: 'Common questions',

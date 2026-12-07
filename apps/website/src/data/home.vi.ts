@@ -74,11 +74,11 @@ export const homeVi: HomeContent = {
   quickStart: {
     eyebrow: 'Bắt đầu sử dụng',
     title: 'Từ sheet đến bản nhạc',
-    description: 'Bắt đầu chơi nhạc chỉ với ba bước.',
+    description: 'Cài đặt trình phát, chọn bản nhạc và bắt đầu chơi trong Sky.',
     items: [
       {
         title: 'Cài đặt ứng dụng',
-        description: 'Tải bộ cài Windows ổn định từ GitHub Releases chính thức.',
+        description: 'Cài đặt bản phát hành Windows ổn định từ trang GitHub Releases chính thức.',
       },
       {
         title: 'Chọn bản nhạc',
@@ -87,7 +87,7 @@ export const homeVi: HomeContent = {
       {
         title: 'Phát nhạc trong Sky',
         description:
-          'Mở nhạc cụ 15 phím tương thích trong Sky. Chọn bài, nhấn Play trong ứng dụng rồi chuyển lại cửa sổ Sky.',
+          'Mở nhạc cụ 15 phím tương thích trong Sky. Nhấn Play trong ứng dụng rồi chuyển lại cửa sổ Sky.',
       },
     ],
     setupGuideLabel: 'Đọc hướng dẫn cài đặt',
@@ -99,9 +99,11 @@ export const homeVi: HomeContent = {
     formatsHref: '/vi/guides/sheet-formats/',
   },
   trust: {
+    beforeDownloadTitle: 'Trước khi tải xuống',
+    beforeDownloadDescription: 'Chọn đúng bộ cài và hiểu các giới hạn của việc phát nhạc tự động.',
     title: 'Sẵn sàng chơi nhạc?',
     platformSummary: 'Windows 11 64-bit · Miễn phí, mã nguồn mở',
-    releaseLinkLabel: 'Xem bản phát hành ổn định',
+    releaseLinkLabel: 'Tải cho Windows',
     releaseDestinationNote: 'Mở GitHub Releases',
     installationTitle: 'Chọn đúng bộ cài',
     installerGuidance: 'Chọn bộ cài Windows ổn định có tên kết thúc bằng',
@@ -116,7 +118,7 @@ export const homeVi: HomeContent = {
     safetyTitle: 'An toàn tài khoản',
     safetyLink: 'Đọc về rủi ro tài khoản',
     supportLabel: 'Bạn cần trợ giúp?',
-    supportDescription: 'Tìm câu trả lời và khắc phục các sự cố phát nhạc thường gặp.',
+    supportDescription: 'Tìm câu trả lời trước khi bắt đầu hoặc cách xử lý nếu phát nhạc gặp sự cố.',
     supportLinks: [
       {
         label: 'Câu hỏi thường gặp',

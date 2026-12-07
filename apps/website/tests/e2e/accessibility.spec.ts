@@ -453,7 +453,7 @@ test.describe('accessibility and responsive contracts', () => {
               bounds('.home__intro'),
               bounds('#playback > .rail'),
               bounds('#how-it-works > .rail'),
-              bounds('.trust-download__layout'),
+              bounds('#technical > .rail'),
             ],
             /*
              * Nested product measure: the screenshot, its feature pair, the
@@ -465,6 +465,8 @@ test.describe('accessibility and responsive contracts', () => {
               bounds('.home__feature-grid'),
               bounds('.playback-demo__layout'),
               bounds('.quick-start__layout'),
+              bounds('.trust-download__layout'),
+              bounds('.trust-download__topics'),
               bounds('.trust-download__panel'),
               bounds('.trust-download__support'),
             ],
@@ -485,7 +487,7 @@ test.describe('accessibility and responsive contracts', () => {
             chapterGap:
               bounds('.quick-start__layout').top - bounds('.playback-demo__layout').bottom,
             closingGap:
-              bounds('.trust-download__layout').top - bounds('.quick-start__steps').bottom,
+              bounds('.trust-download__layout').top - bounds('.quick-start__layout').bottom,
             playbackHeader: bounds('.playback-demo__header'),
             playbackStage: bounds('.playback-demo__stage'),
             playbackSupport: bounds('.playback-demo__support'),
@@ -499,6 +501,7 @@ test.describe('accessibility and responsive contracts', () => {
             playbackSupportGrouped: Boolean(
               document.querySelector('.playback-demo__header .playback-demo__support'),
             ),
+            topics: bounds('.trust-download__topics'),
             panel,
             release,
             installation,
@@ -584,38 +587,23 @@ test.describe('accessibility and responsive contracts', () => {
           }
         }
         for (const step of geometry.steps) {
-          if (viewport.width < 1024) {
-            expect(step.number.left).toBeCloseTo(firstStep.number.left, 0);
-          }
-          expect(step.heading.left).toBeGreaterThan(step.number.right);
           expect(step.heading.top).toBeGreaterThanOrEqual(step.row.top);
           expect(step.heading.bottom).toBeLessThanOrEqual(step.row.bottom);
           expect(step.content.bottom).toBeLessThanOrEqual(step.row.bottom);
-        }
-        if (viewport.width >= 1024) {
-          // Three equal-width columns: each column groups its own number,
-          // heading and description, and the columns share one top edge.
-          for (const step of geometry.steps.slice(1)) {
-            expect(Math.abs(step.row.top - firstStep.row.top)).toBeLessThanOrEqual(1);
-            expect(step.row.left).toBeGreaterThan(firstStep.row.right - 1);
-          }
-          for (const step of geometry.steps) {
+          expect(step.content.top).toBeGreaterThanOrEqual(step.heading.bottom);
+          if (viewport.width >= 1024) {
+            // The number, heading and body form a single vertical reading axis.
+            expect(step.number.left).toBeCloseTo(step.row.left, 0);
+            expect(step.heading.left).toBeCloseTo(step.row.left, 0);
             expect(step.content.left).toBeCloseTo(step.row.left, 0);
-            expect(step.content.top).toBeGreaterThanOrEqual(step.heading.bottom);
-            expect(step.content.top).toBeCloseTo(firstStep.content.top, 0);
-          }
-        } else if (viewport.width >= 768) {
-          // Wide stacked steps: number, heading and description read as one row.
-          for (const step of geometry.steps.slice(1)) {
-            expect(Math.abs(step.heading.left - firstStep.heading.left)).toBeLessThanOrEqual(1);
-            expect(Math.abs(step.content.left - firstStep.content.left)).toBeLessThanOrEqual(1);
-          }
-          expect(firstStep.content.left).toBeGreaterThan(firstStep.heading.right);
-        } else {
-          // Narrow stacked steps: description sits under the heading.
-          for (const step of geometry.steps) {
-            expect(Math.abs(step.content.left - step.heading.left)).toBeLessThanOrEqual(1);
-            expect(step.content.top).toBeGreaterThanOrEqual(step.heading.bottom + 8);
+            expect(step.heading.top).toBeGreaterThanOrEqual(step.number.bottom);
+            expect(step.row.width).toBeCloseTo(firstStep.row.width, 0);
+            expect(step.heading.top).toBeCloseTo(firstStep.heading.top, 0);
+          } else {
+            // One numbered row on tablet and mobile; no third layout variant.
+            expect(step.number.left).toBeCloseTo(firstStep.number.left, 0);
+            expect(step.heading.left).toBeGreaterThan(step.number.right);
+            expect(step.content.left).toBeCloseTo(step.heading.left, 0);
           }
         }
         expect(firstStep.resourceLinks).toHaveLength(1);
@@ -633,8 +621,9 @@ test.describe('accessibility and responsive contracts', () => {
           { step: 0, href: expect.stringMatching(/guides\/windows-setup\/$/) },
           { step: 1, href: expect.stringMatching(/guides\/sheet-formats\/$/) },
         ]);
-        expect(geometry.formats.top).toBeGreaterThan(secondStep.heading.top);
-        expect(geometry.formats.bottom).toBeLessThanOrEqual(secondStep.row.bottom);
+        expect(geometry.formats.top).toBeGreaterThanOrEqual(geometry.quickStartSteps.bottom);
+        expect(geometry.formats.left).toBeCloseTo(geometry.quickStartLayout.left, 0);
+        expect(geometry.formats.right).toBeCloseTo(geometry.quickStartLayout.right, 0);
 
         /*
          * Retired contract: the previous composition test asserted a bespoke
@@ -653,7 +642,11 @@ test.describe('accessibility and responsive contracts', () => {
         }
         expect(geometry.panel.left).toBeGreaterThanOrEqual(geometry.rail[3].left - 1);
         expect(geometry.panel.right).toBeLessThanOrEqual(geometry.rail[3].right + 1);
-        expect(geometry.support.top).toBeGreaterThanOrEqual(geometry.panel.bottom);
+        expect(geometry.support.top).toBeGreaterThanOrEqual(geometry.topics.bottom);
+        expect(geometry.panel.top).toBeGreaterThanOrEqual(geometry.support.bottom);
+        const releaseCenter = (geometry.release.left + geometry.release.right) / 2;
+        const panelCenter = (geometry.panel.left + geometry.panel.right) / 2;
+        expect(Math.abs(releaseCenter - panelCenter)).toBeLessThanOrEqual(1);
         expect(geometry.support.left).toBeCloseTo(geometry.panel.left, 0);
         expect(geometry.support.right).toBeCloseTo(geometry.panel.right, 0);
         expect(geometry.helpLinks).toHaveLength(2);
@@ -686,23 +679,18 @@ test.describe('accessibility and responsive contracts', () => {
           }
         }
 
-        expect(geometry.safety.top).toBeGreaterThanOrEqual(geometry.installation.bottom);
-        expect(geometry.safety.left).toBeCloseTo(geometry.release.left, 0);
         if (viewport.width >= 768) {
-          expect(geometry.installation.left).toBeGreaterThan(geometry.release.left);
-          expect(Math.abs(geometry.installation.top - geometry.release.top)).toBeLessThanOrEqual(1);
+          expect(geometry.safety.left).toBeGreaterThan(geometry.installation.right);
+          expect(geometry.safety.top).toBeCloseTo(geometry.installation.top, 0);
+          expect(geometry.safety.width).toBeCloseTo(geometry.installation.width, 0);
+        } else {
+          expect(geometry.safety.top).toBeGreaterThanOrEqual(geometry.installation.bottom);
+          expect(geometry.safety.left).toBeCloseTo(geometry.installation.left, 0);
           expect(geometry.safety.right).toBeCloseTo(geometry.installation.right, 0);
-        } else {
-          expect(geometry.installation.top).toBeGreaterThanOrEqual(geometry.release.bottom);
-          expect(geometry.safety.right).toBeCloseTo(geometry.release.right, 0);
         }
-        expect(geometry.safetyWarning.top).toBeGreaterThanOrEqual(geometry.safetyList.top);
+        expect(geometry.safetyAction.top).toBeGreaterThanOrEqual(geometry.safetyList.bottom);
+        expect(geometry.safetyWarning.top).toBeGreaterThanOrEqual(geometry.safetyList.bottom);
         expect(geometry.safetyLink.top).toBeGreaterThanOrEqual(geometry.safetyWarning.bottom);
-        if (viewport.width >= 1024) {
-          expect(geometry.safetyAction.left).toBeGreaterThan(geometry.safetyList.left);
-        } else {
-          expect(geometry.safetyAction.top).toBeGreaterThanOrEqual(geometry.safetyList.bottom);
-        }
       }
     }
   });
@@ -1356,10 +1344,7 @@ test.describe('accessibility and responsive contracts', () => {
           .locator('.quick-start__resource-link'),
       ).toHaveAttribute('href', /windows-setup\/$/);
       await expect(
-        page
-          .locator('#how-it-works .quick-start__step')
-          .nth(1)
-          .locator('.quick-start__formats-note'),
+        page.locator('#formats .quick-start__formats-note'),
       ).toContainText('JSON');
       await expect(
         page
@@ -1390,10 +1375,13 @@ test.describe('accessibility and responsive contracts', () => {
         route === '/' ? 'stable Windows installer' : 'bộ cài Windows ổn định',
       );
       const trust = page.locator('#technical');
+      await expect(trust.getByRole('heading', { level: 2 })).toHaveText(
+        route === '/' ? 'Before you download' : 'Trước khi tải xuống',
+      );
       await expect(trust.getByRole('heading', { level: 3 })).toHaveText(
         route === '/'
-          ? ['Choose the right installer', 'Account safety', 'Need a hand?']
-          : ['Chọn đúng bộ cài', 'An toàn tài khoản', 'Bạn cần trợ giúp?'],
+          ? ['Choose the right installer', 'Account safety', 'Need a hand?', 'Ready to play?']
+          : ['Chọn đúng bộ cài', 'An toàn tài khoản', 'Bạn cần trợ giúp?', 'Sẵn sàng chơi nhạc?'],
       );
       await expect(trust).toContainText(/SmartScreen/);
       const installation = trust.locator('.trust-download__installation');
