@@ -28,6 +28,7 @@ const requiredStaticFiles = [
   'assets/sky-auto-player-mark-mono.svg',
   'assets/sky-auto-player-mark-no-bg.svg',
   'assets/og-banner.jpg',
+  'assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp',
   'assets/images/desktop-library-browser-preview-1366x768.png',
   'assets/images/desktop-song-detail-browser-preview-1366x768.png',
   'assets/images/desktop-settings-playback-browser-preview-1366x768.png',
@@ -57,6 +58,7 @@ for (const alias of COMPATIBILITY_ALIASES) {
 }
 
 for (const image of [
+  'assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp',
   'assets/images/desktop-library-browser-preview-1366x768.png',
   'assets/images/desktop-song-detail-browser-preview-1366x768.png',
   'assets/images/desktop-settings-playback-browser-preview-1366x768.png',

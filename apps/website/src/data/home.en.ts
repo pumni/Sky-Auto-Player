@@ -8,33 +8,20 @@ export const homeEn: HomeContent = {
     description:
       'A free, open-source music sheet player for Sky on Windows 11. Bring your own sheets or choose from the built-in song library.',
   },
-  navigation: {
-    overview: 'Product',
-    howItWorks: 'Getting started',
-    guides: 'Guides',
-    faq: 'FAQ',
-    github: 'GitHub',
-    release: 'Download',
-  },
   hero: {
     eyebrow: 'Free and open source',
-    titleStart: 'Your music.',
-    titleEnd: 'Into Sky.',
+    titleStart: 'Your music',
+    titleEnd: 'in Sky',
     description:
       'Automatically play music in Sky: Children of the Light. Choose a built-in song or import your own sheet.',
-    secondaryCta: 'Getting started',
+    secondaryCta: 'Get started',
     meta: 'Windows 11 x64 · GitHub Releases',
     riskNote: 'Unofficial project. Automated playback may conflict with Sky’s Terms of Service.',
   },
   product: {
     title: 'Explore the player',
-    selectorLabel: 'Choose a player view',
-    fullSizeLabel: 'Full size',
-    fallbackLabel: 'Open another player view',
-    pendingMessage: 'Loading preview…',
-    errorMessage: 'The preview could not load. Try again or open it directly.',
-    captureNote:
-      'Desktop interface preview · Sample data · Rendered in browser, not a native capture',
+    fullSizeLabel: 'View full size',
+    captureNote: 'Sample data · Browser preview, not a native capture',
     features: [
       {
         title: 'Bring your own sheets',
@@ -47,32 +34,17 @@ export const homeEn: HomeContent = {
           'Inspect sheet details, choose supported tracks or pitch where available, and review possible conversion losses.',
       },
     ],
-    views: [
-      {
-        label: 'Library',
-        alt: 'Browser mock preview of the desktop song library with example songs and a playlist sidebar.',
-        caption: 'Search bundled songs, save favorites and organize playlists.',
-        src: '/assets/images/desktop-library-browser-preview-1366x768.png',
-      },
-      {
-        label: 'Song details',
-        alt: 'Browser mock preview of a selected example song and its sheet details in the desktop interface.',
-        caption:
-          'Review sheet compatibility before playback. Blue Bird is selected in this preview.',
-        src: '/assets/images/desktop-song-detail-browser-preview-1366x768.png',
-      },
-      {
-        label: 'Playback settings',
-        alt: 'Browser mock preview of the desktop playback settings with example data.',
-        caption: 'Adjust playback defaults and key-hold duration.',
-        src: '/assets/images/desktop-settings-playback-browser-preview-1366x768.png',
-      },
-    ],
+    shot: {
+      alt: 'Browser mock preview of the desktop Workbench window with the Library Navigator, Track Browser and docked Inspector open together, showing the selected example song Blue Bird and its sheet details.',
+      caption: 'Browse songs and inspect sheet details in one workspace.',
+      src: '/assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp',
+      width: 1366,
+      height: 768,
+    },
   },
   playback: {
-    kicker: 'Playback & timing',
     demoTitle: 'Playback demo',
-    title: 'Make the timing yours.',
+    title: 'Make the timing yours',
     description: 'Play notes, chords and holds from the sheet. Adjust tempo and key-hold duration.',
     dryRunTitle: 'Try your settings first',
     dryRunNote:
@@ -97,22 +69,21 @@ export const homeEn: HomeContent = {
     secondsAbbreviation: 's',
   },
   quickStart: {
-    eyebrow: 'Getting started',
-    title: 'From sheet to song.',
-    description: 'Set up the player, choose your music and play it in Sky in three steps.',
+    title: 'From sheet to song',
+    description: 'Set up the player, choose your music and start playing in Sky.',
     items: [
       {
         title: 'Install',
-        description: 'Get the stable Windows installer from official GitHub Releases.',
+        description: 'Install the stable Windows release from the official GitHub Releases page.',
       },
       {
         title: 'Choose a song',
-        description: 'Choose a built-in song or import a compatible sheet.',
+        description: 'Choose from the built-in library or import a compatible music sheet.',
       },
       {
         title: 'Play in Sky',
         description:
-          'Open a compatible 15-key instrument in Sky. Choose a song, press Play in the app and return focus to the Sky window.',
+          'Open a compatible 15-key instrument in Sky. Press Play in the app, then return focus to Sky.',
       },
     ],
     setupGuideLabel: 'Read the setup guide',
@@ -124,9 +95,12 @@ export const homeEn: HomeContent = {
     formatsHref: '/guides/sheet-formats/',
   },
   trust: {
+    beforeDownloadTitle: 'Before you download',
+    beforeDownloadDescription:
+      'Know which installer to use and understand the limits of automated playback.',
     title: 'Ready to play?',
     platformSummary: 'Windows 11 x64 · Free and open source',
-    releaseLinkLabel: 'View stable release',
+    releaseLinkLabel: 'Download for Windows',
     releaseDestinationNote: 'Opens GitHub Releases',
     installationTitle: 'Choose the right installer',
     installerGuidance: 'Choose the stable Windows installer ending in',
@@ -136,11 +110,12 @@ export const homeEn: HomeContent = {
     signingValue: 'Unsigned installer; Windows may show Unknown Publisher or SmartScreen.',
     safetyNote: 'Sends keystrokes using Windows SendInput.',
     safetyBoundary: 'Does not inspect game memory or change game files.',
-    safetyRisk: 'This cannot guarantee account safety.',
-    safetyTitle: 'Account safety',
+    safetyRisk:
+      'Automated playback may conflict with Sky’s Terms of Service. Account safety is not guaranteed.',
+    safetyTitle: 'Account risk',
     safetyLink: 'Read about account risk',
     supportLabel: 'Need a hand?',
-    supportDescription: 'Find answers before your first song or get back to playing.',
+    supportDescription: 'Find answers before you start or get help with playback problems.',
     supportLinks: [
       {
         label: 'Common questions',

@@ -4,14 +4,6 @@ export interface HomeContent {
   locale: Locale;
   downloadCta: string;
   seo: { title: string; description: string };
-  navigation: {
-    overview: string;
-    howItWorks: string;
-    guides: string;
-    faq: string;
-    github: string;
-    release: string;
-  };
   hero: {
     eyebrow: string;
     titleStart: string;
@@ -23,25 +15,21 @@ export interface HomeContent {
   };
   product: {
     title: string;
-    selectorLabel: string;
     fullSizeLabel: string;
-    fallbackLabel: string;
-    pendingMessage: string;
-    errorMessage: string;
     captureNote: string;
     features: readonly [
       { title: string; description: string },
       { title: string; description: string },
     ];
-    views: {
-      label: string;
+    shot: {
       alt: string;
       caption: string;
       src: string;
-    }[];
+      width: number;
+      height: number;
+    };
   };
   quickStart: {
-    eyebrow: string;
     title: string;
     description: string;
     items: { title: string; description: string }[];
@@ -54,7 +42,6 @@ export interface HomeContent {
     formatsHref: string;
   };
   playback: {
-    kicker: string;
     demoTitle: string;
     title: string;
     description: string;
@@ -80,6 +67,8 @@ export interface HomeContent {
     secondsAbbreviation: string;
   };
   trust: {
+    beforeDownloadTitle: string;
+    beforeDownloadDescription: string;
     title: string;
     platformSummary: string;
     releaseLinkLabel: string;

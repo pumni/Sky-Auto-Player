@@ -1698,7 +1698,11 @@ fn production_worker_supersedes_resume_when_focus_is_lost_before_first_cleanup_u
     sky_dispatch_win32::focus::set_foreground_window_for_test(Some(TARGET_HWND));
     sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(TARGET_PID)));
     session.set_focus_hint(true);
-    assert!(startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)));
+    assert!(
+        startup_hook.wait_for_startup_checkpoint(Duration::from_secs(3)),
+        "neither paused nor Resume cleanup reached admission: {:?}",
+        session.snapshot_lite()
+    );
     assert_eq!(
         send_calls.load(Ordering::Acquire),
         1,

@@ -1,9 +1,8 @@
 ---
 import type { Locale } from '../../data/site';
 import { SITE } from '../../data/site';
+import { NAV_COPY } from '../../data/navigation';
 import { localizedPath, withBase } from '../../utils/urls';
-import { homeEn } from '../../data/home.en';
-import { homeVi } from '../../data/home.vi';
 
 interface Props {
   locale: Locale;
@@ -11,8 +10,7 @@ interface Props {
 
 const { locale } = Astro.props;
 const isVi = locale === 'vi';
-const content = isVi ? homeVi : homeEn;
-const nav = content.navigation;
+const copy = NAV_COPY[locale];
 const currentPath = Astro.url.pathname;
 const routePath = currentPath.startsWith(`${SITE.basePath}/`)
   ? currentPath.slice(SITE.basePath.length)
@@ -22,26 +20,20 @@ const routePath = currentPath.startsWith(`${SITE.basePath}/`)
 const homePath = isVi ? '/vi/' : '/';
 const guidesPath = isVi ? '/vi/guides/' : '/guides/';
 const faqPath = isVi ? '/vi/faq/' : '/faq/';
-const isHome = routePath === homePath;
 const isGuide = routePath.startsWith(guidesPath);
 const isGuideHub = routePath === guidesPath;
 const isFaqPage = routePath === faqPath;
 const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
 ---
 
-<header class:list={['site-header', isHome && 'site-header--home']}>
-  <div class="container site-header__inner">
-    <a
-      class="brand"
-      href={withBase(homePath)}
-      aria-label={isVi ? 'Sky Auto Player — trang chủ' : 'Sky Auto Player — home'}
-    >
+<header class="site-header">
+  <div class="rail site-header__bar">
+    <a class="site-header__brand" href={withBase(homePath)} aria-label={copy.brandLabel}>
       <img
-        class="brand__mark"
         src={withBase('/assets/sky-auto-player-mark.svg')}
         alt=""
-        width="32"
-        height="32"
+        width="30"
+        height="30"
         aria-hidden="true"
       />
       <span>Sky Auto Player</span>
@@ -51,82 +43,53 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
       class="menu-toggle"
       type="button"
       aria-expanded="false"
-      aria-controls="site-nav"
-      aria-label={isVi ? 'Mở điều hướng' : 'Open navigation'}
-      data-open-label={isVi ? 'Mở điều hướng' : 'Open navigation'}
-      data-close-label={isVi ? 'Đóng điều hướng' : 'Close navigation'}
+      aria-controls="site-menu"
+      aria-label={copy.openMenu}
+      data-open-label={copy.openMenu}
+      data-close-label={copy.closeMenu}
     >
       <span class="menu-toggle__icon" aria-hidden="true"></span>
     </button>
 
-    <nav
-      class="site-nav"
-      id="site-nav"
-      aria-label={isVi ? 'Điều hướng chính' : 'Primary navigation'}
-    >
-      <a class="site-nav__link" href={withBase(`${homePath}#product`)}>
-        {nav.overview}
-      </a>
-      <a class="site-nav__link" href={withBase(isVi ? '/vi/#how-it-works' : '/#how-it-works')}>
-        {nav.howItWorks}
-      </a>
-      <a
-        class="site-nav__link"
-        href={withBase(guidesPath)}
-        data-section-active={isGuide ? 'true' : undefined}
-        aria-current={isGuideHub ? 'page' : undefined}
-      >
-        {nav.guides}
-      </a>
-      <a
-        class="site-nav__link"
-        href={withBase(faqPath)}
-        aria-current={isFaqPage ? 'page' : undefined}
-      >
-        {nav.faq}
-      </a>
-      <a class="site-nav__link" href={SITE.repositoryUrl}>
-        {nav.github}
-      </a>
-
-      {!isHome && (
-        <div
-          class="locale-switch"
-          role="group"
-          aria-label={isVi ? 'Chọn ngôn ngữ' : 'Choose language'}
-        >
-          <a
-            class="locale-switch__option"
-            href={isVi ? otherLocalePath : currentPath}
-            lang="en"
-            hreflang="en"
-            aria-label="EN — English"
-            aria-current={!isVi ? 'page' : undefined}
-          >
-            EN
-          </a>
-          <a
-            class="locale-switch__option"
-            href={isVi ? currentPath : otherLocalePath}
-            lang="vi"
-            hreflang="vi"
-            aria-label="VI — Tiếng Việt"
-            aria-current={isVi ? 'page' : undefined}
-          >
-            VI
-          </a>
-        </div>
-      )}
-    </nav>
-
-    <div class="site-actions">
-      {isHome ? (
+    <div class="site-menu" id="site-menu">
+      <nav class="site-nav" aria-label={copy.primaryNav}>
         <a
-          class="home-language"
+          class="nav-link"
+          href={withBase(guidesPath)}
+          data-section-active={isGuide ? 'true' : undefined}
+          aria-current={isGuideHub ? 'page' : undefined}
+        >
+          {copy.guides}
+        </a>
+        <a
+          class="nav-link"
+          href={withBase(faqPath)}
+          data-section-active={isFaqPage ? 'true' : undefined}
+          aria-current={isFaqPage ? 'page' : undefined}
+        >
+          {copy.faq}
+        </a>
+      </nav>
+
+      <div class="site-header__actions">
+        <a
+          class="icon-link"
+          href={SITE.repositoryUrl}
+          aria-label={copy.githubLabel}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+            <path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.35 1.09 2.92.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.94.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"></path>
+          </svg>
+          <span class="icon-link__label">{copy.github}</span>
+        </a>
+        <a
+          class="locale-link"
           href={otherLocalePath}
-          lang={isVi ? 'en' : 'vi'}
+          lang={locale}
           hreflang={isVi ? 'en' : 'vi'}
-          aria-label={isVi ? 'EN — Chuyển sang tiếng Anh' : 'VI — Switch language to Vietnamese'}
+          aria-label={copy.localeLabel}
         >
           <svg
             aria-hidden="true"
@@ -137,25 +100,20 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
             stroke="currentColor"
             stroke-width="1.5"
           >
-            <circle cx="12" cy="12" r="9" />
-            <ellipse cx="12" cy="12" rx="4" ry="9" />
-            <path d="M3 12h18" />
+            <circle cx="12" cy="12" r="9"></circle>
+            <ellipse cx="12" cy="12" rx="4" ry="9"></ellipse>
+            <path d="M3 12h18"></path>
           </svg>
-          {isVi ? 'EN' : 'VI'}
+          <span>{copy.localeShort}</span>
         </a>
-      ) : (
         <a
-          class="button button--secondary button--small header-download"
+          class="btn btn--primary header-download"
           href={SITE.stableReleaseUrl}
-          aria-label={
-            isVi
-              ? 'Tải xuống — tải cho Windows trên GitHub Releases'
-              : 'Download for Windows from GitHub Releases'
-          }
+          aria-label={copy.downloadLabel}
         >
-          {nav.release}
+          {copy.download}
         </a>
-      )}
+      </div>
     </div>
   </div>
 </header>
@@ -165,161 +123,159 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
     .site-header {
       position: relative;
       z-index: 100;
-      border-bottom: 1px solid var(--line-default);
-      background: var(--color-page);
-      padding-block: 0.75rem;
+      border-block-end: 1px solid var(--line-faint);
+      background: var(--background);
     }
 
-    .site-header__inner {
-      display: flex;
-      flex-wrap: wrap;
+    /*
+     * One composition model. The bar is a three-column grid so the brand and
+     * the action cluster balance the centred link pair, and the action cluster
+     * ends flush with the rail.
+     */
+    .site-header__bar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      min-block-size: 4rem;
       align-items: center;
-      justify-content: space-between;
-      gap: var(--space-4);
+      column-gap: var(--space-4);
     }
 
-    .brand {
-      position: relative;
+    .site-header__brand {
       display: inline-flex;
-      min-width: 0;
+      grid-column: 1;
+      justify-self: start;
+      min-block-size: 44px;
       align-items: center;
-      gap: 0.625rem;
-      color: var(--color-text-primary);
-      font-size: 0.9375rem;
+      gap: 0.55rem;
+      color: var(--foreground);
+      font-size: 1rem;
       font-weight: 650;
-      letter-spacing: -0.025em;
-      order: 0;
+      letter-spacing: -0.02em;
     }
 
-    .brand > span:last-child {
+    .site-header__brand > span {
       white-space: nowrap;
     }
 
-    .brand__mark {
-      width: 32px;
-      height: 32px;
+    .site-header__brand img {
+      inline-size: 30px;
+      block-size: 30px;
       flex: 0 0 auto;
+    }
+
+    /*
+     * `display: contents` lets the link pair and the action cluster sit
+     * directly in the bar grid on desktop, while the same element acts as the
+     * single disclosure panel below the bar on mobile — one markup model, no
+     * duplicated links.
+     */
+    .site-menu {
+      display: contents;
     }
 
     .site-nav {
       display: flex;
-      flex: 1 0 100%;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 0.25rem;
-      padding-block: var(--space-3) var(--space-2);
-      border-top: 1px solid var(--line-faint);
-      order: 2;
+      grid-column: 2;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-2);
     }
 
-    .site-nav__link {
-      position: relative;
-      display: inline-flex;
-      min-height: 44px;
+    .site-header__actions {
+      display: flex;
+      grid-column: 3;
+      justify-self: end;
       align-items: center;
-      border-bottom: 1px solid var(--line-faint);
-      color: var(--color-text-secondary);
-      font-size: 0.875rem;
-      font-weight: 500;
-      text-decoration: none;
-      padding-inline: 0.75rem;
-      border-radius: var(--radius-sm);
+      gap: var(--space-2);
+    }
+
+    .icon-link {
+      display: inline-flex;
+      min-block-size: 44px;
+      min-inline-size: 44px;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      padding-inline: var(--space-2);
+      border-radius: var(--radius-control);
+      color: var(--muted-foreground);
+      font-size: var(--type-control);
+      font-weight: 600;
       transition:
         color var(--duration-fast) var(--ease-standard),
         background-color var(--duration-fast) var(--ease-standard);
     }
 
-    .site-nav__link:hover,
-    .site-nav__link:focus-visible,
-    .site-nav__link[aria-current='page'],
-    .site-nav__link[data-section-active='true'] {
-      color: var(--color-text-primary);
+    .icon-link:hover {
+      color: var(--foreground);
+      background: var(--accent);
     }
 
-    .site-nav__link[aria-current='page']::after,
-    .site-nav__link[data-section-active='true']::after {
-      position: absolute;
-      right: 0;
-      bottom: -1px;
-      left: 0;
-      height: 2px;
-      background: var(--color-interactive-selected);
-      content: '';
+    /* The text label belongs to the mobile disclosure; desktop uses the glyph. */
+    .icon-link__label {
+      display: none;
     }
 
-    .site-nav__link:hover,
-    .site-nav__link:focus-visible {
-      background: var(--color-surface-instrument);
-    }
-
-    .site-actions {
-      display: flex;
-      flex: 1 0 100%;
-      align-items: center;
-      gap: var(--space-2);
-      order: 3;
-    }
-
-    .home-language {
+    .locale-link {
       display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 0.375rem;
-      min-inline-size: 44px;
       min-block-size: 44px;
-      padding-inline: 0.25rem;
-      color: var(--color-text-primary);
-      background: var(--color-page);
-      font-size: 0.875rem;
+      align-items: center;
+      gap: 0.35rem;
+      padding-inline: var(--space-2);
+      border-radius: var(--radius-control);
+      color: var(--muted-foreground);
+      font-size: var(--type-control);
       font-weight: 600;
-      text-decoration: none;
+      transition:
+        color var(--duration-fast) var(--ease-standard),
+        background-color var(--duration-fast) var(--ease-standard);
     }
 
-    .home-language:hover {
-      color: var(--color-action);
+    .locale-link:hover {
+      color: var(--foreground);
+      background: var(--accent);
     }
 
     .header-download {
-      white-space: nowrap;
-      background: var(--color-surface-instrument);
-      border-color: var(--color-interactive-border);
-      font-weight: 600;
+      min-block-size: 44px;
+      padding-inline: var(--space-4);
     }
 
+    /*
+     * The menu control is part of the scripted disclosure only. Without the
+     * viewport classification the panel is already in flow, so a toggle would
+     * be a dead control.
+     */
     .menu-toggle {
       display: none;
-      width: 44px;
-      height: 44px;
-      flex: 0 0 44px;
+      grid-column: 2;
+      grid-row: 1;
+      inline-size: 44px;
+      block-size: 44px;
       place-items: center;
-      padding: 0;
-      border: 1px solid var(--color-interactive-border);
-      border-radius: var(--radius-sm);
-      background: var(--color-surface-instrument);
-      color: var(--color-text-primary);
-      order: 3;
+      border: 1px solid var(--control-border);
+      border-radius: var(--radius-control);
+      color: var(--foreground);
+      transition: background-color var(--duration-fast) var(--ease-standard);
     }
 
     .menu-toggle:hover,
     .menu-toggle[aria-expanded='true'] {
-      background: var(--color-interactive-hover);
-    }
-
-    .menu-toggle:active {
-      background: var(--color-interactive-pressed);
+      background: var(--accent);
     }
 
     .menu-toggle__icon,
     .menu-toggle__icon::before,
     .menu-toggle__icon::after {
       display: block;
-      width: 1.25rem;
-      height: 2px;
+      inline-size: 1.15rem;
+      block-size: 2px;
+      border-radius: 1px;
       background: currentColor;
       transition:
-        transform var(--duration-fast) var(--ease-out),
-        top var(--duration-fast) var(--ease-out),
-        background-color var(--duration-fast) var(--ease-out);
+        transform var(--duration-fast) var(--ease-standard),
+        top var(--duration-fast) var(--ease-standard),
+        background-color var(--duration-fast) var(--ease-standard);
     }
 
     .menu-toggle__icon {
@@ -329,16 +285,16 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
     .menu-toggle__icon::before,
     .menu-toggle__icon::after {
       position: absolute;
-      left: 0;
+      inset-inline-start: 0;
       content: '';
     }
 
     .menu-toggle__icon::before {
-      top: -0.4rem;
+      inset-block-start: -0.38rem;
     }
 
     .menu-toggle__icon::after {
-      top: 0.4rem;
+      inset-block-start: 0.38rem;
     }
 
     .menu-toggle[aria-expanded='true'] .menu-toggle__icon {
@@ -346,231 +302,146 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
     }
 
     .menu-toggle[aria-expanded='true'] .menu-toggle__icon::before {
-      top: 0;
+      inset-block-start: 0;
       transform: rotate(45deg);
     }
 
     .menu-toggle[aria-expanded='true'] .menu-toggle__icon::after {
-      top: 0;
+      inset-block-start: 0;
       transform: rotate(-45deg);
     }
 
-    .locale-switch {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.125rem;
-      padding: 0.125rem;
-      border: 1px solid var(--line-default);
-      border-radius: var(--radius-md);
-      background: var(--color-surface-quiet);
-      align-self: start;
-      margin-block-start: 0.75rem;
-    }
+    /* Narrow layout: closed shell is brand + control, panel drops below. */
+    @media (max-width: 63.99rem) {
+      .site-header__bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        column-gap: var(--space-3);
+      }
 
-    .locale-switch__option {
-      position: relative;
-      display: grid;
-      min-width: 2.75rem;
-      min-height: 44px;
-      place-items: center;
-      border-radius: var(--radius-sm);
-      color: var(--color-text-secondary);
-      font-family: var(--font-body);
-      font-size: var(--type-label);
-      font-weight: 600;
-      text-decoration: none;
-    }
+      .site-header__brand {
+        order: 1;
+      }
 
-    .locale-switch__option[aria-current='page'] {
-      background: var(--color-surface-active);
-      color: var(--color-text-primary);
-      box-shadow: inset 0 -2px var(--color-interactive-selected);
-    }
+      .menu-toggle {
+        order: 2;
+        margin-inline-start: auto;
+      }
 
-    .locale-switch__option:hover {
-      color: var(--color-text-primary);
-    }
+      .site-menu {
+        display: block;
+        order: 3;
+        flex: 1 0 100%;
+      }
 
-    @media (max-width: 22.5rem) {
-      .site-header__inner {
+      .site-nav {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--space-1);
+      }
+
+      .site-nav .nav-link {
+        justify-content: flex-start;
+      }
+
+      .site-header__actions {
+        flex-wrap: wrap;
+        justify-content: flex-start;
         gap: var(--space-2);
+        margin-block-start: var(--space-3);
       }
 
-      .brand {
-        gap: var(--space-1);
-        flex-shrink: 0;
-        font-size: var(--type-micro);
-      }
-
-      .brand > span:last-child {
-        flex-shrink: 0;
-      }
-
-      .site-actions {
-        gap: var(--space-1);
+      .icon-link__label {
+        display: inline;
       }
 
       .header-download {
-        padding-inline: 0.65rem;
-        font-size: var(--type-micro);
+        flex: 1 0 100%;
+        justify-content: center;
       }
     }
 
     @media (min-width: 64rem) {
       .site-header {
         position: sticky;
-        top: 0;
-        background: var(--color-page);
+        inset-block-start: 0;
       }
 
       @supports (backdrop-filter: blur(1px)) {
         .site-header {
-          background: color-mix(in oklch, var(--color-page) 94%, transparent);
+          background: color-mix(in oklch, var(--background) 94%, transparent);
           backdrop-filter: blur(12px);
         }
       }
-
-      .site-header__inner {
-        flex-wrap: nowrap;
-      }
-
-      :global(html:not([data-nav-viewport='mobile'])) .site-header--home .site-header__inner {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-      }
-
-      .site-header--home .brand {
-        justify-self: start;
-        font-size: 1rem;
-      }
-
-      .site-header--home .site-actions {
-        justify-self: end;
-      }
-
-      .site-nav {
-        position: static;
-        flex: 0 1 auto;
-        flex-direction: row;
-        align-items: center;
-        justify-content: center;
-        gap: clamp(0.375rem, 0.9vw, 1.25rem);
-        padding: 0;
-        border: 0;
-        order: 1;
-      }
-
-      .site-nav__link {
-        min-height: 44px;
-        border: 0;
-        font-size: 0.875rem;
-        padding-inline: 0.25rem;
-      }
-
-      .site-header--home .site-nav {
-        gap: clamp(0.625rem, 1.25vw, 1.375rem);
-      }
-
-      .site-header--home .site-nav__link {
-        font-size: 0.9375rem;
-      }
-
-      .site-nav__link[aria-current='page']::after,
-      .site-nav__link[data-section-active='true']::after {
-        right: 0.5rem;
-        left: 0.5rem;
-        bottom: 0.25rem;
-        height: 1px;
-      }
-
-      .site-actions {
-        flex: 0 0 auto;
-        gap: var(--space-2);
-        order: 2;
-      }
-
-      .locale-switch {
-        align-self: center;
-        margin-block-start: 0;
-        margin-inline-start: 0.75rem;
-      }
     }
 
-    :global(html[data-nav-viewport='mobile']) .site-header__inner {
-      flex-wrap: nowrap;
-    }
-
-    :global(html[data-nav-viewport='mobile']) .site-nav {
-      position: absolute;
-      top: 100%;
-      right: 0;
-      left: 0;
-      z-index: 101;
-      display: flex;
-      max-height: calc(100dvh - 5rem);
-      flex: initial;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 0.25rem;
-      overflow-y: auto;
-      padding: var(--space-4) var(--gutter) var(--space-5);
-      border-top: 0;
-      border-bottom: 1px solid var(--color-interactive-border);
-      background: var(--color-page);
-      opacity: 0;
-      pointer-events: none;
-      transform: translateY(-0.35rem);
-      visibility: hidden;
-      --nav-transition-duration: var(--duration-fast);
-      transition:
-        opacity var(--nav-transition-duration) var(--ease-standard),
-        transform var(--nav-transition-duration) var(--ease-out),
-        visibility 0s linear var(--nav-transition-duration);
-    }
-
-    :global(html[data-nav-viewport='mobile'])
-      .site-header:has(.menu-toggle[aria-expanded='true'])
-      .site-nav {
-      opacity: 1;
-      pointer-events: auto;
-      transform: translateY(0);
-      visibility: visible;
-      --nav-transition-duration: var(--duration-standard);
-      transition-delay: 0s;
-    }
-
-    :global(html[data-nav-viewport='mobile']) .site-nav__link {
-      border-bottom: 1px solid var(--line-faint);
-    }
-
-    :global(html[data-nav-viewport='mobile']) .site-actions {
-      flex: 0 0 auto;
-      order: 2;
+    /*
+     * Disclosure geometry, applied only once the script owns the viewport.
+     *
+     * The closed panel uses `display: none`, not `visibility: hidden`. A
+     * `visibility` transition delays the inherited value on descendants: with
+     * `visibility 0s linear 0.15s`, crossing to desktop left the panel
+     * `visible` but its links still `hidden` for a frame, which silently
+     * rejected the focus handoff into the first navigation link. `display`
+     * resolves synchronously with the rest of the cascade, so the handoff is
+     * deterministic, and the open animation still gives the disclosure motion.
+     */
+    :global(html[data-nav-viewport='mobile']) .site-header__bar {
+      align-items: center;
     }
 
     :global(html[data-nav-viewport='mobile']) .menu-toggle {
       display: inline-grid;
     }
 
+    :global(html[data-nav-viewport='mobile']) .site-menu {
+      position: absolute;
+      inset-block-start: 100%;
+      inset-inline: 0;
+      z-index: 101;
+      display: none;
+      max-block-size: calc(100dvh - 4rem);
+      overflow-y: auto;
+      padding: var(--space-3) var(--gutter) var(--space-6);
+      border-block-end: 1px solid var(--control-border);
+      background: var(--background);
+    }
+
+    :global(html[data-nav-viewport='mobile'])
+      .site-header:has(.menu-toggle[aria-expanded='true'])
+      .site-menu {
+      display: block;
+      animation: site-menu-in var(--duration-base) var(--ease-standard);
+    }
+
+    @keyframes site-menu-in {
+      from {
+        opacity: 0;
+        transform: translateY(-0.4rem);
+      }
+    }
+
+    @media (max-width: 22.5rem) {
+      .site-header__brand {
+        gap: var(--space-2);
+        font-size: var(--type-caption);
+      }
+
+      .header-download {
+        padding-inline: var(--space-3);
+      }
+    }
+
     @media (forced-colors: active) {
       .site-header {
-        border-color: CanvasText;
         background: Canvas;
         backdrop-filter: none;
       }
 
-      .site-nav__link,
-      .locale-switch__option,
-      .home-language {
+      .icon-link,
+      .locale-link {
         color: LinkText;
-      }
-
-      .site-nav__link[aria-current='page'],
-      .site-nav__link[data-section-active='true'],
-      .locale-switch__option[aria-current='page'] {
-        color: CanvasText;
-        outline: 1px solid Highlight;
-        outline-offset: -2px;
       }
 
       .menu-toggle {
@@ -579,7 +450,7 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
         color: ButtonText;
       }
 
-      :global(html[data-nav-viewport='mobile']) .site-nav {
+      :global(html[data-nav-viewport='mobile']) .site-menu {
         border-color: CanvasText;
         background: Canvas;
       }
@@ -589,10 +460,11 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
 
 <script>
   const toggle = document.querySelector<HTMLButtonElement>('.menu-toggle');
-  const nav = document.querySelector<HTMLElement>('.site-nav');
+  const menu = document.querySelector<HTMLElement>('.site-menu');
   const desktopQuery = window.matchMedia('(min-width: 64rem)');
+  const root = document.documentElement;
 
-  if (toggle && nav) {
+  if (toggle && menu) {
     const isOpen = () => toggle.getAttribute('aria-expanded') === 'true';
     const setButtonState = (open: boolean) => {
       toggle.setAttribute('aria-expanded', String(open));
@@ -604,9 +476,9 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
       );
     };
     const setMobileState = (open: boolean) => {
-      nav.inert = !open;
-      if (open) nav.removeAttribute('aria-hidden');
-      else nav.setAttribute('aria-hidden', 'true');
+      menu.inert = !open;
+      if (open) menu.removeAttribute('aria-hidden');
+      else menu.setAttribute('aria-hidden', 'true');
       setButtonState(open);
     };
     const openMenu = () => {
@@ -627,35 +499,25 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
         ),
       );
     };
-    const focusHashDestination = (anchor: HTMLAnchorElement) => {
-      const destination = new URL(anchor.href, window.location.href);
-      const current = new URL(window.location.href);
-      if (
-        destination.origin !== current.origin ||
-        destination.pathname !== current.pathname ||
-        destination.search !== current.search ||
-        !destination.hash
-      ) {
-        return;
-      }
-
-      let id: string;
-      try {
-        id = decodeURIComponent(destination.hash.slice(1));
-      } catch {
-        return;
-      }
-      const target = document.getElementById(id);
-      if (!target) return;
-      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
-      target.focus({ preventScroll: true });
-    };
     let outsidePointerDown = false;
+    /*
+     * The CSS hides the menu control as soon as the viewport becomes desktop,
+     * and an element that becomes `display: none` loses focus to `<body>`
+     * before the media-query listener runs. Remember the last focused element
+     * so the handoff into the navigation can still happen.
+     */
+    let lastFocus: Element | null = null;
+    document.addEventListener('focusin', () => {
+      lastFocus = document.activeElement;
+    });
     const handleFocusOut = (event: FocusEvent) => {
       if (!isOpen() || desktopQuery.matches) return;
       if (outsidePointerDown) return;
       const nextTarget = event.relatedTarget;
-      if (nextTarget instanceof Node && (toggle.contains(nextTarget) || nav.contains(nextTarget))) {
+      if (
+        nextTarget instanceof Node &&
+        (toggle.contains(nextTarget) || menu.contains(nextTarget))
+      ) {
         return;
       }
       closeMenu();
@@ -666,7 +528,7 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
       else openMenu();
     });
 
-    nav.addEventListener('click', (event) => {
+    menu.addEventListener('click', (event) => {
       if (!(event.target instanceof Element)) return;
       const anchor = event.target.closest<HTMLAnchorElement>('a[href]');
       const click = event as MouseEvent;
@@ -683,7 +545,6 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
       ) {
         return;
       }
-      focusHashDestination(anchor);
       if (!desktopQuery.matches && isOpen()) closeMenu();
     });
 
@@ -698,7 +559,7 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
       outsidePointerDown =
         isOpen() &&
         event.target instanceof Node &&
-        !nav.contains(event.target) &&
+        !menu.contains(event.target) &&
         !toggle.contains(event.target);
     });
     document.addEventListener('pointerup', () => {
@@ -712,7 +573,7 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
       if (
         isOpen() &&
         event.target instanceof Node &&
-        !nav.contains(event.target) &&
+        !menu.contains(event.target) &&
         !toggle.contains(event.target)
       ) {
         closeMenu(!isFocusableTarget(event.target));
@@ -721,26 +582,53 @@ const otherLocalePath = localizedPath(currentPath, isVi ? 'en' : 'vi');
     });
 
     const synchronizeViewport = () => {
-      // Read focus before applying CSS that hides the outgoing control.
       const active = document.activeElement;
+      /*
+       * The menu control only exists in the mobile viewport. If it loses focus
+       * because CSS hid it (the browser moves focus to `<body>` before this
+       * listener runs), `lastFocus` still names it.
+       */
+      const wasOnMenuControl = active === toggle || lastFocus === toggle;
       if (desktopQuery.matches) {
-        if (active === toggle) {
-          // Make the destination focusable before either viewport hides its outgoing UI.
-          setMobileState(true);
-          nav.querySelector<HTMLAnchorElement>('a[href]')?.focus({ preventScroll: true });
+        /*
+         * Crossing into desktop hides the menu control. If focus was on it, hand
+         * focus to the first navigation link before the control disappears, so
+         * keyboard users keep their place.
+         */
+        if (wasOnMenuControl) {
+          menu.inert = false;
+          root.dataset.navViewport = 'desktop';
+          const firstLink = menu.querySelector<HTMLAnchorElement>('a[href]');
+          /*
+           * The panel is `display: none` while closed below the breakpoint, so
+           * the link has no box until the desktop rule applies. `display`
+           * resolves with the rest of the cascade, and reading a computed style
+           * on the link forces that resolution before `focus()` — a hidden
+           * element would refuse focus.
+           */
+          if (firstLink) {
+            void getComputedStyle(firstLink).visibility;
+            firstLink.focus({ preventScroll: true });
+            if (document.activeElement !== firstLink) {
+              // Retry on the next frame if the style pass had not landed yet.
+              requestAnimationFrame(() => firstLink.focus({ preventScroll: true }));
+            }
+          }
+        } else {
+          root.dataset.navViewport = 'desktop';
         }
-        document.documentElement.dataset.navViewport = 'desktop';
-        nav.inert = false;
-        nav.removeAttribute('aria-hidden');
+        menu.inert = false;
+        menu.removeAttribute('aria-hidden');
         setButtonState(false);
       } else {
-        setMobileState(nav.contains(active));
-        document.documentElement.dataset.navViewport = 'mobile';
+        setMobileState(menu.contains(active));
+        root.dataset.navViewport = 'mobile';
       }
+      lastFocus = document.activeElement;
     };
 
     toggle.addEventListener('focusout', handleFocusOut);
-    nav.addEventListener('focusout', handleFocusOut);
+    menu.addEventListener('focusout', handleFocusOut);
     desktopQuery.addEventListener('change', synchronizeViewport);
     window.addEventListener('pageshow', synchronizeViewport);
 

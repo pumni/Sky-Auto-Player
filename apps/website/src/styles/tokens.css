@@ -1,90 +1,153 @@
-@layer reset, tokens, theme, base, layout, patterns, components, utilities;
+/*
+ * Design tokens — single semantic source of truth.
+ *
+ * Raw palette values appear once, in `:root`. Semantic roles map onto them and
+ * are the only names component styles use, so no literal value is duplicated.
+ */
+
+/*
+ * Metric-matched fallback for the load window.
+ *
+ * `font-display: swap` paints a fallback face until Inter arrives. If that
+ * fallback breaks lines differently from Inter, the swap changes the height of
+ * content above a fragment target and the browser's scroll anchoring moves the
+ * scroll position to compensate — after it has already scrolled to the target.
+ * The target then settles above its clearance: a deep link such as
+ * `/guides/windows-setup/#adding-songs` landed 53px too high, because scrollY
+ * jumped 1221 → 1274 across the swap.
+ *
+ * Matching the fallback's advance widths to Inter keeps the pre-swap line
+ * breaking, so the swap leaves the scroll position alone. Measured at 100px,
+ * the same sample string is 5654.55px in Inter and 5312.27px in Arial, so
+ * `size-adjust` is 106.44%. With this face the deep link settles at the 80px
+ * scroll padding in 5/5 cold runs; with plain `ui-sans-serif` it settles at 27px
+ * in 5/5 runs.
+ *
+ * The face is `local()` only, so it adds no font asset and no second typeface
+ * choice — it is the pre-swap shape of the one UI font.
+ *
+ * The match is exact at regular weight only: bold Inter is ~3.7% wider than
+ * bold Arial and this face declares no weight range, so bold headings can still
+ * reflow on the swap. `Hero.astro` gives the accent phrase its own line below
+ * 640px to avoid relying on font metrics for the break between title fragments.
+ */
+@font-face {
+  font-family: 'Inter Fallback';
+  src: local('Arial'), local('Helvetica'), local('Liberation Sans');
+  size-adjust: 106.44%;
+}
 
 @layer tokens {
   :root {
     color-scheme: dark;
 
-    /* Raw palette; component styles consume the semantic roles below. */
-    --night-0: #111315;
-    --night-1: #191c1f;
-    --night-2: #212529;
-    --night-3: #303539;
-    --night-4: #3c3428;
-    --ink-0: #f3f2ef;
-    --ink-1: #b4b9bc;
-    --ink-2: #92999e;
-    --gold-1: #f1d19a;
-    --gold-2: #ffe2b0;
-    --sky-1: #cbdde6;
+    /* Raw palette — referenced only by the semantic roles below. */
+    --graphite-950: #111315;
+    --graphite-900: #191c1f;
+    --graphite-800: #212529;
+    --graphite-700: #303539;
+    --graphite-600: #34393d;
+    --ink-100: #f3f2ef;
+    --ink-300: #b4b9bc;
+    --ink-400: #92999e;
+    --gold-400: #d4b37d;
+    --gold-300: #f1d19a;
+    --gold-200: #ffe2b0;
+    --sky-300: #cbdde6;
 
-    --color-page: var(--night-0);
-    --color-surface-quiet: var(--night-1);
-    --color-surface-instrument: var(--night-2);
-    --color-surface-active: var(--night-3);
-    --color-surface-stage: var(--night-4);
-    --color-text-primary: var(--ink-0);
-    --color-text-secondary: var(--ink-1);
-    --color-text-tertiary: var(--ink-2);
-    --color-action: var(--gold-1);
-    --color-action-hover: var(--gold-2);
-    --color-info: var(--sky-1);
-    --color-text-on-action: var(--color-page);
-    --color-error: #f2a8a8;
-    --color-focus: var(--color-info);
-    --color-interactive-border: var(--color-text-tertiary);
-    --color-interactive-hover: var(--color-surface-active);
-    --color-interactive-pressed: var(--color-surface-stage);
-    --color-interactive-selected: var(--color-info);
+    /* Semantic roles — one canonical value each. */
+    --background: var(--graphite-950);
+    --foreground: var(--ink-100);
+    --card: var(--graphite-900);
+    --card-foreground: var(--ink-100);
+    --muted: var(--graphite-800);
+    --muted-foreground: var(--ink-300);
+    --tertiary-foreground: var(--ink-400);
+    --accent: var(--graphite-700);
+    --primary: var(--gold-300);
+    --primary-foreground: var(--graphite-950);
+    --primary-hover: var(--gold-200);
+    --primary-pressed: var(--gold-400);
+    --border: var(--graphite-600);
+    --control-border: var(--ink-400);
+    --ring: var(--sky-300);
+    --info: var(--sky-300);
 
+    /* Quiet divider derived from the foreground so it scales with contrast. */
     --line-faint: rgb(243 242 239 / 10%);
-    --line-default: #34393d;
 
-    --font-display: 'Playfair Display Variable', Georgia, 'Times New Roman', serif;
-    --font-body: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
-    --font-mono: ui-monospace, 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
+    /* Typography. */
+    --font-body: 'Inter Variable', 'Inter Fallback', ui-sans-serif, system-ui, sans-serif;
+    --font-code: ui-monospace, 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
 
-    --type-micro: clamp(0.75rem, 0.74rem + 0.05vw, 0.8rem);
-    --type-label: clamp(0.8125rem, 0.8rem + 0.08vw, 0.9rem);
-    --type-small: clamp(0.9rem, 0.87rem + 0.12vw, 0.98rem);
-    --type-body: clamp(1rem, 0.97rem + 0.15vw, 1.1rem);
-    --type-h3: clamp(1.24rem, 1.12rem + 0.45vw, 1.62rem);
-    --type-h2: clamp(1.75rem, 1.3rem + 1.4vw, 2.75rem);
-    --type-hero: clamp(2.25rem, 1.6rem + 2.8vw, 4.25rem);
+    --type-hero: clamp(2.25rem, 1.9rem + 1.8vw, 4rem);
+    --type-page: clamp(1.875rem, 1.6rem + 1.4vw, 3rem);
+    --type-section: clamp(1.75rem, 1.5rem + 1vw, 2.5rem);
+    --type-card: clamp(1.125rem, 1.08rem + 0.18vw, 1.25rem);
+    --type-lead: clamp(1.0625rem, 1rem + 0.3vw, 1.1875rem);
+    --type-body: 1rem;
+    --type-control: 0.9375rem;
+    --type-caption: 0.875rem;
+    --type-micro: 0.75rem;
 
-    --leading-ui: 1.35;
+    --leading-hero: 1.1;
+    --leading-heading: 1.2;
+    --leading-ui: 1.4;
     --leading-body: 1.65;
-    --leading-heading: 1.06;
-    --leading-display: 0.98;
 
+    --tracking-tight: -0.025em;
+
+    /* Spacing steps 4/8/12/16/24/32/48px. */
     --space-1: 0.25rem;
     --space-2: 0.5rem;
     --space-3: 0.75rem;
     --space-4: 1rem;
-    --space-5: 1.5rem;
-    --space-6: 2rem;
-    --space-7: 3rem;
-    --space-8: 4rem;
-    --section-compact: clamp(2rem, 4vw, 4rem);
-    --section-default: clamp(3rem, 6vw, 6rem);
+    --space-6: 1.5rem;
+    --space-8: 2rem;
+    --space-12: 3rem;
 
-    --radius-xs: 0.25rem;
-    --radius-sm: 0.45rem;
-    --radius-md: 0.75rem;
-    --container-max: 75rem;
-    --gutter: clamp(1rem, 3vw, 2.5rem);
-    --duration-press: 110ms;
+    /* Layout rail. */
+    --rail-max: 80rem;
+    /* Nested Home content column: the screenshot, its features, playback and
+     * the remaining Home chapters share this one narrower measure. */
+    --rail-product: 75rem;
+    --gutter: 1rem;
+    /* Section rhythm: 40–56px below 768px, 64–96px from 1024px. */
+    --section-gap: clamp(2.5rem, 7vw, 3.5rem);
+
+    /* Corner radii. */
+    --radius-control: 0.5rem;
+    --radius-card: 0.75rem;
+    --radius-panel: 1rem;
+
+    /* Motion. */
     --duration-fast: 150ms;
-    --duration-standard: 220ms;
+    --duration-base: 200ms;
     --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
-    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+    /* Focus ring geometry. */
+    --focus-ring-width: 2px;
+    --focus-ring-offset: 3px;
+  }
+
+  @media (min-width: 48rem) {
+    :root {
+      --gutter: 1.5rem;
+    }
+  }
+
+  @media (min-width: 64rem) {
+    :root {
+      --gutter: 2rem;
+      --section-gap: clamp(4rem, 6vw, 6rem);
+    }
   }
 }
 
 @supports (color: oklch(50% 0.1 100)) {
   @layer tokens {
     :root {
-      --color-error: oklch(80% 0.087 20);
-      --line-faint: color-mix(in oklch, var(--color-text-primary) 8%, transparent);
+      --line-faint: color-mix(in oklch, var(--foreground) 9%, transparent);
     }
   }
 }

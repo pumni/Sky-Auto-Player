@@ -43,39 +43,17 @@ const structuredData = {
 ---
 
 <BaseLayout locale={locale} seo={seo} structuredData={structuredData}>
-  <header class="guides-hub-page section-shell section-shell--compact section-shell--after-header">
-    <div class="container">
-      <h1>{isVi ? 'Hướng dẫn' : 'Guides'}</h1>
-      <p>
+  <div class="rail docs-rail docs-index">
+    <header class="page-heading">
+      <h1 id="guides-title" class="page-heading__title">
+        {isVi ? 'Hướng dẫn' : 'Guides'}
+      </h1>
+      <p class="page-heading__lead">
         {isVi
           ? 'Tìm hướng dẫn cài đặt, dùng sheet, timing và xử lý sự cố.'
           : 'Find help with setup, sheet files, timing, and troubleshooting.'}
       </p>
-    </div>
-  </header>
-  <div class="container guides-hub-page__body">
+    </header>
     <GuideHub locale={locale} guides={guides} />
   </div>
 </BaseLayout>
-
-<style>
-  @layer components {
-    .guides-hub-page h1 {
-      margin-block-end: var(--space-2);
-      font-family: var(--font-body);
-      font-size: var(--type-h2);
-      line-height: 1.2;
-    }
-
-    .guides-hub-page p {
-      max-inline-size: 58ch;
-      margin: 0;
-      color: var(--color-text-secondary);
-      font-size: var(--type-body);
-    }
-
-    .guides-hub-page__body {
-      padding-block: var(--space-4) var(--space-8);
-    }
-  }
-</style>

@@ -41,33 +41,44 @@ const isVi = locale === 'vi';
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: var(--space-1);
+      gap: var(--space-1) var(--space-2);
       list-style: none;
       padding: 0;
       margin: 0;
-      font-size: var(--type-small);
-      color: var(--color-text-tertiary);
+      font-size: var(--type-caption);
+      color: var(--tertiary-foreground);
     }
 
     .breadcrumb__item a {
-      color: var(--color-text-secondary);
+      display: inline-flex;
+      min-block-size: 32px;
+      align-items: center;
+      color: var(--muted-foreground);
+      text-underline-offset: 0.2em;
     }
 
-    .breadcrumb__item a:hover {
-      color: var(--color-text-primary);
+    .breadcrumb__item a:hover,
+    .breadcrumb__item a:focus-visible {
+      color: var(--foreground);
+      text-decoration: underline;
     }
 
     .breadcrumb__item--separator {
-      color: var(--color-text-tertiary);
+      color: var(--tertiary-foreground);
       user-select: none;
     }
 
     .breadcrumb__item--current {
-      color: var(--color-text-tertiary);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 30ch;
+      color: var(--tertiary-foreground);
+      min-inline-size: 0;
+      max-inline-size: 100%;
+      overflow-wrap: anywhere;
+    }
+
+    @media (forced-colors: active) {
+      .breadcrumb__item a {
+        color: LinkText;
+      }
     }
   }
 </style>
