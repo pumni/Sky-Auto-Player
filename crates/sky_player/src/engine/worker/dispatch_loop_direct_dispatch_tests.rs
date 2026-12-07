@@ -154,6 +154,24 @@ fn wp1r_quantiles(samples: &mut [u64]) -> serde_json::Value {
     })
 }
 
+fn wp1r_block_per_call_quantiles(samples: &[u64], calls_per_block: usize) -> serde_json::Value {
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    let per_call = |percentile| {
+        wp1r_percentile(&sorted, percentile).map(|ticks| ticks as f64 / calls_per_block as f64)
+    };
+    serde_json::json!({
+        "sample_count": sorted.len(),
+        "calls_per_block": calls_per_block,
+        "p50": per_call(50),
+        "p95": per_call(95),
+        "p99": per_call(99),
+        "max": sorted.last().map(|ticks| *ticks as f64 / calls_per_block as f64),
+        "block_total_qpc_ticks": wp1r_quantiles(&mut sorted),
+        "fractional_qpc_ticks_retained": true,
+    })
+}
+
 fn wp1r_ticks_to_us(ticks: u64, qpc_frequency_hz: u64) -> u64 {
     u64::try_from(
         u128::from(ticks)
@@ -544,9 +562,9 @@ fn run_wp1r_worker_case(
         "physical_sendinput_calls": 0,
     });
     let runtime_metrics = serde_json::json!({
-        "elapsed_from_plan_build_through_join_qpc_ticks": elapsed_ticks,
+        "elapsed_pre_plan_through_join_snapshot_and_telemetry_extraction_qpc_ticks": elapsed_ticks,
         "qpc_frequency_hz": clock.frequency_hz().get(),
-        "process_cpu_us_including_bounded_load_thread": process_cpu_us,
+        "process_cpu_us_pre_plan_through_telemetry_extraction_including_bounded_load_thread": process_cpu_us,
         "worker_cpu_us": snapshot.worker_cpu_time_us,
         "worker_process_cpu_us": snapshot.process_cpu_time_us,
         "spin_time_fraction_of_playback_wall_ppm": snapshot.spin_duty_cycle_ppm,
@@ -859,7 +877,7 @@ where
             .checked_duration_since(started)
             .expect("foreground block QPC ordering")
             .as_u64();
-        samples.push(elapsed / WP1R_FOREGROUND_CALLS_PER_BLOCK as u64);
+        samples.push(elapsed);
         assert_eq!(
             sky_dispatch_win32::focus::current_foreground_window_for_benchmark(),
             Some(expected_hwnd),
@@ -987,28 +1005,32 @@ fn wp1r_foreground_group(
         "calls_per_block": WP1R_FOREGROUND_CALLS_PER_BLOCK,
         "qpc_frequency_hz": clock.frequency_hz().get(),
         "probe_overhead_qpc_pair_ticks": wp1r_quantiles(&mut qpc_pair_overhead.clone()),
-        "f1_getforegroundwindow_per_call_qpc_ticks": wp1r_quantiles(&mut f1.clone()),
+        "f1_getforegroundwindow_per_call_qpc_ticks":
+            wp1r_block_per_call_quantiles(&f1, WP1R_FOREGROUND_CALLS_PER_BLOCK),
         "f1_timed_getforegroundwindow_calls": expected_f2_calls,
         "f1_focus_stability_getforegroundwindow_calls": WP1R_FOREGROUND_BLOCKS,
         "f1_total_getforegroundwindow_calls": expected_f2_calls + WP1R_FOREGROUND_BLOCKS as u64,
-        "f2_hwnd_pid_match_per_call_qpc_ticks": wp1r_quantiles(&mut f2.clone()),
+        "f2_hwnd_pid_match_per_call_qpc_ticks":
+            wp1r_block_per_call_quantiles(&f2, WP1R_FOREGROUND_CALLS_PER_BLOCK),
         "f2_real_foreground_queries": f2_foreground_queries,
         "f2_owner_pid_queries": f2_owner_queries,
         "f2_total_counted_foreground_queries": f2_query_calls,
         "f2_focus_stability_getforegroundwindow_calls": WP1R_FOREGROUND_BLOCKS,
         "f2_total_getforegroundwindow_calls": expected_f2_calls + WP1R_FOREGROUND_BLOCKS as u64,
-        "f3_retained_liveness_per_call_qpc_ticks": wp1r_quantiles(&mut f3.clone()),
+        "f3_retained_liveness_per_call_qpc_ticks":
+            wp1r_block_per_call_quantiles(&f3, WP1R_FOREGROUND_CALLS_PER_BLOCK),
         "f3_retained_liveness_checks": f3_liveness_checks,
         "f3_waitforsingleobject_calls": f3_process_wait_calls,
         "f3_getprocesstimes_calls": f3_process_time_calls,
-        "f4_liveness_plus_five_real_modifiers_per_call_qpc_ticks": wp1r_quantiles(&mut f4.clone()),
+        "f4_liveness_plus_five_real_modifiers_per_call_qpc_ticks":
+            wp1r_block_per_call_quantiles(&f4, WP1R_FOREGROUND_CALLS_PER_BLOCK),
         "f4_retained_liveness_checks": f4_liveness_checks,
         "f4_waitforsingleobject_calls": f4_process_wait_calls,
         "f4_getasynckeystate_calls": f4_modifier_queries,
         "modifier_queries_per_down_bearing_gate": 5,
         "query_count_instrumentation": "test-support thread-local counters at API boundaries; timings include this instrumentation",
         "qpc_pair_overhead_is_reported_not_subtracted": true,
-        "raw_block_mean_ticks_per_call": {
+        "raw_block_total_qpc_ticks": {
             "f1_getforegroundwindow": f1,
             "f2_hwnd_pid_match": f2,
             "f3_retained_liveness": f3,
