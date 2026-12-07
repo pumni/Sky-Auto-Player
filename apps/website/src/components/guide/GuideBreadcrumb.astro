@@ -41,7 +41,7 @@ const isVi = locale === 'vi';
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: var(--space-1);
+      gap: var(--space-1) var(--space-2);
       list-style: none;
       padding: 0;
       margin: 0;
@@ -70,10 +70,9 @@ const isVi = locale === 'vi';
 
     .breadcrumb__item--current {
       color: var(--tertiary-foreground);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 30ch;
+      min-inline-size: 0;
+      max-inline-size: 100%;
+      overflow-wrap: anywhere;
     }
 
     @media (forced-colors: active) {

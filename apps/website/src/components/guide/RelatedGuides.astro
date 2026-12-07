@@ -21,7 +21,7 @@ const guideBase = locale === 'vi' ? '/vi/guides/' : '/guides/';
   <ul class="related-guides__list" role="list">
     {guides.map((guide) => (
       <li>
-        <a class="related-guides__link" href={withBase(`${guideBase}${guide.slug}/`)}>
+        <a class="nav-link related-guides__link" href={withBase(`${guideBase}${guide.slug}/`)}>
           <span>{guide.title}</span>
           <svg
             aria-hidden="true"
@@ -52,9 +52,8 @@ const guideBase = locale === 'vi' ? '/vi/guides/' : '/guides/';
 
     .related-guides h2 {
       margin-block-end: var(--space-3);
-      font-size: var(--type-body);
-      font-weight: 650;
-      letter-spacing: 0;
+      font-size: var(--type-card);
+      line-height: var(--leading-heading);
     }
 
     .related-guides__list {
@@ -67,29 +66,13 @@ const guideBase = locale === 'vi' ? '/vi/guides/' : '/guides/';
 
     .related-guides__link {
       display: flex;
-      min-block-size: 44px;
-      align-items: center;
       justify-content: space-between;
       gap: var(--space-3);
-      color: var(--muted-foreground);
-      font-size: var(--type-caption);
-      text-underline-offset: 0.2em;
-      transition: color var(--duration-fast) var(--ease-standard);
     }
 
     .related-guides__link svg {
       flex: 0 0 auto;
-      color: var(--tertiary-foreground);
-    }
-
-    .related-guides__link:hover,
-    .related-guides__link:focus-visible {
-      color: var(--foreground);
-    }
-
-    .related-guides__link:hover span,
-    .related-guides__link:focus-visible span {
-      text-decoration: underline;
+      color: var(--muted-foreground);
     }
 
     .related-guides__link:hover svg,

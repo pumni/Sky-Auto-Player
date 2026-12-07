@@ -50,9 +50,9 @@ const byCategory = categories
       <ul class="guide-hub__list" role="list">
         {category.guides.map((guide) => (
           <li class="guide-hub__item">
-            <a class="link-card guide-hub__card" href={withBase(`${guideBase}${guide.data.slug}/`)}>
+            <a class="link-card" href={withBase(`${guideBase}${guide.data.slug}/`)}>
               <span class="link-card__title">
-                {guide.data.title}
+                <span>{guide.data.title}</span>
                 <svg
                   class="link-card__arrow"
                   aria-hidden="true"
@@ -86,22 +86,22 @@ const byCategory = categories
      */
     .guide-hub {
       display: grid;
-      gap: var(--space-12);
+      gap: var(--space-8);
     }
 
     .guide-hub__category {
       display: grid;
       align-content: start;
-      gap: var(--space-3);
+      gap: var(--space-4);
       min-inline-size: 0;
+      padding-block-start: var(--space-4);
+      border-block-start: 1px solid var(--line-faint);
     }
 
     .guide-hub__label {
       margin: 0;
-      color: var(--primary);
-      font-size: var(--type-caption);
-      font-weight: 600;
-      letter-spacing: 0.01em;
+      font-size: clamp(1.375rem, 1.2rem + 0.4vw, 1.5rem);
+      line-height: var(--leading-heading);
     }
 
     .guide-hub__list {
@@ -117,26 +117,17 @@ const byCategory = categories
       min-inline-size: 0;
     }
 
-    .guide-hub__card {
-      padding: var(--space-4) var(--space-6) var(--space-6);
-    }
-
-    .guide-hub__card .link-card__summary {
-      display: block;
-    }
-
     @media (min-width: 64rem) {
       .guide-hub {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        column-gap: var(--space-12);
-        row-gap: var(--space-12);
+        gap: var(--space-8);
         align-items: start;
       }
     }
 
     @media (forced-colors: active) {
-      .guide-hub__label {
-        color: CanvasText;
+      .guide-hub__category {
+        border-color: CanvasText;
       }
     }
   }

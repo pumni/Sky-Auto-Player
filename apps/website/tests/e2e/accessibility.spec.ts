@@ -303,25 +303,101 @@ test.describe('accessibility and responsive contracts', () => {
     }
   });
 
-  test('FAQ and guide pages use the shared page heading and one content rail', async ({ page }) => {
-    for (const route of ['/faq/', '/vi/faq/', '/guides/', '/vi/guides/']) {
-      for (const width of [320, 768, 1440]) {
-        await page.setViewportSize({ width, height: 900 });
+  test('documentation indexes share the Home content measure and page heading', async ({ page }) => {
+    for (const width of [320, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/Sky-Auto-Player/');
+      const measure = await page.locator('main .measure').first().boundingBox();
+      expect(measure).not.toBeNull();
+      let headingTop: number | undefined;
+      for (const route of ['/faq/', '/vi/faq/', '/guides/', '/vi/guides/']) {
         await page.goto(`/Sky-Auto-Player${route}`);
+        await page.evaluate(() => document.fonts.ready);
         const geometry = await page.evaluate(() => {
-          const rail = document.querySelector('.rail')!.getBoundingClientRect();
+          const rail = document.querySelector('main .docs-rail')!.getBoundingClientRect();
+          const heading = document.querySelector('main .page-heading__title')!.getBoundingClientRect();
           return {
-            rail: { left: rail.left, right: rail.right, width: rail.width },
-            headingVisible: Boolean(document.querySelector('.page-heading__title')),
+            left: rail.left,
+            width: rail.width,
+            headingLeft: heading.left,
+            headingTop: heading.top,
             documentWidth: document.documentElement.scrollWidth,
             viewport: document.documentElement.clientWidth,
           };
         });
-        expect(geometry.headingVisible, route).toBe(true);
         expect(geometry.documentWidth).toBeLessThanOrEqual(geometry.viewport + 1);
-        expect(geometry.rail.left).toBeGreaterThanOrEqual(15.5);
-        if (width >= 1440) expect(geometry.rail.width).toBeCloseTo(1280, 0);
+        expect(geometry.left).toBeCloseTo(measure!.x, 0);
+        expect(geometry.width).toBeCloseTo(measure!.width, 0);
+        expect(geometry.headingLeft).toBeCloseTo(geometry.left, 0);
+        headingTop ??= geometry.headingTop;
+        expect(geometry.headingTop).toBeCloseTo(headingTop, 0);
       }
+    }
+  });
+
+  test('documentation cards and native disclosures have stable interaction geometry', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const prefix of ['', '/vi']) {
+      await page.goto(`/Sky-Auto-Player${prefix}/guides/`);
+      await page.evaluate(() => document.fonts.ready);
+      const card = page.locator('.guide-hub .link-card').first();
+      const before = await card.boundingBox();
+      await card.hover();
+      expect(await card.boundingBox()).toEqual(before);
+      await card.focus();
+      await expect(card).toBeFocused();
+      expect(await card.boundingBox()).toEqual(before);
+
+      await page.goto(`/Sky-Auto-Player${prefix}/faq/`);
+      await page.evaluate(() => document.fonts.ready);
+      const question = page.locator('[data-faq-question]').first();
+      const questionBefore = await question.boundingBox();
+      expect(questionBefore!.height).toBeGreaterThanOrEqual(56);
+      await question.hover();
+      expect(await question.boundingBox()).toEqual(questionBefore);
+      await question.focus();
+      await question.press('Enter');
+      await expect(question.locator('..')).toHaveJSProperty('open', true);
+      await expect(question).toBeFocused();
+      expect((await question.boundingBox())!.height).toBeCloseTo(questionBefore!.height, 0);
+      await question.press('Enter');
+      await expect(question.locator('..')).toHaveJSProperty('open', false);
+    }
+  });
+
+  test('article contents stick as a grid item and retain the shared content rail', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const prefix of ['', '/vi']) {
+      await page.goto(`/Sky-Auto-Player${prefix}/guides/windows-setup/`);
+      await page.evaluate(() => document.fonts.ready);
+      const geometry = await page.evaluate(() => {
+        const header = document.querySelector('.guide-page__header')!.getBoundingClientRect();
+        const body = document.querySelector('.guide-page__body')!.getBoundingClientRect();
+        const toc = document.querySelector('.guide-page__navigation')!.getBoundingClientRect();
+        return {
+          headerLeft: header.left,
+          headerWidth: header.width,
+          bodyLeft: body.left,
+          bodyWidth: body.width,
+          scrollTarget: toc.top + scrollY + 240,
+        };
+      });
+      expect(geometry.headerLeft).toBeCloseTo(geometry.bodyLeft, 0);
+      expect(geometry.headerWidth).toBeCloseTo(geometry.bodyWidth, 0);
+      expect(geometry.bodyWidth).toBeCloseTo(1200, 0);
+      await page.evaluate((top) => window.scrollTo(0, top), geometry.scrollTarget);
+      await expect
+        .poll(async () => {
+          const bounds = await page.locator('.guide-page__navigation').boundingBox();
+          return bounds?.y;
+        })
+        .toBeCloseTo(88, 0);
     }
   });
 

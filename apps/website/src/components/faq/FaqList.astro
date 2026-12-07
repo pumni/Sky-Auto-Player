@@ -41,10 +41,9 @@ const { groups } = Astro.props;
     }
 
     .faq-list__title {
-      margin-block-end: var(--space-2);
-      font-size: var(--type-card);
-      font-weight: 650;
-      letter-spacing: -0.015em;
+      margin-block-end: var(--space-4);
+      font-size: clamp(1.375rem, 1.2rem + 0.4vw, 1.5rem);
+      line-height: var(--leading-heading);
     }
 
     .faq-list__items {

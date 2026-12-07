@@ -43,9 +43,8 @@ const structuredData = {
 ---
 
 <BaseLayout locale={locale} seo={seo} structuredData={structuredData}>
-  <div class="rail guides-hub-page">
-    <header class="page-heading guides-hub-page__header">
-      <p class="page-heading__eyebrow">{isVi ? 'Tài liệu' : 'Documentation'}</p>
+  <div class="rail docs-rail docs-index">
+    <header class="page-heading">
       <h1 id="guides-title" class="page-heading__title">
         {isVi ? 'Hướng dẫn' : 'Guides'}
       </h1>
@@ -58,17 +57,3 @@ const structuredData = {
     <GuideHub locale={locale} guides={guides} />
   </div>
 </BaseLayout>
-
-<style>
-  @layer components {
-    .guides-hub-page {
-      display: grid;
-      gap: var(--space-12);
-      padding-block: clamp(2rem, 4vw, 3.5rem) var(--section-gap);
-    }
-
-    .guides-hub-page__header {
-      max-inline-size: 60ch;
-    }
-  }
-</style>

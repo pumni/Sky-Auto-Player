@@ -51,6 +51,8 @@ The playback band groups its dry-run note with the headline and vertically centr
 
 The page scroll container owns fragment clearance through `scroll-padding-block-start`, which follows the compact and sticky header breakpoint. Same-document fragment focus is handled once in `BaseLayout`, so a target that receives focus also lands below the sticky header. The header script owns the disclosure: it sets `data-nav-viewport` from the media query, and when the viewport crosses into desktop while focus is on the menu control it moves focus to the first navigation link. The static header keeps CSS-only navigation.
 
+Guides, guide articles and FAQ use the same 1200px inner measure as the Home product chapters, inside the shared header/footer rail. The two indexes share one heading rhythm. Guide cards and Home support cards share the link-card recipe. Article contents and FAQ topics share the native contents disclosure and navigation styles; on desktop the grid item itself is sticky, and only the link list scrolls when it exceeds the viewport. FAQ questions have a stable full-row hover and focus surface. The shared navigation marks the current section with an inset indicator distinct from hover.
+
 The guide architecture figure uses one ordered list for the visual flow and its text equivalent, including the process boundary.
 
 Product images are browser mock previews of published stable desktop source, not native Tauri captures or gameplay evidence. They use example data; the current Home capture is one expanded-Workbench screenshot named `desktop-workbench-expanded-browser-preview-1366x768.webp`, and its source and method are recorded below. The older `docs/ui` capture manifest names a different desktop tree and was not reused.

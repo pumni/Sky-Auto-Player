@@ -47,13 +47,6 @@
     max-inline-size: 37.852rem;
   }
 
-  .page-heading__eyebrow {
-    color: var(--primary);
-    font-size: var(--type-caption);
-    font-weight: 600;
-    letter-spacing: 0.01em;
-  }
-
   .page-heading__title {
     margin: 0;
     font-size: var(--type-page);
@@ -66,17 +59,22 @@
     font-size: var(--type-lead);
   }
 
+  /* Documentation uses the same inner measure as the Home product story. */
+  .docs-rail {
+    max-inline-size: var(--rail-product);
+  }
+
+  .docs-index {
+    display: grid;
+    gap: var(--space-8);
+    padding-block: clamp(2rem, 4vw, 3.5rem) var(--section-gap);
+  }
+
   /* Section-level heading used inside Home chapters. */
   .section-heading {
     display: grid;
     gap: var(--space-2);
     max-inline-size: 56rem;
-  }
-
-  .section-heading__eyebrow {
-    color: var(--primary);
-    font-size: var(--type-caption);
-    font-weight: 600;
   }
 
   .section-heading__title {

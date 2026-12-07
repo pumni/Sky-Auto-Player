@@ -257,14 +257,59 @@
     background: var(--accent);
   }
 
-  .nav-link[data-section-active='true'] {
+  .nav-link[data-section-active='true'],
+  .nav-link[aria-current='page'] {
     color: var(--foreground);
+    background: var(--muted);
+    box-shadow: inset 0 -2px var(--primary);
+  }
+
+  .nav-link[data-section-active='true']:hover,
+  .nav-link[aria-current='page']:hover {
     background: var(--accent);
   }
 
-  .nav-link[aria-current='page'] {
-    color: var(--foreground);
-    background: var(--accent);
+  /* The article outline and FAQ topics share one native disclosure recipe. */
+  .contents-toc {
+    min-inline-size: 0;
+    align-self: start;
+  }
+
+  .contents-toc__panel {
+    padding: var(--space-2) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--card);
+  }
+
+  .contents-toc__nav :is(ol, ul) {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .contents-toc__nav {
+    padding: 6px;
+  }
+
+  .contents-toc__nav .nav-link {
+    display: flex;
+    line-height: var(--leading-ui);
+  }
+
+  @media (min-width: 64rem) {
+    .contents-toc {
+      position: sticky;
+      inset-block-start: 5.5rem;
+    }
+
+    .contents-toc__nav {
+      max-block-size: calc(100dvh - 10rem);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
   }
 
   /* Skip link. */
@@ -328,6 +373,14 @@
 
     .disclosure__summary {
       color: CanvasText;
+    }
+
+    .contents-toc__panel {
+      border-color: CanvasText;
+    }
+
+    .contents-toc__nav .nav-link {
+      color: LinkText;
     }
   }
 }

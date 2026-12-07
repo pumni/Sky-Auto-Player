@@ -64,11 +64,10 @@ const structuredData = {
 ---
 
 <BaseLayout locale={locale} seo={seo} structuredData={structuredData}>
-  <div class="rail faq-page">
-    <header class="page-heading faq-page__header">
-      <p class="page-heading__eyebrow">{isVi ? 'Trợ giúp' : 'Help'}</p>
+  <div class="rail docs-rail docs-index">
+    <header class="page-heading">
       <h1 id="faq-title" class="page-heading__title">
-        {isVi ? 'Câu hỏi thường gặp' : 'FAQ'}
+        {isVi ? 'Câu hỏi thường gặp' : 'Frequently asked questions'}
       </h1>
       <p class="page-heading__lead">
         {isVi
@@ -86,16 +85,6 @@ const structuredData = {
 
 <style>
   @layer components {
-    .faq-page {
-      display: grid;
-      gap: var(--space-8);
-      padding-block: clamp(2rem, 4vw, 3.5rem) var(--section-gap);
-    }
-
-    .faq-page__header {
-      max-inline-size: 60ch;
-    }
-
     .faq-layout {
       display: grid;
       gap: var(--space-8);
@@ -104,14 +93,8 @@ const structuredData = {
 
     @media (min-width: 64rem) {
       .faq-layout {
-        grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
-        gap: var(--space-16);
-      }
-    }
-
-    @media (forced-colors: active) {
-      .faq-layout {
-        border-color: CanvasText;
+        grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+        gap: var(--space-12);
       }
     }
   }

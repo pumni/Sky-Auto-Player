@@ -38,10 +38,43 @@ const { Content } = await render(faq);
       border-block-end: 1px solid var(--line-faint);
     }
 
+    .faq-item .disclosure__summary {
+      min-block-size: 56px;
+      padding-inline: var(--space-3);
+      border-radius: var(--radius-control);
+      line-height: var(--leading-heading);
+      transition:
+        color var(--duration-fast) var(--ease-standard),
+        background-color var(--duration-fast) var(--ease-standard);
+    }
+
+    .faq-item .disclosure__summary:hover,
+    .faq-item .disclosure__summary:focus-visible {
+      background: var(--accent);
+      color: var(--foreground);
+    }
+
+    .faq-item[open] .disclosure__summary {
+      color: var(--primary);
+    }
+
     .faq-answer {
-      max-inline-size: 72ch;
-      padding-block-end: var(--space-4);
+      max-inline-size: 45.422rem;
+      padding: var(--space-2) var(--space-3) var(--space-6);
       color: var(--muted-foreground);
+    }
+
+    @media (forced-colors: active) {
+      .faq-item[open] .disclosure__summary {
+        color: CanvasText;
+        outline: 1px solid CanvasText;
+        outline-offset: -1px;
+      }
+
+      .faq-item .disclosure__summary:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: 3px;
+      }
     }
 
     .faq-answer :global(p) {

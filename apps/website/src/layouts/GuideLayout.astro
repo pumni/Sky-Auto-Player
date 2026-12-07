@@ -125,21 +125,21 @@ const structuredData = [
   structuredData={structuredData}
 >
   <article class="guide-page" aria-labelledby="guide-title">
-    <header class="rail guide-page__header">
+    <header class="rail docs-rail guide-page__header">
       <GuideBreadcrumb locale={locale} guideTitle={guide.title} />
       <p class="guide-page__category">{categoryLabel}</p>
-      <h1 id="guide-title">{guide.title}</h1>
-      <p class="guide-page__summary">{guide.summary}</p>
+      <h1 id="guide-title" class="page-heading__title">{guide.title}</h1>
+      <p class="page-heading__lead guide-page__summary">{guide.summary}</p>
       <p class="guide-page__updated">
         {isVi ? 'Cập nhật' : 'Updated'}
         <time datetime={guide.updated}>{updatedDate}</time>
       </p>
     </header>
 
-    <div class:list={['rail guide-page__body', hasTableOfContents && 'guide-page__body--toc']}>
+    <div class:list={['rail docs-rail guide-page__body', hasTableOfContents && 'guide-page__body--toc']}>
       {hasTableOfContents && (
-        <aside class="guide-page__navigation">
-          <details class="disclosure guide-toc" open>
+        <aside class="contents-toc guide-page__navigation">
+          <details class="disclosure contents-toc__panel guide-toc" open>
             <summary class="disclosure__summary">
               <span>{isVi ? 'Trong bài viết' : 'On this page'}</span>
               <svg
@@ -158,13 +158,13 @@ const structuredData = [
               </svg>
             </summary>
             <nav
-              class="disclosure__panel guide-toc__nav"
+              class="contents-toc__nav"
               aria-label={isVi ? 'Mục lục bài viết' : 'Article contents'}
             >
               <ol>
                 {visibleHeadings.map((heading) => (
                   <li class:list={[heading.depth === 3 && 'guide-toc__subheading']}>
-                    <a href={`#${heading.slug}`}>{heading.text}</a>
+                    <a class="nav-link" href={`#${heading.slug}`}>{heading.text}</a>
                   </li>
                 ))}
               </ol>
@@ -201,15 +201,14 @@ const structuredData = [
 <style>
   @layer components {
     .guide-page__header {
-      padding-block: clamp(1.5rem, 3vw, 2.75rem) var(--space-6);
+      padding-block: clamp(1.5rem, 3vw, 2.75rem) var(--space-8);
     }
 
     .guide-page__category {
       margin-block: 0 var(--space-2);
-      color: var(--primary);
+      color: var(--muted-foreground);
       font-size: var(--type-caption);
       font-weight: 600;
-      letter-spacing: 0.01em;
     }
 
     .guide-page__header h1 {
@@ -223,9 +222,6 @@ const structuredData = [
        */
       max-inline-size: 60rem;
       margin-block: 0 var(--space-3);
-      font-size: var(--type-page);
-      line-height: var(--leading-heading);
-      letter-spacing: var(--tracking-tight);
     }
 
     :global(:lang(vi)) .guide-page__header h1 {
@@ -236,8 +232,6 @@ const structuredData = [
     .guide-page__summary {
       max-inline-size: 48.75rem;
       margin-block-end: var(--space-3);
-      color: var(--muted-foreground);
-      font-size: var(--type-lead);
       line-height: var(--leading-body);
     }
 
@@ -357,14 +351,15 @@ const structuredData = [
     }
 
     .guide-page__prose :global(th) {
+      background: var(--card);
       color: var(--foreground);
-      font-size: var(--type-caption);
+      font-size: var(--type-control);
       font-weight: 650;
     }
 
     .guide-page__prose :global(td) {
       color: var(--muted-foreground);
-      font-size: var(--type-caption);
+      font-size: var(--type-control);
     }
 
     .guide-page__prose :global(blockquote) {
@@ -373,34 +368,6 @@ const structuredData = [
       border-inline-start: 2px solid var(--border);
       padding-inline-start: var(--space-4);
       color: var(--tertiary-foreground);
-    }
-
-    .guide-toc {
-      border-block-end: 1px solid var(--line-faint);
-    }
-
-    .guide-toc__nav ol {
-      display: grid;
-      gap: 0.15rem;
-      margin: 0;
-      padding: 0 0 var(--space-2);
-      list-style: none;
-    }
-
-    .guide-toc__nav a {
-      display: block;
-      min-block-size: 44px;
-      padding-block: 0.65rem;
-      color: var(--muted-foreground);
-      font-size: var(--type-caption);
-      line-height: var(--leading-ui);
-      text-decoration-thickness: 1px;
-      text-underline-offset: 0.2em;
-    }
-
-    .guide-toc__nav a:hover {
-      color: var(--foreground);
-      text-decoration: underline;
     }
 
     .guide-toc__subheading {
@@ -454,7 +421,7 @@ const structuredData = [
       .guide-page__body--toc {
         grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);
         align-items: start;
-        gap: var(--space-16);
+        gap: var(--space-12);
       }
 
       .guide-page__navigation {
@@ -467,23 +434,6 @@ const structuredData = [
         grid-row: 1;
       }
 
-      .guide-toc {
-        position: sticky;
-        inset-block-start: 5.5rem;
-        max-block-size: calc(100dvh - 6.5rem);
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        border-block-end: 0;
-        border-block-start: 1px solid var(--line-faint);
-      }
-
-      .guide-toc summary {
-        padding-block-start: var(--space-3);
-      }
-
-      .guide-toc__nav {
-        padding-block-end: var(--space-2);
-      }
     }
 
     @media (max-width: 32rem) {
@@ -494,15 +444,13 @@ const structuredData = [
     }
 
     @media (forced-colors: active) {
-      .guide-toc,
       .guide-page__evidence,
       .guide-page__prose :global(pre),
       .guide-page__prose :global(blockquote) {
         border-color: CanvasText;
       }
 
-      .guide-page__evidence a,
-      .guide-toc__nav a {
+      .guide-page__evidence a {
         color: LinkText;
       }
     }
