@@ -58,7 +58,6 @@ impl TestWaitPolicy {
 pub(crate) enum SpinThresholdSource {
     Unknown = 0,
     ProductionFixed = 1,
-    TestFixedOverride = 2,
     LegacyTestWideSpin = 3,
 }
 
@@ -66,7 +65,6 @@ impl SpinThresholdSource {
     pub(crate) const fn from_raw(value: u8) -> Self {
         match value {
             1 => Self::ProductionFixed,
-            2 => Self::TestFixedOverride,
             3 => Self::LegacyTestWideSpin,
             _ => Self::Unknown,
         }
@@ -76,7 +74,6 @@ impl SpinThresholdSource {
         match self {
             Self::Unknown => "unknown",
             Self::ProductionFixed => "production_fixed_1000us",
-            Self::TestFixedOverride => "test_fixed_override",
             Self::LegacyTestWideSpin => "legacy_test_wide_spin",
         }
     }
@@ -689,8 +686,6 @@ impl Default for WorkerConfig {
                 supervisor_lease_timeout_us: 0,
                 modifier_hold_timeout_us: DEFAULT_MODIFIER_HOLD_TIMEOUT_US,
                 #[cfg(any(test, feature = "test-support"))]
-                test_spin_threshold_us: None,
-                #[cfg(any(test, feature = "test-support"))]
                 test_wait_policy: TestWaitPolicy::LegacyTestWideSpin,
             },
             telemetry: TelemetryOptions {
@@ -730,11 +725,6 @@ pub struct WaitOptions {
     pub enable_event_wait: bool,
     pub supervisor_lease_timeout_us: u64,
     pub modifier_hold_timeout_us: u64,
-    /// Test-only early handoff margin. This seam keeps mock-session tests
-    /// independent from host timer overshoot without changing authored
-    /// targets or the production wait policy.
-    #[cfg(any(test, feature = "test-support"))]
-    pub test_spin_threshold_us: Option<u64>,
     #[cfg(any(test, feature = "test-support"))]
     pub test_wait_policy: TestWaitPolicy,
 }
@@ -746,8 +736,6 @@ impl Default for WaitOptions {
             enable_event_wait: true,
             supervisor_lease_timeout_us: DEFAULT_SUPERVISOR_LEASE_TIMEOUT_US,
             modifier_hold_timeout_us: DEFAULT_MODIFIER_HOLD_TIMEOUT_US,
-            #[cfg(any(test, feature = "test-support"))]
-            test_spin_threshold_us: None,
             #[cfg(any(test, feature = "test-support"))]
             test_wait_policy: TestWaitPolicy::LegacyTestWideSpin,
         }
@@ -868,12 +856,10 @@ mod tests {
             enable_event_wait: true,
             supervisor_lease_timeout_us: 0,
             modifier_hold_timeout_us: super::DEFAULT_MODIFIER_HOLD_TIMEOUT_US,
-            test_spin_threshold_us: None,
             test_wait_policy: TestWaitPolicy::ProductionFixed,
         };
 
         assert_eq!(options.test_wait_policy.label(), "production_fixed");
         assert!(options.production_wait_policy(false));
-        assert_eq!(options.test_spin_threshold_us, None);
     }
 }

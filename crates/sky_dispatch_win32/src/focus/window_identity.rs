@@ -1,5 +1,3 @@
-#[cfg(all(test, feature = "test-support"))]
-use super::WINDOW_IDENTITY_AUTHORITY_DROP_COUNT;
 use super::filetime_ticks;
 #[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -21,9 +19,6 @@ std::thread_local! {
     static GET_PROCESS_TIMES_CALL_COUNT: std::cell::Cell<u64> = const {
         std::cell::Cell::new(0)
     };
-    static PROCESS_WAIT_CALL_COUNT: std::cell::Cell<u64> = const {
-        std::cell::Cell::new(0)
-    };
     static PROCESS_LIVENESS_CHECK_COUNT: std::cell::Cell<u64> = const {
         std::cell::Cell::new(0)
     };
@@ -34,7 +29,6 @@ pub fn reset_process_identity_counts_for_test() {
     FINAL_PROCESS_IDENTITY_CHECK_COUNT.with(|count| count.set(0));
     GET_PROCESS_TIMES_CALL_COUNT.with(|count| count.set(0));
     PROCESS_LIVENESS_CHECK_COUNT.with(|count| count.set(0));
-    PROCESS_WAIT_CALL_COUNT.with(|count| count.set(0));
 }
 
 #[cfg(feature = "test-support")]
@@ -50,11 +44,6 @@ pub fn get_process_times_call_count_for_test() -> u64 {
 #[cfg(feature = "test-support")]
 pub fn process_liveness_check_count_for_test() -> u64 {
     PROCESS_LIVENESS_CHECK_COUNT.with(std::cell::Cell::get)
-}
-
-#[cfg(feature = "test-support")]
-pub fn process_wait_call_count_for_test() -> u64 {
-    PROCESS_WAIT_CALL_COUNT.with(std::cell::Cell::get)
 }
 
 /// Identity of a live window and the process that owns it.
@@ -107,10 +96,8 @@ impl AuthorityDropCounter {
 }
 
 #[cfg(all(test, feature = "test-support"))]
-#[cfg(all(test, feature = "test-support"))]
 impl Drop for AuthorityDropCounter {
     fn drop(&mut self) {
-        WINDOW_IDENTITY_AUTHORITY_DROP_COUNT.fetch_add(1, Ordering::AcqRel);
         if let Some(observer) = self.observer.as_ref() {
             observer.fetch_add(1, Ordering::AcqRel);
         }
@@ -232,8 +219,6 @@ impl WindowIdentityAuthority {
                 }
             };
             let handle = handle.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
-            #[cfg(feature = "test-support")]
-            PROCESS_WAIT_CALL_COUNT.with(|count| count.set(count.get().saturating_add(1)));
             // SAFETY: the retained handle was opened with SYNCHRONIZE and is
             // a process object. A zero-time wait observes liveness without
             // blocking the dispatch worker.

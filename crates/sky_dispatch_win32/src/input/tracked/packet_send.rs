@@ -555,12 +555,6 @@ impl TrackedKeyState {
         &mut self,
         prepared: PreparedPacketView<'_>,
     ) -> SendTransactionOutcome {
-        #[cfg(any(test, feature = "test-support"))]
-        if prepared.packet().down_mask != 0
-            && let Some(hook) = self.physical_study_hook.as_ref()
-        {
-            hook(prepared.packet().down_mask);
-        }
         self.send_prepared_physical_packet_view_with_commit_policy(prepared, true)
     }
 

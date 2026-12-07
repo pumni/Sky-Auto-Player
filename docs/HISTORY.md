@@ -1,5 +1,26 @@
 # Historical source snapshots
 
+## Lean native input engine Dispatch 03 campaign archive
+
+Dispatch 04 removed the completed Dispatch 03 measurement reports and bulky
+WP1-R projections from the active evidence directory after deriving corrected
+paired summaries from their existing raw runs. The original records remain
+immutable at reviewed source commit
+[`03c0bef132fe2c9bbc39c22146d13e718b9e9d95`](https://github.com/pumni/Sky-Auto-Player/tree/03c0bef132fe2c9bbc39c22146d13e718b9e9d95),
+which was the accepted WP3/WP4 baseline. The [Dispatch 04 closeout](evidence/lean-native-input-engine/WP5.md)
+records the metric correction, derived artifacts, and provenance limits. These
+historical campaign results are not native qualification or current-source
+performance claims.
+
+| Archived file at `03c0bef1` source | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [WP1 evidence report](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP1.md) | 40,958 | `279E4BD49A2C982D4F420A907CF030436B81827A634113E4A36B821C3268C2E5` |
+| [WP1-R external artifact manifest](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP1-R-external-artifact-manifest.json) | 16,164 | `D64B1DA4B302C2C8738CC98609885A9227C711F7481FB74F55F140DCEBFB7111` |
+| [WP1-R foreground summary](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP1-R-foreground-summary.json) | 8,801 | `3165561CD68E9EA0D6C61216462C437D01423224E323F3E4181DAB5B3E08813A` |
+| [WP1-R representative samples](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP1-R-representative-samples.json) | 6,192 | `B3FD6F901B2B86AF1D3170FBD0574955D017A68A7DAA415D6F5B2AB459B30877` |
+| [WP1-R worker summary](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP1-R-worker-summary.json) | 212,878 | `93305DD0F2C6C4ED77AC4AB0E524D08CBD93FAD793C852609560A2A3B0271C5D` |
+| [WP3/WP4 report](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP3-WP4.md) | 15,896 | `79B48E02C3696BDA242B40690737DEC0ECC034A0B117945217049BB183F198D3` |
+
 ## Native input lifecycle experimental archive
 
 Leader Review 06 archived the experimental `NativeInputLifecycleV1` profile at

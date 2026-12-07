@@ -24,7 +24,7 @@ fn classify_operator_foreground(
 }
 
 pub(super) fn current_foreground_hwnd() -> isize {
-    sky_dispatch_win32::focus::current_foreground_window_for_benchmark().unwrap_or_default()
+    sky_dispatch_win32::focus::current_foreground_window_for_qualification().unwrap_or_default()
 }
 
 pub(super) fn background_resume_call_evidence_is_ordered(

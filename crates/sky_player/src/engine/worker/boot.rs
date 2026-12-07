@@ -36,18 +36,16 @@ fn select_fixed_spin_threshold(
 ) -> Result<DurationTicks, String> {
     let (effective_spin_threshold_us, spin_threshold_source) = {
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(threshold_us) = config.wait.test_spin_threshold_us {
-            let source = if threshold_us == 20_000 {
-                SpinThresholdSource::LegacyTestWideSpin
-            } else {
-                SpinThresholdSource::TestFixedOverride
-            };
-            (threshold_us, source)
-        } else {
-            (
-                DEFAULT_SPIN_THRESHOLD_US,
-                SpinThresholdSource::ProductionFixed,
-            )
+        {
+            match config.wait.test_wait_policy {
+                crate::engine::TestWaitPolicy::LegacyTestWideSpin => {
+                    (20_000, SpinThresholdSource::LegacyTestWideSpin)
+                }
+                crate::engine::TestWaitPolicy::ProductionFixed => (
+                    DEFAULT_SPIN_THRESHOLD_US,
+                    SpinThresholdSource::ProductionFixed,
+                ),
+            }
         }
         #[cfg(not(any(test, feature = "test-support")))]
         {

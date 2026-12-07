@@ -1,6 +1,6 @@
 # Lean Native Input Engine — implementation plan and Leader dispatch
 
-Status: **WP1 and WP1-R ACCEPTED; WP2 CLOSED (retain the existing foreground/admission architecture); WP3 IMPLEMENTED, AWAITING LEADER REVIEW; WP4 BOUNDED NONPHYSICAL EXPERIMENTS COMPLETE, AWAITING LEADER REVIEW; WP5–WP6 LOCKED.** This status and the [WP3/WP4 evidence](evidence/lean-native-input-engine/WP3-WP4.md) are bound to [Leader Dispatch 03 review](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7492373493). Accepted baseline R0=`ebee447ff35112ccd4b95ca2615492db3c7823b4`. No production spin threshold was selected or changed. No self-approval. Companion [SPEC v1.0](lean-native-input-engine-spec.md) is binding. One branch `refactor/lean-native-input-engine`, one draft PR to main. Detached read-only baseline worktrees are allowed. Leader reviews exact pushed SHA, not CI status or CLI's self-report alone. Push coherent commits and one complete handoff without waiting for CI. Do not alter main, force push, rebase published history, merge or release.
+Status: **WP1/WP1-R ACCEPTED; WP2 CLOSED (retain existing foreground/admission architecture); WP3 ACCEPTED (Rust-native `OwnedHandle`); WP4 CLOSED (retain production fixed 1000 us spin, current priority/QoS and dist configuration); WP5 ACTIVE — integration, evidence and deletion closeout; WP6 bounded proposal prepared, execution locked.** This status is bound to [Leader Dispatch 04](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7497154969); the [WP5 closeout report](evidence/lean-native-input-engine/WP5.md) contains exact source and verification results. Accepted Dispatch 04 baseline=`03c0bef132fe2c9bbc39c22146d13e718b9e9d95`. No production tuning or spin threshold selection is authorized. No self-approval. Companion [SPEC v1.0](lean-native-input-engine-spec.md) remains binding. One branch `refactor/lean-native-input-engine`, one draft PR to main. Detached read-only baseline worktrees are allowed. Leader reviews exact pushed SHA, not CI status or CLI's self-report alone. Push coherent commits and one complete handoff without waiting for CI. Do not alter main, force push, rebase published history, merge or release.
 
 ## 1. Delivery strategy
 
@@ -10,10 +10,10 @@ Work packages are complete vertical slices across all required crates, desktop c
 | --- | --- | --- |
 | WP1 | Immutable baseline + compiler-only migration + complete nonphysical critical-path baseline and corpus slack characterization | ACCEPTED |
 | WP2 | Evidence-led admission/foreground simplification end-to-end, or documented no-change decision | CLOSED — retain existing architecture |
-| WP3 | Rust-native ownership/data/dispatch work elimination, observer and lifecycle integration | IMPLEMENTED — awaiting Dispatch 03 Leader review |
-| WP4 | Fixed spin / codegen / Windows scheduling controlled experiments and selected simplification only | BOUNDED NONPHYSICAL EXPERIMENTS COMPLETE — results submitted; no production tuning |
-| WP5 | Whole-system integration and deletion audit; final static/nonphysical qualification | LOCKED |
-| WP6 | Owner-approved new native ReceiveOnly qualification and final readiness review | LOCKED |
+| WP3 | Rust-native ownership/data/dispatch work elimination, observer and lifecycle integration | ACCEPTED — Rust-native `OwnedHandle` ownership |
+| WP4 | Fixed spin / codegen / Windows scheduling controlled experiments and selected simplification only | CLOSED — retain production 1000 us, current priority/QoS and dist configuration |
+| WP5 | Whole-system integration and deletion audit; final static/nonphysical qualification | ACTIVE — Dispatch 04 closeout submitted for Leader review |
+| WP6 | Owner-approved new native ReceiveOnly qualification and final readiness review | BOUNDED PROPOSAL PREPARED — execution locked |
 
 No WP2 change is authorized; the existing foreground/admission architecture is retained. Dispatch 03 authorizes the WP3 ownership modernization and only the bounded fixed-spin measurements described below. The experiments report results and recommendations; they do not select or apply a production threshold. Do not add profiles or permanent benchmark frameworks. WP1 baseline covers the earlier proposed WP0/WP1/WP2 research setup as one coherent package.
 
@@ -121,11 +121,18 @@ Leader reviews exact pushed HEAD/diff and affected actual source, tests/consumer
 
 The earlier WP1 instruction above is historical and was completed and accepted. The current authorization is Dispatch 03 below; it supersedes the prior WP2–WP6 lock statuses and the stop-at-WP1 instruction.
 
-## 10. Dispatch 03 — current authorized implementation package
+## 10. Dispatch 03 — completed implementation package
 
 Execute sections A–E of the binding [Leader review](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7492373493) as one integrated WP3/WP4 work package on the accepted R0 source. Replace manual Win32 handle ownership with standard Rust owned handles across relevant constructors, wrappers, lifecycle consumers and tests; preserve API errors, `GetLastError` timing, exactly-once release, handle rights, thread confinement and all playback semantics. Gate test-only exports, remove the sentinel identity seam, and delete the retired adaptive estimator while retaining the `WaitGuardMode::Frozen` parser and adaptive rejection. Correct the mislabeled benchmark metric and append a historical interpretation correction without editing raw records. Build verified optimized `dist` binaries from R0 and candidate with identical harness bytes, then run the bounded source comparison and fixed-spin matrix. Complete deletion/consumer audits, regression and required verification gates. Physical input, ReceiveOnly, gameplay and ETW remain unauthorized. Push coherent commits and post one exact-SHA handoff without waiting for CI. WP5–WP6 remain locked.
 
-Dispatch 03 implementation and the bounded nonphysical measurements are
-complete. Review the [WP3/WP4 evidence report](evidence/lean-native-input-engine/WP3-WP4.md)
-and the exact-SHA handoff on PR #713. WP3/WP4 are awaiting Leader review; this
-does not accept the package or select production tuning. WP5–WP6 remain locked.
+Dispatch 03 implementation and bounded nonphysical measurements were completed
+and accepted under Leader Review 03. Its revision-bound report and campaign
+summaries are archived at the immutable Dispatch 03 source SHA in
+[HISTORY.md](HISTORY.md). Dispatch 04 below is the current integrated work
+package; it closes WP4 and authorizes WP5 while limiting WP6 to planning.
+
+## 11. Dispatch 04 — current WP5 integration and evidence closeout
+
+Execute sections A–E of [Leader Review 03 / Dispatch 04](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7497154969) as one package on baseline `03c0bef132fe2c9bbc39c22146d13e718b9e9d95`. Finalize the OwnedHandle/resource lifecycle audit, isolate the exact process-handle-count assertion from concurrent tests, and run the authorized retained-child fixture in the unmodified canonical gate. Correct deadline terminology and derive paired D/E metrics from existing raw artifacts only; do not rerun the campaign. Remove campaign-only code and evidence after checking every source, test, script, docs, feature and CI consumer; retain independent correctness and lifecycle oracles. Keep all production contracts and the accepted 1000 us/current priority/QoS/dist configuration.
+
+Run the complete canonical verification, security/supply-chain and packaged unsigned native provenance checks. Prepare a bounded WP6 ReceiveOnly qualification proposal using existing tooling and runbook; do not execute native input. Push coherent commits on this branch and post one exact-SHA handoff without waiting for CI. WP5 remains active pending Leader review. WP6 execution remains locked; physical SendInput, ReceiveOnly, gameplay and ETW remain unauthorized. No self-approval, merge, release or force push.

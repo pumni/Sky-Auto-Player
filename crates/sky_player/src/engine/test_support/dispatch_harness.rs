@@ -95,7 +95,6 @@ pub struct ProductionDispatchTestHarness {
     pub(crate) observer: crate::engine::worker::dispatch::PendingObservationQueue,
     pub(crate) interrupt: Arc<OwnedEvent>,
     mock_sender_start_qpc: Arc<AtomicU64>,
-    mock_sender_live_clock_for_benchmark: Arc<AtomicBool>,
 }
 
 impl ProductionDispatchTestHarness {
@@ -118,25 +117,6 @@ impl ProductionDispatchTestHarness {
             chord(0, 0, &[0x15]),
             chord(1, DISPATCH_EFFECTIVE_HOLD_US, &[0x16]),
         ])
-    }
-
-    /// Construct the production-shaped dispatch harness against a manually
-    /// focused project window. Transport remains the mock packet sender.
-    pub fn new_with_real_foreground_owner_for_benchmark(
-        chords: &[OnsetChordInput],
-        hwnd: isize,
-        authority: Arc<sky_dispatch_win32::focus::WindowIdentityAuthority>,
-    ) -> Self {
-        let harness = Self::create_with_frequency_and_owner(
-            chords,
-            qpc_frequency_checked().expect("QPC frequency"),
-            Some((hwnd, authority)),
-        )
-        .expect("live-window mock harness construction");
-        harness
-            .mock_sender_live_clock_for_benchmark
-            .store(true, Ordering::Release);
-        harness
     }
 
     pub fn new_lifecycle_sequence_for_test(
@@ -167,17 +147,6 @@ impl ProductionDispatchTestHarness {
         chords: &[OnsetChordInput],
         qpc_frequency_hz: u64,
     ) -> Result<Self, String> {
-        Self::create_with_frequency_and_owner(chords, qpc_frequency_hz, None)
-    }
-
-    fn create_with_frequency_and_owner(
-        chords: &[OnsetChordInput],
-        qpc_frequency_hz: u64,
-        foreground_owner: Option<(
-            isize,
-            Arc<sky_dispatch_win32::focus::WindowIdentityAuthority>,
-        )>,
-    ) -> Result<Self, String> {
         let frequency = NonZeroU64::new(qpc_frequency_hz)
             .ok_or_else(|| "QPC frequency must be nonzero".to_string())?;
         let clock = QpcClock::from_frequency_hz(frequency);
@@ -196,17 +165,10 @@ impl ProductionDispatchTestHarness {
         config.timing.frame_base_hold_us = DISPATCH_FRAME_US;
         config.timing.timing_margin_us = DISPATCH_MARGIN_US;
         config.timing.min_hold_us = DISPATCH_EFFECTIVE_HOLD_US;
-        config.focus.require_focus = foreground_owner.is_some();
-        let target_stamp = foreground_owner.as_ref().map_or(
-            crate::engine::worker::TargetStamp {
-                hwnd: 1,
-                generation: 0,
-            },
-            |(hwnd, _)| crate::engine::worker::TargetStamp {
-                hwnd: *hwnd,
-                generation: 1,
-            },
-        );
+        let target_stamp = crate::engine::worker::TargetStamp {
+            hwnd: 1,
+            generation: 0,
+        };
 
         let plan = build_onset_plan(chords, &scan_codes, config.timing.min_hold_us)
             .map_err(|error| format!("production onset plan failed: {error}"))?;
@@ -220,11 +182,7 @@ impl ProductionDispatchTestHarness {
         let mut backend = TrackedKeyState::with_qpc_clock(clock);
         backend.set_test_emitters();
         backend.set_probe(|_, _| InstrumentPhysicalState::AllUp);
-        if foreground_owner.is_some() {
-            backend.clear_modifier_key_state_query_for_test();
-        } else {
-            backend.set_modifier_key_state_query_for_test(|_| 0);
-        }
+        backend.set_modifier_key_state_query_for_test(|_| 0);
 
         let test_epoch_margin = clock
             .duration_from_us(500_000)
@@ -251,27 +209,7 @@ impl ProductionDispatchTestHarness {
             target_stamp.generation,
             config.focus.require_focus,
         ));
-        if let Some((hwnd, authority)) = foreground_owner {
-            if authority.identity().hwnd != hwnd || hwnd != target_stamp.hwnd {
-                return Err("benchmark authority does not match the focused HWND".to_string());
-            }
-            target.require_owner_identity();
-            if !target.bind_owner_identity_authority(
-                hwnd,
-                target_stamp.generation,
-                authority.identity().owner_pid,
-                authority,
-            ) {
-                return Err("benchmark authority could not be bound to its target".to_string());
-            }
-            let release_owner = target
-                .try_release_owner_proof_for_generation(hwnd, target_stamp.generation)
-                .map_err(|error| format!("benchmark owner proof unavailable: {error:?}"))?;
-            resources
-                .backend
-                .bind_session_release_owner(release_owner)
-                .map_err(|error| format!("mock sender owner binding failed: {error}"))?;
-        } else if let Some(proof) =
+        if let Some(proof) =
             sky_dispatch_win32::input::ReleaseOwnerProof::new_with_foreground_policy(
                 target_stamp.hwnd,
                 target_stamp.generation,
@@ -313,7 +251,6 @@ impl ProductionDispatchTestHarness {
                     .ok_or_else(|| "failed to create test interrupt event".to_string())?,
             ),
             mock_sender_start_qpc: Arc::new(AtomicU64::new(0)),
-            mock_sender_live_clock_for_benchmark: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -595,18 +532,13 @@ impl ProductionDispatchTestHarness {
         let captured = Arc::new(Mutex::new(Vec::with_capacity(8)));
         let capture = Arc::clone(&captured);
         let sender_start = Arc::clone(&self.mock_sender_start_qpc);
-        let live_clock_for_benchmark = Arc::clone(&self.mock_sender_live_clock_for_benchmark);
         let latencies = Arc::new(latency_us.to_vec());
         let next_latency = Arc::new(AtomicUsize::new(0));
         let clock = self.resources.clock;
         self.resources.backend.set_packet_emitter(move |packet| {
             let index = next_latency.fetch_add(1, Ordering::Relaxed);
             let latency_us = latencies.get(index).copied().unwrap_or(0);
-            let started_ticks = if live_clock_for_benchmark.load(Ordering::Acquire) {
-                clock.now().expect("live mock sender start QPC")
-            } else {
-                QpcTicks::from_raw(sender_start.load(Ordering::Acquire))
-            };
+            let started_ticks = QpcTicks::from_raw(sender_start.load(Ordering::Acquire));
             let completed_ticks = started_ticks
                 .checked_add_duration(
                     clock

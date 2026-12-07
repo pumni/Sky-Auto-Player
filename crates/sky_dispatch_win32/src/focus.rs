@@ -27,8 +27,6 @@ thread_local! {
 static TEST_FOREGROUND_HWND: AtomicIsize = AtomicIsize::new(isize::MIN);
 #[cfg(feature = "test-support")]
 static TEST_FOREGROUND_OWNER: AtomicU64 = AtomicU64::new(0);
-#[cfg(all(test, feature = "test-support"))]
-static WINDOW_IDENTITY_AUTHORITY_DROP_COUNT: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "test-support")]
 static TEST_FOREGROUND_LOCK: Mutex<()> = Mutex::new(());
 
@@ -54,15 +52,15 @@ pub fn owner_query_count() -> u64 {
     OWNER_QUERY_COUNT.with(Cell::get)
 }
 
-/// Sample the host's actual foreground window for benchmark setup. This seam
-/// deliberately ignores the test override and is called outside timed
-/// admission so the benchmark's target matches the real foreground window.
+/// Sample the host's actual foreground window for qualification setup. This
+/// observation deliberately ignores the test override and does not grant
+/// authority to send input.
 #[cfg(feature = "test-support")]
-pub fn current_foreground_window_for_benchmark() -> Option<isize> {
+pub fn current_foreground_window_for_qualification() -> Option<isize> {
     #[cfg(windows)]
     {
         // SAFETY: GetForegroundWindow takes no pointers and the returned HWND
-        // is only copied as a numeric benchmark target.
+        // is only copied as an opaque numeric observation.
         let foreground =
             unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
         let hwnd = foreground as isize;
@@ -127,11 +125,6 @@ pub fn set_foreground_owner_match_results_for_test(sequence: Option<&[Foreground
     FOREGROUND_OWNER_MATCH_SEQUENCE.with(|state| {
         *state.borrow_mut() = sequence.map(|values| (values.to_vec(), 0));
     });
-}
-
-#[cfg(all(test, feature = "test-support"))]
-pub fn window_identity_authority_drop_count_for_test() -> u64 {
-    WINDOW_IDENTITY_AUTHORITY_DROP_COUNT.load(Ordering::Acquire)
 }
 
 /// Serialize tests that temporarily override the process-wide foreground
@@ -335,8 +328,7 @@ pub use window_identity::{
 #[cfg(feature = "test-support")]
 pub use window_identity::{
     get_process_times_call_count_for_test, process_identity_check_count_for_test,
-    process_liveness_check_count_for_test, process_wait_call_count_for_test,
-    reset_process_identity_counts_for_test,
+    process_liveness_check_count_for_test, reset_process_identity_counts_for_test,
 };
 
 /// Result of the control-plane integrity comparison used to identify a
@@ -836,9 +828,6 @@ mod tests {
     use super::{TargetIntegrityCompatibility, classify_integrity_rids, compare_integrity_rids};
 
     #[cfg(all(windows, feature = "test-support"))]
-    static PROCESS_IDENTITY_RESOURCE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    #[cfg(all(windows, feature = "test-support"))]
     fn current_process_authority_for_test(
         observer: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     ) -> super::window_identity::WindowIdentityAuthority {
@@ -932,9 +921,6 @@ mod tests {
     fn retained_owned_handle_releases_after_last_shared_owner_and_unwind() {
         use std::sync::Arc;
 
-        let _guard = PROCESS_IDENTITY_RESOURCE_TEST_LOCK
-            .lock()
-            .expect("process identity resource test lock");
         let release_count = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let authority = Arc::new(current_process_authority_for_test(Some(Arc::clone(
             &release_count,
@@ -965,14 +951,41 @@ mod tests {
     #[cfg(all(windows, feature = "test-support"))]
     #[test]
     fn retain_window_identity_closes_process_handle_after_capture_error() {
+        use std::process::Command;
+
+        let executable = std::env::current_exe().expect("current test executable");
+        let output = Command::new(executable)
+            .args([
+                "--exact",
+                "focus::tests::retain_window_identity_capture_error_child",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("SKY_TEST_WINDOW_IDENTITY_CAPTURE_ERROR_CHILD", "1")
+            .output()
+            .expect("run isolated process-handle-count test child");
+        assert!(
+            output.status.success(),
+            "isolated handle-count test failed (status {}): stdout={} stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(all(windows, feature = "test-support"))]
+    #[test]
+    #[ignore = "spawned only by retain_window_identity_closes_process_handle_after_capture_error"]
+    fn retain_window_identity_capture_error_child() {
         use std::ptr::{null, null_mut};
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
         use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
 
-        let _guard = PROCESS_IDENTITY_RESOURCE_TEST_LOCK
-            .lock()
-            .expect("process identity resource test lock");
+        assert!(
+            std::env::var_os("SKY_TEST_WINDOW_IDENTITY_CAPTURE_ERROR_CHILD").is_some(),
+            "this test is run only in its isolated child process"
+        );
         let class_name: Vec<u16> = "STATIC\0".encode_utf16().collect();
         let empty_title = [0_u16];
         // SAFETY: STATIC is a system window class; this hidden, zero-style test
@@ -1073,6 +1086,7 @@ mod tests {
         };
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use std::process::{Command, Stdio};
+        use std::sync::Arc;
         use std::time::Duration;
         use windows_sys::Win32::Foundation::HANDLE;
         use windows_sys::Win32::System::Threading::{
@@ -1080,22 +1094,48 @@ mod tests {
             QueryFullProcessImageNameW,
         };
 
-        let _guard = PROCESS_IDENTITY_RESOURCE_TEST_LOCK
-            .lock()
-            .expect("process identity resource test lock");
+        struct TestOwnedChild {
+            process: std::process::Child,
+            reaped: bool,
+        }
+
+        impl TestOwnedChild {
+            fn id(&self) -> u32 {
+                self.process.id()
+            }
+
+            fn terminate_and_wait(&mut self) -> std::io::Result<()> {
+                self.process.kill()?;
+                self.process.wait()?;
+                self.reaped = true;
+                Ok(())
+            }
+        }
+
+        impl Drop for TestOwnedChild {
+            fn drop(&mut self) {
+                if !self.reaped {
+                    let _ = self.process.kill();
+                    let _ = self.process.wait();
+                }
+            }
+        }
 
         let executable = std::env::current_exe().expect("current test executable");
-        let mut child = Command::new(executable)
-            .args([
-                "--exact",
-                "focus::tests::retained_process_child_for_identity_test",
-                "--ignored",
-            ])
-            .env("SKY_TEST_RETAINED_IDENTITY_CHILD", "1")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn isolated child test process");
+        let mut child = TestOwnedChild {
+            process: Command::new(executable)
+                .args([
+                    "--exact",
+                    "focus::tests::retained_process_child_for_identity_test",
+                    "--ignored",
+                ])
+                .env("SKY_TEST_RETAINED_IDENTITY_CHILD", "1")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn isolated child test process"),
+            reaped: false,
+        };
         std::thread::sleep(Duration::from_millis(100));
 
         // SAFETY: only limited query and synchronization access is requested,
@@ -1156,6 +1196,7 @@ mod tests {
             .expect("child executable basename")
             .to_string_lossy()
             .to_ascii_lowercase();
+        let release_count = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let authority = WindowIdentityAuthority {
             identity: WindowIdentity {
                 hwnd: 1,
@@ -1167,7 +1208,7 @@ mod tests {
             image_identity,
             process_handle: Some(process),
             #[cfg(all(test, feature = "test-support"))]
-            _drop_counter: AuthorityDropCounter::default(),
+            _drop_counter: AuthorityDropCounter::with_observer(Arc::clone(&release_count)),
             process_identity_test_override: None,
         };
         assert_eq!(
@@ -1180,8 +1221,9 @@ mod tests {
             "zero-time wait should recognize the retained live process"
         );
 
-        child.kill().expect("terminate the test-owned child");
-        let _ = child.wait().expect("wait for child termination");
+        child
+            .terminate_and_wait()
+            .expect("terminate and wait for the test-owned child");
         assert_eq!(
             authority.process_continuity(),
             WindowIdentityContinuity::ProcessTerminated
@@ -1192,11 +1234,11 @@ mod tests {
             "the retained process handle remains signaled after exit"
         );
         // Keep the limited-query handle alive through the post-exit check.
-        let drop_count_before = super::window_identity_authority_drop_count_for_test();
         drop(authority);
         assert_eq!(
-            super::window_identity_authority_drop_count_for_test(),
-            drop_count_before + 1
+            release_count.load(std::sync::atomic::Ordering::Acquire),
+            1,
+            "retained OwnedHandle drops before the authority lifecycle observer"
         );
     }
 

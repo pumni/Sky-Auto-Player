@@ -9,23 +9,6 @@ use sky_dispatch_core::model::MAX_KEYS;
 #[cfg(any(test, feature = "test-support"))]
 use smallvec::SmallVec;
 
-#[cfg(feature = "test-support")]
-std::thread_local! {
-    static ASYNC_KEY_STATE_QUERY_COUNT: std::cell::Cell<u64> = const {
-        std::cell::Cell::new(0)
-    };
-}
-
-#[cfg(feature = "test-support")]
-pub fn reset_async_key_state_query_count_for_test() {
-    ASYNC_KEY_STATE_QUERY_COUNT.with(|count| count.set(0));
-}
-
-#[cfg(feature = "test-support")]
-pub fn async_key_state_query_count_for_test() -> u64 {
-    ASYNC_KEY_STATE_QUERY_COUNT.with(std::cell::Cell::get)
-}
-
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TargetKeyboardContext {
@@ -228,8 +211,6 @@ pub(crate) fn classify_logical_async_key_states(
 }
 
 pub(crate) fn query_async_key_state(_index: usize, virtual_key: i32) -> i16 {
-    #[cfg(feature = "test-support")]
-    ASYNC_KEY_STATE_QUERY_COUNT.with(|count| count.set(count.get().saturating_add(1)));
     #[cfg(windows)]
     {
         // SAFETY: GetAsyncKeyState accepts the validated virtual-key scalar

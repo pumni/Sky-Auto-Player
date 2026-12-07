@@ -10,7 +10,6 @@ mod scan_code;
 mod tracked;
 
 #[cfg(feature = "test-support")]
-pub mod physical_study;
 mod up_transaction;
 
 use std::sync::Arc;
@@ -187,8 +186,8 @@ impl ReleaseOwnerProof {
 }
 
 #[cfg(feature = "test-support")]
-pub use modifier_guard::observe_current_modifier_keys;
-pub use modifier_guard::{MODIFIER_QUERY_INCONCLUSIVE, ModifierKeyObservation, ModifierMask};
+pub use modifier_guard::MODIFIER_QUERY_INCONCLUSIVE;
+pub use modifier_guard::{ModifierKeyObservation, ModifierMask};
 pub use outcome::{
     CleanupDrainDecision, CleanupFocusWithheld, CleanupFocusWithheldStage, GuardedReleaseOutcome,
     PacketPreparationError, PacketRetryReason, PhysicalKeyPreflightError, PhysicalPacket,
@@ -210,10 +209,6 @@ pub use tracked::TrackedKeyState;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use physical::InstrumentPhysicalState;
-#[cfg(feature = "test-support")]
-pub use physical::{
-    async_key_state_query_count_for_test, reset_async_key_state_query_count_for_test,
-};
 #[cfg(any(test, feature = "test-support"))]
 pub use tracked::{
     CleanupBackoffObserver, CleanupBackoffSeam, CustomEmitterFn, CustomPacketEmitterFn,
