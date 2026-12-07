@@ -201,16 +201,21 @@ layout shift and LCP from page start. 5 cold runs for Home EN/VI, 3 for docs.
 Gzip is `zlib` level 9 on text resources; fonts and images are counted raw
 because they are already compressed. All values are bytes.
 
-| route | runs | JS gzip (B→C) | JS files | CSS gzip (B→C) | HTML (B→C) | font (B→C) | requests | CLS | LCP |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| home-en | 5/5 | 0 → 78,170 | 0 → 3 | 9,296 → 9,220 | 35,131 → 43,345 | 58,508 → 58,508 | 8 → 11 | 0.0077 | 172 ms |
-| home-vi | 5/5 | 0 → 78,170 | 0 → 3 | 9,296 → 9,220 | 36,801 → 45,102 | 143,576 → 143,576 | 9 → 12 | 0.0076 | 192 ms |
-| guides-en | 3/3 | 0 → 0 | 0 → 0 | 5,096 → 5,628 | 14,855 → 17,756 | 58,508 → 58,508 | 6 → 6 | 0.0000 | 76 ms |
-| article-en | 3/3 | 0 → 0 | 0 → 0 | 6,837 → 7,575 | 17,628 → 20,331 | 58,508 → 58,508 | 7 → 7 | 0.0000 | 124 ms |
-| faq-en | 3/3 | 0 → 0 | 0 → 0 | 5,096 → 5,628 | 28,829 → 35,703 | 96,912 → 58,508 | 7 → 6 | 0.0136 | 80 ms |
+All `B→C` cells are baseline → candidate. CLS and LCP are given as
+`baseline → candidate` medians so the change in vitals is visible, not just the
+candidate value.
 
-Every metric produced one value across all runs, so median equals min and max;
-per-run raw values are in the JSON.
+| route | runs | JS gzip (B→C) | JS files | CSS gzip (B→C) | HTML (B→C) | font (B→C) | requests | CLS (B→C) | LCP (B→C) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| home-en | 5/5 | 0 → 78,170 | 0 → 3 | 9,296 → 9,220 | 35,131 → 43,345 | 58,508 → 58,508 | 8 → 11 | 0.0012 → 0.0077 | 236 → 172 ms |
+| home-vi | 5/5 | 0 → 78,170 | 0 → 3 | 9,296 → 9,220 | 36,801 → 45,102 | 143,576 → 143,576 | 9 → 12 | 0.0003 → 0.0076 | 248 → 192 ms |
+| guides-en | 3/3 | 0 → 0 | 0 → 0 | 5,096 → 5,628 | 14,855 → 17,756 | 58,508 → 58,508 | 6 → 6 | 0.0001 → 0.0000 | 140 → 76 ms |
+| article-en | 3/3 | 0 → 0 | 0 → 0 | 6,837 → 7,575 | 17,628 → 20,331 | 58,508 → 58,508 | 7 → 7 | 0.0028 → 0.0000 | 152 → 124 ms |
+| faq-en | 3/3 | 0 → 0 | 0 → 0 | 5,096 → 5,628 | 28,829 → 35,703 | 96,912 → 58,508 | 7 → 6 | 0.0005 → 0.0136 | 136 → 80 ms |
+
+Byte and request metrics produced one value across all runs, so their median
+equals min and max. CLS and LCP vary run to run — per-run values, with min and
+max, are in the JSON.
 
 ### Review thresholds (spec §10)
 
@@ -219,7 +224,7 @@ per-run raw values are in the JSON.
 | Docs initial CSS gzip increase > 10 % **and** > 10 KiB | guides +532 B (+10.44 %), article +738 B (+10.79 %), faq +532 B (+10.44 %); all far under 10 KiB | Within — the percentage crosses 10 %, the absolute trigger does not |
 | Docs initial JS increase > 10 % and > 10 KiB | **0 B** on every docs route; 0 script files | Within |
 | Home initial JS gzip increase > 100 KiB | +78,170 B = **+76.34 KiB** | Within — the one authorized product island |
-| CWV targets LCP ≤ 2.5 s, CLS ≤ 0.1 | LCP 76–192 ms, CLS ≤ 0.0136 | Within (lab values, see limitations) |
+| CWV lab targets LCP ≤ 2.5 s, CLS ≤ 0.1 | Candidate LCP 76–192 ms, CLS ≤ 0.0136. Layout shift rose on Home (0.0012 → 0.0077 EN) and FAQ (0.0005 → 0.0136) but stays an order of magnitude under 0.1; Home LCP fell 236 → 172 ms | Within (lab values, see limitations) |
 | HTML/image hard budgets | Largest HTML 43,345 B vs 200,000 B; no image over 400,000 B | Within |
 | React JS on docs | 0 script files, 0 external script `src`, no React island marker | Holds |
 
@@ -289,6 +294,11 @@ here.
 6. The committed E2E suite still declares one Chromium project. The Firefox and
    WebKit coverage above is a one-off smoke, as §13 asks, not a permanent second
    project; adding one would change CI cost and was not authorized here.
+7. Layout shift increased relative to baseline on Home (0.0012 → 0.0077 EN,
+   0.0003 → 0.0076 VI) and FAQ (0.0005 → 0.0136). Absolute values remain well
+   under the 0.1 target and Home LCP improved; the increase comes from the new
+   shared shell and the island's reserved control row. It is reported rather than
+   tuned below the measurement noise of a single-host lab run.
 
 ## Raw artifacts
 
