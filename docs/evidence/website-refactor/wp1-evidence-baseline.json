@@ -1,0 +1,826 @@
+{
+  "mode": "baseline",
+  "baseUrl": "http://127.0.0.1:4323/Sky-Auto-Player",
+  "capturedAt": "2026-12-07T00:46:25.720Z",
+  "shots": [
+    {
+      "id": "home-en",
+      "route": "/",
+      "viewport": "320x568",
+      "name": "home-en-320x568.png",
+      "full": "home-en-320x568-full.png",
+      "metrics": {
+        "documentWidth": 320,
+        "viewport": 320,
+        "documentHeight": 5253,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-en",
+      "route": "/",
+      "viewport": "390x844",
+      "name": "home-en-390x844.png",
+      "full": "home-en-390x844-full.png",
+      "metrics": {
+        "documentWidth": 375,
+        "viewport": 390,
+        "documentHeight": 4981,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-en",
+      "route": "/",
+      "viewport": "768x1024",
+      "name": "home-en-768x1024.png",
+      "full": "home-en-768x1024-full.png",
+      "metrics": {
+        "documentWidth": 753,
+        "viewport": 768,
+        "documentHeight": 4209,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-en",
+      "route": "/",
+      "viewport": "1024x768",
+      "name": "home-en-1024x768.png",
+      "full": "home-en-1024x768-full.png",
+      "metrics": {
+        "documentWidth": 1009,
+        "viewport": 1024,
+        "documentHeight": 3500,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-en",
+      "route": "/",
+      "viewport": "1366x768",
+      "name": "home-en-1366x768.png",
+      "full": "home-en-1366x768-full.png",
+      "metrics": {
+        "documentWidth": 1351,
+        "viewport": 1366,
+        "documentHeight": 3714,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-en",
+      "route": "/",
+      "viewport": "1440x900",
+      "name": "home-en-1440x900.png",
+      "full": "home-en-1440x900-full.png",
+      "metrics": {
+        "documentWidth": 1425,
+        "viewport": 1440,
+        "documentHeight": 3728,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-vi",
+      "route": "/vi/",
+      "viewport": "320x568",
+      "name": "home-vi-320x568.png",
+      "full": "home-vi-320x568-full.png",
+      "metrics": {
+        "documentWidth": 320,
+        "viewport": 320,
+        "documentHeight": 5410,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-vi",
+      "route": "/vi/",
+      "viewport": "390x844",
+      "name": "home-vi-390x844.png",
+      "full": "home-vi-390x844-full.png",
+      "metrics": {
+        "documentWidth": 375,
+        "viewport": 390,
+        "documentHeight": 5024,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-vi",
+      "route": "/vi/",
+      "viewport": "768x1024",
+      "name": "home-vi-768x1024.png",
+      "full": "home-vi-768x1024-full.png",
+      "metrics": {
+        "documentWidth": 753,
+        "viewport": 768,
+        "documentHeight": 4248,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-vi",
+      "route": "/vi/",
+      "viewport": "1024x768",
+      "name": "home-vi-1024x768.png",
+      "full": "home-vi-1024x768-full.png",
+      "metrics": {
+        "documentWidth": 1009,
+        "viewport": 1024,
+        "documentHeight": 3523,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-vi",
+      "route": "/vi/",
+      "viewport": "1366x768",
+      "name": "home-vi-1366x768.png",
+      "full": "home-vi-1366x768-full.png",
+      "metrics": {
+        "documentWidth": 1351,
+        "viewport": 1366,
+        "documentHeight": 3774,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "home-vi",
+      "route": "/vi/",
+      "viewport": "1440x900",
+      "name": "home-vi-1440x900.png",
+      "full": "home-vi-1440x900-full.png",
+      "metrics": {
+        "documentWidth": 1425,
+        "viewport": 1440,
+        "documentHeight": 3829,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-en",
+      "route": "/guides/",
+      "viewport": "320x568",
+      "name": "guides-en-320x568.png",
+      "full": "guides-en-320x568-full.png",
+      "metrics": {
+        "documentWidth": 320,
+        "viewport": 320,
+        "documentHeight": 2032,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-en",
+      "route": "/guides/",
+      "viewport": "390x844",
+      "name": "guides-en-390x844.png",
+      "full": "guides-en-390x844-full.png",
+      "metrics": {
+        "documentWidth": 375,
+        "viewport": 390,
+        "documentHeight": 1882,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-en",
+      "route": "/guides/",
+      "viewport": "768x1024",
+      "name": "guides-en-768x1024.png",
+      "full": "guides-en-768x1024-full.png",
+      "metrics": {
+        "documentWidth": 753,
+        "viewport": 768,
+        "documentHeight": 1319,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-en",
+      "route": "/guides/",
+      "viewport": "1024x768",
+      "name": "guides-en-1024x768.png",
+      "full": "guides-en-1024x768-full.png",
+      "metrics": {
+        "documentWidth": 1009,
+        "viewport": 1024,
+        "documentHeight": 1197,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-en",
+      "route": "/guides/",
+      "viewport": "1366x768",
+      "name": "guides-en-1366x768.png",
+      "full": "guides-en-1366x768-full.png",
+      "metrics": {
+        "documentWidth": 1351,
+        "viewport": 1366,
+        "documentHeight": 1185,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-en",
+      "route": "/guides/",
+      "viewport": "1440x900",
+      "name": "guides-en-1440x900.png",
+      "full": "guides-en-1440x900-full.png",
+      "metrics": {
+        "documentWidth": 1425,
+        "viewport": 1440,
+        "documentHeight": 1193,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-vi",
+      "route": "/vi/guides/",
+      "viewport": "320x568",
+      "name": "guides-vi-320x568.png",
+      "full": "guides-vi-320x568-full.png",
+      "metrics": {
+        "documentWidth": 320,
+        "viewport": 320,
+        "documentHeight": 2000,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-vi",
+      "route": "/vi/guides/",
+      "viewport": "390x844",
+      "name": "guides-vi-390x844.png",
+      "full": "guides-vi-390x844-full.png",
+      "metrics": {
+        "documentWidth": 375,
+        "viewport": 390,
+        "documentHeight": 1879,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-vi",
+      "route": "/vi/guides/",
+      "viewport": "768x1024",
+      "name": "guides-vi-768x1024.png",
+      "full": "guides-vi-768x1024-full.png",
+      "metrics": {
+        "documentWidth": 753,
+        "viewport": 768,
+        "documentHeight": 1358,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-vi",
+      "route": "/vi/guides/",
+      "viewport": "1024x768",
+      "name": "guides-vi-1024x768.png",
+      "full": "guides-vi-1024x768-full.png",
+      "metrics": {
+        "documentWidth": 1009,
+        "viewport": 1024,
+        "documentHeight": 1197,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-vi",
+      "route": "/vi/guides/",
+      "viewport": "1366x768",
+      "name": "guides-vi-1366x768.png",
+      "full": "guides-vi-1366x768-full.png",
+      "metrics": {
+        "documentWidth": 1351,
+        "viewport": 1366,
+        "documentHeight": 1185,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "guides-vi",
+      "route": "/vi/guides/",
+      "viewport": "1440x900",
+      "name": "guides-vi-1440x900.png",
+      "full": "guides-vi-1440x900-full.png",
+      "metrics": {
+        "documentWidth": 1425,
+        "viewport": 1440,
+        "documentHeight": 1193,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-en",
+      "route": "/guides/windows-setup/",
+      "viewport": "320x568",
+      "name": "article-en-320x568.png",
+      "full": "article-en-320x568-full.png",
+      "metrics": {
+        "documentWidth": 320,
+        "viewport": 320,
+        "documentHeight": 4639,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-en",
+      "route": "/guides/windows-setup/",
+      "viewport": "390x844",
+      "name": "article-en-390x844.png",
+      "full": "article-en-390x844-full.png",
+      "metrics": {
+        "documentWidth": 375,
+        "viewport": 390,
+        "documentHeight": 4251,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-en",
+      "route": "/guides/windows-setup/",
+      "viewport": "768x1024",
+      "name": "article-en-768x1024.png",
+      "full": "article-en-768x1024-full.png",
+      "metrics": {
+        "documentWidth": 753,
+        "viewport": 768,
+        "documentHeight": 3419,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-en",
+      "route": "/guides/windows-setup/",
+      "viewport": "1024x768",
+      "name": "article-en-1024x768.png",
+      "full": "article-en-1024x768-full.png",
+      "metrics": {
+        "documentWidth": 1009,
+        "viewport": 1024,
+        "documentHeight": 3006,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-en",
+      "route": "/guides/windows-setup/",
+      "viewport": "1366x768",
+      "name": "article-en-1366x768.png",
+      "full": "article-en-1366x768-full.png",
+      "metrics": {
+        "documentWidth": 1351,
+        "viewport": 1366,
+        "documentHeight": 3018,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-en",
+      "route": "/guides/windows-setup/",
+      "viewport": "1440x900",
+      "name": "article-en-1440x900.png",
+      "full": "article-en-1440x900-full.png",
+      "metrics": {
+        "documentWidth": 1425,
+        "viewport": 1440,
+        "documentHeight": 3024,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-vi",
+      "route": "/vi/guides/windows-setup/",
+      "viewport": "320x568",
+      "name": "article-vi-320x568.png",
+      "full": "article-vi-320x568-full.png",
+      "metrics": {
+        "documentWidth": 320,
+        "viewport": 320,
+        "documentHeight": 4545,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-vi",
+      "route": "/vi/guides/windows-setup/",
+      "viewport": "390x844",
+      "name": "article-vi-390x844.png",
+      "full": "article-vi-390x844-full.png",
+      "metrics": {
+        "documentWidth": 375,
+        "viewport": 390,
+        "documentHeight": 4210,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-vi",
+      "route": "/vi/guides/windows-setup/",
+      "viewport": "768x1024",
+      "name": "article-vi-768x1024.png",
+      "full": "article-vi-768x1024-full.png",
+      "metrics": {
+        "documentWidth": 753,
+        "viewport": 768,
+        "documentHeight": 3357,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-vi",
+      "route": "/vi/guides/windows-setup/",
+      "viewport": "1024x768",
+      "name": "article-vi-1024x768.png",
+      "full": "article-vi-1024x768-full.png",
+      "metrics": {
+        "documentWidth": 1009,
+        "viewport": 1024,
+        "documentHeight": 2947,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-vi",
+      "route": "/vi/guides/windows-setup/",
+      "viewport": "1366x768",
+      "name": "article-vi-1366x768.png",
+      "full": "article-vi-1366x768-full.png",
+      "metrics": {
+        "documentWidth": 1351,
+        "viewport": 1366,
+        "documentHeight": 2994,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "article-vi",
+      "route": "/vi/guides/windows-setup/",
+      "viewport": "1440x900",
+      "name": "article-vi-1440x900.png",
+      "full": "article-vi-1440x900-full.png",
+      "metrics": {
+        "documentWidth": 1425,
+        "viewport": 1440,
+        "documentHeight": 3000,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-en",
+      "route": "/faq/",
+      "viewport": "320x568",
+      "name": "faq-en-320x568.png",
+      "full": "faq-en-320x568-full.png",
+      "metrics": {
+        "documentWidth": 320,
+        "viewport": 320,
+        "documentHeight": 2092,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-en",
+      "route": "/faq/",
+      "viewport": "390x844",
+      "name": "faq-en-390x844.png",
+      "full": "faq-en-390x844-full.png",
+      "metrics": {
+        "documentWidth": 375,
+        "viewport": 390,
+        "documentHeight": 2013,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-en",
+      "route": "/faq/",
+      "viewport": "768x1024",
+      "name": "faq-en-768x1024.png",
+      "full": "faq-en-768x1024-full.png",
+      "metrics": {
+        "documentWidth": 753,
+        "viewport": 768,
+        "documentHeight": 1846,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-en",
+      "route": "/faq/",
+      "viewport": "1024x768",
+      "name": "faq-en-1024x768.png",
+      "full": "faq-en-1024x768-full.png",
+      "metrics": {
+        "documentWidth": 1009,
+        "viewport": 1024,
+        "documentHeight": 1574,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-en",
+      "route": "/faq/",
+      "viewport": "1366x768",
+      "name": "faq-en-1366x768.png",
+      "full": "faq-en-1366x768-full.png",
+      "metrics": {
+        "documentWidth": 1351,
+        "viewport": 1366,
+        "documentHeight": 1660,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-en",
+      "route": "/faq/",
+      "viewport": "1440x900",
+      "name": "faq-en-1440x900.png",
+      "full": "faq-en-1440x900-full.png",
+      "metrics": {
+        "documentWidth": 1425,
+        "viewport": 1440,
+        "documentHeight": 1672,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-vi",
+      "route": "/vi/faq/",
+      "viewport": "320x568",
+      "name": "faq-vi-320x568.png",
+      "full": "faq-vi-320x568-full.png",
+      "metrics": {
+        "documentWidth": 320,
+        "viewport": 320,
+        "documentHeight": 2105,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-vi",
+      "route": "/vi/faq/",
+      "viewport": "390x844",
+      "name": "faq-vi-390x844.png",
+      "full": "faq-vi-390x844-full.png",
+      "metrics": {
+        "documentWidth": 375,
+        "viewport": 390,
+        "documentHeight": 2038,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-vi",
+      "route": "/vi/faq/",
+      "viewport": "768x1024",
+      "name": "faq-vi-768x1024.png",
+      "full": "faq-vi-768x1024-full.png",
+      "metrics": {
+        "documentWidth": 753,
+        "viewport": 768,
+        "documentHeight": 1849,
+        "headerHeight": 69,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-vi",
+      "route": "/vi/faq/",
+      "viewport": "1024x768",
+      "name": "faq-vi-1024x768.png",
+      "full": "faq-vi-1024x768-full.png",
+      "metrics": {
+        "documentWidth": 1009,
+        "viewport": 1024,
+        "documentHeight": 1578,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-vi",
+      "route": "/vi/faq/",
+      "viewport": "1366x768",
+      "name": "faq-vi-1366x768.png",
+      "full": "faq-vi-1366x768-full.png",
+      "metrics": {
+        "documentWidth": 1351,
+        "viewport": 1366,
+        "documentHeight": 1663,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    },
+    {
+      "id": "faq-vi",
+      "route": "/vi/faq/",
+      "viewport": "1440x900",
+      "name": "faq-vi-1440x900.png",
+      "full": "faq-vi-1440x900-full.png",
+      "metrics": {
+        "documentWidth": 1425,
+        "viewport": 1440,
+        "documentHeight": 1676,
+        "headerHeight": 75,
+        "h1Count": 1
+      }
+    }
+  ],
+  "geometry": [
+    {
+      "viewport": "360x800",
+      "railSelector": "container site-header__inner",
+      "rail": {
+        "left": 20,
+        "right": 325,
+        "width": 305
+      },
+      "bands": [],
+      "documentWidth": 345,
+      "clientWidth": 360
+    },
+    {
+      "viewport": "1920x1080",
+      "railSelector": "container site-header__inner",
+      "rail": {
+        "left": 312.5,
+        "right": 1592.5,
+        "width": 1280
+      },
+      "bands": [],
+      "documentWidth": 1905,
+      "clientWidth": 1920
+    },
+    {
+      "viewport": "844x390",
+      "railSelector": "container site-header__inner",
+      "rail": {
+        "left": 37.140625,
+        "right": 791.859375,
+        "width": 754.71875
+      },
+      "bands": [],
+      "documentWidth": 829,
+      "clientWidth": 844
+    }
+  ],
+  "stateShots": [
+    {
+      "name": "state-menu-open-390x844.png",
+      "status": "skipped",
+      "reason": "waitFor: Timeout 30000ms exceeded.",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "name": "state-nav-selected-1440x900.png",
+      "status": "captured",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "state-selector-hover-1440x900.png",
+      "status": "skipped",
+      "reason": "hover: Timeout 30000ms exceeded.",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "state-selector-focus-1440x900.png",
+      "status": "skipped",
+      "reason": "focus: Timeout 30000ms exceeded.",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "state-preview-pending-1440x900.png",
+      "status": "skipped",
+      "reason": "click: Timeout 30000ms exceeded.",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "state-preview-error-1440x900.png",
+      "status": "skipped",
+      "reason": "click: Timeout 30000ms exceeded.",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "state-preview-selected-1440x900.png",
+      "status": "skipped",
+      "reason": "click: Timeout 30000ms exceeded.",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "state-faq-open-1440x900.png",
+      "status": "captured",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "state-forced-colors-1440x900.png",
+      "status": "captured",
+      "forcedColors": "active",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "state-forced-colors-390x844.png",
+      "status": "captured",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "forcedColors": "active"
+    },
+    {
+      "name": "state-motion-1440x900.png",
+      "status": "skipped",
+      "reason": "click: Timeout 30000ms exceeded.",
+      "reducedMotion": "no-preference",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "name": "state-no-js-1440x900.png",
+      "status": "captured",
+      "javaScriptEnabled": false,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      }
+    }
+  ]
+}

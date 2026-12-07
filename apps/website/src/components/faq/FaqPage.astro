@@ -64,18 +64,22 @@ const structuredData = {
 ---
 
 <BaseLayout locale={locale} seo={seo} structuredData={structuredData}>
-  <header class="faq-header container" aria-labelledby="faq-title">
-    <h1 id="faq-title">{isVi ? 'Câu hỏi thường gặp' : 'FAQ'}</h1>
-    <p>
-      {isVi
-        ? 'Câu trả lời ngắn về cài đặt, định dạng, an toàn và khắc phục sự cố.'
-        : 'Quick answers about setup, formats, safety, and troubleshooting.'}
-    </p>
-  </header>
+  <div class="rail docs-rail docs-index">
+    <header class="page-heading">
+      <h1 id="faq-title" class="page-heading__title">
+        {isVi ? 'Câu hỏi thường gặp' : 'Frequently asked questions'}
+      </h1>
+      <p class="page-heading__lead">
+        {isVi
+          ? 'Câu trả lời ngắn về cài đặt, định dạng, an toàn và khắc phục sự cố.'
+          : 'Quick answers about setup, formats, safety, and troubleshooting.'}
+      </p>
+    </header>
 
-  <div class="container faq-layout">
-    <FaqToc locale={locale} groups={groups} />
-    <FaqList groups={groups} />
+    <div class="faq-layout">
+      <FaqToc locale={locale} groups={groups} />
+      <FaqList groups={groups} />
+    </div>
   </div>
 </BaseLayout>
 
@@ -83,29 +87,15 @@ const structuredData = {
   @layer components {
     .faq-layout {
       display: grid;
-      gap: var(--space-6);
-      margin-bottom: var(--section-default);
+      gap: var(--space-8);
+      align-items: start;
     }
 
     @media (min-width: 64rem) {
       .faq-layout {
         grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+        gap: var(--space-12);
       }
-    }
-
-    .faq-header {
-      padding-block: clamp(2rem, 4vw, 3rem) var(--space-5);
-    }
-
-    .faq-header h1 {
-      margin-block-end: var(--space-2);
-    }
-
-    .faq-header p {
-      max-inline-size: 58ch;
-      margin: 0;
-      color: var(--color-text-secondary);
-      font-size: var(--type-body);
     }
   }
 </style>

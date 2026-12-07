@@ -1,0 +1,905 @@
+{
+  "baseUrl": "http://127.0.0.1:4323/Sky-Auto-Player",
+  "capturedAt": "2026-12-07T02:46:57.007Z",
+  "routes": [
+    {
+      "id": "home-en",
+      "route": "/",
+      "runs": 5,
+      "requests": {
+        "median": 8,
+        "min": 8,
+        "max": 8
+      },
+      "htmlBytes": {
+        "median": 35131,
+        "min": 35131,
+        "max": 35131
+      },
+      "scriptBytes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "scriptGzipBytes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "scriptFiles": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "styleBytes": {
+        "median": 50421,
+        "min": 50421,
+        "max": 50421
+      },
+      "styleGzipBytes": {
+        "median": 9296,
+        "min": 9296,
+        "max": 9296
+      },
+      "fontBytes": {
+        "median": 58508,
+        "min": 58508,
+        "max": 58508
+      },
+      "imageBytes": {
+        "median": 59852,
+        "min": 59852,
+        "max": 59852
+      },
+      "cls": {
+        "median": 0.0012132372444058643,
+        "min": 0.0012132372444058643,
+        "max": 0.0012132372444058643
+      },
+      "lcpMs": {
+        "median": 236,
+        "min": 216,
+        "max": 356
+      },
+      "raw": [
+        {
+          "requests": 8,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 35131,
+              "gzipBytes": 8924
+            },
+            "image": {
+              "count": 3,
+              "bytes": 59852,
+              "gzipBytes": 59852
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 50421,
+              "gzipBytes": 9296
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.0012132372444058643,
+            "lcp": 356,
+            "lcpElement": "IMG",
+            "shiftCount": 1
+          }
+        },
+        {
+          "requests": 8,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 35131,
+              "gzipBytes": 8924
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 50421,
+              "gzipBytes": 9296
+            },
+            "image": {
+              "count": 3,
+              "bytes": 59852,
+              "gzipBytes": 59852
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.0012132372444058643,
+            "lcp": 236,
+            "lcpElement": "IMG",
+            "shiftCount": 1
+          }
+        },
+        {
+          "requests": 8,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 35131,
+              "gzipBytes": 8924
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 50421,
+              "gzipBytes": 9296
+            },
+            "image": {
+              "count": 3,
+              "bytes": 59852,
+              "gzipBytes": 59852
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.0012132372444058643,
+            "lcp": 252,
+            "lcpElement": "IMG",
+            "shiftCount": 1
+          }
+        },
+        {
+          "requests": 8,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 35131,
+              "gzipBytes": 8924
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 50421,
+              "gzipBytes": 9296
+            },
+            "image": {
+              "count": 3,
+              "bytes": 59852,
+              "gzipBytes": 59852
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.0012132372444058643,
+            "lcp": 216,
+            "lcpElement": "IMG",
+            "shiftCount": 1
+          }
+        },
+        {
+          "requests": 8,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 35131,
+              "gzipBytes": 8924
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 50421,
+              "gzipBytes": 9296
+            },
+            "image": {
+              "count": 3,
+              "bytes": 59852,
+              "gzipBytes": 59852
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.0012132372444058643,
+            "lcp": 236,
+            "lcpElement": "IMG",
+            "shiftCount": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "home-vi",
+      "route": "/vi/",
+      "runs": 5,
+      "requests": {
+        "median": 9,
+        "min": 9,
+        "max": 9
+      },
+      "htmlBytes": {
+        "median": 36801,
+        "min": 36801,
+        "max": 36801
+      },
+      "scriptBytes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "scriptGzipBytes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "scriptFiles": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "styleBytes": {
+        "median": 50421,
+        "min": 50421,
+        "max": 50421
+      },
+      "styleGzipBytes": {
+        "median": 9296,
+        "min": 9296,
+        "max": 9296
+      },
+      "fontBytes": {
+        "median": 143576,
+        "min": 143576,
+        "max": 143576
+      },
+      "imageBytes": {
+        "median": 59852,
+        "min": 59852,
+        "max": 59852
+      },
+      "cls": {
+        "median": 0.00026708003123928324,
+        "min": 0.00026708003123928324,
+        "max": 0.00026708003123928324
+      },
+      "lcpMs": {
+        "median": 248,
+        "min": 240,
+        "max": 328
+      },
+      "raw": [
+        {
+          "requests": 9,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 36801,
+              "gzipBytes": 9508
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 50421,
+              "gzipBytes": 9296
+            },
+            "image": {
+              "count": 3,
+              "bytes": 59852,
+              "gzipBytes": 59852
+            },
+            "font": {
+              "count": 3,
+              "bytes": 143576,
+              "gzipBytes": 143576
+            }
+          },
+          "vitals": {
+            "cls": 0.00026708003123928324,
+            "lcp": 244,
+            "lcpElement": "IMG",
+            "shiftCount": 2
+          }
+        },
+        {
+          "requests": 9,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 36801,
+              "gzipBytes": 9508
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 50421,
+              "gzipBytes": 9296
+            },
+            "image": {
+              "count": 3,
+              "bytes": 59852,
+              "gzipBytes": 59852
+            },
+            "font": {
+              "count": 3,
+              "bytes": 143576,
+              "gzipBytes": 143576
+            }
+          },
+          "vitals": {
+            "cls": 0.00026708003123928324,
+            "lcp": 240,
+            "lcpElement": "IMG",
+            "shiftCount": 2
+          }
+        },
+        {
+          "requests": 9,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 36801,
+              "gzipBytes": 9508
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 50421,
+              "gzipBytes": 9296
+            },
+            "image": {
+              "count": 3,
+              "bytes": 59852,
+              "gzipBytes": 59852
+            },
+            "font": {
+              "count": 3,
+              "bytes": 143576,
+              "gzipBytes": 143576
+            }
+          },
+          "vitals": {
+            "cls": 0.00026708003123928324,
+            "lcp": 268,
+            "lcpElement": "IMG",
+            "shiftCount": 2
+          }
+        },
+        {
+          "requests": 9,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 36801,
+              "gzipBytes": 9508
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 50421,
+              "gzipBytes": 9296
+            },
+            "image": {
+              "count": 3,
+              "bytes": 59852,
+              "gzipBytes": 59852
+            },
+            "font": {
+              "count": 3,
+              "bytes": 143576,
+              "gzipBytes": 143576
+            }
+          },
+          "vitals": {
+            "cls": 0.00026708003123928324,
+            "lcp": 248,
+            "lcpElement": "IMG",
+            "shiftCount": 2
+          }
+        },
+        {
+          "requests": 9,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 36801,
+              "gzipBytes": 9508
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 50421,
+              "gzipBytes": 9296
+            },
+            "image": {
+              "count": 3,
+              "bytes": 59852,
+              "gzipBytes": 59852
+            },
+            "font": {
+              "count": 3,
+              "bytes": 143576,
+              "gzipBytes": 143576
+            }
+          },
+          "vitals": {
+            "cls": 0.00026708003123928324,
+            "lcp": 328,
+            "lcpElement": "IMG",
+            "shiftCount": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "guides-en",
+      "route": "/guides/",
+      "runs": 3,
+      "requests": {
+        "median": 6,
+        "min": 6,
+        "max": 6
+      },
+      "htmlBytes": {
+        "median": 14855,
+        "min": 14855,
+        "max": 14855
+      },
+      "scriptBytes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "scriptGzipBytes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "scriptFiles": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "styleBytes": {
+        "median": 23053,
+        "min": 23053,
+        "max": 23053
+      },
+      "styleGzipBytes": {
+        "median": 5096,
+        "min": 5096,
+        "max": 5096
+      },
+      "fontBytes": {
+        "median": 58508,
+        "min": 58508,
+        "max": 58508
+      },
+      "imageBytes": {
+        "median": 2927,
+        "min": 2927,
+        "max": 2927
+      },
+      "cls": {
+        "median": 0.00009374705289780522,
+        "min": 0.00009374705289780522,
+        "max": 0.00009374705289780522
+      },
+      "lcpMs": {
+        "median": 140,
+        "min": 128,
+        "max": 152
+      },
+      "raw": [
+        {
+          "requests": 6,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 14855,
+              "gzipBytes": 4164
+            },
+            "stylesheet": {
+              "count": 1,
+              "bytes": 23053,
+              "gzipBytes": 5096
+            },
+            "image": {
+              "count": 2,
+              "bytes": 2927,
+              "gzipBytes": 2927
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.00009374705289780522,
+            "lcp": 140,
+            "lcpElement": "P",
+            "shiftCount": 1
+          }
+        },
+        {
+          "requests": 6,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 14855,
+              "gzipBytes": 4164
+            },
+            "stylesheet": {
+              "count": 1,
+              "bytes": 23053,
+              "gzipBytes": 5096
+            },
+            "image": {
+              "count": 2,
+              "bytes": 2927,
+              "gzipBytes": 2927
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.00009374705289780522,
+            "lcp": 128,
+            "lcpElement": "P",
+            "shiftCount": 1
+          }
+        },
+        {
+          "requests": 6,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 14855,
+              "gzipBytes": 4164
+            },
+            "stylesheet": {
+              "count": 1,
+              "bytes": 23053,
+              "gzipBytes": 5096
+            },
+            "image": {
+              "count": 2,
+              "bytes": 2927,
+              "gzipBytes": 2927
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.00009374705289780522,
+            "lcp": 152,
+            "lcpElement": "P",
+            "shiftCount": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "article-en",
+      "route": "/guides/windows-setup/",
+      "runs": 3,
+      "requests": {
+        "median": 7,
+        "min": 7,
+        "max": 7
+      },
+      "htmlBytes": {
+        "median": 17628,
+        "min": 17628,
+        "max": 17628
+      },
+      "scriptBytes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "scriptGzipBytes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "scriptFiles": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "styleBytes": {
+        "median": 32155,
+        "min": 32155,
+        "max": 32155
+      },
+      "styleGzipBytes": {
+        "median": 6837,
+        "min": 6837,
+        "max": 6837
+      },
+      "fontBytes": {
+        "median": 58508,
+        "min": 58508,
+        "max": 58508
+      },
+      "imageBytes": {
+        "median": 2927,
+        "min": 2927,
+        "max": 2927
+      },
+      "cls": {
+        "median": 0.0027710725174682786,
+        "min": 0.0027710725174682786,
+        "max": 0.0027710725174682786
+      },
+      "lcpMs": {
+        "median": 152,
+        "min": 144,
+        "max": 156
+      },
+      "raw": [
+        {
+          "requests": 7,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 17628,
+              "gzipBytes": 5084
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 32155,
+              "gzipBytes": 6837
+            },
+            "image": {
+              "count": 2,
+              "bytes": 2927,
+              "gzipBytes": 2927
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.0027710725174682786,
+            "lcp": 156,
+            "lcpElement": "H1",
+            "shiftCount": 1
+          }
+        },
+        {
+          "requests": 7,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 17628,
+              "gzipBytes": 5084
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 32155,
+              "gzipBytes": 6837
+            },
+            "image": {
+              "count": 2,
+              "bytes": 2927,
+              "gzipBytes": 2927
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.0027710725174682786,
+            "lcp": 144,
+            "lcpElement": "H1",
+            "shiftCount": 1
+          }
+        },
+        {
+          "requests": 7,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 17628,
+              "gzipBytes": 5084
+            },
+            "stylesheet": {
+              "count": 2,
+              "bytes": 32155,
+              "gzipBytes": 6837
+            },
+            "image": {
+              "count": 2,
+              "bytes": 2927,
+              "gzipBytes": 2927
+            },
+            "font": {
+              "count": 2,
+              "bytes": 58508,
+              "gzipBytes": 58508
+            }
+          },
+          "vitals": {
+            "cls": 0.0027710725174682786,
+            "lcp": 152,
+            "lcpElement": "H1",
+            "shiftCount": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "faq-en",
+      "route": "/faq/",
+      "runs": 3,
+      "requests": {
+        "median": 7,
+        "min": 7,
+        "max": 7
+      },
+      "htmlBytes": {
+        "median": 28829,
+        "min": 28829,
+        "max": 28829
+      },
+      "scriptBytes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "scriptGzipBytes": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "scriptFiles": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "styleBytes": {
+        "median": 23053,
+        "min": 23053,
+        "max": 23053
+      },
+      "styleGzipBytes": {
+        "median": 5096,
+        "min": 5096,
+        "max": 5096
+      },
+      "fontBytes": {
+        "median": 96912,
+        "min": 96912,
+        "max": 96912
+      },
+      "imageBytes": {
+        "median": 2927,
+        "min": 2927,
+        "max": 2927
+      },
+      "cls": {
+        "median": 0.0005364026063100138,
+        "min": 0.0005213447895233196,
+        "max": 0.0005364026063100138
+      },
+      "lcpMs": {
+        "median": 136,
+        "min": 124,
+        "max": 144
+      },
+      "raw": [
+        {
+          "requests": 7,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 28829,
+              "gzipBytes": 7070
+            },
+            "stylesheet": {
+              "count": 1,
+              "bytes": 23053,
+              "gzipBytes": 5096
+            },
+            "image": {
+              "count": 2,
+              "bytes": 2927,
+              "gzipBytes": 2927
+            },
+            "font": {
+              "count": 3,
+              "bytes": 96912,
+              "gzipBytes": 96912
+            }
+          },
+          "vitals": {
+            "cls": 0.0005364026063100138,
+            "lcp": 144,
+            "lcpElement": "P",
+            "shiftCount": 1
+          }
+        },
+        {
+          "requests": 7,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 28829,
+              "gzipBytes": 7070
+            },
+            "image": {
+              "count": 2,
+              "bytes": 2927,
+              "gzipBytes": 2927
+            },
+            "stylesheet": {
+              "count": 1,
+              "bytes": 23053,
+              "gzipBytes": 5096
+            },
+            "font": {
+              "count": 3,
+              "bytes": 96912,
+              "gzipBytes": 96912
+            }
+          },
+          "vitals": {
+            "cls": 0.0005213447895233196,
+            "lcp": 124,
+            "lcpElement": "P",
+            "shiftCount": 2
+          }
+        },
+        {
+          "requests": 7,
+          "byType": {
+            "document": {
+              "count": 1,
+              "bytes": 28829,
+              "gzipBytes": 7070
+            },
+            "stylesheet": {
+              "count": 1,
+              "bytes": 23053,
+              "gzipBytes": 5096
+            },
+            "image": {
+              "count": 2,
+              "bytes": 2927,
+              "gzipBytes": 2927
+            },
+            "font": {
+              "count": 3,
+              "bytes": 96912,
+              "gzipBytes": 96912
+            }
+          },
+          "vitals": {
+            "cls": 0.0005364026063100138,
+            "lcp": 136,
+            "lcpElement": "P",
+            "shiftCount": 1
+          }
+        }
+      ]
+    }
+  ]
+}

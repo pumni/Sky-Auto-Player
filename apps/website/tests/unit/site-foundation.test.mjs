@@ -32,21 +32,23 @@ function valueShape(value) {
   return typeof value;
 }
 
-const sourceFiles = filesBelow(sourcePath, /.(?:astro|css|js|mjs|ts)$/);
+const sourceFiles = filesBelow(sourcePath, /\.(?:astro|css|js|mjs|ts|tsx)$/);
 const sourceText = sourceFiles.map((path) => readFileSync(path, 'utf8')).join('\n');
 
 test('English and Vietnamese homepage data keep every section structurally aligned', () => {
   expect(valueShape(homeEn)).toEqual(valueShape(homeVi));
-  expect(homeEn.product.views.map((view) => view.label)).toEqual([
-    'Library',
-    'Song details',
-    'Playback settings',
-  ]);
-  expect(homeVi.product.views.map((view) => view.label)).toEqual([
-    'Thư viện',
-    'Chi tiết bài',
-    'Thiết lập phát',
-  ]);
+  expect(homeEn.product.shot.src).toBe(homeVi.product.shot.src);
+  expect(homeEn.product.shot.src).toBe(
+    '/assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp',
+  );
+  expect(homeEn.product.shot.width).toBe(1366);
+  expect(homeEn.product.shot.height).toBe(768);
+  expect(homeEn.product.shot.alt).toMatch(/Library Navigator/);
+  expect(homeEn.product.shot.alt).toMatch(/Track Browser/);
+  expect(homeEn.product.shot.alt).toMatch(/Inspector/);
+  expect(homeVi.product.shot.alt).toMatch(/Library Navigator/);
+  expect(homeVi.product.shot.alt).toMatch(/Track Browser/);
+  expect(homeVi.product.shot.alt).toMatch(/Inspector/);
   expect(homeEn.quickStart.items).toHaveLength(3);
   expect(homeVi.quickStart.items).toHaveLength(3);
   expect(homeEn.trust.supportLinks.map((link) => link.href)).toEqual([
@@ -108,10 +110,20 @@ test('the signature demo uses the approved event intervals, keys, and visible ti
 });
 
 test('the hero leads with concise product value and both locales disclose the release journey', () => {
-  expect([homeEn.hero.titleStart, homeEn.hero.titleEnd].join(' ')).toBe('Your music. Into Sky.');
+  expect([homeEn.hero.titleStart, homeEn.hero.titleEnd].join(' ')).toBe('Your music in Sky');
   expect([homeVi.hero.titleStart, homeVi.hero.titleEnd].join(' ')).toBe(
-    'Âm nhạc của bạn. Trong Sky.',
+    'Âm nhạc của bạn trong Sky',
   );
+  for (const home of [homeEn, homeVi]) {
+    for (const heading of [
+      home.hero.titleStart,
+      home.hero.titleEnd,
+      home.playback.title,
+      home.quickStart.title,
+    ]) {
+      expect(heading).not.toMatch(/[.!?]$/);
+    }
+  }
   expect(homeEn.downloadCta).toBe('Download for Windows');
   expect(homeVi.downloadCta).toBe('Tải cho Windows');
   expect(homeEn.hero.meta).toContain('GitHub Releases');
@@ -186,9 +198,17 @@ test('every shared foundation token is reachable from a live consumer', () => {
     dependencies.set(match[1], properties);
   }
 
-  const reachable = new Set(
-    [...outsideTokens.matchAll(/var\(\s*(--[\w-]+)/g)].map((match) => match[1]),
-  );
+  // Roots are the tokens a live consumer reads: hand-written rules through
+  // `var(...)`, plus the names exported by `@theme inline` for Tailwind's
+  // utility generator (a utility such as `bg-card` is a real consumer even
+  // though the reference lives in generated CSS, not in this source tree).
+  const reachable = new Set([
+    ...[...outsideTokens.matchAll(/var\(\s*(--[\w-]+)/g)].map((match) => match[1]),
+    ...tokenSource
+      .slice(tokenSource.indexOf('@theme inline'), tokenSource.indexOf('@layer tokens'))
+      .matchAll(/^\s*(--[\w-]+)\s*:/gm)
+      .map((match) => match[1]),
+  ]);
   const pending = [...reachable];
   while (pending.length > 0) {
     for (const dependency of dependencies.get(pending.pop()) || []) {
@@ -201,14 +221,18 @@ test('every shared foundation token is reachable from a live consumer', () => {
   expect([...dependencies.keys()].filter((property) => !reachable.has(property))).toEqual([]);
 });
 
-test('fallback colors and the declared cascade remain available before optional OKLCH overrides', () => {
+test('the cascade order and dark fallback palette resolve before the optional OKLCH override', () => {
   const tokens = readFileSync(new URL('../../src/styles/tokens.css', import.meta.url), 'utf8');
-  expect(tokens).toMatch(
-    /@layer reset, tokens, theme, base, layout, patterns, components, utilities;/,
+  const entry = readFileSync(new URL('../../src/styles/site.css', import.meta.url), 'utf8');
+  expect(entry).toMatch(/@layer reset, tokens, base, layout, patterns, components, utilities;/);
+  // The retired Tailwind theme/utility generator must not come back.
+  expect(entry).not.toMatch(/tailwindcss|\@source|\@theme/);
+  expect(tokens).not.toMatch(/@theme/);
+  expect(tokens.indexOf('--graphite-950: #111315')).toBeLessThan(tokens.indexOf('@supports'));
+  expect(tokens.indexOf('--background: var(--graphite-950)')).toBeLessThan(
+    tokens.indexOf('@supports'),
   );
-  expect(tokens.indexOf('--color-page: var(--night-0)')).toBeLessThan(tokens.indexOf('@supports'));
-  expect(tokens.indexOf('--night-0: #111315')).toBeLessThan(tokens.indexOf('@supports'));
-  expect(tokens.indexOf('--color-action: var(--gold-1)')).toBeLessThan(tokens.indexOf('@supports'));
+  expect(tokens.indexOf('--primary: var(--gold-300)')).toBeLessThan(tokens.indexOf('@supports'));
   expect(tokens).toContain('@supports (color: oklch(50% 0.1 100))');
 });
 

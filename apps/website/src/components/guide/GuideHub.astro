@@ -31,101 +31,103 @@ const categories = [
   },
 ] as const;
 
-const byCategory = categories.map((category) => ({
-  ...category,
-  guides: guides
-    .filter((guide) => guide.data.category === category.key)
-    .sort((a, b) => a.data.order - b.data.order),
-}));
+const byCategory = categories
+  .map((category) => ({
+    ...category,
+    guides: guides
+      .filter((guide) => guide.data.category === category.key)
+      .sort((a, b) => a.data.order - b.data.order),
+  }))
+  .filter((category) => category.guides.length > 0);
 ---
 
 <div class="guide-hub">
-  {byCategory
-    .filter((category) => category.guides.length > 0)
-    .map((category) => (
-      <section class="guide-hub__category" aria-labelledby={`guide-category-${category.key}`}>
-        <h2 id={`guide-category-${category.key}`}>{category.label}</h2>
-        <ul>
-          {category.guides.map((guide) => (
-            <li>
-              <a href={withBase(`${guideBase}${guide.data.slug}/`)}>
-                {guide.data.title}
-                <span aria-hidden="true"> ↗</span>
-              </a>
-              <p>{guide.data.summary}</p>
-            </li>
-          ))}
-        </ul>
-      </section>
-    ))}
+  {byCategory.map((category) => (
+    <section class="guide-hub__category" aria-labelledby={`guide-category-${category.key}`}>
+      <h2 class="guide-hub__label" id={`guide-category-${category.key}`}>
+        {category.label}
+      </h2>
+      <ul class="guide-hub__list" role="list">
+        {category.guides.map((guide) => (
+          <li class="guide-hub__item">
+            <a class="link-card" href={withBase(`${guideBase}${guide.data.slug}/`)}>
+              <span class="link-card__title">
+                <span>{guide.data.title}</span>
+                <svg
+                  class="link-card__arrow"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  width="18"
+                  height="18"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M5 12h14m-5-6 6 6-6 6" />
+                </svg>
+              </span>
+              <span class="link-card__summary">{guide.data.summary}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
 </div>
 
 <style>
   @layer components {
+    /*
+     * Four categories in a balanced 2x2 outer grid from 1024px. Each category
+     * owns full-width guide rows, so a category with a single guide no longer
+     * leaves an empty second column inside its own sub-grid.
+     */
     .guide-hub {
       display: grid;
-      gap: var(--space-6);
+      gap: var(--space-8);
     }
 
     .guide-hub__category {
-      min-inline-size: 0;
-    }
-
-    .guide-hub__category h2 {
-      margin-block-end: var(--space-2);
-      font-family: var(--font-body);
-      font-size: var(--type-h3);
-      font-weight: 650;
-    }
-
-    .guide-hub__category ul {
       display: grid;
+      align-content: start;
+      gap: var(--space-4);
+      min-inline-size: 0;
+      padding-block-start: var(--space-4);
+      border-block-start: 1px solid var(--line-faint);
+    }
+
+    .guide-hub__label {
+      margin: 0;
+      font-size: clamp(1.375rem, 1.2rem + 0.4vw, 1.5rem);
+      line-height: var(--leading-heading);
+    }
+
+    .guide-hub__list {
+      display: grid;
+      gap: var(--space-3);
+      align-content: start;
       margin: 0;
       padding: 0;
-      border-block-start: 1px solid var(--line-faint);
       list-style: none;
     }
 
-    .guide-hub__category li {
+    .guide-hub__item {
       min-inline-size: 0;
-      border-block-end: 1px solid var(--line-faint);
     }
 
-    .guide-hub__category a {
-      display: flex;
-      min-block-size: 44px;
-      align-items: center;
-      justify-content: space-between;
-      gap: var(--space-2);
-      padding-block: 0.4rem;
-      color: var(--color-text-secondary);
-      font-size: var(--type-small);
-      line-height: 1.45;
-      text-decoration-thickness: 1px;
-      text-underline-offset: 0.2em;
-    }
-
-    .guide-hub__category p {
-      margin: 0 0 var(--space-4);
-      color: var(--color-text-secondary);
-      font-size: var(--type-body);
-      line-height: var(--leading-body);
-    }
-
-    .guide-hub__category a:hover {
-      color: var(--color-text-primary);
-    }
-
-    .guide-hub__category a span {
-      flex: 0 0 auto;
-      color: var(--color-text-tertiary);
-    }
-
-    @media (min-width: 48rem) {
+    @media (min-width: 64rem) {
       .guide-hub {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        column-gap: var(--space-7);
-        row-gap: var(--space-6);
+        gap: var(--space-8);
+        align-items: start;
+      }
+    }
+
+    @media (forced-colors: active) {
+      .guide-hub__category {
+        border-color: CanvasText;
       }
     }
   }
