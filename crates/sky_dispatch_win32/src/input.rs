@@ -9,7 +9,6 @@ mod raw;
 mod scan_code;
 mod tracked;
 
-#[cfg(feature = "test-support")]
 mod up_transaction;
 
 use std::sync::Arc;
