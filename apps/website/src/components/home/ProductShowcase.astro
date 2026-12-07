@@ -1,78 +1,106 @@
 ---
 import type { HomeContent } from '../../data/home.types';
 import { withBase } from '../../utils/urls';
-import ProductPreview from './ProductPreview.tsx';
 
 interface Props {
   data: HomeContent['product'];
 }
 
 const { data } = Astro.props;
-const views = data.views.map((view) => ({ ...view, src: withBase(view.src) }));
-const copy = {
-  title: data.title,
-  selectorLabel: data.selectorLabel,
-  fullSizeLabel: data.fullSizeLabel,
-  fallbackLabel: data.fallbackLabel,
-  pendingMessage: data.pendingMessage,
-  errorMessage: data.errorMessage,
-  captureNote: data.captureNote,
-};
+const shot = { ...data.shot, src: withBase(data.shot.src) };
 ---
 
-<ProductPreview client:load views={views} copy={copy} />
+<section
+  id="product"
+  class="product-showcase"
+  aria-labelledby="product-title"
+  data-home-section="product"
+>
+  <div class="product-showcase__head">
+    <h2 id="product-title" class="product-showcase__title">
+      {data.title}
+    </h2>
+    <a
+      class="link-inline product-showcase__full-size"
+      data-product-full-size
+      href={shot.src}
+      target="_blank"
+      rel="noreferrer"
+    >
+      <span>{data.fullSizeLabel}</span>
+      <span aria-hidden="true">↗</span>
+    </a>
+  </div>
 
-<style is:global>
+  <figure class="product-showcase__figure">
+    <div class="product-showcase__frame">
+      <img
+        class="product-showcase__image"
+        data-product-image
+        src={shot.src}
+        alt={shot.alt}
+        width={shot.width}
+        height={shot.height}
+        loading="eager"
+        fetchpriority="high"
+        decoding="async"
+      />
+    </div>
+    <figcaption class="product-showcase__caption">
+      <span class="product-showcase__caption-copy" data-product-caption>
+        {shot.caption}
+      </span>
+      <span class="product-showcase__provenance">{data.captureNote}</span>
+    </figcaption>
+  </figure>
+</section>
+
+<style>
   @layer components {
     .product-showcase {
       display: grid;
       align-content: start;
-      gap: var(--space-3);
+      gap: var(--space-4);
       min-inline-size: 0;
     }
 
     /*
-     * The head holds the title and exactly one control: the hydrated toggle
-     * group, or — before hydration — nothing. The control row is declared in the
-     * grid template rather than inferred from the child, so its height is
-     * reserved whether or not the island has mounted and the preview below it
-     * never moves on hydration (no layout shift, and the failure-state geometry
-     * contract stays honest).
+     * The heading and the full-size link are the two ends of the figure's top
+     * edge, so the caption below the image never has to fight for a slot. The
+     * link is the only interactive element here; captions are plain text.
+     *
+     * Centring (not baseline) alignment keeps the row's height at the taller of
+     * the two, so the screenshot starts higher on the opening fold.
      */
     .product-showcase__head {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-rows: 3.125rem;
+      display: flex;
+      flex-wrap: wrap;
       align-items: center;
+      justify-content: space-between;
       gap: var(--space-2) var(--space-4);
     }
 
-    .product-showcase__head h2 {
+    .product-showcase__title {
       margin: 0;
-      color: var(--muted-foreground);
+      font-size: var(--type-section);
+      line-height: var(--leading-heading);
+      letter-spacing: var(--tracking-tight);
+    }
+
+    .product-showcase__full-size {
       font-size: var(--type-caption);
-      font-weight: 600;
-      letter-spacing: 0;
-    }
-
-    /* Enhanced controls appear only once the island is interactive. */
-    .product-showcase__controls {
-      display: contents;
-    }
-
-    /*
-     * The wrapper is hidden as a whole rather than the inner group, because the
-     * group carries Tailwind utilities in the `utilities` layer; hiding the
-     * wrapper needs no layer precedence to win.
-     */
-    .product-showcase:not([data-enhanced]) .product-showcase__controls {
-      display: none;
+      line-height: var(--leading-ui);
+      white-space: nowrap;
     }
 
     .product-showcase__figure {
+      display: grid;
+      gap: var(--space-3);
       margin: 0;
+      min-inline-size: 0;
     }
 
+    /* One frame, one image: the screenshot is the dominant visual. */
     .product-showcase__frame {
       padding: 0.5rem;
       border: 1px solid var(--border);
@@ -81,6 +109,7 @@ const copy = {
     }
 
     .product-showcase__image {
+      display: block;
       inline-size: 100%;
       block-size: auto;
       aspect-ratio: 1366 / 768;
@@ -93,79 +122,25 @@ const copy = {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
       align-items: start;
-      gap: var(--space-1) var(--space-4);
-      padding-block-start: var(--space-3);
+      gap: var(--space-1) var(--space-6);
       color: var(--muted-foreground);
       font-size: var(--type-caption);
       line-height: var(--leading-ui);
     }
 
-    .product-showcase__caption .link-inline {
-      font-size: var(--type-caption);
-      line-height: var(--leading-ui);
+    .product-showcase__caption-copy {
+      min-inline-size: 0;
+      color: var(--foreground);
     }
 
     .product-showcase__provenance {
-      margin-block-start: 0.375rem;
       color: var(--tertiary-foreground);
       font-size: var(--type-micro);
       line-height: var(--leading-ui);
-    }
-
-    .product-showcase__status {
-      margin: 0;
-      color: var(--info);
-      font-size: var(--type-caption);
-    }
-
-    .product-showcase__status:not(:empty) {
-      margin-block-start: var(--space-1);
-    }
-
-    .product-showcase__status[data-error] {
-      color: var(--destructive);
-    }
-
-    .product-showcase__fallback {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0 var(--space-4);
-      margin: 0;
-      padding: 0;
-      list-style: none;
-      font-size: var(--type-caption);
-    }
-
-    /* Without JavaScript, or after a failure, direct links are the path. */
-    .product-showcase[data-enhanced]:not([data-fallback]) .product-showcase__fallback {
-      display: none;
-    }
-
-    .product-showcase__fallback a {
-      display: inline-flex;
-      min-block-size: 44px;
-      align-items: center;
-      color: var(--primary);
-      text-decoration: underline;
-      text-decoration-color: var(--tertiary-foreground);
-      text-underline-offset: 0.2em;
-    }
-
-    .product-showcase__fallback a:hover {
-      color: var(--primary-hover);
+      text-align: end;
     }
 
     @media (max-width: 39.99rem) {
-      /*
-       * Below the breakpoint the control is full width, so the head stacks:
-       * title row, then the reserved control row. The reserved row keeps the
-       * same 50px whether the island has mounted or not.
-       */
-      .product-showcase__head {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: auto 3.125rem;
-      }
-
       .product-showcase__frame {
         padding: 0.3125rem;
         border-radius: var(--radius-card);
@@ -176,7 +151,18 @@ const copy = {
       }
 
       .product-showcase__caption {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-1);
+      }
+
+      .product-showcase__provenance {
+        text-align: start;
+      }
+    }
+
+    @media (forced-colors: active) {
+      .product-showcase__frame {
+        border-color: CanvasText;
       }
     }
   }

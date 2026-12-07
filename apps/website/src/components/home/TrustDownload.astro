@@ -119,13 +119,13 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
 
     .trust-download__layout {
       display: grid;
-      gap: var(--space-12);
+      gap: var(--space-8);
     }
 
     .trust-download__panel {
       display: grid;
-      gap: var(--space-8);
-      padding: clamp(1.25rem, 4vw, 3rem);
+      gap: var(--space-6);
+      padding: clamp(1.25rem, 3vw, 2.5rem);
       border: 1px solid var(--border);
       border-radius: var(--radius-panel);
       background: var(--card);
@@ -227,11 +227,16 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
       line-height: var(--leading-body);
     }
 
+    /*
+     * Account safety is one coherent row across the panel: statement list on
+     * the left, risk warning with its link adjacent on the right, rather than
+     * three scattered columns.
+     */
     .trust-download__safety {
       display: grid;
       grid-template-columns: 1.5rem minmax(0, 1fr);
       gap: var(--space-3);
-      padding-block-start: var(--space-8);
+      padding-block-start: var(--space-6);
       border-block-start: 1px solid var(--line-faint);
     }
 
@@ -241,8 +246,16 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
       color: var(--primary);
     }
 
+    .trust-download__safety-content {
+      display: grid;
+      gap: var(--space-2);
+    }
+
     .trust-download__safety-action {
-      margin-block-start: var(--space-3);
+      display: grid;
+      justify-items: start;
+      gap: var(--space-1);
+      margin-block-start: 0;
     }
 
     .trust-download__safety-action .trust-download__warning {
@@ -250,7 +263,7 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
     }
 
     .trust-download__safety-action .link-inline {
-      margin-block-start: var(--space-1);
+      margin-block-start: 0;
     }
 
     .trust-download__support {
@@ -322,7 +335,8 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
 
     @media (min-width: 48rem) {
       .trust-download__panel {
-        grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        align-items: start;
       }
 
       .trust-download__installation {
@@ -337,8 +351,9 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
       }
 
       .trust-download__support {
-        grid-template-columns: minmax(0, 0.65fr) minmax(0, 1.35fr);
-        gap: var(--space-12);
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        align-items: start;
+        gap: var(--space-8);
       }
     }
 
@@ -346,12 +361,16 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
       .trust-download__safety-content {
         display: grid;
         grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-        column-gap: var(--space-12);
+        column-gap: var(--space-8);
         align-items: start;
       }
 
       .trust-download__safety-content h3 {
         grid-column: 1 / -1;
+      }
+
+      .trust-download__safety-action {
+        margin-block-start: 0;
       }
     }
 

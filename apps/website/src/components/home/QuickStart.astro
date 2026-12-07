@@ -15,55 +15,60 @@ const { data } = Astro.props;
   aria-labelledby="quick-start-title"
   data-home-section="quick-start"
 >
-  <div class="rail quick-start__layout">
-    <header class="section-heading quick-start__heading">
-      <p class="section-heading__eyebrow">{data.eyebrow}</p>
-      <h2 id="quick-start-title" class="section-heading__title">
-        {data.title}
-      </h2>
-      <p class="section-heading__lead">{data.description}</p>
-    </header>
-    <ol class="quick-start__steps" role="list">
-      {data.items.map((item, index) => (
-        <li class="quick-start__step">
-          <span class="quick-start__number" aria-hidden="true">
-            0{index + 1}
-          </span>
-          <h3>{item.title}</h3>
-          <div class="quick-start__step-content">
-            <p>{item.description}</p>
-            {index === 0 && (
-              <a
-                class="link-inline quick-start__resource-link"
-                href={withBase(data.setupGuideHref)}
-              >
-                <span>{data.setupGuideLabel}</span>
-                <span aria-hidden="true">→</span>
-              </a>
-            )}
-            {index === 1 && (
-              <div class="quick-start__formats" id="formats">
-                <p class="quick-start__formats-label" id="formats-title">
-                  {data.formatsLabel}
-                </p>
-                <ul class="quick-start__format-list" aria-labelledby="formats-title" role="list">
-                  {data.formats.map((format) => (
-                    <li>
-                      <code>{format}</code>
-                    </li>
-                  ))}
-                </ul>
-                <p class="quick-start__formats-note">{data.formatsNote}</p>
-                <a class="link-inline quick-start__resource-link" href={withBase(data.formatsHref)}>
-                  <span>{data.formatsLinkLabel}</span>
+  <div class="rail">
+    <div class="measure quick-start__layout">
+      <header class="section-heading quick-start__heading">
+        <p class="section-heading__eyebrow">{data.eyebrow}</p>
+        <h2 id="quick-start-title" class="section-heading__title">
+          {data.title}
+        </h2>
+        <p class="section-heading__lead">{data.description}</p>
+      </header>
+      <ol class="quick-start__steps" role="list">
+        {data.items.map((item, index) => (
+          <li class="quick-start__step">
+            <span class="quick-start__number" aria-hidden="true">
+              0{index + 1}
+            </span>
+            <h3>{item.title}</h3>
+            <div class="quick-start__step-content">
+              <p>{item.description}</p>
+              {index === 0 && (
+                <a
+                  class="link-inline quick-start__resource-link"
+                  href={withBase(data.setupGuideHref)}
+                >
+                  <span>{data.setupGuideLabel}</span>
                   <span aria-hidden="true">→</span>
                 </a>
-              </div>
-            )}
-          </div>
-        </li>
-      ))}
-    </ol>
+              )}
+              {index === 1 && (
+                <div class="quick-start__formats" id="formats">
+                  <p class="quick-start__formats-label" id="formats-title">
+                    {data.formatsLabel}
+                  </p>
+                  <ul class="quick-start__format-list" aria-labelledby="formats-title" role="list">
+                    {data.formats.map((format) => (
+                      <li>
+                        <code>{format}</code>
+                      </li>
+                    ))}
+                  </ul>
+                  <p class="quick-start__formats-note">{data.formatsNote}</p>
+                  <a
+                    class="link-inline quick-start__resource-link"
+                    href={withBase(data.formatsHref)}
+                  >
+                    <span>{data.formatsLinkLabel}</span>
+                    <span aria-hidden="true">→</span>
+                  </a>
+                </div>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
   </div>
 </section>
 
@@ -90,6 +95,11 @@ const { data } = Astro.props;
       border-block-start: 1px solid var(--line-faint);
     }
 
+    /*
+     * Each step reads as one ordered unit: number, title and description group
+     * together. Below 1024px they stack in document order; from 1024px they
+     * become three equal-width columns with a shared top border.
+     */
     .quick-start__step {
       display: grid;
       grid-template-columns: 2.5rem minmax(0, 1fr);
@@ -103,6 +113,7 @@ const { data } = Astro.props;
 
     .quick-start__number {
       display: grid;
+      grid-row: 1 / span 2;
       place-items: center;
       inline-size: 2.5rem;
       block-size: 2.5rem;
@@ -178,18 +189,46 @@ const { data } = Astro.props;
 
     @media (min-width: 48rem) {
       .quick-start__step {
-        grid-template-columns: 2.5rem minmax(0, 0.65fr) minmax(0, 1.35fr);
+        grid-template-columns: 2.5rem minmax(0, 0.5fr) minmax(0, 1fr);
         column-gap: var(--space-8);
-      }
-
-      .quick-start__step h3 {
-        align-self: start;
-        padding-block-start: 0.3rem;
+        align-items: start;
       }
 
       .quick-start__step-content {
         grid-column: 3;
-        padding-block-start: 0.3rem;
+      }
+
+      .quick-start__step h3 {
+        align-self: start;
+        padding-block-start: 0.35rem;
+      }
+    }
+
+    @media (min-width: 64rem) {
+      /*
+       * Three equal-width columns: number/heading pairs share one baseline and
+       * each description sits under its own heading.
+       */
+      .quick-start__steps {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        column-gap: var(--space-8);
+        row-gap: 0;
+        align-items: start;
+        border-block-end: 1px solid var(--line-faint);
+        padding-block-end: var(--space-8);
+      }
+
+      .quick-start__step {
+        grid-template-columns: 2.5rem minmax(0, 1fr);
+        column-gap: var(--space-4);
+        align-content: start;
+        padding-block: var(--space-8);
+        border-block-end: 0;
+      }
+
+      .quick-start__step-content {
+        grid-column: 1 / -1;
+        margin-block-start: var(--space-2);
       }
     }
 

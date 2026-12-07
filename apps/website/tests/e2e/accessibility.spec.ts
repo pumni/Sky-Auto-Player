@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 const routes = ['/', '/faq/', '/vi/', '/vi/faq/'];
@@ -444,11 +444,27 @@ test.describe('accessibility and responsive contracts', () => {
           return {
             documentWidth: document.documentElement.scrollWidth,
             viewportWidth: document.documentElement.clientWidth,
+            /*
+             * Outer rail: every Home band resolves to the one 1280px rail.
+             * `#playback` and `#how-it-works` wrap their content in an inner
+             * `.rail`, so the band's own edge is not the rail.
+             */
             rail: [
               bounds('.home__intro'),
+              bounds('#playback > .rail'),
+              bounds('#how-it-works > .rail'),
+              bounds('.trust-download__layout'),
+            ],
+            /*
+             * Nested product measure: the screenshot, its feature pair, the
+             * playback split and the steps share one deliberately narrower
+             * column inside the rail.
+             */
+            measure: [
+              bounds('#product'),
+              bounds('.home__feature-grid'),
               bounds('.playback-demo__layout'),
               bounds('.quick-start__layout'),
-              bounds('.trust-download__layout'),
             ],
             productImage: bounds('[data-product-image]'),
             hero: bounds('#top'),
@@ -473,9 +489,12 @@ test.describe('accessibility and responsive contracts', () => {
             playbackKeys: bounds('.playback-keyboard'),
             playbackDOMOrder: [
               ...document.querySelectorAll(
-                '#playback .playback-demo__header, #playback .playback-demo__stage, #playback .playback-demo__support',
+                '#playback .playback-demo__header, #playback .playback-demo__stage',
               ),
             ].map((element) => element.className),
+            playbackSupportGrouped: Boolean(
+              document.querySelector('.playback-demo__header .playback-demo__support'),
+            ),
             panel,
             release,
             installation,
@@ -504,53 +523,88 @@ test.describe('accessibility and responsive contracts', () => {
             `${route} ${viewport.width}px rail right`,
           ).toBeLessThanOrEqual(1);
         }
+        /*
+         * Nested measure: the screenshot, its feature pair, the playback split
+         * and the numbered steps share one narrower inner column, so their
+         * vertical edges agree.
+         */
+        const [measureAnchor, ...measureBands] = geometry.measure;
+        for (const aligned of measureBands) {
+          expect(
+            Math.abs(aligned.left - measureAnchor.left),
+            `${route} ${viewport.width}px measure left`,
+          ).toBeLessThanOrEqual(1);
+          expect(
+            Math.abs(aligned.right - measureAnchor.right),
+            `${route} ${viewport.width}px measure right`,
+          ).toBeLessThanOrEqual(1);
+        }
         expect(geometry.playbackDOMOrder).toEqual([
           'playback-demo__header',
           'playback-demo__stage',
-          'playback-demo__support',
         ]);
+        // The dry-run note is grouped with the headline, not an isolated row.
+        expect(geometry.playbackSupportGrouped).toBe(true);
         expect(geometry.playbackKeys.top).toBeGreaterThan(geometry.playbackTimeline.bottom);
         expect(geometry.productSelector.bottom).toBeLessThanOrEqual(geometry.productImage.top);
         expect(geometry.steps).toHaveLength(3);
-        if (viewport.width >= 1440) expect(product.width).toBeCloseTo(1280, 0);
+        if (viewport.width >= 1440) expect(measureAnchor.width).toBeCloseTo(1200, 0);
         if (viewport.width >= 1024) {
-          expect(geometry.product.left).toBeGreaterThan(geometry.hero.right);
+          // Centred stacking: the hero sits above the wide screenshot.
+          expect(geometry.hero.bottom).toBeLessThanOrEqual(geometry.product.top);
           const navCenter = (geometry.navigation.left + geometry.navigation.right) / 2;
           const headerCenter = (geometry.headerRail.left + geometry.headerRail.right) / 2;
           expect(Math.abs(navCenter - headerCenter)).toBeLessThanOrEqual(1);
           expect(geometry.playbackStage.left).toBeGreaterThan(geometry.playbackHeader.right);
-          expect(geometry.playbackSupport.top).toBeGreaterThanOrEqual(
-            geometry.playbackHeader.bottom,
-          );
+          expect(geometry.playbackSupport.top).toBeLessThanOrEqual(geometry.playbackHeader.bottom);
         } else {
           expect(geometry.product.top).toBeGreaterThan(geometry.hero.bottom);
-          expect(geometry.playbackHeader.bottom).toBeLessThanOrEqual(geometry.playbackStage.top);
-          expect(geometry.playbackSupport.top).toBeGreaterThanOrEqual(
-            geometry.playbackStage.bottom + 20,
-          );
+          // Narrow: copy, then the instrument panel — support stays with the copy.
+          expect(geometry.playbackSupport.bottom).toBeLessThanOrEqual(geometry.playbackStage.top);
+          expect(geometry.playbackSupport.top).toBeGreaterThanOrEqual(geometry.playbackHeader.top);
         }
 
         const [firstStep, secondStep, thirdStep] = geometry.steps;
         for (let index = 1; index < geometry.steps.length; index += 1) {
-          expect(geometry.steps[index].row.top).toBeGreaterThan(geometry.steps[index - 1].row.top);
-          expect(geometry.steps[index].row.top).toBeGreaterThanOrEqual(
-            geometry.steps[index - 1].row.bottom,
-          );
+          const previous = geometry.steps[index - 1];
+          const current = geometry.steps[index];
+          if (viewport.width >= 1024) {
+            // Three side-by-side columns share one top edge.
+            expect(current.row.top).toBeCloseTo(previous.row.top, 0);
+          } else {
+            expect(current.row.top).toBeGreaterThan(previous.row.top);
+            expect(current.row.top).toBeGreaterThanOrEqual(previous.row.bottom);
+          }
         }
         for (const step of geometry.steps) {
-          expect(step.number.left).toBeCloseTo(firstStep.number.left, 0);
+          if (viewport.width < 1024) {
+            expect(step.number.left).toBeCloseTo(firstStep.number.left, 0);
+          }
           expect(step.heading.left).toBeGreaterThan(step.number.right);
           expect(step.heading.top).toBeGreaterThanOrEqual(step.row.top);
           expect(step.heading.bottom).toBeLessThanOrEqual(step.row.bottom);
           expect(step.content.bottom).toBeLessThanOrEqual(step.row.bottom);
         }
-        if (viewport.width >= 768) {
+        if (viewport.width >= 1024) {
+          // Three equal-width columns: each column groups its own number,
+          // heading and description, and the columns share one top edge.
+          for (const step of geometry.steps.slice(1)) {
+            expect(Math.abs(step.row.top - firstStep.row.top)).toBeLessThanOrEqual(1);
+            expect(step.row.left).toBeGreaterThan(firstStep.row.right - 1);
+          }
+          for (const step of geometry.steps) {
+            expect(step.content.left).toBeCloseTo(step.row.left, 0);
+            expect(step.content.top).toBeGreaterThanOrEqual(step.heading.bottom);
+          }
+        } else if (viewport.width >= 768) {
+          // Wide stacked steps: number, heading and description read as one row.
           for (const step of geometry.steps.slice(1)) {
             expect(Math.abs(step.heading.left - firstStep.heading.left)).toBeLessThanOrEqual(1);
             expect(Math.abs(step.content.left - firstStep.content.left)).toBeLessThanOrEqual(1);
           }
           expect(firstStep.content.left).toBeGreaterThan(firstStep.heading.right);
         } else {
+          // Narrow stacked steps: description sits under the heading.
           for (const step of geometry.steps) {
             expect(Math.abs(step.content.left - step.heading.left)).toBeLessThanOrEqual(1);
             expect(step.content.top).toBeGreaterThanOrEqual(step.heading.bottom + 8);
@@ -629,12 +683,13 @@ test.describe('accessibility and responsive contracts', () => {
       }
     }
   });
-  test('both locales expose a meaningful portion of the real preview on the opening fold', async ({
+  test('both locales expose one wide Workbench capture under a centred hero on the opening fold', async ({
     page,
   }) => {
     const viewports = [
       { width: 1440, height: 900, minVisible: 180 },
-      { width: 1024, height: 768, minVisible: 120 },
+      { width: 1366, height: 768, minVisible: 120 },
+      { width: 1024, height: 768, minVisible: 100 },
       { width: 390, height: 844, minVisible: 100 },
     ];
     for (const route of ['/', '/vi/']) {
@@ -643,6 +698,9 @@ test.describe('accessibility and responsive contracts', () => {
         await page.goto(`/Sky-Auto-Player${route}`);
         await page.evaluate(() => document.fonts.ready);
         const image = page.locator('[data-product-image]');
+        // Exactly one product image, and it is the expanded Workbench capture.
+        await expect(page.locator('[data-product-image]')).toHaveCount(1);
+        await expect(image).toHaveAttribute('src', /desktop-workbench-expanded/);
         await expect
           .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
           .toBe(1366);
@@ -651,44 +709,51 @@ test.describe('accessibility and responsive contracts', () => {
           const rect = (selector: string) =>
             document.querySelector(selector)!.getBoundingClientRect();
           const hero = rect('#top');
-          const risk = rect('.hero__risk');
           const action = rect('.hero__primary');
           const secondary = rect('.hero__secondary');
+          const meta = rect('.hero__meta');
+          const risk = rect('.hero__risk');
           const preview = rect('[data-product-image]');
-          const selector = rect('.product-showcase__head');
-          const product = rect('#product');
+          const heading = rect('.product-showcase__head');
           return {
             centerOffset: (hero.left + hero.right - preview.left - preview.right) / 2,
             previewWidth: preview.width,
             previewHeight: preview.height,
             visible: Math.max(0, Math.min(preview.bottom, innerHeight) - Math.max(preview.top, 0)),
+            // Copy order stays CTA row, then platform, then risk, all inside the hero.
             openingOrder:
-              action.bottom <= risk.top &&
-              secondary.bottom <= risk.top &&
+              action.bottom <= meta.top &&
+              secondary.bottom <= meta.top &&
+              meta.bottom <= risk.top &&
               risk.bottom <= hero.bottom &&
-              (hero.bottom <= product.top || hero.right <= product.left) &&
-              selector.bottom <= preview.top,
+              hero.bottom <= heading.top &&
+              heading.bottom <= preview.top,
             productOnscreen:
               preview.left >= 0 && preview.right <= document.documentElement.clientWidth,
             heroOnscreen: action.top >= 0 && secondary.top >= 0 && risk.bottom <= innerHeight,
-            buttons: [...document.querySelectorAll('[data-product-view]')].map(
-              (button) => button.getBoundingClientRect().height,
-            ),
+            heroCentered:
+              // Centred within the content box (the body excludes the scrollbar).
+              Math.abs(hero.left + hero.right - document.body.clientWidth) / 2 <= 1,
           };
         });
         expect(geometry.openingOrder).toBe(true);
         expect(geometry.heroOnscreen).toBe(true);
         expect(geometry.productOnscreen).toBe(true);
-        if (width < 1024) expect(geometry.centerOffset).toBeCloseTo(0, 1);
-        else expect(geometry.centerOffset).toBeLessThan(0);
+        expect(geometry.heroCentered).toBe(true);
+        // Hero and figure share one centred column at every width.
+        expect(geometry.centerOffset).toBeCloseTo(0, 1);
         expect(geometry.previewWidth / geometry.previewHeight).toBeCloseTo(1366 / 768, 2);
         expect(geometry.visible).toBeGreaterThanOrEqual(minVisible);
         if (width === 1440) {
-          expect(geometry.previewWidth).toBeGreaterThanOrEqual(640);
-          expect(geometry.previewWidth).toBeLessThanOrEqual(800);
+          // The screenshot is the dominant visual, not a side panel.
+          expect(geometry.previewWidth).toBeGreaterThanOrEqual(1000);
+          expect(geometry.previewWidth).toBeLessThanOrEqual(1200);
         }
-        expect(geometry.buttons).toHaveLength(3);
-        for (const button of geometry.buttons) expect(button).toBeGreaterThanOrEqual(44);
+        if (width === 390) {
+          // Narrow: the frame fills the rail, minus its gutter and inset.
+          expect(geometry.previewWidth).toBeGreaterThanOrEqual(330);
+          expect(geometry.previewWidth).toBeLessThanOrEqual(390 - 32);
+        }
       }
     }
   });
@@ -709,445 +774,145 @@ test.describe('accessibility and responsive contracts', () => {
     expect(dimensions.heroBottom).toBeGreaterThan(0);
   });
 
-  test('player view selector commits only the latest loaded preview and keeps links in sync', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.route('**/desktop-song-detail-browser-preview-1366x768.png', async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      await route.continue();
-    });
-    await page.goto('/Sky-Auto-Player/');
-    const group = page.getByRole('group', { name: 'Choose a player view' });
-    const image = page.locator('[data-product-image]');
-    const fullSize = page.locator('[data-product-full-size]');
-    await expect(group).toBeVisible();
-    await expect(group.getByRole('button')).toHaveCount(3);
-    const library = group.getByRole('button', { name: 'Library' });
-    await expect(library).toHaveAttribute('aria-pressed', 'true');
-    await expect(library).toHaveCSS('min-height', '44px');
+  /*
+   * Retired contract: the product showcase used to be a hydrated React island
+   * with a three-way view selector, pending/error/retry states and per-view
+   * fallback links. The spec now requires exactly one screenshot of the
+   * expanded Workbench as a plain static figure. These tests describe that
+   * contract: one image, one full-size link, truthful browser-mock provenance,
+   * no selector, no hydration, and no JavaScript dependency.
+   */
+  for (const locale of [
+    {
+      route: '/',
+      caption:
+        'One window, all three panes: browse the library, pick a song and review its sheet details before playback.',
+      fullSize: 'Full size',
+    },
+    {
+      route: '/vi/',
+      caption:
+        'Một cửa sổ, cả ba khung: duyệt thư viện, chọn bài và xem chi tiết sheet trước khi phát.',
+      fullSize: 'Xem ảnh đầy đủ',
+    },
+  ]) {
+    test(`${locale.route} Workbench figure is one static image with truthful provenance`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`/Sky-Auto-Player${locale.route}`);
+      const showcase = page.locator('#product');
+      await expect(showcase).toHaveCount(1);
+      await expect(showcase.getByRole('heading', { level: 2 })).toBeVisible();
 
-    /*
-     * Retired contract: the old selector drew selection as a 2px underline on a
-     * transparent button with square corners. The unified segmented control
-     * draws selection as a filled accent surface with a solid border and
-     * rounded corners, inside a bordered group. These checks describe that
-     * shape without pinning the raw palette: the selected item differs in
-     * background from an unselected sibling, keeps identical border geometry,
-     * and both stay at the 44px target.
-     */
-    const selectedStyle = await library.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return {
-        radius: style.borderTopLeftRadius,
-        borderWidth: style.borderTopWidth,
-        borderStyle: style.borderTopStyle,
-        background: style.backgroundColor,
-      };
-    });
-    const siblingStyle = await group
-      .getByRole('button', { name: 'Song details' })
-      .evaluate((element) => {
-        const style = getComputedStyle(element);
-        return {
-          borderWidth: style.borderTopWidth,
-          borderStyle: style.borderTopStyle,
-          background: style.backgroundColor,
-        };
-      });
-    expect(selectedStyle.radius).toBe('6px');
-    expect(selectedStyle.borderStyle).toBe('solid');
-    expect(selectedStyle.background).not.toBe(siblingStyle.background);
-    expect(selectedStyle.borderWidth).toBe(siblingStyle.borderWidth);
-    expect(selectedStyle.borderStyle).toBe(siblingStyle.borderStyle);
-    await expect(group).toHaveCSS('border-top-style', 'solid');
-    await expect(group).toHaveCSS('border-top-width', '1px');
-    await expect(image).toHaveAttribute('src', /desktop-library-browser-preview-1366x768\.png/);
-    await expect(image).toHaveAttribute('alt', /song library/);
-    await expect(fullSize).toHaveAttribute('href', /desktop-library-browser-preview-1366x768\.png/);
+      // Exactly one product image, and no hidden duplicate previews.
+      await expect(showcase.locator('img')).toHaveCount(1);
+      const image = page.locator('[data-product-image]');
+      await expect(image).toBeVisible();
+      await expect(image).toHaveAttribute(
+        'src',
+        /\/assets\/images\/desktop-workbench-expanded-browser-preview-1366x768\.webp$/,
+      );
+      await expect(image).toHaveAttribute('width', '1366');
+      await expect(image).toHaveAttribute('height', '768');
+      await expect(image).toHaveAttribute('loading', 'eager');
+      await expect(image).toHaveAttribute('fetchpriority', 'high');
 
-    await group.getByRole('button', { name: 'Song details' }).click();
-    const settings = group.getByRole('button', { name: 'Playback settings' });
-    await settings.click();
-    await expect(settings).toHaveAttribute('aria-pressed', 'true');
-    await expect(image).toHaveAttribute(
-      'src',
-      /desktop-settings-playback-browser-preview-1366x768\.png/,
-    );
-    await page.waitForTimeout(350);
-    await expect(image).toHaveAttribute(
-      'src',
-      /desktop-settings-playback-browser-preview-1366x768\.png/,
-    );
+      // The alt text names the three panes that are open in one window.
+      const alt = (await image.getAttribute('alt')) ?? '';
+      for (const pane of ['Library Navigator', 'Track Browser', 'Inspector']) {
+        expect(alt, locale.route).toContain(pane);
+      }
+      expect(alt, locale.route).toMatch(/Blue Bird/);
+      expect(alt, locale.route).toMatch(/browser mock/i);
 
-    await group.getByRole('button', { name: 'Library' }).click();
-    await expect(group.getByRole('button', { name: 'Library' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await page.waitForTimeout(350);
-    await expect(image).toHaveAttribute('src', /desktop-library-browser-preview-1366x768\.png/);
-    await expect(page.locator('[data-product-caption]')).toHaveText(
-      'Search bundled songs, save favorites and organize playlists.',
-    );
+      // Caption and provenance are plain text, not controls.
+      await expect(page.locator('[data-product-caption]')).toHaveText(locale.caption);
+      const provenance = page.locator('.product-showcase__provenance');
+      await expect(provenance).toHaveText(/not a native capture|không phải ảnh chụp ứng dụng/);
+      await expect(provenance).toHaveText(/Sample data|Dữ liệu mẫu/);
 
-    await group.getByRole('button', { name: 'Song details' }).click();
-    await expect(group.getByRole('button', { name: 'Song details' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect(group.getByRole('button', { name: 'Library' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
-    await expect(image).toHaveAttribute('src', /desktop-song-detail-browser-preview-1366x768\.png/);
-    await expect(image).toHaveAttribute('alt', /selected example song and its sheet details/);
-    await expect(page.locator('[data-product-caption]')).toHaveText(
-      'Review sheet compatibility before playback. Blue Bird is selected in this preview.',
-    );
-    await expect(fullSize).toHaveAttribute(
-      'href',
-      /desktop-song-detail-browser-preview-1366x768\.png/,
-    );
-    await expect
-      .poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth))
-      .toBeGreaterThan(0);
-    await settings.focus();
-    await page.keyboard.press('Enter');
-    await expect(settings).toHaveAttribute('aria-pressed', 'true');
-    await expect(image).toHaveAttribute(
-      'src',
-      /desktop-settings-playback-browser-preview-1366x768\.png/,
-    );
-    await expect(fullSize).toHaveAttribute(
-      'href',
-      /desktop-settings-playback-browser-preview-1366x768\.png/,
-    );
-    await expect(page.locator('[data-product-caption]')).toHaveText(
-      'Adjust playback defaults and key-hold duration.',
-    );
-    /*
-     * Selected state is a filled accent surface with a solid border, not the
-     * retired 2px underline. Compare against the committed sibling so the check
-     * describes contrast of the selection, not a raw palette value.
-     */
-    const settingsStyle = await settings.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return { borderStyle: style.borderTopStyle, background: style.backgroundColor };
-    });
-    const settingsSibling = await group
-      .getByRole('button', { name: 'Library' })
-      .evaluate((element) => getComputedStyle(element).backgroundColor);
-    expect(settingsStyle.borderStyle).toBe('solid');
-    expect(settingsStyle.background).not.toBe(settingsSibling);
-    const focusStyle = await settings.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return {
-        outlineStyle: style.outlineStyle,
-        outlineWidth: Number.parseFloat(style.outlineWidth),
-      };
-    });
-    expect(focusStyle.outlineStyle).not.toBe('none');
-    expect(focusStyle.outlineWidth).toBeGreaterThanOrEqual(2);
-    await page.emulateMedia({ forcedColors: 'active' });
-    const forcedColors = await settings.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return {
-        active: matchMedia('(forced-colors: active)').matches,
-        outlined: style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) > 0,
-        outlineColor: style.outlineColor,
-        baseline: getComputedStyle(element.parentElement!).boxShadow,
-      };
-    });
-    expect(forcedColors.active).toBe(true);
-    expect(forcedColors.outlined).toBe(true);
-    expect(forcedColors.outlineColor).not.toBe('rgba(0, 0, 0, 0)');
-    expect(forcedColors.baseline).toBe('none');
-  });
-
-  async function observePreviewLoads(page: Page) {
-    await page.addInitScript(() => {
-      window.Image = class extends Image {
-        constructor() {
-          super();
-          const observe = (event: Event) => {
-            document.documentElement.dataset.previewTestEvent = event.type + ':' + this.src;
-          };
-          this.addEventListener('load', observe);
-          this.addEventListener('error', observe);
-        }
-      };
+      // Exactly one accessible full-size link to the same screenshot.
+      const fullSize = page.locator('[data-product-full-size]');
+      await expect(fullSize).toHaveCount(1);
+      await expect(fullSize).toHaveAccessibleName(new RegExp(locale.fullSize));
+      await expect(fullSize).toHaveAttribute(
+        'href',
+        /\/assets\/images\/desktop-workbench-expanded-browser-preview-1366x768\.webp$/,
+      );
+      expect(await image.getAttribute('src')).toBe(await fullSize.getAttribute('href'));
     });
   }
 
-  function openingGeometry(page: Page) {
-    return page.locator('.hero__primary, [data-product-image]').evaluateAll((elements) =>
-      elements.map((element) => {
-        const { x, y, width, height } = element.getBoundingClientRect();
-        return [x + scrollX, y + scrollY, width, height];
-      }),
-    );
-  }
-
-  test('slow preview keeps the committed view and cancels when it is reselected', async ({
+  test('the product figure ships no selector, fallback links, or preview state machinery', async ({
     page,
   }) => {
-    await observePreviewLoads(page);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    let release!: () => void;
-    const response = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    try {
-      await page.route('**/desktop-song-detail-browser-preview-1366x768.png', async (route) => {
-        await response;
-        await route.continue();
-      });
-      await page.goto('/Sky-Auto-Player/vi/');
-      const group = page.getByRole('group', { name: 'Chọn giao diện trình phát' });
-      const library = group.getByRole('button', { name: 'Thư viện' });
-      const detail = group.getByRole('button', { name: 'Chi tiết bài' });
-      const geometry = await openingGeometry(page);
-      await detail.click();
-      await expect(page.locator('[data-product-status]')).toHaveText('Đang tải ảnh xem trước…');
-      await expect(detail).toHaveAttribute('data-pending', '');
-      /*
-       * Retired contract: a pending load was drawn as a dashed 2px bottom
-       * underline. The unified segmented control marks pending with a dashed
-       * border around the whole item, and the pending item is not the selected
-       * one. (Background is not asserted: the pointer is still hovering the
-       * item it just clicked, so hover tint is legitimately present.)
-       */
-      await expect(detail).toHaveCSS('border-top-style', 'dashed');
-      const pendingStyle = await detail.evaluate((element) => {
-        const style = getComputedStyle(element);
-        return {
-          style: style.borderTopStyle,
-          pressed: element.getAttribute('aria-pressed'),
-        };
-      });
-      expect(pendingStyle.style).toBe('dashed');
-      expect(pendingStyle.pressed).toBe('false');
-      await expect(library).toHaveAttribute('aria-pressed', 'true');
-      await expect(detail).toHaveAttribute('aria-pressed', 'false');
-      await expect(page.locator('[data-product-image]')).toHaveAttribute('src', /desktop-library/);
-      await expect(page.locator('[data-product-full-size]')).toHaveAttribute(
-        'href',
-        /desktop-library/,
-      );
-      expect(await openingGeometry(page)).toEqual(geometry);
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await library.click();
-      await expect(page.locator('[data-product-status]')).toBeEmpty();
-      release();
-      await expect(page.locator('html')).toHaveAttribute(
-        'data-preview-test-event',
-        /load:.*desktop-song-detail/,
-      );
-      await expect(library).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.locator('[data-product-status]')).toBeEmpty();
-    } finally {
-      release();
-    }
-  });
-
-  test('a failed eager preview offers a focused retry and commits all image metadata', async ({
-    page,
-  }) => {
-    const source = '**/desktop-library-browser-preview-1366x768.png';
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.route(source, (route) => route.abort());
     await page.goto('/Sky-Auto-Player/');
-    await page.evaluate(() => document.fonts.ready);
-    const library = page.getByRole('button', { name: 'Library' });
-    const fallback = page.locator('.product-showcase__fallback');
-    const status = page.locator('[data-product-status]');
-    const image = page.locator('[data-product-image]');
-    await expect(status).toHaveText(/preview could not load/);
-    await expect(library).toHaveAttribute('aria-pressed', 'false');
-    await expect(fallback.getByRole('link', { name: 'Library' })).toBeVisible();
-    const geometry = await openingGeometry(page);
-    await page.unroute(source);
-    let release!: () => void;
-    const response = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await page.route(source, async (route) => {
-      await response;
-      await route.continue();
-    });
-    try {
-      await library.click();
-      await expect(status).toHaveText('Loading preview…');
-      await fallback.getByRole('link', { name: 'Library' }).focus();
-      release();
-      await expect(library).toHaveAttribute('aria-pressed', 'true');
-      await expect(library).toBeFocused();
-      await expect(fallback).toBeHidden();
-      await expect(status).toBeEmpty();
-      await expect
-        .poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth))
-        .toBe(1366);
-      await expect(image).toHaveAttribute('src', /desktop-library/);
-      await expect(image).toHaveAttribute('alt', /song library/);
-      await expect(page.locator('[data-product-caption]')).toHaveText(
-        'Search bundled songs, save favorites and organize playlists.',
-      );
-      await expect(page.locator('[data-product-full-size]')).toHaveAttribute(
-        'href',
-        /desktop-library/,
-      );
-      expect(await openingGeometry(page)).toEqual(geometry);
-    } finally {
-      release();
-    }
+    const showcase = page.locator('#product');
+    await expect(showcase.locator('[data-product-view]')).toHaveCount(0);
+    await expect(showcase.getByRole('group')).toHaveCount(0);
+    await expect(showcase.getByRole('button')).toHaveCount(0);
+    await expect(showcase.locator('[data-product-status]')).toHaveCount(0);
+    await expect(showcase.locator('.product-showcase__fallback')).toHaveCount(0);
+    await expect(showcase.locator('.product-showcase__controls')).toHaveCount(0);
+    // One link only: the full-size escape hatch.
+    await expect(showcase.getByRole('link')).toHaveCount(1);
   });
 
-  test('persisted pagehide cancels pending preview errors and preserves controls on return', async ({
+  test('no canonical route hydrates a React island or loads a React bundle', async ({
+    request,
     page,
   }) => {
-    await observePreviewLoads(page);
-    let release!: () => void;
-    const response = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const source = '**/desktop-settings-playback-browser-preview-1366x768.png';
-    await page.route(source, async (route) => {
-      await response;
-      await route.abort();
-    });
-    try {
+    for (const route of ['/', '/vi/', '/faq/', '/guides/', '/guides/windows-setup/']) {
+      await page.goto(`/Sky-Auto-Player${route}`);
+      await expect(page.locator('astro-island')).toHaveCount(0);
+      const scripts = await page
+        .locator('script[src]')
+        .evaluateAll((nodes) => nodes.map((node) => (node as HTMLScriptElement).src));
+      for (const src of scripts) {
+        expect(src, `${route} ${src}`).not.toMatch(/react|jsx|client\./i);
+      }
+    }
+    const response = await request.get(
+      '/Sky-Auto-Player/assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp',
+    );
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-type']).toContain('image/webp');
+  });
+
+  test('the product capture keeps its 1366x768 ratio and stays inside its frame at every width', async ({
+    page,
+  }) => {
+    for (const width of [320, 390, 768, 1024, 1366, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
       await page.goto('/Sky-Auto-Player/');
-      const settings = page.getByRole('button', { name: 'Playback settings' });
-      const status = page.locator('[data-product-status]');
-      await settings.click();
-      await expect(status).toHaveText('Loading preview…');
-      await page.evaluate(() =>
-        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })),
-      );
-      release();
-      await expect(page.locator('html')).toHaveAttribute(
-        'data-preview-test-event',
-        /error:.*desktop-settings/,
-      );
-      await page.evaluate(() =>
-        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })),
-      );
-      await expect(status).toBeEmpty();
-      await expect(page.locator('.product-showcase__fallback')).toBeHidden();
-      await expect(page.getByRole('button', { name: 'Library' })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      await page.unroute(source);
-      await settings.click();
-      await expect(settings).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.locator('[data-product-image]')).toHaveAttribute('src', /desktop-settings/);
-    } finally {
-      release();
+      await page.evaluate(() => document.fonts.ready);
+      const metrics = await page.evaluate(() => {
+        const image = document.querySelector<HTMLImageElement>('[data-product-image]')!;
+        const box = image.getBoundingClientRect();
+        const frame = image.closest('.product-showcase__frame')!.getBoundingClientRect();
+        return {
+          naturalWidth: image.naturalWidth,
+          naturalHeight: image.naturalHeight,
+          box: { left: box.left, right: box.right, width: box.width, height: box.height },
+          frame: { left: frame.left, right: frame.right },
+          documentWidth: document.documentElement.scrollWidth,
+          viewport: document.documentElement.clientWidth,
+        };
+      });
+      expect(metrics.naturalWidth).toBe(1366);
+      expect(metrics.naturalHeight).toBe(768);
+      expect(metrics.box.width / metrics.box.height).toBeCloseTo(1366 / 768, 2);
+      // The image sits inside its frame with no clipping or overflow.
+      expect(metrics.box.left).toBeGreaterThanOrEqual(metrics.frame.left - 1);
+      expect(metrics.box.right).toBeLessThanOrEqual(metrics.frame.right + 1);
+      expect(metrics.documentWidth).toBeLessThanOrEqual(metrics.viewport + 1);
+      if (width >= 1366) {
+        // At desktop widths the capture is the dominant visual on the page.
+        expect(metrics.box.width).toBeGreaterThanOrEqual(1000);
+        expect(metrics.box.width).toBeLessThanOrEqual(1200);
+      }
     }
-  });
-
-  test('failed capture selection preserves the current image and accessible selection', async ({
-    page,
-  }) => {
-    await page.route('**/desktop-settings-playback-browser-preview-1366x768.png', (route) =>
-      route.abort(),
-    );
-    await page.goto('/Sky-Auto-Player/');
-    const group = page.getByRole('group', { name: 'Choose a player view' });
-    const image = page.locator('[data-product-image]');
-    await page.evaluate(() => document.fonts.ready);
-    const geometry = await openingGeometry(page);
-    await group.getByRole('button', { name: 'Playback settings' }).click();
-    await expect(group.getByRole('button', { name: 'Library' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect(image).toHaveAttribute('src', /desktop-library-browser-preview-1366x768\.png/);
-    await expect(image).toHaveAttribute('alt', /song library/);
-    await expect(page.locator('[data-product-full-size]')).toHaveAttribute(
-      'href',
-      /desktop-library-browser-preview-1366x768\.png/,
-    );
-    await expect(page.locator('[data-product-caption]')).toHaveText(
-      'Search bundled songs, save favorites and organize playlists.',
-    );
-    await expect(page.locator('[data-product-status]')).toHaveText(/preview could not load/);
-    await expect(page.locator('.product-showcase__fallback')).toBeVisible();
-    await expect(
-      page.locator('.product-showcase__fallback').getByRole('link', { name: 'Playback settings' }),
-    ).toHaveAttribute('href', /desktop-settings-playback-browser-preview-1366x768\.png/);
-
-    expect(await openingGeometry(page)).toEqual(geometry);
-    await group.getByRole('button', { name: 'Library' }).click();
-    await expect(page.locator('[data-product-status]')).toBeEmpty();
-    await expect(page.locator('.product-showcase__fallback')).toBeHidden();
-    await group.getByRole('button', { name: 'Playback settings' }).click();
-    await expect(page.locator('[data-product-status]')).toHaveText(/preview could not load/);
-    await page.unroute('**/desktop-settings-playback-browser-preview-1366x768.png');
-    await group.getByRole('button', { name: 'Playback settings' }).click();
-    await expect(group.getByRole('button', { name: 'Playback settings' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await expect(page.locator('[data-product-status]')).toBeEmpty();
-    await expect(page.locator('.product-showcase__fallback')).toBeHidden();
-  });
-
-  test('Vietnamese player view selector has compact localized names and selected captions', async ({
-    page,
-  }) => {
-    await page.goto('/Sky-Auto-Player/vi/');
-    const group = page.getByRole('group', { name: 'Chọn giao diện trình phát' });
-    await expect(group.getByRole('button', { name: 'Thư viện' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    const details = group.getByRole('button', { name: 'Chi tiết bài' });
-    await expect(details).toHaveAccessibleName('Chi tiết bài');
-    await details.click();
-    await expect(page.locator('[data-product-image]')).toHaveAttribute(
-      'alt',
-      /bài hát mẫu đã chọn và chi tiết sheet/,
-    );
-    await expect(page.locator('[data-product-caption]')).toHaveText(
-      'Kiểm tra khả năng tương thích trước khi phát. Ảnh minh họa đang chọn Blue Bird.',
-    );
-    await expect(page.locator('[data-product-full-size]')).toHaveAttribute(
-      'href',
-      /desktop-song-detail-browser-preview-1366x768\.png/,
-    );
-  });
-
-  test('the desktop browser preview remains contained and the site favicon contract is visible', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/Sky-Auto-Player/');
-    const image = page.locator('[data-product-image]');
-    await expect(image).toHaveJSProperty('complete', true);
-    const metrics = await image.evaluate((element) => {
-      const imageElement = element as HTMLImageElement;
-      const box = imageElement.getBoundingClientRect();
-      const frame = imageElement.closest('.product-showcase')!.getBoundingClientRect();
-      return {
-        naturalWidth: imageElement.naturalWidth,
-        naturalHeight: imageElement.naturalHeight,
-        insideFrame: box.left >= frame.left && box.right <= frame.right + 1,
-      };
-    });
-    expect(metrics.naturalWidth).toBe(1366);
-    expect(metrics.naturalHeight).toBe(768);
-    expect(metrics.insideFrame).toBe(true);
-    await expect(page.locator('link[rel="icon"][type="image/png"][sizes="16x16"]')).toHaveAttribute(
-      'href',
-      /favicon-16x16\.png/,
-    );
-    await expect(page.locator('link[rel="icon"][type="image/png"][sizes="32x32"]')).toHaveAttribute(
-      'href',
-      /favicon-32x32\.png/,
-    );
   });
 
   test('one playback timeline synchronizes its event, timestamp, keys, and accessible progress', async ({
@@ -1447,16 +1212,18 @@ test.describe('accessibility and responsive contracts', () => {
     await expect(page.locator('.menu-toggle')).toBeHidden();
     await expect(page.locator('.site-nav')).toHaveCSS('position', 'static');
     /*
-     * Without JavaScript the React island never hydrates, so `data-enhanced` is
-     * absent and the wrapper around the toggle group stays hidden; the direct
-     * fallback links are the path.
+     * The product figure is static markup: without JavaScript the one image,
+     * its caption, its provenance and its full-size link are all still there.
      */
-    await expect(page.locator('.product-showcase__controls')).toBeHidden();
-    await expect(page.locator('.product-showcase__fallback a')).toHaveCount(3);
-    await expect(page.locator('[data-product-image]')).toHaveAttribute(
+    const image = page.locator('[data-product-image]');
+    await expect(image).toHaveCount(1);
+    await expect(image).toHaveAttribute(
       'src',
-      /desktop-library-browser-preview-1366x768\.png/,
+      /\/assets\/images\/desktop-workbench-expanded-browser-preview-1366x768\.webp$/,
     );
+    await expect(page.locator('[data-product-caption]')).toBeVisible();
+    await expect(page.locator('.product-showcase__provenance')).toBeVisible();
+    await expect(page.locator('[data-product-full-size]')).toBeVisible();
     await expect(page.locator('[data-demo-controls]')).toBeHidden();
     await expect(page.locator('[data-demo-event]')).toHaveCount(3);
     await expect(page.locator('[data-demo-event="0"]')).toHaveAttribute('aria-current', 'step');

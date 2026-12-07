@@ -37,16 +37,18 @@ const sourceText = sourceFiles.map((path) => readFileSync(path, 'utf8')).join('\
 
 test('English and Vietnamese homepage data keep every section structurally aligned', () => {
   expect(valueShape(homeEn)).toEqual(valueShape(homeVi));
-  expect(homeEn.product.views.map((view) => view.label)).toEqual([
-    'Library',
-    'Song details',
-    'Playback settings',
-  ]);
-  expect(homeVi.product.views.map((view) => view.label)).toEqual([
-    'Thư viện',
-    'Chi tiết bài',
-    'Thiết lập phát',
-  ]);
+  expect(homeEn.product.shot.src).toBe(homeVi.product.shot.src);
+  expect(homeEn.product.shot.src).toBe(
+    '/assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp',
+  );
+  expect(homeEn.product.shot.width).toBe(1366);
+  expect(homeEn.product.shot.height).toBe(768);
+  expect(homeEn.product.shot.alt).toMatch(/Library Navigator/);
+  expect(homeEn.product.shot.alt).toMatch(/Track Browser/);
+  expect(homeEn.product.shot.alt).toMatch(/Inspector/);
+  expect(homeVi.product.shot.alt).toMatch(/Library Navigator/);
+  expect(homeVi.product.shot.alt).toMatch(/Track Browser/);
+  expect(homeVi.product.shot.alt).toMatch(/Inspector/);
   expect(homeEn.quickStart.items).toHaveLength(3);
   expect(homeVi.quickStart.items).toHaveLength(3);
   expect(homeEn.trust.supportLinks.map((link) => link.href)).toEqual([
@@ -212,9 +214,10 @@ test('every shared foundation token is reachable from a live consumer', () => {
 test('the cascade order and dark fallback palette resolve before the optional OKLCH override', () => {
   const tokens = readFileSync(new URL('../../src/styles/tokens.css', import.meta.url), 'utf8');
   const entry = readFileSync(new URL('../../src/styles/site.css', import.meta.url), 'utf8');
-  expect(entry).toMatch(
-    /@layer reset, tokens, theme, base, layout, patterns, components, utilities;/,
-  );
+  expect(entry).toMatch(/@layer reset, tokens, base, layout, patterns, components, utilities;/);
+  // The retired Tailwind theme/utility generator must not come back.
+  expect(entry).not.toMatch(/tailwindcss|\@source|\@theme/);
+  expect(tokens).not.toMatch(/@theme/);
   expect(tokens.indexOf('--graphite-950: #111315')).toBeLessThan(tokens.indexOf('@supports'));
   expect(tokens.indexOf('--background: var(--graphite-950)')).toBeLessThan(
     tokens.indexOf('@supports'),

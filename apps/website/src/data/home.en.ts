@@ -20,11 +20,7 @@ export const homeEn: HomeContent = {
   },
   product: {
     title: 'Explore the player',
-    selectorLabel: 'Choose a player view',
     fullSizeLabel: 'Full size',
-    fallbackLabel: 'Open another player view',
-    pendingMessage: 'Loading preview…',
-    errorMessage: 'The preview could not load. Try again or open it directly.',
     captureNote:
       'Desktop interface preview · Sample data · Rendered in browser, not a native capture',
     features: [
@@ -39,27 +35,14 @@ export const homeEn: HomeContent = {
           'Inspect sheet details, choose supported tracks or pitch where available, and review possible conversion losses.',
       },
     ],
-    views: [
-      {
-        label: 'Library',
-        alt: 'Browser mock preview of the desktop song library with example songs and a playlist sidebar.',
-        caption: 'Search bundled songs, save favorites and organize playlists.',
-        src: '/assets/images/desktop-library-browser-preview-1366x768.png',
-      },
-      {
-        label: 'Song details',
-        alt: 'Browser mock preview of a selected example song and its sheet details in the desktop interface.',
-        caption:
-          'Review sheet compatibility before playback. Blue Bird is selected in this preview.',
-        src: '/assets/images/desktop-song-detail-browser-preview-1366x768.png',
-      },
-      {
-        label: 'Playback settings',
-        alt: 'Browser mock preview of the desktop playback settings with example data.',
-        caption: 'Adjust playback defaults and key-hold duration.',
-        src: '/assets/images/desktop-settings-playback-browser-preview-1366x768.png',
-      },
-    ],
+    shot: {
+      alt: 'Browser mock preview of the desktop Workbench window with the Library Navigator, Track Browser and docked Inspector open together, showing the selected example song Blue Bird and its sheet details.',
+      caption:
+        'One window, all three panes: browse the library, pick a song and review its sheet details before playback.',
+      src: '/assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp',
+      width: 1366,
+      height: 768,
+    },
   },
   playback: {
     kicker: 'Playback & timing',

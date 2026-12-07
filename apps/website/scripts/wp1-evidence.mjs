@@ -193,41 +193,15 @@ try {
     await page.goto(joinUrl(baseUrl, '/guides/how-it-works/'), { waitUntil: 'networkidle' });
   });
 
-  // Product selector: hover, then focus.
-  await capture('state-selector-hover-1440x900.png', async (page) => {
+  // Product figure: hover, then focus on the one full-size link.
+  await capture('state-figure-hover-1440x900.png', async (page) => {
     await page.goto(joinUrl(baseUrl, '/'), { waitUntil: 'networkidle' });
-    await page.locator('[data-product-view="1"]').hover();
+    await page.locator('[data-product-full-size]').hover();
   });
 
-  await capture('state-selector-focus-1440x900.png', async (page) => {
+  await capture('state-figure-focus-1440x900.png', async (page) => {
     await page.goto(joinUrl(baseUrl, '/'), { waitUntil: 'networkidle' });
-    await page.locator('[data-product-view="1"]').focus();
-  });
-
-  // Preview pending: hold the image response.
-  await capture('state-preview-pending-1440x900.png', async (page) => {
-    await page.route('**/desktop-song-detail-browser-preview-1366x768.png', () => {});
-    await page.goto(joinUrl(baseUrl, '/'), { waitUntil: 'networkidle' });
-    await page.locator('[data-product-view="1"]').click();
-    await page.locator('[data-product-status]').waitFor({ state: 'visible' });
-  });
-
-  // Preview error: abort the image.
-  await capture('state-preview-error-1440x900.png', async (page) => {
-    await page.route('**/desktop-song-detail-browser-preview-1366x768.png', (route) =>
-      route.abort(),
-    );
-    await page.goto(joinUrl(baseUrl, '/'), { waitUntil: 'networkidle' });
-    await page.locator('[data-product-view="1"]').click();
-    await page.locator('[data-product-status]').waitFor({ state: 'visible' });
-    await page.waitForTimeout(200);
-  });
-
-  // Preview selected (detail view committed).
-  await capture('state-preview-selected-1440x900.png', async (page) => {
-    await page.goto(joinUrl(baseUrl, '/'), { waitUntil: 'networkidle' });
-    await page.locator('[data-product-view="1"]').click();
-    await page.locator('[data-product-view="1"][aria-pressed="true"]').waitFor();
+    await page.locator('[data-product-full-size]').focus();
   });
 
   // FAQ item open.
@@ -262,8 +236,6 @@ try {
     'state-motion-1440x900.png',
     async (page) => {
       await page.goto(joinUrl(baseUrl, '/'), { waitUntil: 'networkidle' });
-      await page.locator('[data-product-view="1"]').click();
-      await page.locator('[data-product-view="1"][aria-pressed="true"]').waitFor();
     },
     { reducedMotion: 'no-preference' },
   );

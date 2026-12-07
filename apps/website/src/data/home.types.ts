@@ -15,22 +15,19 @@ export interface HomeContent {
   };
   product: {
     title: string;
-    selectorLabel: string;
     fullSizeLabel: string;
-    fallbackLabel: string;
-    pendingMessage: string;
-    errorMessage: string;
     captureNote: string;
     features: readonly [
       { title: string; description: string },
       { title: string; description: string },
     ];
-    views: {
-      label: string;
+    shot: {
       alt: string;
       caption: string;
       src: string;
-    }[];
+      width: number;
+      height: number;
+    };
   };
   quickStart: {
     eyebrow: string;

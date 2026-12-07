@@ -96,4 +96,15 @@
     border-block-start: 1px solid var(--line-faint);
     margin: 0;
   }
+
+  /*
+   * Deliberate nested measure for the Home product chapters. The site keeps one
+   * global 1280px rail; the screenshot, its feature pair, the playback split
+   * and the chapters around them share this narrower inner column so their
+   * vertical edges agree instead of each band picking its own width.
+   */
+  .measure {
+    inline-size: min(100%, var(--rail-product));
+    margin-inline: auto;
+  }
 }

@@ -2,24 +2,8 @@
  * Design tokens — single semantic source of truth.
  *
  * Raw palette values appear once, in `:root`. Semantic roles map onto them and
- * are the only names component styles use. The `@theme inline` block exposes
- * the roles that Tailwind utilities need to the generator, so a utility such as
- * `bg-card` compiles to `background-color: var(--card)` and no literal value is
- * ever duplicated. Roles that no utility references stay out of `@theme` and
- * are consumed directly by the hand-written recipe classes.
+ * are the only names component styles use, so no literal value is duplicated.
  */
-
-@theme inline {
-  --color-card: var(--card);
-  --color-foreground: var(--foreground);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-border: var(--border);
-  --color-control-border: var(--control-border);
-  --color-ring: var(--ring);
-
-  --radius-control: 0.5rem;
-}
 
 /*
  * Metric-matched fallback for the load window.
@@ -41,6 +25,12 @@
  *
  * The face is `local()` only, so it adds no font asset and no second typeface
  * choice — it is the pre-swap shape of the one UI font.
+ *
+ * The match is exact at regular weight only: bold Inter is ~3.7% wider than
+ * bold Arial and this face declares no weight range, so bold headings can still
+ * reflow on the swap. The one break-sensitive bold string is the narrow hero
+ * headline; `Hero.astro` pins its accent line below 640px so its height is the
+ * same in both faces.
  */
 @font-face {
   font-family: 'Inter Fallback';
@@ -65,7 +55,6 @@
     --gold-300: #f1d19a;
     --gold-200: #ffe2b0;
     --sky-300: #cbdde6;
-    --red-300: #f2a8a8;
 
     /* Semantic roles — one canonical value each. */
     --background: var(--graphite-950);
@@ -84,7 +73,6 @@
     --control-border: var(--ink-400);
     --ring: var(--sky-300);
     --info: var(--sky-300);
-    --destructive: var(--red-300);
 
     /* Quiet divider derived from the foreground so it scales with contrast. */
     --line-faint: rgb(243 242 239 / 10%);
@@ -122,6 +110,9 @@
 
     /* Layout rail. */
     --rail-max: 80rem;
+    /* Nested Home content column: the screenshot, its features, playback and
+     * the remaining Home chapters share this one narrower measure. */
+    --rail-product: 75rem;
     --gutter: 1rem;
     /* Section rhythm: 40–56px below 768px, 64–96px from 1024px. */
     --section-gap: clamp(2.5rem, 7vw, 3.5rem);

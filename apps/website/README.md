@@ -21,45 +21,57 @@ Run from this directory:
     bun run verify:seo
     bun run test:e2e
 
-The production build is written to `dist/`. Functional tests cover routing, metadata, accessibility, responsive layout, the product view selector, playback behavior, and static fallbacks.
+The production build is written to `dist/`. Functional tests cover routing, metadata, accessibility, responsive layout, the single static Workbench figure, playback behavior, and static fallbacks.
 
 ## Shared site foundation
 
-One stylesheet entry, `src/styles/site.css`, declares the single cascade order in the project — `reset, tokens, theme, base, layout, patterns, components, utilities` — then pulls in Tailwind CSS v4's theme and utility generators and the hand-written layers. Tailwind Preflight is deliberately omitted; the project keeps its own reset. Utility generation scans only `src/components/ui/**/*.tsx` (`source(none)` plus one explicit `@source`), so Astro markup stays on the shared recipe classes.
+One stylesheet entry, `src/styles/site.css`, declares the single cascade order in the project — `reset, tokens, base, layout, patterns, components, utilities` — then pulls in the hand-written layers. There is no utility generator and no component framework runtime: the retired React island, Base UI `ToggleGroup`, and Tailwind theme/utility scanning were removed with the feature they served.
 
-`src/styles/tokens.css` is the one semantic source of truth. Raw palette values appear once; semantic roles map onto them and are the only names component styles use. Its `@theme inline` block exposes just the roles that Tailwind utilities consume, so `bg-card` compiles to `background-color: var(--card)` and no literal value is duplicated. It also declares the metric-matched `Inter Fallback` face described below.
+`src/styles/tokens.css` is the one semantic source of truth. Raw palette values appear once; semantic roles map onto them and are the only names component styles use, so no literal value is duplicated. It also declares the metric-matched `Inter Fallback` face described below.
 
-Astro component styles belong to the `components` layer. Shared layout primitives (`.rail`, `.section`, `.page-heading`, `.section-heading`) live in `layout.css`; shared controls and patterns (`.btn`, `.link-inline`, `.link-card`, `.card`, `.badge`, `.callout`, `.disclosure`, `.nav-link`, `.skip-link`, `.prose`) live in `components.css`. There is one rail: a single 1280px maximum with 16/24/32px gutters, and one section rhythm, `--section-gap` (40–56px below 1024px, 64–96px above).
+Astro component styles belong to the `components` layer. Shared layout primitives (`.rail`, `.measure`, `.section`, `.page-heading`, `.section-heading`) live in `layout.css`; shared controls and patterns (`.btn`, `.link-inline`, `.link-card`, `.card`, `.badge`, `.callout`, `.disclosure`, `.nav-link`, `.skip-link`, `.prose`) live in `components.css`. There is one global rail — a single 1280px maximum with 16/24/32px gutters — and one deliberate nested `--rail-product` (1200px) measure that the Home product story shares. One section rhythm, `--section-gap`, applies throughout (40–56px below 1024px, 64–96px above).
 
 The shared header and footer are rendered by `BaseLayout` on every route, in one markup model: the same three-column bar and the same `.site-menu` element, which is `display: contents` on desktop and becomes the disclosure panel below the breakpoint. No link is duplicated between modes. Navigation chrome copy is typed in `src/data/navigation.ts` and localized there for both locales; homepage copy stays in `src/data/home.en.ts` and `src/data/home.vi.ts`. Keep both locale shapes aligned and check product claims against their owning desktop, security, and distribution contracts.
 
-Only the Home product view selector is a React island (`@astrojs/react`, `client:load`). It is a shadcn/ui Base UI `ToggleGroup` source component in `src/components/ui/toggle-group.tsx`, and it is the only place Tailwind utility classes are authored. Guide and FAQ routes ship no React runtime.
+No route ships a React runtime, hydration island, or utility-class generator. The Home product figure is static Astro markup; guide and FAQ routes are static as well. Functional JavaScript is limited to the inline navigation disclosure and the playback demonstration.
 
 ### Font loading and fragment stability
 
 `font-display: swap` paints a fallback face until Inter arrives. `tokens.css` declares a metric-matched `Inter Fallback` face (`local()` Arial/Helvetica/Liberation Sans at `size-adjust: 106.44%`) and puts it directly after Inter in `--font-body`. Matching advance widths keeps pre-swap line breaking, so the swap does not change the height of content above a fragment target and scroll anchoring leaves the scroll position alone. Without the face, a no-JavaScript deep link such as `/guides/windows-setup/#adding-songs` settled 53px above its clearance; with it the link settles at the 80px scroll padding in 5/5 cold runs. The face adds no font asset and no second typeface.
 
+That match holds for regular weight only: bold Inter is about 3.7% wider than bold Arial, so a **bold** heading can still reflow on the swap. The narrow hero headline is the one break-sensitive case, because "Your music." and the gold phrase sit within a few pixels of their wrap boundary. Below 640px `.hero__title-accent` is pinned to its own line, which is where the headline already wraps in both faces, so the headline height is identical before and after the swap and `/#product` no longer settles above its clearance. Above that breakpoint the headline stays on one line and needs no pinning.
+
 ## Homepage
 
-`src/components/home/HomePage.astro` composes the Home bands in order: the product-first Hero and preview in one shared opening, the feature explanations, playback demonstration, getting started, and installation, safety and help. The visible targets `#top`, `#product`, `#playback`, `#how-it-works`, `#formats`, `#technical`, `#timing-model`, and `#faq-preview` remain stable.
+`src/components/home/HomePage.astro` composes the Home bands in order: a centred Hero, the single Workbench screenshot with its feature explanations, playback demonstration, getting started, and installation, safety and help. The visible targets `#top`, `#product`, `#playback`, `#how-it-works`, `#formats`, `#technical`, `#timing-model`, and `#faq-preview` remain stable.
 
-The product view selector is a single-select segmented control. The visible view changes only after the requested image has successfully loaded; the committed view stays visible while a new preview loads; slow requests show a localized status; failed requests, including initial load failure, surface an accessible status plus retry and direct image links; reselecting the committed view cancels a pending request. The static markup ships the default image and direct links, and the control row's height is reserved so hydration does not shift the preview. The playback demonstration and its browser behavior share the fixed three-event model in `src/data/playback-demo.ts`; it has one timeline, one elapsed display, one key grid, and user-triggered controls. Its static markup remains useful without JavaScript.
+The product showcase is a plain Astro figure: exactly one `<img>`, one `<figcaption>`, and one full-size link. It has no selector, no hydration, no pending/error/retry state machinery, and no fallback gallery. The image ships explicit intrinsic `width`/`height` (1366 × 768), `loading="eager"`, `fetchpriority="high"`, and `object-fit: contain`, so the native markup and the direct link work without JavaScript. The playback demonstration and its browser behavior share the fixed three-event model in `src/data/playback-demo.ts`; it has one timeline, one elapsed display, one key grid, and user-triggered controls. Its static markup remains useful without JavaScript.
+
+The playback band groups its dry-run note with the headline inside the existing 5/7 split rather than as a separate full-width grid row, so the copy balances the instrument panel. The getting-started band uses three equal-width numbered columns from 1024px and stacked ordered rows below; the security panel keeps release on the left, installation on the right, and account safety as one full-width row.
 
 The page scroll container owns fragment clearance through `scroll-padding-block-start`, which follows the compact and sticky header breakpoint. Same-document fragment focus is handled once in `BaseLayout`, so a target that receives focus also lands below the sticky header. The header script owns the disclosure: it sets `data-nav-viewport` from the media query, and when the viewport crosses into desktop while focus is on the menu control it moves focus to the first navigation link. The static header keeps CSS-only navigation.
 
 The guide architecture figure uses one ordered list for the visual flow and its text equivalent, including the process boundary.
 
-Product images are browser mock previews of published stable desktop source, not native Tauri captures or gameplay evidence. They use example data and are named `desktop-*-browser-preview-1366x768.png`; the screenshot source and method are recorded below. The older `docs/ui` capture manifest names a different desktop tree and was not reused.
+Product images are browser mock previews of published stable desktop source, not native Tauri captures or gameplay evidence. They use example data; the current Home capture is one expanded-Workbench screenshot named `desktop-workbench-expanded-browser-preview-1366x768.webp`, and its source and method are recorded below. The older `docs/ui` capture manifest names a different desktop tree and was not reused.
 
 ### Homepage screenshot provenance
 
-| Asset                                                                         | View              | Resolution |
-| ----------------------------------------------------------------------------- | ----------------- | ---------- |
-| `public/assets/images/desktop-library-browser-preview-1366x768.png`           | Library           | 1366 × 768 |
-| `public/assets/images/desktop-song-detail-browser-preview-1366x768.png`       | Song detail       | 1366 × 768 |
-| `public/assets/images/desktop-settings-playback-browser-preview-1366x768.png` | Playback settings | 1366 × 768 |
+| Asset                                                                           | Content                                                                                                                                         | Resolution | Bytes  |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ------ |
+| `public/assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp` | One Workbench window: Library Navigator (expanded), Track Browser, docked Inspector on Details for Blue Bird, title bar and Player Dock visible | 1366 × 768 | 40,128 |
+| `public/assets/images/desktop-library-browser-preview-1366x768.png`             | Library view (legacy, compatibility/source only)                                                                                                | 1366 × 768 | 56,925 |
+| `public/assets/images/desktop-song-detail-browser-preview-1366x768.png`         | Song detail view (legacy, compatibility/source only)                                                                                            | 1366 × 768 | 70,517 |
+| `public/assets/images/desktop-settings-playback-browser-preview-1366x768.png`   | Playback settings view (legacy, compatibility/source only)                                                                                      | 1366 × 768 | 92,280 |
 
-The previews were captured from published stable tag `v4.5.0` at source commit `17c3e72729bd03c1f1a46be534494d7f887a1ea8` (desktop tree `e3464e35d84b67325634f7a65de108c69f4a9954`). In a detached worktree, the desktop Vite and Playwright Chromium visual evidence harness used its deterministic browser mock bridge at 1366 × 768. The views show the sample library, Blue Bird with Inspector Details open, and the Playback page of Settings. The capture exercised browser UI only.
+The Home capture comes from published stable tag **`v4.7.0`** at source commit `55b8884115ecfd9cd756ff08715b2af7d29938a4` (desktop tree `14b9d30bfb2395097d978bfc5946bb5fe58bf7cf`). It was taken in a detached worktree checked out at that tag, using the desktop Playwright Chromium visual-evidence harness against its deterministic browser mock bridge — no desktop source edits, no native input, no game interaction.
+
+- Capture state: `localStorage['sky.ui.workbench.v5'] = {"version":5,"navigatorPreference":"expanded","expandedNavigatorWidth":240,"utilityWidth":320,"utilityOpen":true}`; URL `/?mockPlaybackDurationMs=120000&mockStartDelayMs=10`; Blue Bird selected; Inspector Details tab; Playback idle ("Selected"); pointer parked at `(0, 0)`.
+- Tool / command: `node scripts/run-e2e.mjs tests/e2e/tmp-workbench-capture.spec.ts --reporter=line` from `apps/desktop` in the worktree (owned Vite server; `PLAYWRIGHT_BASE_URL` set by the harness).
+- Viewport: 1366 × 768 at DPR 1. Single rendered UI state; no collage, montage, or stitched panes.
+- Verified geometry: document scroll size exactly 1366 × 768, title bar 40px tall at `y=0`, navigator 240px, track browser 790px, Inspector 320px docked at `x=1042`, Player Dock 76px tall at `y=688`, graphite palette, dark colour mode, zero open dialogs.
+- Format: lossless WebP, encoded from the captured PNG with `sharp` and verified pixel-identical to the source before publication. Only format optimisation was applied — no cropping, resizing, or pixel rearrangement.
+- Provenance: browser mock with sample data, not a native screenshot; all three panes are open in the one window.
 
 ## Release destinations
 

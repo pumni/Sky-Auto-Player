@@ -21,11 +21,7 @@ export const homeVi: HomeContent = {
   },
   product: {
     title: 'Khám phá trình phát',
-    selectorLabel: 'Chọn giao diện trình phát',
     fullSizeLabel: 'Xem ảnh đầy đủ',
-    fallbackLabel: 'Mở giao diện trình phát khác',
-    pendingMessage: 'Đang tải ảnh xem trước…',
-    errorMessage: 'Không tải được ảnh xem trước. Hãy thử lại hoặc mở ảnh trực tiếp.',
     captureNote:
       'Giao diện minh họa · Dữ liệu mẫu · Mô phỏng trong trình duyệt, không phải ảnh chụp ứng dụng',
     features: [
@@ -40,26 +36,14 @@ export const homeVi: HomeContent = {
           'Kiểm tra khả năng tương thích của sheet, chọn bè nhạc hoặc cao độ khi được hỗ trợ và xem những phần có thể bị mất khi chuyển đổi.',
       },
     ],
-    views: [
-      {
-        label: 'Thư viện',
-        alt: 'Ảnh xem trước bằng browser mock của thư viện bài hát desktop với bài hát mẫu và thanh bên danh sách phát.',
-        caption: 'Tìm bài trong thư viện, lưu bài yêu thích và sắp xếp danh sách phát.',
-        src: '/assets/images/desktop-library-browser-preview-1366x768.png',
-      },
-      {
-        label: 'Chi tiết bài',
-        alt: 'Ảnh xem trước bằng browser mock của bài hát mẫu đã chọn và chi tiết sheet trên giao diện desktop.',
-        caption: 'Kiểm tra khả năng tương thích trước khi phát. Ảnh minh họa đang chọn Blue Bird.',
-        src: '/assets/images/desktop-song-detail-browser-preview-1366x768.png',
-      },
-      {
-        label: 'Thiết lập phát',
-        alt: 'Ảnh xem trước bằng browser mock của thiết lập phát nhạc desktop với dữ liệu mẫu.',
-        caption: 'Điều chỉnh tùy chọn mặc định và thời gian giữ phím.',
-        src: '/assets/images/desktop-settings-playback-browser-preview-1366x768.png',
-      },
-    ],
+    shot: {
+      alt: 'Ảnh xem trước bằng browser mock của cửa sổ Workbench desktop với Library Navigator, Track Browser và Inspector đang mở cùng lúc, hiển thị bài hát mẫu Blue Bird đã chọn và chi tiết sheet.',
+      caption:
+        'Một cửa sổ, cả ba khung: duyệt thư viện, chọn bài và xem chi tiết sheet trước khi phát.',
+      src: '/assets/images/desktop-workbench-expanded-browser-preview-1366x768.webp',
+      width: 1366,
+      height: 768,
+    },
   },
   playback: {
     kicker: 'Điều khiển phát nhạc',

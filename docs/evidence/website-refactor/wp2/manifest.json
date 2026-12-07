@@ -1,0 +1,645 @@
+[
+  {
+    "name": "home-1366x768-en.png",
+    "route": "/",
+    "width": 1366,
+    "height": 768,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 1366,
+    "documentWidth": 1351,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1351,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 225.5,
+      "width": 900,
+      "height": 288.1
+    },
+    "figure": {
+      "top": 466.3,
+      "left": 75.5,
+      "width": 1200,
+      "height": 714.1
+    },
+    "image": {
+      "top": 475.3,
+      "left": 84.5,
+      "width": 1182,
+      "height": 664.5
+    }
+  },
+  {
+    "name": "home-1366x768-vi.png",
+    "route": "/vi/",
+    "width": 1366,
+    "height": 768,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 1366,
+    "documentWidth": 1351,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1351,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 225.5,
+      "width": 900,
+      "height": 288.1
+    },
+    "figure": {
+      "top": 466.3,
+      "left": 75.5,
+      "width": 1200,
+      "height": 714.1
+    },
+    "image": {
+      "top": 475.3,
+      "left": 84.5,
+      "width": 1182,
+      "height": 664.5
+    }
+  },
+  {
+    "name": "home-1440x900-en.png",
+    "route": "/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 262.5,
+      "width": 900,
+      "height": 289.6
+    },
+    "figure": {
+      "top": 468.7,
+      "left": 112.5,
+      "width": 1200,
+      "height": 714.1
+    },
+    "image": {
+      "top": 477.7,
+      "left": 121.5,
+      "width": 1182,
+      "height": 664.5
+    }
+  },
+  {
+    "name": "home-1440x900-vi.png",
+    "route": "/vi/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 262.5,
+      "width": 900,
+      "height": 289.6
+    },
+    "figure": {
+      "top": 468.7,
+      "left": 112.5,
+      "width": 1200,
+      "height": 714.1
+    },
+    "image": {
+      "top": 477.7,
+      "left": 121.5,
+      "width": 1182,
+      "height": 664.5
+    }
+  },
+  {
+    "name": "home-full-1440-en.png",
+    "route": "/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": true,
+    "scrollY": 0,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 262.5,
+      "width": 900,
+      "height": 289.6
+    },
+    "figure": {
+      "top": 468.7,
+      "left": 112.5,
+      "width": 1200,
+      "height": 714.1
+    },
+    "image": {
+      "top": 477.7,
+      "left": 121.5,
+      "width": 1182,
+      "height": 664.5
+    }
+  },
+  {
+    "name": "home-full-1440-vi.png",
+    "route": "/vi/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": true,
+    "scrollY": 0,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 262.5,
+      "width": 900,
+      "height": 289.6
+    },
+    "figure": {
+      "top": 468.7,
+      "left": 112.5,
+      "width": 1200,
+      "height": 714.1
+    },
+    "image": {
+      "top": 477.7,
+      "left": 121.5,
+      "width": 1182,
+      "height": 664.5
+    }
+  },
+  {
+    "name": "home-390x844-en.png",
+    "route": "/",
+    "width": 390,
+    "height": 844,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 390,
+    "documentWidth": 375,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 375,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 16,
+      "width": 343,
+      "height": 398.5
+    },
+    "figure": {
+      "top": 571.5,
+      "left": 16,
+      "width": 343,
+      "height": 306.5
+    },
+    "image": {
+      "top": 577.5,
+      "left": 22,
+      "width": 331,
+      "height": 186.1
+    }
+  },
+  {
+    "name": "home-390x844-vi.png",
+    "route": "/vi/",
+    "width": 390,
+    "height": 844,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 390,
+    "documentWidth": 375,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 375,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 16,
+      "width": 343,
+      "height": 316.9
+    },
+    "figure": {
+      "top": 531.5,
+      "left": 16,
+      "width": 343,
+      "height": 286.9
+    },
+    "image": {
+      "top": 537.5,
+      "left": 22,
+      "width": 331,
+      "height": 186.1
+    }
+  },
+  {
+    "name": "home-320x844-en.png",
+    "route": "/",
+    "width": 320,
+    "height": 844,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 320,
+    "documentWidth": 320,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 320,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 16,
+      "width": 288,
+      "height": 398.5
+    },
+    "figure": {
+      "top": 613.1,
+      "left": 16,
+      "width": 288,
+      "height": 275.5
+    },
+    "image": {
+      "top": 619.1,
+      "left": 22,
+      "width": 276,
+      "height": 155.2
+    }
+  },
+  {
+    "name": "guides-hub-1440x900-en.png",
+    "route": "/guides/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": null,
+    "figure": null,
+    "image": null
+  },
+  {
+    "name": "guides-hub-1440x900-vi.png",
+    "route": "/vi/guides/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": null,
+    "figure": null,
+    "image": null
+  },
+  {
+    "name": "guides-hub-390x844-en.png",
+    "route": "/guides/",
+    "width": 390,
+    "height": 844,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 390,
+    "documentWidth": 375,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 375,
+      "height": 65
+    },
+    "hero": null,
+    "figure": null,
+    "image": null
+  },
+  {
+    "name": "faq-1440x900-en.png",
+    "route": "/faq/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": null,
+    "figure": null,
+    "image": null
+  },
+  {
+    "name": "faq-390x844-en.png",
+    "route": "/faq/",
+    "width": 390,
+    "height": 844,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 390,
+    "documentWidth": 375,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 375,
+      "height": 65
+    },
+    "hero": null,
+    "figure": null,
+    "image": null
+  },
+  {
+    "name": "article-1440x900-en.png",
+    "route": "/guides/windows-setup/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": null,
+    "figure": null,
+    "image": null
+  },
+  {
+    "name": "article-390x844-en.png",
+    "route": "/guides/windows-setup/",
+    "width": 390,
+    "height": 844,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 390,
+    "documentWidth": 375,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 375,
+      "height": 65
+    },
+    "hero": null,
+    "figure": null,
+    "image": null
+  },
+  {
+    "name": "workbench-image-1366x768.png",
+    "route": "/",
+    "width": 1366,
+    "height": 900,
+    "fullPage": false,
+    "scrollY": 280,
+    "viewportWidth": 1366,
+    "documentWidth": 1351,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1351,
+      "height": 65
+    },
+    "hero": {
+      "top": -183,
+      "left": 225.5,
+      "width": 900,
+      "height": 288.1
+    },
+    "figure": {
+      "top": 186.3,
+      "left": 75.5,
+      "width": 1200,
+      "height": 714.1
+    },
+    "image": {
+      "top": 195.3,
+      "left": 84.5,
+      "width": 1182,
+      "height": 664.5
+    }
+  },
+  {
+    "name": "workbench-image-390x844.png",
+    "route": "/",
+    "width": 390,
+    "height": 844,
+    "fullPage": false,
+    "scrollY": 34,
+    "viewportWidth": 390,
+    "documentWidth": 375,
+    "header": {
+      "top": -34,
+      "left": 0,
+      "width": 375,
+      "height": 65
+    },
+    "hero": {
+      "top": 63,
+      "left": 16,
+      "width": 343,
+      "height": 398.5
+    },
+    "figure": {
+      "top": 537.5,
+      "left": 16,
+      "width": 343,
+      "height": 306.5
+    },
+    "image": {
+      "top": 543.5,
+      "left": 22,
+      "width": 331,
+      "height": 186.1
+    }
+  },
+  {
+    "name": "product-link-hover-1440x900.png",
+    "route": "/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 262.5,
+      "width": 900,
+      "height": 289.6
+    },
+    "figure": {
+      "top": 468.7,
+      "left": 112.5,
+      "width": 1200,
+      "height": 714.1
+    },
+    "image": {
+      "top": 477.7,
+      "left": 121.5,
+      "width": 1182,
+      "height": 664.5
+    }
+  },
+  {
+    "name": "product-link-focus-1440x900.png",
+    "route": "/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 262.5,
+      "width": 900,
+      "height": 289.6
+    },
+    "figure": {
+      "top": 468.7,
+      "left": 112.5,
+      "width": 1200,
+      "height": 714.1
+    },
+    "image": {
+      "top": 477.7,
+      "left": 121.5,
+      "width": 1182,
+      "height": 664.5
+    }
+  },
+  {
+    "name": "nav-open-390x844.png",
+    "route": "/",
+    "width": 390,
+    "height": 844,
+    "fullPage": false,
+    "scrollY": 0,
+    "viewportWidth": 390,
+    "documentWidth": 375,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 375,
+      "height": 65
+    },
+    "hero": {
+      "top": 97,
+      "left": 16,
+      "width": 343,
+      "height": 398.5
+    },
+    "figure": {
+      "top": 571.5,
+      "left": 16,
+      "width": 343,
+      "height": 306.5
+    },
+    "image": {
+      "top": 577.5,
+      "left": 22,
+      "width": 331,
+      "height": 186.1
+    }
+  },
+  {
+    "name": "header-sticky-1440x900.png",
+    "route": "/",
+    "width": 1440,
+    "height": 900,
+    "fullPage": false,
+    "scrollY": 2200,
+    "viewportWidth": 1440,
+    "documentWidth": 1425,
+    "header": {
+      "top": 0,
+      "left": 0,
+      "width": 1425,
+      "height": 65
+    },
+    "hero": {
+      "top": -2103,
+      "left": 262.5,
+      "width": 900,
+      "height": 289.6
+    },
+    "figure": {
+      "top": -1731.3,
+      "left": 112.5,
+      "width": 1200,
+      "height": 714.1
+    },
+    "image": {
+      "top": -1722.3,
+      "left": 121.5,
+      "width": 1182,
+      "height": 664.5
+    }
+  }
+]
