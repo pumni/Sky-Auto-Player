@@ -303,7 +303,9 @@ test.describe('accessibility and responsive contracts', () => {
     }
   });
 
-  test('documentation indexes share the Home content measure and page heading', async ({ page }) => {
+  test('documentation indexes share the Home content measure and page heading', async ({
+    page,
+  }) => {
     for (const width of [320, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/Sky-Auto-Player/');
@@ -315,7 +317,9 @@ test.describe('accessibility and responsive contracts', () => {
         await page.evaluate(() => document.fonts.ready);
         const geometry = await page.evaluate(() => {
           const rail = document.querySelector('main .docs-rail')!.getBoundingClientRect();
-          const heading = document.querySelector('main .page-heading__title')!.getBoundingClientRect();
+          const heading = document
+            .querySelector('main .page-heading__title')!
+            .getBoundingClientRect();
           return {
             left: rail.left,
             width: rail.width,
@@ -760,7 +764,7 @@ test.describe('accessibility and responsive contracts', () => {
         }
 
         if (viewport.width >= 768) {
-          expect(geometry.safety.left).toBeGreaterThan(geometry.installation.right);
+          expect(geometry.safety.left).toBeCloseTo(geometry.installation.right, 0);
           expect(geometry.safety.top).toBeCloseTo(geometry.installation.top, 0);
           expect(geometry.safety.width).toBeCloseTo(geometry.installation.width, 0);
         } else {

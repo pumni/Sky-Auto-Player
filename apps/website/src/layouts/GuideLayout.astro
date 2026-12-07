@@ -128,7 +128,9 @@ const structuredData = [
     <header class="rail docs-rail guide-page__header">
       <GuideBreadcrumb locale={locale} guideTitle={guide.title} />
       <p class="guide-page__category">{categoryLabel}</p>
-      <h1 id="guide-title" class="page-heading__title">{guide.title}</h1>
+      <h1 id="guide-title" class="page-heading__title">
+        {guide.title}
+      </h1>
       <p class="page-heading__lead guide-page__summary">{guide.summary}</p>
       <p class="guide-page__updated">
         {isVi ? 'Cập nhật' : 'Updated'}
@@ -136,7 +138,12 @@ const structuredData = [
       </p>
     </header>
 
-    <div class:list={['rail docs-rail guide-page__body', hasTableOfContents && 'guide-page__body--toc']}>
+    <div
+      class:list={[
+        'rail docs-rail guide-page__body',
+        hasTableOfContents && 'guide-page__body--toc',
+      ]}
+    >
       {hasTableOfContents && (
         <aside class="contents-toc guide-page__navigation">
           <details class="disclosure contents-toc__panel guide-toc" open>
@@ -164,7 +171,9 @@ const structuredData = [
               <ol>
                 {visibleHeadings.map((heading) => (
                   <li class:list={[heading.depth === 3 && 'guide-toc__subheading']}>
-                    <a class="nav-link" href={`#${heading.slug}`}>{heading.text}</a>
+                    <a class="nav-link" href={`#${heading.slug}`}>
+                      {heading.text}
+                    </a>
                   </li>
                 ))}
               </ol>
@@ -433,7 +442,6 @@ const structuredData = [
         grid-column: 1;
         grid-row: 1;
       }
-
     }
 
     @media (max-width: 32rem) {

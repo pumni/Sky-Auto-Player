@@ -33,14 +33,13 @@ const { locale, groups } = Astro.props;
         <path d="m6 9 6 6 6-6" />
       </svg>
     </summary>
-    <nav
-      class="contents-toc__nav"
-      aria-label={locale === 'vi' ? 'Chủ đề FAQ' : 'FAQ topics'}
-    >
+    <nav class="contents-toc__nav" aria-label={locale === 'vi' ? 'Chủ đề FAQ' : 'FAQ topics'}>
       <ul role="list">
         {groups.map((group) => (
           <li>
-            <a class="nav-link" href={`#${group.id}`}>{group.label}</a>
+            <a class="nav-link" href={`#${group.id}`}>
+              {group.label}
+            </a>
           </li>
         ))}
       </ul>

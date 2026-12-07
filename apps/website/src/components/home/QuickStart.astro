@@ -24,49 +24,44 @@ const { data } = Astro.props;
         <p class="section-heading__lead">{data.description}</p>
       </header>
       <ol class="quick-start__steps" role="list">
-        {
-          data.items.map((item, index) => (
-            <li class="quick-start__step">
-              <span class="quick-start__number" aria-hidden="true">
-                0{index + 1}
-              </span>
-              <h3>{item.title}</h3>
-              <div class="quick-start__step-content">
-                <p>{item.description}</p>
-                {index === 0 && (
-                  <a
-                    class="link-inline quick-start__resource-link"
-                    href={withBase(data.setupGuideHref)}
-                  >
-                    <span>{data.setupGuideLabel}</span>
-                    <span aria-hidden="true">→</span>
-                  </a>
-                )}
-                {index === 1 && (
-                  <a
-                    class="link-inline quick-start__resource-link"
-                    href={withBase(data.formatsHref)}
-                  >
-                    <span>{data.formatsLinkLabel}</span>
-                    <span aria-hidden="true">→</span>
-                  </a>
-                )}
-              </div>
-            </li>
-          ))
-        }
+        {data.items.map((item, index) => (
+          <li class="quick-start__step">
+            <span class="quick-start__number" aria-hidden="true">
+              0{index + 1}
+            </span>
+            <h3>{item.title}</h3>
+            <div class="quick-start__step-content">
+              <p>{item.description}</p>
+              {index === 0 && (
+                <a
+                  class="link-inline quick-start__resource-link"
+                  href={withBase(data.setupGuideHref)}
+                >
+                  <span>{data.setupGuideLabel}</span>
+                  <span aria-hidden="true">→</span>
+                </a>
+              )}
+              {index === 1 && (
+                <a class="link-inline quick-start__resource-link" href={withBase(data.formatsHref)}>
+                  <span>{data.formatsLinkLabel}</span>
+                  <span aria-hidden="true">→</span>
+                </a>
+              )}
+            </div>
+          </li>
+        ))}
       </ol>
       <div class="quick-start__formats card" id="formats">
         <div class="quick-start__formats-heading">
-          <p class="quick-start__formats-label" id="formats-title">{data.formatsLabel}</p>
+          <p class="quick-start__formats-label" id="formats-title">
+            {data.formatsLabel}
+          </p>
           <ul class="quick-start__format-list" aria-labelledby="formats-title" role="list">
-            {
-              data.formats.map((format) => (
-                <li>
-                  <code>{format}</code>
-                </li>
-              ))
-            }
+            {data.formats.map((format) => (
+              <li>
+                <code>{format}</code>
+              </li>
+            ))}
           </ul>
         </div>
         <p class="quick-start__formats-note">{data.formatsNote}</p>
