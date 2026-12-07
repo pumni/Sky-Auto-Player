@@ -517,7 +517,11 @@ corrected run then passed. Neither excluded attempt contributes timing rows.
   `sky_native_adapters` and its single `Cargo.lock` package edge. The locked
   all-features tree for `sky_native_adapters` passes and contains no such
   dependency; `rg -n 'sky_dispatch_win32' crates/sky_native_adapters` returns
-  no matches. The offline adapter crate check passed before commit.
+  no matches. The architecture guide now describes this crate as owning
+  filesystem/process adapters; its audit accepts the no-edge case while still
+  forbidding `sky_player` and validating any declared dispatch edge as a
+  Windows-only normal dependency. The no-edge fixture is covered by the
+  architecture tests. The offline adapter crate check passed before commit.
 - Removed the obsolete `wp1_matrix` bench target and
   `crates/sky_dispatch_win32/benches/wp1_matrix.rs` (610 lines). The exact
   residual search
@@ -540,10 +544,11 @@ corrected run then passed. Neither excluded attempt contributes timing rows.
 | `cargo tree --locked -e features --all-features -p sky_native_adapters` | Exit 0; no `sky_dispatch_win32` path. |
 | `cargo test --locked --manifest-path Cargo.toml -p sky_player --features test-support --test rt_dispatch_no_alloc -- --test-threads=1` | Exit 0; 8 passed. |
 | `cargo test --locked --manifest-path xtask/Cargo.toml audits::security::tests -- --test-threads=1` | Exit 0; 9 passed, 375 filtered. |
+| `cargo test --locked --manifest-path xtask/Cargo.toml audits::architecture::tests -- --test-threads=1` | Exit 0; 22 passed, 362 filtered. Includes the new adapter no-edge fixture. |
 | `cargo check --locked --manifest-path Cargo.toml -p sky_player -p sky_dispatch_win32 --all-targets --features sky_player/real-input-acceptance` | Exit 0; compile-only. Acceptance was not run. |
 | `pwsh -NoProfile -File scripts/test_qualify_dispatch_core_contracts.ps1` | Exit 0; parser, paired evidence/provenance, lifecycle, cleanup, fail-stop and related fixture contracts passed. |
 | Website with pinned Bun 1.4.4: frozen install, `check`, `lint`, `format:check`, `test:unit`, `build`, `verify:dist`, `verify:seo`, `test:e2e` | All exit 0; 10 unit tests and 117 E2E tests passed; 18 pages built; dist and SEO verification passed (0 SEO errors/warnings). Astro check reported 0 errors, 0 warnings, 1 hint. |
-| `cargo xtask check all` | Run after this append on the exact final tested SHA; its aggregate and nested results are recorded in the top-level WP1-R handoff on PR #713. No CI wait. |
+| `cargo xtask check all` | The first post-evidence run stopped at the architecture leaf (exit 1): its old contract required the now-audited unused dependency. The guide, audit, and fixture were corrected without relaxing player-direction or declared-edge target checks. It is rerun after this append; final aggregate/nested results and tested SHA are recorded in the top-level PR #713 handoff. No CI wait. |
 
 Full worker and foreground result summaries are tracked in this directory;
 full worker traces, command logs, and the invalid foreground pass remain
