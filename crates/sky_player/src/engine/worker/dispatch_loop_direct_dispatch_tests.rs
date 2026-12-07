@@ -838,6 +838,7 @@ fn wp1r_corrected_worker_nonphysical_benchmark_when_enabled() {
 
 const WP1R_FOREGROUND_BLOCKS: usize = 1_000;
 const WP1R_FOREGROUND_CALLS_PER_BLOCK: usize = 16;
+const WP1R_FOREGROUND_WARMUP_CALLS: usize = 256;
 
 fn wp1r_measure_foreground_blocks<F>(
     clock: sky_dispatch_win32::clock::QpcClock,
@@ -890,6 +891,29 @@ fn wp1r_foreground_group(
     clock: sky_dispatch_win32::clock::QpcClock,
 ) -> serde_json::Value {
     let owner_pid = authority.identity().owner_pid;
+    for _ in 0..WP1R_FOREGROUND_WARMUP_CALLS {
+        let _ = clock.now().expect("foreground warmup QPC");
+        assert_eq!(
+            sky_dispatch_win32::focus::current_foreground_window_for_benchmark(),
+            Some(hwnd),
+            "focused project window changed during foreground warmup"
+        );
+        assert_eq!(
+            sky_dispatch_win32::focus::foreground_window_owner_matches(hwnd, owner_pid),
+            sky_dispatch_win32::focus::ForegroundOwnerMatch::Match,
+            "fresh HWND/PID owner match changed during foreground warmup"
+        );
+        assert_eq!(
+            authority.verify_final_process_identity(hwnd, owner_pid),
+            sky_dispatch_win32::focus::WindowIdentityContinuity::Continuous,
+            "retained process liveness check failed during foreground warmup"
+        );
+        assert_eq!(
+            sky_dispatch_win32::input::observe_current_modifier_keys(),
+            sky_dispatch_win32::input::ModifierKeyObservation::NoHeldObserved,
+            "a supported modifier was held during foreground warmup"
+        );
+    }
     let qpc_pair_overhead = wp1r_measure_qpc_pair_overhead(clock);
 
     let f1 = wp1r_measure_foreground_blocks(clock, hwnd, || {
@@ -958,6 +982,7 @@ fn wp1r_foreground_group(
 
     serde_json::json!({
         "load_mode": label,
+        "warmup_calls_per_api": WP1R_FOREGROUND_WARMUP_CALLS,
         "block_count": WP1R_FOREGROUND_BLOCKS,
         "calls_per_block": WP1R_FOREGROUND_CALLS_PER_BLOCK,
         "qpc_frequency_hz": clock.frequency_hz().get(),
@@ -1373,6 +1398,36 @@ fn wp1r_direct_gate_summary(samples: &[serde_json::Value], gate_kind: &str) -> s
     })
 }
 
+fn wp1r_reject_mismatched_expected_owner(hwnd: isize, actual_owner_pid: u32) -> serde_json::Value {
+    let mismatched_expected_pid = if actual_owner_pid == u32::MAX {
+        actual_owner_pid - 1
+    } else {
+        actual_owner_pid + 1
+    };
+    sky_dispatch_win32::focus::reset_foreground_query_count();
+    assert_eq!(
+        sky_dispatch_win32::focus::foreground_window_owner_matches(hwnd, mismatched_expected_pid),
+        sky_dispatch_win32::focus::ForegroundOwnerMatch::Mismatch,
+        "the current project HWND must reject a deliberately mismatched expected owner"
+    );
+    assert_eq!(sky_dispatch_win32::focus::real_foreground_query_count(), 1);
+    assert_eq!(sky_dispatch_win32::focus::owner_query_count(), 1);
+    assert_eq!(sky_dispatch_win32::focus::foreground_query_count(), 1);
+    assert_eq!(
+        sky_dispatch_win32::focus::current_foreground_window_for_benchmark(),
+        Some(hwnd),
+        "mismatch rejection must leave the manually focused project window unchanged"
+    );
+    serde_json::json!({
+        "result": "mismatch_rejected",
+        "mismatch_kind": "wrong_expected_owner_for_same_project_hwnd",
+        "real_foreground_queries": 1,
+        "owner_pid_queries": 1,
+        "physical_sendinput_calls": 0,
+        "included_in_healthy_timing_samples": false,
+    })
+}
+
 #[test]
 fn wp1r_project_window_foreground_and_admission_baseline_when_enabled() {
     if std::env::var_os("SKY_WP1R_FOREGROUND_BENCH").is_none() {
@@ -1432,6 +1487,8 @@ fn wp1r_project_window_foreground_and_admission_baseline_when_enabled() {
     );
     let direct_gate_summaries = ["down_only", "up_only", "mixed"]
         .map(|gate_kind| wp1r_direct_gate_summary(&direct_gate_samples, gate_kind));
+    let mismatched_owner_rejection =
+        wp1r_reject_mismatched_expected_owner(hwnd, authority.identity().owner_pid);
 
     if let Some(raw_dir) = std::env::var_os("SKY_WP1R_FOREGROUND_RAW_DIR") {
         let path = std::path::PathBuf::from(raw_dir).join("foreground-baseline-raw.json");
@@ -1442,6 +1499,7 @@ fn wp1r_project_window_foreground_and_admission_baseline_when_enabled() {
             serde_json::to_vec_pretty(&serde_json::json!({
                 "foreground_groups": groups.clone(),
                 "direct_gate_samples": direct_gate_samples.clone(),
+                "mismatched_owner_rejection": mismatched_owner_rejection.clone(),
             }))
             .expect("serialize foreground raw samples"),
         )
@@ -1459,6 +1517,7 @@ fn wp1r_project_window_foreground_and_admission_baseline_when_enabled() {
             "api_scope": "GetForegroundWindow + exact HWND/PID ownership; no input capture and no physical SendInput",
             "groups": groups,
             "direct_final_gate_samples": direct_gate_summaries,
+            "mismatched_owner_rejection": mismatched_owner_rejection,
             "direct_candidate_gate_seam": "existing ProductionDispatchTestHarness; real retained owner authority, actual foreground and modifiers, mock packet sender",
             "mixed_fallback": "not exercised; all mixed samples passed normal admission with no supported modifier held",
         })
