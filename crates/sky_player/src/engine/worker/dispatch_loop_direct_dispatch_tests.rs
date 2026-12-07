@@ -268,18 +268,32 @@ fn expected_wp1r_packets(case: &str, chord_masks: &[u16], full_mask: u16) -> Vec
     }
 }
 
-fn run_wp1r_worker_case(
-    name: &str,
-    chords: &[OnsetChordInput],
-    scan_codes: &[u16],
+struct Wp1rWorkerCase<'a> {
+    name: &'a str,
+    chords: &'a [OnsetChordInput],
+    scan_codes: &'a [u16],
     hold_us: u64,
     mock_latency_base_us: u64,
     observer: bool,
-    run_order: &str,
+    run_order: &'a str,
     pair_index: usize,
-    load_mode: &str,
+    load_mode: &'a str,
     save_raw: bool,
-) -> serde_json::Value {
+}
+
+fn run_wp1r_worker_case(case: Wp1rWorkerCase<'_>) -> serde_json::Value {
+    let Wp1rWorkerCase {
+        name,
+        chords,
+        scan_codes,
+        hold_us,
+        mock_latency_base_us,
+        observer,
+        run_order,
+        pair_index,
+        load_mode,
+        save_raw,
+    } = case;
     let clock = sky_dispatch_win32::clock::QpcClock::initialize().expect("host QPC");
     let started = clock.now().expect("QPC before mock worker session");
     let process_cpu_started = sky_dispatch_win32::cpu::current_process_cpu_time_us();
@@ -631,18 +645,18 @@ fn wp1r_build_worker_chords(
 
 fn wp1r_calibrated_mixed_interval_us(keys: &[u16], hold_us: u64, load_mode: &str) -> (u64, u64) {
     let calibration_chords = wp1r_build_worker_chords("calibration_single", keys, 1, 0);
-    let calibration = run_wp1r_worker_case(
-        "calibration_single",
-        &calibration_chords,
-        keys,
+    let calibration = run_wp1r_worker_case(Wp1rWorkerCase {
+        name: "calibration_single",
+        chords: &calibration_chords,
+        scan_codes: keys,
         hold_us,
-        25_000,
-        true,
-        "calibration",
-        0,
+        mock_latency_base_us: 25_000,
+        observer: true,
+        run_order: "calibration",
+        pair_index: 0,
         load_mode,
-        false,
-    );
+        save_raw: false,
+    });
     let offset_ticks = calibration["first_send_completion_after_physical_eligibility_ticks"]
         .as_u64()
         .expect("calibration captured first completion offset");
@@ -775,18 +789,18 @@ fn wp1r_corrected_worker_nonphysical_benchmark_when_enabled() {
                 };
                 let chords =
                     wp1r_build_worker_chords(name, keys, WP1R_WORKER_CHORD_COUNT, chord_gap_us);
-                let _ = run_wp1r_worker_case(
+                let _ = run_wp1r_worker_case(Wp1rWorkerCase {
                     name,
-                    &chords,
-                    keys,
+                    chords: &chords,
+                    scan_codes: keys,
                     hold_us,
                     mock_latency_base_us,
                     observer,
-                    "warmup",
-                    0,
+                    run_order: "warmup",
+                    pair_index: 0,
                     load_mode,
-                    false,
-                );
+                    save_raw: false,
+                });
             }
             for pair_index in 0..WP1R_WORKER_PAIR_COUNT {
                 let (chord_gap_us, mock_latency_base_us, calibration_offset_ticks) =
@@ -808,18 +822,18 @@ fn wp1r_corrected_worker_nonphysical_benchmark_when_enabled() {
                 };
                 for (side, observer) in observer_order.into_iter().enumerate() {
                     let run_order = if side == 0 { "A" } else { "B" };
-                    let mut result = run_wp1r_worker_case(
+                    let mut result = run_wp1r_worker_case(Wp1rWorkerCase {
                         name,
-                        &chords,
-                        keys,
+                        chords: &chords,
+                        scan_codes: keys,
                         hold_us,
                         mock_latency_base_us,
                         observer,
                         run_order,
                         pair_index,
                         load_mode,
-                        true,
-                    );
+                        save_raw: true,
+                    });
                     result["authored_interval_us"] = serde_json::json!(chord_gap_us);
                     result["mixed_completion_offset_calibration_ticks"] =
                         serde_json::json!(calibration_offset_ticks);

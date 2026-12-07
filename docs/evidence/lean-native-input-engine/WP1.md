@@ -374,8 +374,10 @@ its values and conclusions are not WP1-R evidence.
   `d95b0efc1382029332755aed1ca3635b9ab6eb0c`). The later `c70b9def` change
   made the outer elapsed and process-CPU field names spell out their existing
   pre-plan through telemetry-extraction interval; it did not change that
-  interval or worker policy. The corrected foreground run passed at
-  `0a8fccbd448623344e547e6405d3bd0123cbbd72`.
+  interval or worker policy. A later clippy-driven refactor grouped the same
+  worker-case parameters into `Wp1rWorkerCase`; it changed argument passing
+  only, not case construction, policy, or timing calculations. The corrected
+  foreground run passed at `0a8fccbd448623344e547e6405d3bd0123cbbd72`.
 
 ### Corrected worker benchmark
 
@@ -548,7 +550,7 @@ corrected run then passed. Neither excluded attempt contributes timing rows.
 | `cargo check --locked --manifest-path Cargo.toml -p sky_player -p sky_dispatch_win32 --all-targets --features sky_player/real-input-acceptance` | Exit 0; compile-only. Acceptance was not run. |
 | `pwsh -NoProfile -File scripts/test_qualify_dispatch_core_contracts.ps1` | Exit 0; parser, paired evidence/provenance, lifecycle, cleanup, fail-stop and related fixture contracts passed. |
 | Website with pinned Bun 1.4.4: frozen install, `check`, `lint`, `format:check`, `test:unit`, `build`, `verify:dist`, `verify:seo`, `test:e2e` | All exit 0; 10 unit tests and 117 E2E tests passed; 18 pages built; dist and SEO verification passed (0 SEO errors/warnings). Astro check reported 0 errors, 0 warnings, 1 hint. |
-| `cargo xtask check all` | The first post-evidence run stopped at the architecture leaf (exit 1): its old contract required the now-audited unused dependency. The guide, audit, and fixture were corrected without relaxing player-direction or declared-edge target checks. The next run passed static and supply-chain, then clippy rejected a nested conditional in the updated guard; that was collapsed into match arms. The 22 architecture tests and warning-denying xtask clippy then passed. A final aggregate run follows this correction; its results and tested SHA are recorded in the top-level PR #713 handoff. No CI wait. |
+| `cargo xtask check all` | The first post-evidence run stopped at the architecture leaf (exit 1): its old contract required the now-audited unused dependency. The guide, audit, and fixture were corrected without relaxing player-direction or declared-edge target checks. The next run passed static and supply-chain, then clippy rejected a nested conditional in the updated guard; that was collapsed into match arms. A later run passed static and per-crate clippy, then workspace clippy found the 10-argument worker benchmark helper; the call data was grouped in `Wp1rWorkerCase` without changing benchmark semantics. The 22 architecture tests, warning-denying xtask clippy, and workspace all-target/all-feature clippy then passed. A final aggregate run follows this correction; its results and tested SHA are recorded in the top-level PR #713 handoff. No CI wait. |
 
 Full worker and foreground result summaries are tracked in this directory;
 full worker traces, command logs, and the invalid foreground pass remain
