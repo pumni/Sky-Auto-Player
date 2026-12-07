@@ -52,7 +52,7 @@ Protocol: warmup equal, >=6 alternating AB/BA pairs per feasible key comparison 
 ### D. WP1 verification commands and handoff
 
 Use repository root canonical pinned commands; inspect test entrypoints before running (no ignored or real-input tests, no physical receiver invocation). Current verification docs are authoritative. Record exact command, exit, test totals, skipped/ignored, reasons, baseline vs introduced issues. Suggested required commands:
-    
+
     node scripts/rust-pin.mjs verify
     cargo fmt --all -- --check
     cargo xtask check rust

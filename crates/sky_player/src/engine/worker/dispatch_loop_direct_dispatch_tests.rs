@@ -1330,7 +1330,11 @@ fn wp1r_measured_direct_gate_sample(
             .expect("cleanup Up candidate");
         wp1r_dispatch_unmeasured_candidate(&mut harness, cleanup);
     } else if gate_kind == "mixed" {
-        let cleanup_offset_us = hold_us * 2 + 2_000;
+        // The normal mixed admission can shift the synthetic scheduler's release
+        // deadline slightly past the nominal onset-plus-hold boundary. Keep the
+        // unmeasured cleanup well beyond that boundary so setup never treats a
+        // valid production Wait as a failed Up candidate.
+        let cleanup_offset_us = hold_us * 2 + 5_000;
         let due = epoch
             .checked_add_duration(
                 clock
