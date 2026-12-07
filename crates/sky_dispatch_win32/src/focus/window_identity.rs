@@ -12,6 +12,9 @@ std::thread_local! {
     static GET_PROCESS_TIMES_CALL_COUNT: std::cell::Cell<u64> = const {
         std::cell::Cell::new(0)
     };
+    static PROCESS_WAIT_CALL_COUNT: std::cell::Cell<u64> = const {
+        std::cell::Cell::new(0)
+    };
     static PROCESS_LIVENESS_CHECK_COUNT: std::cell::Cell<u64> = const {
         std::cell::Cell::new(0)
     };
@@ -22,6 +25,7 @@ pub fn reset_process_identity_counts_for_test() {
     FINAL_PROCESS_IDENTITY_CHECK_COUNT.with(|count| count.set(0));
     GET_PROCESS_TIMES_CALL_COUNT.with(|count| count.set(0));
     PROCESS_LIVENESS_CHECK_COUNT.with(|count| count.set(0));
+    PROCESS_WAIT_CALL_COUNT.with(|count| count.set(0));
 }
 
 #[cfg(feature = "test-support")]
@@ -37,6 +41,11 @@ pub fn get_process_times_call_count_for_test() -> u64 {
 #[cfg(feature = "test-support")]
 pub fn process_liveness_check_count_for_test() -> u64 {
     PROCESS_LIVENESS_CHECK_COUNT.with(std::cell::Cell::get)
+}
+
+#[cfg(feature = "test-support")]
+pub fn process_wait_call_count_for_test() -> u64 {
+    PROCESS_WAIT_CALL_COUNT.with(std::cell::Cell::get)
 }
 
 /// Identity of a live window and the process that owns it.
@@ -131,6 +140,14 @@ impl WindowIdentityAuthority {
         );
     }
 
+    /// Disable the synthetic final-liveness result so test-support
+    /// qualification can exercise a retained real process handle.
+    #[cfg(feature = "test-support")]
+    pub fn use_real_process_identity_for_test(&self) {
+        self.process_identity_test_override
+            .store(u8::MAX, Ordering::Release);
+    }
+
     #[cfg(feature = "test-support")]
     fn process_identity_test_status(&self) -> Option<WindowIdentityContinuity> {
         match self.process_identity_test_override.load(Ordering::Acquire) {
@@ -140,6 +157,7 @@ impl WindowIdentityAuthority {
             3 => Some(WindowIdentityContinuity::WindowUnavailable),
             4 => Some(WindowIdentityContinuity::ProcessIdentityMismatch),
             5 => Some(WindowIdentityContinuity::QueryUnavailable),
+            u8::MAX => None,
             _ => None,
         }
     }
@@ -185,6 +203,8 @@ impl WindowIdentityAuthority {
                 }
             };
             let handle = handle as windows_sys::Win32::Foundation::HANDLE;
+            #[cfg(feature = "test-support")]
+            PROCESS_WAIT_CALL_COUNT.with(|count| count.set(count.get().saturating_add(1)));
             // SAFETY: the retained handle was opened with SYNCHRONIZE and is
             // a process object. A zero-time wait observes liveness without
             // blocking the dispatch worker.

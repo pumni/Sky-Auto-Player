@@ -384,6 +384,11 @@ impl TrackedKeyState {
         self.modifier_key_state_query = Some(Box::new(query));
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn clear_modifier_key_state_query_for_test(&mut self) {
+        self.modifier_key_state_query = None;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_force_preflight_failure(
         &mut self,

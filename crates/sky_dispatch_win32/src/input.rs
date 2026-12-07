@@ -186,7 +186,10 @@ impl ReleaseOwnerProof {
     }
 }
 
-pub use modifier_guard::{MODIFIER_QUERY_INCONCLUSIVE, ModifierKeyObservation, ModifierMask};
+pub use modifier_guard::{
+    MODIFIER_QUERY_INCONCLUSIVE, ModifierKeyObservation, ModifierMask,
+    observe_current_modifier_keys,
+};
 pub use outcome::{
     CleanupDrainDecision, CleanupFocusWithheld, CleanupFocusWithheldStage, GuardedReleaseOutcome,
     PacketPreparationError, PacketRetryReason, PhysicalKeyPreflightError, PhysicalPacket,
@@ -208,6 +211,10 @@ pub use tracked::TrackedKeyState;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use physical::InstrumentPhysicalState;
+#[cfg(feature = "test-support")]
+pub use physical::{
+    async_key_state_query_count_for_test, reset_async_key_state_query_count_for_test,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use tracked::{
     CleanupBackoffObserver, CleanupBackoffSeam, CustomEmitterFn, CustomPacketEmitterFn,

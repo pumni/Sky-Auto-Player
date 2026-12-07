@@ -335,7 +335,8 @@ pub use window_identity::{
 #[cfg(feature = "test-support")]
 pub use window_identity::{
     get_process_times_call_count_for_test, process_identity_check_count_for_test,
-    process_liveness_check_count_for_test, reset_process_identity_counts_for_test,
+    process_liveness_check_count_for_test, process_wait_call_count_for_test,
+    reset_process_identity_counts_for_test,
 };
 
 /// Result of the control-plane integrity comparison used to identify a

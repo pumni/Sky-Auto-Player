@@ -119,6 +119,21 @@ impl ProductionDispatchTestHarness {
         ])
     }
 
+    /// Construct the production-shaped dispatch harness against a manually
+    /// focused project window. Transport remains the mock packet sender.
+    pub fn new_with_real_foreground_owner_for_benchmark(
+        chords: &[OnsetChordInput],
+        hwnd: isize,
+        authority: Arc<sky_dispatch_win32::focus::WindowIdentityAuthority>,
+    ) -> Self {
+        Self::create_with_frequency_and_owner(
+            chords,
+            qpc_frequency_checked().expect("QPC frequency"),
+            Some((hwnd, authority)),
+        )
+        .expect("live-window mock harness construction")
+    }
+
     pub fn new_lifecycle_sequence_for_test(
         qpc_frequency_hz: u64,
         odd_frequency_vector: bool,
@@ -147,6 +162,17 @@ impl ProductionDispatchTestHarness {
         chords: &[OnsetChordInput],
         qpc_frequency_hz: u64,
     ) -> Result<Self, String> {
+        Self::create_with_frequency_and_owner(chords, qpc_frequency_hz, None)
+    }
+
+    fn create_with_frequency_and_owner(
+        chords: &[OnsetChordInput],
+        qpc_frequency_hz: u64,
+        foreground_owner: Option<(
+            isize,
+            Arc<sky_dispatch_win32::focus::WindowIdentityAuthority>,
+        )>,
+    ) -> Result<Self, String> {
         let frequency = NonZeroU64::new(qpc_frequency_hz)
             .ok_or_else(|| "QPC frequency must be nonzero".to_string())?;
         let clock = QpcClock::from_frequency_hz(frequency);
@@ -165,6 +191,17 @@ impl ProductionDispatchTestHarness {
         config.timing.frame_base_hold_us = DISPATCH_FRAME_US;
         config.timing.timing_margin_us = DISPATCH_MARGIN_US;
         config.timing.min_hold_us = DISPATCH_EFFECTIVE_HOLD_US;
+        config.focus.require_focus = foreground_owner.is_some();
+        let target_stamp = foreground_owner.as_ref().map_or(
+            crate::engine::worker::TargetStamp {
+                hwnd: 1,
+                generation: 0,
+            },
+            |(hwnd, _)| crate::engine::worker::TargetStamp {
+                hwnd: *hwnd,
+                generation: 1,
+            },
+        );
 
         let plan = build_onset_plan(chords, &scan_codes, config.timing.min_hold_us)
             .map_err(|error| format!("production onset plan failed: {error}"))?;
@@ -178,7 +215,11 @@ impl ProductionDispatchTestHarness {
         let mut backend = TrackedKeyState::with_qpc_clock(clock);
         backend.set_test_emitters();
         backend.set_probe(|_, _| InstrumentPhysicalState::AllUp);
-        backend.set_modifier_key_state_query_for_test(|_| 0);
+        if foreground_owner.is_some() {
+            backend.clear_modifier_key_state_query_for_test();
+        } else {
+            backend.set_modifier_key_state_query_for_test(|_| 0);
+        }
 
         let test_epoch_margin = clock
             .duration_from_us(500_000)
@@ -191,10 +232,7 @@ impl ProductionDispatchTestHarness {
         let playback = PlaybackClockState::new(epoch);
         let telemetry = TelemetryCollector::new(TelemetryMode::Ring, 64);
         let mut resources = WorkerResources {
-            target_stamp: crate::engine::worker::TargetStamp {
-                hwnd: 1,
-                generation: 0,
-            },
+            target_stamp,
             clock,
             waiter: HybridWaiter::new(),
             backend,
@@ -203,10 +241,35 @@ impl ProductionDispatchTestHarness {
             telemetry: Arc::new(parking_lot::Mutex::new(telemetry)),
             scheduling: WorkerSchedulingGuards::create_test_guards(),
         };
-        if let Some(proof) =
+        let target = Arc::new(SessionTarget::new(
+            target_stamp.hwnd,
+            target_stamp.generation,
+            config.focus.require_focus,
+        ));
+        if let Some((hwnd, authority)) = foreground_owner {
+            if authority.identity().hwnd != hwnd || hwnd != target_stamp.hwnd {
+                return Err("benchmark authority does not match the focused HWND".to_string());
+            }
+            target.require_owner_identity();
+            if !target.bind_owner_identity_authority(
+                hwnd,
+                target_stamp.generation,
+                authority.identity().owner_pid,
+                authority,
+            ) {
+                return Err("benchmark authority could not be bound to its target".to_string());
+            }
+            let release_owner = target
+                .try_release_owner_proof_for_generation(hwnd, target_stamp.generation)
+                .map_err(|error| format!("benchmark owner proof unavailable: {error:?}"))?;
+            resources
+                .backend
+                .bind_session_release_owner(release_owner)
+                .map_err(|error| format!("mock sender owner binding failed: {error}"))?;
+        } else if let Some(proof) =
             sky_dispatch_win32::input::ReleaseOwnerProof::new_with_foreground_policy(
-                1,
-                0,
+                target_stamp.hwnd,
+                target_stamp.generation,
                 None,
                 None,
                 config.focus.require_focus,
@@ -221,12 +284,7 @@ impl ProductionDispatchTestHarness {
         timing.effective_spin_threshold_ticks = clock
             .duration_from_us(20_000)
             .map_err(|error| format!("test spin threshold conversion failed: {error:?}"))?;
-        let target = Arc::new(SessionTarget::new(1, 0, config.focus.require_focus));
-        let runtime =
-            WorkerRuntime::create_test_runtime(Some(crate::engine::worker::TargetStamp {
-                hwnd: 1,
-                generation: 0,
-            }));
+        let runtime = WorkerRuntime::create_test_runtime(Some(target_stamp));
 
         Ok(Self {
             config,
