@@ -35,7 +35,9 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
         <h2 id="product-title" class="product-showcase__title">
           {data.title}
         </h2>
-        <p class="product-showcase__caption-copy" data-product-caption>{shot.caption}</p>
+        <p class="product-showcase__caption-copy" data-product-caption>
+          {shot.caption}
+        </p>
         <p class="product-showcase__provenance">{data.captureNote}</p>
       </div>
       <a
@@ -120,7 +122,7 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
     }
 
     .product-showcase__provenance {
-      color: var(--tertiary-foreground);
+      color: var(--muted-foreground);
     }
 
     @media (max-width: 39.99rem) {

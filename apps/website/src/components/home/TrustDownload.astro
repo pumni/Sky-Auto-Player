@@ -21,7 +21,9 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
   <div class="rail">
     <div class="measure trust-download__layout">
       <header class="section-heading">
-        <h2 id="trust-download-title" class="section-heading__title">{data.beforeDownloadTitle}</h2>
+        <h2 id="trust-download-title" class="section-heading__title">
+          {data.beforeDownloadTitle}
+        </h2>
         <p class="section-heading__lead">{data.beforeDownloadDescription}</p>
       </header>
       <div class="trust-download__topics">
@@ -160,8 +162,7 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
       color: var(--primary);
     }
 
-    .trust-download__topic-heading h3,
-    .trust-download__support h3 {
+    .trust-download__topic-heading h3 {
       margin: 0;
       font-size: var(--type-card);
       line-height: var(--leading-heading);
@@ -208,8 +209,15 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
 
     .trust-download__support {
       display: grid;
-      gap: var(--space-4);
-      padding-block-start: var(--space-2);
+      gap: var(--space-6);
+      padding-block-start: var(--space-4);
+    }
+
+    .trust-download__support h3 {
+      margin: 0;
+      font-size: clamp(1.25rem, 1.1rem + 0.3vw, 1.5rem);
+      line-height: var(--leading-heading);
+      letter-spacing: var(--tracking-tight);
     }
 
     .trust-download__support-intro {
@@ -277,7 +285,10 @@ const safetyUrl = withBase(locale === 'vi' ? '/vi/faq/#account-safety' : '/faq/#
     @media (min-width: 48rem) {
       .trust-download__topics {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        column-gap: var(--space-8);
+      }
+
+      .trust-download__installation {
+        padding-inline-end: var(--space-8);
       }
 
       .trust-download__safety {

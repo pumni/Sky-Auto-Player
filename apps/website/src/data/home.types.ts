@@ -30,7 +30,6 @@ export interface HomeContent {
     };
   };
   quickStart: {
-    eyebrow: string;
     title: string;
     description: string;
     items: { title: string; description: string }[];
@@ -43,7 +42,6 @@ export interface HomeContent {
     formatsHref: string;
   };
   playback: {
-    kicker: string;
     demoTitle: string;
     title: string;
     description: string;

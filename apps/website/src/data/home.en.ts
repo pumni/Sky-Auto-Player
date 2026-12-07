@@ -43,7 +43,6 @@ export const homeEn: HomeContent = {
     },
   },
   playback: {
-    kicker: 'Playback & timing',
     demoTitle: 'Playback demo',
     title: 'Make the timing yours',
     description: 'Play notes, chords and holds from the sheet. Adjust tempo and key-hold duration.',
@@ -70,7 +69,6 @@ export const homeEn: HomeContent = {
     secondsAbbreviation: 's',
   },
   quickStart: {
-    eyebrow: 'Getting started',
     title: 'From sheet to song',
     description: 'Set up the player, choose your music and start playing in Sky.',
     items: [
@@ -112,11 +110,12 @@ export const homeEn: HomeContent = {
     signingValue: 'Unsigned installer; Windows may show Unknown Publisher or SmartScreen.',
     safetyNote: 'Sends keystrokes using Windows SendInput.',
     safetyBoundary: 'Does not inspect game memory or change game files.',
-    safetyRisk: 'This cannot guarantee account safety.',
-    safetyTitle: 'Account safety',
+    safetyRisk:
+      'Automated playback may conflict with Sky’s Terms of Service. Account safety is not guaranteed.',
+    safetyTitle: 'Account risk',
     safetyLink: 'Read about account risk',
     supportLabel: 'Need a hand?',
-    supportDescription: 'Find answers before you start, or get help if playback does not work as expected.',
+    supportDescription: 'Find answers before you start or get help with playback problems.',
     supportLinks: [
       {
         label: 'Common questions',

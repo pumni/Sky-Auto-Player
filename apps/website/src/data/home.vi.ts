@@ -22,8 +22,7 @@ export const homeVi: HomeContent = {
   product: {
     title: 'Khám phá trình phát',
     fullSizeLabel: 'Xem ảnh đầy đủ',
-    captureNote:
-      'Dữ liệu mẫu · Mô phỏng trong trình duyệt, không phải ảnh chụp ứng dụng',
+    captureNote: 'Dữ liệu mẫu · Mô phỏng trong trình duyệt, không phải ảnh chụp ứng dụng',
     features: [
       {
         title: 'Dùng bản nhạc của riêng bạn',
@@ -45,7 +44,6 @@ export const homeVi: HomeContent = {
     },
   },
   playback: {
-    kicker: 'Điều khiển phát nhạc',
     demoTitle: 'Minh họa phát nhạc',
     title: 'Chủ động với nhịp điệu',
     description:
@@ -72,7 +70,6 @@ export const homeVi: HomeContent = {
     secondsAbbreviation: 'giây',
   },
   quickStart: {
-    eyebrow: 'Bắt đầu sử dụng',
     title: 'Từ sheet đến bản nhạc',
     description: 'Cài đặt trình phát, chọn bản nhạc và bắt đầu chơi trong Sky.',
     items: [
@@ -114,11 +111,12 @@ export const homeVi: HomeContent = {
       'Bộ cài không có chữ ký Authenticode; Windows có thể hiển thị Unknown Publisher hoặc SmartScreen.',
     safetyNote: 'Ứng dụng gửi phím qua Windows SendInput.',
     safetyBoundary: 'Không đọc bộ nhớ hoặc sửa tệp game.',
-    safetyRisk: 'Cách này không bảo đảm an toàn tài khoản.',
-    safetyTitle: 'An toàn tài khoản',
+    safetyRisk:
+      'Tự động phát nhạc có thể xung đột với Điều khoản Dịch vụ của Sky. Không bảo đảm an toàn tài khoản.',
+    safetyTitle: 'Rủi ro tài khoản',
     safetyLink: 'Đọc về rủi ro tài khoản',
     supportLabel: 'Bạn cần trợ giúp?',
-    supportDescription: 'Tìm câu trả lời trước khi bắt đầu hoặc cách xử lý nếu phát nhạc gặp sự cố.',
+    supportDescription: 'Tìm câu trả lời trước khi bắt đầu hoặc khắc phục sự cố phát nhạc.',
     supportLinks: [
       {
         label: 'Câu hỏi thường gặp',

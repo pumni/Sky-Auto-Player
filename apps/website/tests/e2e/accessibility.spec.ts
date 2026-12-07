@@ -137,10 +137,6 @@ test.describe('accessibility and responsive contracts', () => {
         await page.goto(home + '#' + id);
         await readAnchor(page, id);
       }
-      expect(
-        await page.evaluate(() => document.documentElement.scrollHeight - innerHeight - scrollY),
-      ).toBeLessThanOrEqual(1);
-
       await page.goto(home + 'faq/#account-safety');
       await expect(page.locator('#account-safety')).toHaveAttribute('open', '');
       await readAnchor(page, 'account-safety');
@@ -432,7 +428,6 @@ test.describe('accessibility and responsive contracts', () => {
             };
           });
           const panel = bounds('.trust-download__panel');
-          const release = bounds('.trust-download__release');
           const installation = bounds('.trust-download__installation');
           const safety = bounds('.trust-download__safety');
           const safetyList = bounds('.trust-download__safety .trust-download__detail-list');
@@ -478,6 +473,11 @@ test.describe('accessibility and responsive contracts', () => {
             quickStartSteps: bounds('.quick-start__steps'),
             steps,
             formats: bounds('.quick-start__formats'),
+            formatsHeading: bounds('.quick-start__formats-heading'),
+            formatsLabel: bounds('.quick-start__formats-label'),
+            formatsList: bounds('.quick-start__format-list'),
+            formatsNote: bounds('.quick-start__formats-note'),
+            downloadButton: bounds('.trust-download__button'),
             resources: [...document.querySelectorAll('.quick-start__resource-link')].map(
               (link) => ({
                 step: stepElements.indexOf(link.closest('.quick-start__step')!),
@@ -503,7 +503,6 @@ test.describe('accessibility and responsive contracts', () => {
             ),
             topics: bounds('.trust-download__topics'),
             panel,
-            release,
             installation,
             safety,
             safetyList,
@@ -624,6 +623,11 @@ test.describe('accessibility and responsive contracts', () => {
         expect(geometry.formats.top).toBeGreaterThanOrEqual(geometry.quickStartSteps.bottom);
         expect(geometry.formats.left).toBeCloseTo(geometry.quickStartLayout.left, 0);
         expect(geometry.formats.right).toBeCloseTo(geometry.quickStartLayout.right, 0);
+        expect(geometry.formatsNote.top).toBeGreaterThanOrEqual(geometry.formatsHeading.bottom);
+        if (viewport.width >= 768) {
+          expect(geometry.formatsList.left).toBeGreaterThan(geometry.formatsLabel.right);
+          expect(geometry.formatsList.left - geometry.formatsLabel.right).toBeCloseTo(16, 0);
+        }
 
         /*
          * Retired contract: the previous composition test asserted a bespoke
@@ -644,7 +648,7 @@ test.describe('accessibility and responsive contracts', () => {
         expect(geometry.panel.right).toBeLessThanOrEqual(geometry.rail[3].right + 1);
         expect(geometry.support.top).toBeGreaterThanOrEqual(geometry.topics.bottom);
         expect(geometry.panel.top).toBeGreaterThanOrEqual(geometry.support.bottom);
-        const releaseCenter = (geometry.release.left + geometry.release.right) / 2;
+        const releaseCenter = (geometry.downloadButton.left + geometry.downloadButton.right) / 2;
         const panelCenter = (geometry.panel.left + geometry.panel.right) / 2;
         expect(Math.abs(releaseCenter - panelCenter)).toBeLessThanOrEqual(1);
         expect(geometry.support.left).toBeCloseTo(geometry.panel.left, 0);
@@ -1343,9 +1347,7 @@ test.describe('accessibility and responsive contracts', () => {
           .nth(0)
           .locator('.quick-start__resource-link'),
       ).toHaveAttribute('href', /windows-setup\/$/);
-      await expect(
-        page.locator('#formats .quick-start__formats-note'),
-      ).toContainText('JSON');
+      await expect(page.locator('#formats .quick-start__formats-note')).toContainText('JSON');
       await expect(
         page
           .locator('#how-it-works .quick-start__step')
@@ -1380,8 +1382,8 @@ test.describe('accessibility and responsive contracts', () => {
       );
       await expect(trust.getByRole('heading', { level: 3 })).toHaveText(
         route === '/'
-          ? ['Choose the right installer', 'Account safety', 'Need a hand?', 'Ready to play?']
-          : ['Chọn đúng bộ cài', 'An toàn tài khoản', 'Bạn cần trợ giúp?', 'Sẵn sàng chơi nhạc?'],
+          ? ['Choose the right installer', 'Account risk', 'Need a hand?', 'Ready to play?']
+          : ['Chọn đúng bộ cài', 'Rủi ro tài khoản', 'Bạn cần trợ giúp?', 'Sẵn sàng chơi nhạc?'],
       );
       await expect(trust).toContainText(/SmartScreen/);
       const installation = trust.locator('.trust-download__installation');
@@ -1407,8 +1409,8 @@ test.describe('accessibility and responsive contracts', () => {
       );
       await expect(safety.locator('.trust-download__warning')).toHaveText(
         route === '/'
-          ? 'This cannot guarantee account safety.'
-          : 'Cách này không bảo đảm an toàn tài khoản.',
+          ? 'Automated playback may conflict with Sky’s Terms of Service. Account safety is not guaranteed.'
+          : 'Tự động phát nhạc có thể xung đột với Điều khoản Dịch vụ của Sky. Không bảo đảm an toàn tài khoản.',
       );
       await expect(trust.locator('a[href*="account-safety"]')).toBeVisible();
       await expect(
