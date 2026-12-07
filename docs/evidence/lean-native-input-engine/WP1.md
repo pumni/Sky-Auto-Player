@@ -319,7 +319,7 @@ An unsigned, unbundled dist-profile Tauri executable was built with pinned Bun
 variables were absent. Command:
 `bun run tauri build --ci --no-bundle -- --locked --profile dist` (exit 0).
 Artifact SHA-256:
-`3A3903D0C8D8113E62F29FFBABE537CD618404AB422AA28D156AC1E2A344AE45`.
+`3A3903D8D0C8113E62F29FFBABE537CD618404AB422AA28D156AC1E2A344AE45`.
 This is a local unsigned executable, not an installer or release artifact.
 
 ## Blockers and decisions for the Leader
