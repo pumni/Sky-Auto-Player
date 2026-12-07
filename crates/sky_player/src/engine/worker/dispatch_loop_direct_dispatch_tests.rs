@@ -1407,7 +1407,7 @@ fn wp1r_reject_mismatched_expected_owner(hwnd: isize, actual_owner_pid: u32) -> 
     sky_dispatch_win32::focus::reset_foreground_query_count();
     assert_eq!(
         sky_dispatch_win32::focus::foreground_window_owner_matches(hwnd, mismatched_expected_pid),
-        sky_dispatch_win32::focus::ForegroundOwnerMatch::Mismatch,
+        sky_dispatch_win32::focus::ForegroundOwnerMatch::OwnerMismatch,
         "the current project HWND must reject a deliberately mismatched expected owner"
     );
     assert_eq!(sky_dispatch_win32::focus::real_foreground_query_count(), 1);
