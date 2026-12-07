@@ -127,7 +127,7 @@ impl ProductionDispatchTestHarness {
         hwnd: isize,
         authority: Arc<sky_dispatch_win32::focus::WindowIdentityAuthority>,
     ) -> Self {
-        let mut harness = Self::create_with_frequency_and_owner(
+        let harness = Self::create_with_frequency_and_owner(
             chords,
             qpc_frequency_checked().expect("QPC frequency"),
             Some((hwnd, authority)),

@@ -1060,6 +1060,7 @@ fn wp1r_drain_dispatch_observation(
             ) {
                 (false, true) => "down_only",
                 (true, true) => "mixed",
+                (true, false) => "up_only",
                 other => panic!("unexpected Down observation masks {other:?}"),
             };
             let handoff = observation
