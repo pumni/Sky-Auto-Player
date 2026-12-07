@@ -221,7 +221,7 @@ const timingGuide = withBase(
       padding: clamp(1rem, 2.5vw, 2rem);
       border: 1px solid var(--border);
       border-radius: var(--radius-panel);
-      background: var(--background);
+      background: var(--card);
     }
 
     .playback-demo__instrument-header {
@@ -483,7 +483,7 @@ const timingGuide = withBase(
     @media (min-width: 64rem) {
       .playback-demo__layout {
         grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-        align-items: start;
+        align-items: center;
         column-gap: var(--space-12);
       }
 
@@ -491,6 +491,9 @@ const timingGuide = withBase(
         grid-column: 2;
         grid-row: 1;
         min-inline-size: 0;
+        inline-size: 100%;
+        max-inline-size: 40rem;
+        justify-self: end;
       }
     }
 

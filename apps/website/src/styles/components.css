@@ -1,8 +1,7 @@
 @layer components {
   /*
-   * Shared variant recipe consumed by Astro markup (and by the React island
-   * via the same class names). Hover/pressed/selected only change colour and
-   * border colour, so control geometry never shifts.
+   * Shared variant recipe consumed by Astro markup. Hover/pressed/selected
+   * only change colour and border colour, so control geometry never shifts.
    */
   .btn {
     display: inline-flex;

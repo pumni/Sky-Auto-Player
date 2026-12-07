@@ -417,7 +417,7 @@ test.describe('accessibility and responsive contracts', () => {
           const helpLinks = [
             ...document.querySelectorAll<HTMLAnchorElement>('.trust-download__support-links a'),
           ].map((link) => {
-            const title = link.querySelector('.trust-download__support-title');
+            const title = link.querySelector('.link-card__title > span:first-child');
             const description = document.getElementById(
               link.getAttribute('aria-describedby') ?? '',
             );
@@ -465,11 +465,13 @@ test.describe('accessibility and responsive contracts', () => {
               bounds('.home__feature-grid'),
               bounds('.playback-demo__layout'),
               bounds('.quick-start__layout'),
+              bounds('.trust-download__panel'),
+              bounds('.trust-download__support'),
             ],
             productImage: bounds('[data-product-image]'),
             hero: bounds('#top'),
             product: bounds('#product'),
-            productSelector: bounds('.product-showcase__head'),
+            productCaption: bounds('.product-showcase__head'),
             quickStartLayout: bounds('.quick-start__layout'),
             quickStartSteps: bounds('.quick-start__steps'),
             steps,
@@ -546,7 +548,7 @@ test.describe('accessibility and responsive contracts', () => {
         // The dry-run note is grouped with the headline, not an isolated row.
         expect(geometry.playbackSupportGrouped).toBe(true);
         expect(geometry.playbackKeys.top).toBeGreaterThan(geometry.playbackTimeline.bottom);
-        expect(geometry.productSelector.bottom).toBeLessThanOrEqual(geometry.productImage.top);
+        expect(geometry.productCaption.top).toBeGreaterThanOrEqual(geometry.productImage.bottom);
         expect(geometry.steps).toHaveLength(3);
         if (viewport.width >= 1440) expect(measureAnchor.width).toBeCloseTo(1200, 0);
         if (viewport.width >= 1024) {
@@ -556,6 +558,9 @@ test.describe('accessibility and responsive contracts', () => {
           const headerCenter = (geometry.headerRail.left + geometry.headerRail.right) / 2;
           expect(Math.abs(navCenter - headerCenter)).toBeLessThanOrEqual(1);
           expect(geometry.playbackStage.left).toBeGreaterThan(geometry.playbackHeader.right);
+          const copyCenter = (geometry.playbackHeader.top + geometry.playbackHeader.bottom) / 2;
+          const stageCenter = (geometry.playbackStage.top + geometry.playbackStage.bottom) / 2;
+          expect(Math.abs(copyCenter - stageCenter)).toBeLessThanOrEqual(1);
           expect(geometry.playbackSupport.top).toBeLessThanOrEqual(geometry.playbackHeader.bottom);
         } else {
           expect(geometry.product.top).toBeGreaterThan(geometry.hero.bottom);
@@ -644,8 +649,8 @@ test.describe('accessibility and responsive contracts', () => {
         expect(geometry.panel.left).toBeGreaterThanOrEqual(geometry.rail[3].left - 1);
         expect(geometry.panel.right).toBeLessThanOrEqual(geometry.rail[3].right + 1);
         expect(geometry.support.top).toBeGreaterThanOrEqual(geometry.panel.bottom);
-        expect(geometry.support.left).toBeCloseTo(geometry.rail[3].left, 0);
-        expect(geometry.support.right).toBeCloseTo(geometry.rail[3].right, 0);
+        expect(geometry.support.left).toBeCloseTo(geometry.panel.left, 0);
+        expect(geometry.support.right).toBeCloseTo(geometry.panel.right, 0);
         expect(geometry.helpLinks).toHaveLength(2);
         expect(geometry.helpLinks.map((link) => link.name)).toEqual(expectedHelp[route].labels);
         expect(geometry.helpLinks.map((link) => link.description)).toEqual(
@@ -655,11 +660,24 @@ test.describe('accessibility and responsive contracts', () => {
         expect(geometry.helpLinks[1].href).toMatch(/guides\/troubleshooting\/$/);
         for (let index = 0; index < geometry.helpLinks.length; index += 1) {
           const link = geometry.helpLinks[index].box;
-          expect(link.left).toBeCloseTo(geometry.supportList.left, 0);
-          expect(link.right).toBeCloseTo(geometry.supportList.right, 0);
           expect(link.height).toBeGreaterThanOrEqual(44);
-          if (index > 0) {
-            expect(link.top).toBeGreaterThanOrEqual(geometry.helpLinks[index - 1].box.bottom);
+          if (viewport.width >= 768) {
+            const first = geometry.helpLinks[0].box;
+            expect(link.top).toBeCloseTo(first.top, 0);
+            expect(link.width).toBeCloseTo(first.width, 0);
+            expect(link.height).toBeCloseTo(first.height, 0);
+            if (index === 0) {
+              expect(link.left).toBeCloseTo(geometry.supportList.left, 0);
+            } else {
+              expect(link.left).toBeGreaterThan(first.right);
+              expect(link.right).toBeCloseTo(geometry.supportList.right, 0);
+            }
+          } else {
+            expect(link.left).toBeCloseTo(geometry.supportList.left, 0);
+            expect(link.right).toBeCloseTo(geometry.supportList.right, 0);
+            if (index > 0) {
+              expect(link.top).toBeGreaterThanOrEqual(geometry.helpLinks[index - 1].box.bottom);
+            }
           }
         }
 
@@ -726,8 +744,8 @@ test.describe('accessibility and responsive contracts', () => {
               secondary.bottom <= meta.top &&
               meta.bottom <= risk.top &&
               risk.bottom <= hero.bottom &&
-              hero.bottom <= heading.top &&
-              heading.bottom <= preview.top,
+              hero.bottom <= preview.top &&
+              preview.bottom <= heading.top,
             productOnscreen:
               preview.left >= 0 && preview.right <= document.documentElement.clientWidth,
             heroOnscreen: action.top >= 0 && secondary.top >= 0 && risk.bottom <= innerHeight,
@@ -744,6 +762,10 @@ test.describe('accessibility and responsive contracts', () => {
         expect(geometry.centerOffset).toBeCloseTo(0, 1);
         expect(geometry.previewWidth / geometry.previewHeight).toBeCloseTo(1366 / 768, 2);
         expect(geometry.visible).toBeGreaterThanOrEqual(minVisible);
+        if (width === 1366 || width === 1440) {
+          // Measure the visible image itself, not the section or figure wrapper.
+          expect(geometry.visible / geometry.previewHeight).toBeGreaterThanOrEqual(0.5);
+        }
         if (width === 1440) {
           // The screenshot is the dominant visual, not a side panel.
           expect(geometry.previewWidth).toBeGreaterThanOrEqual(1000);

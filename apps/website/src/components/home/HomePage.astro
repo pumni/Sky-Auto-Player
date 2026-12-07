@@ -14,9 +14,9 @@ const { content } = Astro.props;
 ---
 
 <div class="home">
-  <section class="rail home__intro">
-    <Hero data={content.hero} downloadCta={content.downloadCta} locale={content.locale} />
-  </section>
+  <div class="rail home__intro">
+    <Hero data={content.hero} downloadCta={content.downloadCta} />
+  </div>
   <div class="rail home__product">
     <div class="measure">
       <ProductShowcase data={content.product} />
@@ -66,18 +66,9 @@ const { content } = Astro.props;
 
 <style>
   @layer components {
-    /*
-     * One global rail for every band, then one deliberate nested measure for
-     * the product story. The screenshot, its feature pair, the playback split
-     * and the chapters that follow share `.measure`, so their vertical edges
-     * agree while the hero stays centred on its own copy column.
-     *
-     * The intro's vertical padding is deliberately tight (32px above, 20px
-     * below at desktop) so the screenshot frame starts inside the first
-     * viewport at 1366x768 rather than below it.
-     */
+    /* The opening uses the same rail, with a compact gap before the image. */
     .home__intro {
-      padding-block: clamp(2rem, 2vw, 2.5rem) clamp(1rem, 1.5vw, 1.25rem);
+      padding-block: clamp(2rem, 2vw, 2.5rem) var(--space-4);
     }
 
     .home__product {

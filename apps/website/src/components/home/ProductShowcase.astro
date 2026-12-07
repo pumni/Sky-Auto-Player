@@ -16,22 +16,6 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
   aria-labelledby="product-title"
   data-home-section="product"
 >
-  <div class="product-showcase__head">
-    <h2 id="product-title" class="product-showcase__title">
-      {data.title}
-    </h2>
-    <a
-      class="link-inline product-showcase__full-size"
-      data-product-full-size
-      href={shot.src}
-      target="_blank"
-      rel="noreferrer"
-    >
-      <span>{data.fullSizeLabel}</span>
-      <span aria-hidden="true">↗</span>
-    </a>
-  </div>
-
   <figure class="product-showcase__figure">
     <div class="product-showcase__frame">
       <img
@@ -47,10 +31,27 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
       />
     </div>
     <figcaption class="product-showcase__caption">
-      <span class="product-showcase__caption-copy" data-product-caption>
-        {shot.caption}
-      </span>
-      <span class="product-showcase__provenance">{data.captureNote}</span>
+      <div class="product-showcase__head">
+        <h2 id="product-title" class="product-showcase__title">
+          {data.title}
+        </h2>
+        <a
+          class="link-inline product-showcase__full-size"
+          data-product-full-size
+          href={shot.src}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <span>{data.fullSizeLabel}</span>
+          <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+      <div class="product-showcase__caption-details">
+        <span class="product-showcase__caption-copy" data-product-caption>
+          {shot.caption}
+        </span>
+        <span class="product-showcase__provenance">{data.captureNote}</span>
+      </div>
     </figcaption>
   </figure>
 </section>
@@ -58,19 +59,11 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
 <style>
   @layer components {
     .product-showcase {
-      display: grid;
-      align-content: start;
-      gap: var(--space-4);
       min-inline-size: 0;
     }
 
-    /*
-     * The heading and the full-size link are the two ends of the figure's top
-     * edge, so the caption below the image never has to fight for a slot. The
-     * link is the only interactive element here; captions are plain text.
-     *
-     * Centring (not baseline) alignment keeps the row's height at the taller of
-     * the two, so the screenshot starts higher on the opening fold.
+    /* The heading and full-size action follow the image, leaving the opening
+     * viewport for the product rather than a separate control row.
      */
     .product-showcase__head {
       display: flex;
@@ -82,7 +75,7 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
 
     .product-showcase__title {
       margin: 0;
-      font-size: var(--type-section);
+      font-size: var(--type-card);
       line-height: var(--leading-heading);
       letter-spacing: var(--tracking-tight);
     }
@@ -102,7 +95,7 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
 
     /* One frame, one image: the screenshot is the dominant visual. */
     .product-showcase__frame {
-      padding: 0.5rem;
+      overflow: hidden;
       border: 1px solid var(--border);
       border-radius: var(--radius-panel);
       background: var(--card);
@@ -112,15 +105,18 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
       display: block;
       inline-size: 100%;
       block-size: auto;
-      aspect-ratio: 1366 / 768;
       object-fit: contain;
-      border-radius: var(--radius-card);
       background: var(--muted);
     }
 
     .product-showcase__caption {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
+      gap: var(--space-1);
+    }
+
+    .product-showcase__caption-details {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       align-items: start;
       gap: var(--space-1) var(--space-6);
       color: var(--muted-foreground);
@@ -134,23 +130,17 @@ const shot = { ...data.shot, src: withBase(data.shot.src) };
     }
 
     .product-showcase__provenance {
-      color: var(--tertiary-foreground);
-      font-size: var(--type-micro);
+      color: var(--muted-foreground);
       line-height: var(--leading-ui);
       text-align: end;
     }
 
     @media (max-width: 39.99rem) {
       .product-showcase__frame {
-        padding: 0.3125rem;
         border-radius: var(--radius-card);
       }
 
-      .product-showcase__image {
-        border-radius: calc(var(--radius-card) - 4px);
-      }
-
-      .product-showcase__caption {
+      .product-showcase__caption-details {
         grid-template-columns: minmax(0, 1fr);
         gap: var(--space-1);
       }
