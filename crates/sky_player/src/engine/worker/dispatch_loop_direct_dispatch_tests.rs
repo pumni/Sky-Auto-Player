@@ -1099,7 +1099,10 @@ fn wp1r_drain_dispatch_observation(
         DispatchObservation::Wait(_) => panic!("direct candidate produced a wait observation"),
     };
     assert_eq!(kind, expected_kind, "observed packet type");
-    assert!(gate_start <= gate_end && gate_end <= pre_call && pre_call <= completion);
+    assert!(
+        gate_start <= gate_end && gate_end <= pre_call && pre_call <= completion,
+        "final-gate timestamp ordering for {kind}: target={gate_start} policy={gate_end} pre_call={pre_call} completion={completion}"
+    );
     assert_eq!(
         sky_dispatch_win32::focus::current_foreground_window_for_benchmark(),
         Some(hwnd),
