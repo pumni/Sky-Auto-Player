@@ -8,6 +8,7 @@ changed behavior; follow its source/test references only as needed.
 | Module ownership, IPC/native boundaries | [Architecture](architecture.md) |
 | Native scheduling, admission, timing, cleanup, retirement | [Playback engine](playback-engine.md) |
 | Windows tests, timing evidence and authorization | [Playback verification](playback-verification.md) |
+| Native input engine work order and current Dispatch evidence | [Implementation plan](lean-native-input-engine-implementation-plan.md), [Dispatch 05](evidence/lean-native-input-engine/Dispatch05.md) |
 | Desktop behavior, layout and preparation UI | [Workbench](desktop-workbench.md) |
 | Desktop frontend stack and type boundary | [Type boundary](desktop-type-boundary.md) |
 | App commands, browser runners and worktree isolation | [JavaScript tooling](desktop-tooling.md) |
