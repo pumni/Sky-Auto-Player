@@ -9,8 +9,6 @@ mod raw;
 mod scan_code;
 mod tracked;
 
-#[cfg(feature = "test-support")]
-pub mod physical_study;
 mod up_transaction;
 
 use std::sync::Arc;
@@ -186,7 +184,9 @@ impl ReleaseOwnerProof {
     }
 }
 
-pub use modifier_guard::{MODIFIER_QUERY_INCONCLUSIVE, ModifierKeyObservation, ModifierMask};
+#[cfg(feature = "test-support")]
+pub use modifier_guard::MODIFIER_QUERY_INCONCLUSIVE;
+pub use modifier_guard::{ModifierKeyObservation, ModifierMask};
 pub use outcome::{
     CleanupDrainDecision, CleanupFocusWithheld, CleanupFocusWithheldStage, GuardedReleaseOutcome,
     PacketPreparationError, PacketRetryReason, PhysicalKeyPreflightError, PhysicalPacket,

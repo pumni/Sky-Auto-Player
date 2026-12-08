@@ -28,8 +28,6 @@ static TEST_FOREGROUND_HWND: AtomicIsize = AtomicIsize::new(isize::MIN);
 #[cfg(feature = "test-support")]
 static TEST_FOREGROUND_OWNER: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "test-support")]
-static WINDOW_IDENTITY_AUTHORITY_DROP_COUNT: AtomicU64 = AtomicU64::new(0);
-#[cfg(feature = "test-support")]
 static TEST_FOREGROUND_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(feature = "test-support")]
@@ -54,15 +52,15 @@ pub fn owner_query_count() -> u64 {
     OWNER_QUERY_COUNT.with(Cell::get)
 }
 
-/// Sample the host's actual foreground window for benchmark setup. This seam
-/// deliberately ignores the test override and is called outside timed
-/// admission so the benchmark's target matches the real foreground window.
+/// Sample the host's actual foreground window for qualification setup. This
+/// observation deliberately ignores the test override and does not grant
+/// authority to send input.
 #[cfg(feature = "test-support")]
-pub fn current_foreground_window_for_benchmark() -> Option<isize> {
+pub fn current_foreground_window_for_qualification() -> Option<isize> {
     #[cfg(windows)]
     {
         // SAFETY: GetForegroundWindow takes no pointers and the returned HWND
-        // is only copied as a numeric benchmark target.
+        // is only copied as an opaque numeric observation.
         let foreground =
             unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
         let hwnd = foreground as isize;
@@ -127,11 +125,6 @@ pub fn set_foreground_owner_match_results_for_test(sequence: Option<&[Foreground
     FOREGROUND_OWNER_MATCH_SEQUENCE.with(|state| {
         *state.borrow_mut() = sequence.map(|values| (values.to_vec(), 0));
     });
-}
-
-#[cfg(feature = "test-support")]
-pub fn window_identity_authority_drop_count_for_test() -> u64 {
-    WINDOW_IDENTITY_AUTHORITY_DROP_COUNT.load(Ordering::Acquire)
 }
 
 /// Serialize tests that temporarily override the process-wide foreground
@@ -373,8 +366,9 @@ fn classify_integrity_rids(
 /// input and it never runs on the realtime dispatch thread.
 #[cfg(windows)]
 pub fn target_integrity_compatibility(hwnd: isize) -> TargetIntegrityCompatibility {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::{CloseHandle, HWND};
+    use windows_sys::Win32::Foundation::{HANDLE, HWND};
     use windows_sys::Win32::Security::{
         GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
         TOKEN_QUERY, TokenIntegrityLevel,
@@ -448,35 +442,35 @@ pub fn target_integrity_compatibility(hwnd: isize) -> TargetIntegrityCompatibili
     if target_process.is_null() {
         return TargetIntegrityCompatibility::Unknown;
     }
+    // SAFETY: OpenProcess returned a non-null owned handle, now held by the
+    // standard owner while the target identity is inspected.
+    let target_process = unsafe { OwnedHandle::from_raw_handle(target_process) };
+    let target_process_handle = target_process.as_raw_handle() as HANDLE;
     let mut current_token = null_mut();
     let mut target_token = null_mut();
     // SAFETY: Both process handles are valid for the duration of these token
     // queries and TOKEN_QUERY is the minimum required token right.
     let current_opened =
         unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut current_token) } != 0;
-    let target_opened = current_opened
-        // SAFETY: target_process is still open and target_token is a writable out slot.
-        && unsafe { OpenProcessToken(target_process, TOKEN_QUERY, &mut target_token) } != 0;
-    let result = if target_opened {
-        classify_integrity_rids(
-            token_integrity_rid(current_token),
-            token_integrity_rid(target_token),
-        )
-    } else {
+    if !current_opened || current_token.is_null() {
         TargetIntegrityCompatibility::Unknown
-    };
-    // SAFETY: OpenProcessToken returned owned token handles when successful;
-    // the pseudo-handle from GetCurrentProcess is never closed here.
-    unsafe {
-        if !target_token.is_null() {
-            CloseHandle(target_token);
+    } else {
+        // SAFETY: OpenProcessToken succeeded and returned a non-null owned token handle.
+        let current_token = unsafe { OwnedHandle::from_raw_handle(current_token) };
+        // SAFETY: target_process is still open and target_token is a writable out slot.
+        let target_opened =
+            unsafe { OpenProcessToken(target_process_handle, TOKEN_QUERY, &mut target_token) } != 0;
+        if !target_opened || target_token.is_null() {
+            TargetIntegrityCompatibility::Unknown
+        } else {
+            // SAFETY: OpenProcessToken succeeded and returned a non-null owned token handle.
+            let target_token = unsafe { OwnedHandle::from_raw_handle(target_token) };
+            classify_integrity_rids(
+                token_integrity_rid(current_token.as_raw_handle() as HANDLE),
+                token_integrity_rid(target_token.as_raw_handle() as HANDLE),
+            )
         }
-        if !current_token.is_null() {
-            CloseHandle(current_token);
-        }
-        CloseHandle(target_process);
     }
-    result
 }
 
 #[cfg(not(windows))]
@@ -497,8 +491,9 @@ fn filetime_ticks(value: windows_sys::Win32::Foundation::FILETIME) -> u64 {
 /// Win32 as a qualified physical-input host.
 #[cfg(windows)]
 pub fn inspect_window_identity(hwnd: isize) -> Result<WindowIdentity, String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::path::Path;
-    use windows_sys::Win32::Foundation::{CloseHandle, HWND};
+    use windows_sys::Win32::Foundation::{HANDLE, HWND};
     use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -545,11 +540,15 @@ pub fn inspect_window_identity(hwnd: isize) -> Result<WindowIdentity, String> {
     if process.is_null() {
         return Err("window owner process could not be opened".to_string());
     }
+    // SAFETY: OpenProcess returned a non-null owned process handle; retain the
+    // standard owner across every subsequent query and error return.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let process_handle = process.as_raw_handle() as HANDLE;
 
-    let result = (|| {
+    (|| {
         // SAFETY: this temporary identity-query handle includes SYNCHRONIZE;
         // the zero-time wait verifies that the retained PID is still live.
-        match unsafe { WaitForSingleObject(process, 0) } {
+        match unsafe { WaitForSingleObject(process_handle, 0) } {
             WAIT_TIMEOUT => {}
             WAIT_OBJECT_0 => return Err("window owner process is not live".to_string()),
             _ => return Err("window owner process liveness could not be queried".to_string()),
@@ -574,7 +573,7 @@ pub fn inspect_window_identity(hwnd: isize) -> Result<WindowIdentity, String> {
         // are distinct writable locals for this synchronous call.
         if unsafe {
             GetProcessTimes(
-                process,
+                process_handle,
                 &mut creation_time,
                 &mut exit_time,
                 &mut kernel_time,
@@ -590,7 +589,12 @@ pub fn inspect_window_identity(hwnd: isize) -> Result<WindowIdentity, String> {
         // SAFETY: process remains open with query rights; image_length gives the
         // capacity in UTF-16 units and is a writable in/out parameter.
         if unsafe {
-            QueryFullProcessImageNameW(process, 0, image_path.as_mut_ptr(), &mut image_length)
+            QueryFullProcessImageNameW(
+                process_handle,
+                0,
+                image_path.as_mut_ptr(),
+                &mut image_length,
+            )
         } == 0
         {
             return Err("process image path could not be read".to_string());
@@ -610,12 +614,7 @@ pub fn inspect_window_identity(hwnd: isize) -> Result<WindowIdentity, String> {
             process_start_time_filetime: filetime_ticks(creation_time),
             process_image_basename: image_basename,
         })
-    })();
-    // SAFETY: this is the owned OpenProcess handle, closed once after all queries.
-    unsafe {
-        CloseHandle(process);
-    }
-    result
+    })()
 }
 
 #[cfg(not(windows))]
@@ -675,7 +674,7 @@ pub fn virtual_key_for_scan_code(_hwnd: isize, _scan_code: u16) -> Result<i32, S
 /// foreground HWND/PID proof; only Down-bearing packets check modifiers.
 #[cfg(windows)]
 pub fn find_sky_window(process_names: &[String], allow_title_fallback: bool) -> Option<isize> {
-    use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM};
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
@@ -691,6 +690,8 @@ pub fn find_sky_window(process_names: &[String], allow_title_fallback: bool) -> 
     }
 
     unsafe extern "system" fn visit(hwnd: HWND, context: LPARAM) -> i32 {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
         // SAFETY: EnumWindows forwards the unique stack Search pointer synchronously.
         // No other code accesses that Search during enumeration.
         let search = unsafe { &mut *(context as *mut Search) };
@@ -722,11 +723,16 @@ pub fn find_sky_window(process_names: &[String], allow_title_fallback: bool) -> 
         // SAFETY: OpenProcess takes the queried PID and scalar flags only.
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if !handle.is_null() {
+            // SAFETY: OpenProcess returned a non-null owned process handle.
+            let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+            let process_handle = process.as_raw_handle() as HANDLE;
             let mut buffer = [0u16; 4096];
             let mut size = buffer.len() as u32;
-            // SAFETY: handle is still open with query rights; size gives buffer capacity
+            // SAFETY: process_handle borrows the live query-capable owner; size gives buffer capacity
             // in UTF-16 units and is writable for the returned length.
-            if unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size) } != 0
+            if unsafe {
+                QueryFullProcessImageNameW(process_handle, 0, buffer.as_mut_ptr(), &mut size)
+            } != 0
             {
                 process_name = String::from_utf16(&buffer[..size as usize])
                     .ok()
@@ -735,10 +741,6 @@ pub fn find_sky_window(process_names: &[String], allow_title_fallback: bool) -> 
                             .file_name()
                             .map(|name| name.to_string_lossy().into_owned())
                     });
-            }
-            // SAFETY: this owned OpenProcess handle is closed once, after its last query.
-            unsafe {
-                CloseHandle(handle);
             }
         }
         if search.allow_title_fallback
@@ -820,6 +822,53 @@ pub fn focus_window_and_verify(hwnd: isize, budget: std::time::Duration) -> bool
 mod tests {
     use super::{TargetIntegrityCompatibility, classify_integrity_rids, compare_integrity_rids};
 
+    #[cfg(all(windows, feature = "test-support"))]
+    fn current_process_authority_for_test(
+        observer: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    ) -> super::window_identity::WindowIdentityAuthority {
+        use super::window_identity::{
+            AuthorityDropCounter, WindowIdentity, WindowIdentityAuthority,
+        };
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        };
+
+        // SAFETY: the current process PID is live and requests only limited
+        // identity and synchronization rights with inheritance disabled.
+        let raw_handle = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                std::process::id(),
+            )
+        };
+        assert!(
+            !raw_handle.is_null(),
+            "open current process identity handle"
+        );
+        // SAFETY: OpenProcess returned a non-null owned process handle.
+        let process_handle =
+            unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(raw_handle) };
+
+        WindowIdentityAuthority {
+            identity: WindowIdentity {
+                hwnd: 1,
+                owner_pid: std::process::id(),
+                title: "Sky resource lifecycle test".to_string(),
+                process_start_time_filetime: 1,
+                process_image_basename: "resource-lifecycle-test.exe".to_string(),
+            },
+            image_identity: "C:\\Sky\\resource-lifecycle-test.exe".to_string(),
+            process_handle: Some(process_handle),
+            #[cfg(all(test, feature = "test-support"))]
+            _drop_counter: observer.map_or_else(AuthorityDropCounter::default, |counter| {
+                AuthorityDropCounter::with_observer(counter)
+            }),
+            process_identity_test_override: None,
+        }
+    }
+
     #[test]
     fn higher_target_integrity_is_the_only_mismatch() {
         assert_eq!(
@@ -860,6 +909,172 @@ mod tests {
             classify_integrity_rids(Some(0x3000), Some(0x2000)),
             TargetIntegrityCompatibility::Compatible
         );
+    }
+
+    #[cfg(all(windows, feature = "test-support"))]
+    #[test]
+    fn retained_owned_handle_releases_after_last_shared_owner_and_unwind() {
+        use std::sync::Arc;
+
+        let release_count = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let authority = Arc::new(current_process_authority_for_test(Some(Arc::clone(
+            &release_count,
+        ))));
+        let last_owner = Arc::clone(&authority);
+
+        drop(authority);
+        assert_eq!(release_count.load(std::sync::atomic::Ordering::Acquire), 0);
+        assert_eq!(
+            last_owner.verify_final_process_identity(1, std::process::id()),
+            super::WindowIdentityContinuity::Continuous
+        );
+        drop(last_owner);
+        assert_eq!(release_count.load(std::sync::atomic::Ordering::Acquire), 1);
+
+        let unwind_count = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe({
+            let unwind_count = Arc::clone(&unwind_count);
+            move || {
+                let _authority = current_process_authority_for_test(Some(unwind_count));
+                panic!("exercise retained process handle unwind cleanup");
+            }
+        }));
+        assert!(result.is_err());
+        assert_eq!(unwind_count.load(std::sync::atomic::Ordering::Acquire), 1);
+    }
+
+    #[cfg(all(windows, feature = "test-support"))]
+    #[test]
+    fn retain_window_identity_closes_process_handle_after_capture_error() {
+        use std::process::Command;
+
+        let executable = std::env::current_exe().expect("current test executable");
+        let output = Command::new(executable)
+            .args([
+                "--exact",
+                "focus::tests::retain_window_identity_capture_error_child",
+                "--ignored",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .env("SKY_TEST_WINDOW_IDENTITY_CAPTURE_ERROR_CHILD", "1")
+            .output()
+            .expect("run isolated process-handle-count test child");
+        assert!(
+            capture_error_child_completed(output.status.success(), &output.stdout),
+            "isolated handle-count child did not report successful completion (status {}): stdout={} stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(all(windows, feature = "test-support"))]
+    const CAPTURE_ERROR_CHILD_COMPLETION_MARKER: &str = "SKY_CAPTURE_ERROR_CHILD_COMPLETED_v1";
+
+    #[cfg(all(windows, feature = "test-support"))]
+    fn capture_error_child_completed(status_success: bool, stdout: &[u8]) -> bool {
+        status_success
+            && String::from_utf8_lossy(stdout)
+                .lines()
+                .filter(|line| *line == CAPTURE_ERROR_CHILD_COMPLETION_MARKER)
+                .count()
+                == 1
+    }
+
+    #[cfg(all(windows, feature = "test-support"))]
+    #[test]
+    fn capture_error_child_completion_rejects_successful_zero_test_output() {
+        let marker = CAPTURE_ERROR_CHILD_COMPLETION_MARKER.as_bytes();
+        let mut valid_output = b"running 1 test\n".to_vec();
+        valid_output.extend_from_slice(marker);
+        valid_output.extend_from_slice(
+            b"\ntest focus::tests::retain_window_identity_capture_error_child ... ok\n",
+        );
+
+        assert!(capture_error_child_completed(true, &valid_output));
+        assert!(!capture_error_child_completed(
+            true,
+            b"running 0 tests\ntest result: ok. 0 passed\n"
+        ));
+        assert!(!capture_error_child_completed(
+            true,
+            b"running 1 test\ntest result: ok. 1 passed\n"
+        ));
+        assert!(!capture_error_child_completed(false, &valid_output));
+
+        let duplicated = format!(
+            "{CAPTURE_ERROR_CHILD_COMPLETION_MARKER}\n{CAPTURE_ERROR_CHILD_COMPLETION_MARKER}\n"
+        );
+        assert!(!capture_error_child_completed(true, duplicated.as_bytes()));
+    }
+
+    #[cfg(all(windows, feature = "test-support"))]
+    #[test]
+    #[ignore = "spawned only by retain_window_identity_closes_process_handle_after_capture_error"]
+    fn retain_window_identity_capture_error_child() {
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+
+        assert!(
+            std::env::var_os("SKY_TEST_WINDOW_IDENTITY_CAPTURE_ERROR_CHILD").is_some(),
+            "this test is run only in its isolated child process"
+        );
+        let class_name: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let empty_title = [0_u16];
+        // SAFETY: STATIC is a system window class; this hidden, zero-style test
+        // window has no title and is never shown or made foreground.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                empty_title.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            )
+        };
+        assert!(!hwnd.is_null(), "create hidden title-less lifecycle window");
+
+        let mut before = 0_u32;
+        assert_ne!(
+            // SAFETY: GetCurrentProcess returns a borrowed pseudo-handle, not
+            // an owned handle, and `before` is a writable output slot.
+            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut before) },
+            0
+        );
+        let error = match super::retain_window_identity(hwnd as isize) {
+            Err(error) => error,
+            Ok(authority) => {
+                drop(authority);
+                // SAFETY: destroy the window created above on this test thread.
+                unsafe { DestroyWindow(hwnd) };
+                panic!("title-less window identity capture unexpectedly succeeded");
+            }
+        };
+        assert_eq!(error, "window title is empty or unavailable");
+        let mut after = 0_u32;
+        assert_ne!(
+            // SAFETY: the same borrowed pseudo-handle is valid, and `after` is
+            // a writable output slot.
+            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut after) },
+            0
+        );
+        // SAFETY: destroy the hidden window created above; it is not an HWND owner.
+        assert_ne!(unsafe { DestroyWindow(hwnd) }, 0);
+        assert_eq!(
+            after, before,
+            "failed capture must release its OpenProcess handle"
+        );
+        println!("\n{CAPTURE_ERROR_CHILD_COMPLETION_MARKER}");
     }
 
     #[test]
@@ -904,26 +1119,60 @@ mod tests {
     fn retained_process_object_reports_child_termination_without_pid_reopen() {
         use super::{
             WindowIdentity, WindowIdentityAuthority, WindowIdentityContinuity, filetime_ticks,
+            window_identity::AuthorityDropCounter,
         };
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use std::process::{Command, Stdio};
+        use std::sync::Arc;
         use std::time::Duration;
+        use windows_sys::Win32::Foundation::HANDLE;
         use windows_sys::Win32::System::Threading::{
             GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
             QueryFullProcessImageNameW,
         };
 
+        struct TestOwnedChild {
+            process: std::process::Child,
+            reaped: bool,
+        }
+
+        impl TestOwnedChild {
+            fn id(&self) -> u32 {
+                self.process.id()
+            }
+
+            fn terminate_and_wait(&mut self) -> std::io::Result<()> {
+                self.process.kill()?;
+                self.process.wait()?;
+                self.reaped = true;
+                Ok(())
+            }
+        }
+
+        impl Drop for TestOwnedChild {
+            fn drop(&mut self) {
+                if !self.reaped {
+                    let _ = self.process.kill();
+                    let _ = self.process.wait();
+                }
+            }
+        }
+
         let executable = std::env::current_exe().expect("current test executable");
-        let mut child = Command::new(executable)
-            .args([
-                "--exact",
-                "focus::tests::retained_process_child_for_identity_test",
-                "--ignored",
-            ])
-            .env("SKY_TEST_RETAINED_IDENTITY_CHILD", "1")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn isolated child test process");
+        let mut child = TestOwnedChild {
+            process: Command::new(executable)
+                .args([
+                    "--exact",
+                    "focus::tests::retained_process_child_for_identity_test",
+                    "--ignored",
+                ])
+                .env("SKY_TEST_RETAINED_IDENTITY_CHILD", "1")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn isolated child test process"),
+            reaped: false,
+        };
         std::thread::sleep(Duration::from_millis(100));
 
         // SAFETY: only limited query and synchronization access is requested,
@@ -936,6 +1185,9 @@ mod tests {
             )
         };
         assert!(!process.is_null(), "open child with query-limited rights");
+        // SAFETY: OpenProcess returned a non-null owned child-process handle.
+        let process = unsafe { OwnedHandle::from_raw_handle(process) };
+        let process_handle = process.as_raw_handle() as HANDLE;
         let mut creation = windows_sys::Win32::Foundation::FILETIME {
             dwLowDateTime: 0,
             dwHighDateTime: 0,
@@ -954,7 +1206,15 @@ mod tests {
         };
         assert_ne!(
             // SAFETY: process is the live query handle above and each FILETIME is writable.
-            unsafe { GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) },
+            unsafe {
+                GetProcessTimes(
+                    process_handle,
+                    &mut creation,
+                    &mut exit,
+                    &mut kernel,
+                    &mut user,
+                )
+            },
             0
         );
         let mut image = [0u16; 4096];
@@ -962,7 +1222,7 @@ mod tests {
         assert_ne!(
             // SAFETY: process is still open; image_length gives the writable UTF-16 capacity.
             unsafe {
-                QueryFullProcessImageNameW(process, 0, image.as_mut_ptr(), &mut image_length)
+                QueryFullProcessImageNameW(process_handle, 0, image.as_mut_ptr(), &mut image_length)
             },
             0
         );
@@ -973,6 +1233,7 @@ mod tests {
             .expect("child executable basename")
             .to_string_lossy()
             .to_ascii_lowercase();
+        let release_count = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let authority = WindowIdentityAuthority {
             identity: WindowIdentity {
                 hwnd: 1,
@@ -982,8 +1243,10 @@ mod tests {
                 process_image_basename: image_basename,
             },
             image_identity,
-            process_handle: Some(process as isize),
-            process_identity_test_override: std::sync::atomic::AtomicU8::new(u8::MAX),
+            process_handle: Some(process),
+            #[cfg(all(test, feature = "test-support"))]
+            _drop_counter: AuthorityDropCounter::with_observer(Arc::clone(&release_count)),
+            process_identity_test_override: None,
         };
         assert_eq!(
             authority.process_continuity(),
@@ -995,8 +1258,9 @@ mod tests {
             "zero-time wait should recognize the retained live process"
         );
 
-        child.kill().expect("terminate the test-owned child");
-        let _ = child.wait().expect("wait for child termination");
+        child
+            .terminate_and_wait()
+            .expect("terminate and wait for the test-owned child");
         assert_eq!(
             authority.process_continuity(),
             WindowIdentityContinuity::ProcessTerminated
@@ -1007,11 +1271,11 @@ mod tests {
             "the retained process handle remains signaled after exit"
         );
         // Keep the limited-query handle alive through the post-exit check.
-        let drop_count_before = super::window_identity_authority_drop_count_for_test();
         drop(authority);
         assert_eq!(
-            super::window_identity_authority_drop_count_for_test(),
-            drop_count_before + 1
+            release_count.load(std::sync::atomic::Ordering::Acquire),
+            1,
+            "retained OwnedHandle drops before the authority lifecycle observer"
         );
     }
 

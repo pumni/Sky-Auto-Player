@@ -16,7 +16,6 @@ fn run_mock_worker_packets(
     scan_codes: &[u16],
     hold_us: u64,
     latency_base_us: u64,
-    with_observer: bool,
 ) -> (Vec<PhysicalPacket>, EngineSnapshot) {
     let plan = build_onset_plan(chords, scan_codes, hold_us).expect("valid onset plan");
     let captures = Arc::new(Mutex::new(Vec::new()));
@@ -32,7 +31,6 @@ fn run_mock_worker_packets(
         },
     );
     options.profile = DispatchProfile::MockTest;
-    options.timing_observer_for_qualification = with_observer;
 
     let session = NativeDispatchSession::new(options).expect("mock session admission");
     session.arm(0).expect("arm worker");
@@ -72,34 +70,28 @@ fn direct_dispatch_worker_1_5_15_width_and_dense_same_key_repeat_i_eq_h() {
                 scan_codes: keys.iter().copied().collect(),
             },
         ];
-        for with_observer in [false, true] {
-            let (packets, snapshot) =
-                run_mock_worker_packets(&chords, keys, hold_us, 0, with_observer);
+        let (packets, snapshot) = run_mock_worker_packets(&chords, keys, hold_us, 0);
+        assert_eq!(snapshot.status, "finished", "width={width}");
+        assert_eq!(snapshot.final_release_obligation_mask, 0);
+        assert_eq!(snapshot.generation_accounting.activated, (width * 2) as u64);
+        assert_eq!(snapshot.generation_accounting.released, (width * 2) as u64);
+        assert_eq!(snapshot.generation_accounting.cancelled, 0);
+        assert_eq!(
+            packets,
+            vec![
+                PhysicalPacket::new(0, full_mask),
+                PhysicalPacket::new(full_mask, 0),
+                PhysicalPacket::new(0, full_mask),
+                PhysicalPacket::new(full_mask, 0),
+            ],
+            "exact I=H repeat must commit Up before next Down with no overlap (width={width})"
+        );
+        for packet in &packets {
             assert_eq!(
-                snapshot.status, "finished",
-                "width={width} obs={with_observer}"
+                packet.up_mask & packet.down_mask,
+                0,
+                "no overlapping up/down masks"
             );
-            assert_eq!(snapshot.final_release_obligation_mask, 0);
-            assert_eq!(snapshot.generation_accounting.activated, (width * 2) as u64);
-            assert_eq!(snapshot.generation_accounting.released, (width * 2) as u64);
-            assert_eq!(snapshot.generation_accounting.cancelled, 0);
-            assert_eq!(
-                packets,
-                vec![
-                    PhysicalPacket::new(0, full_mask),
-                    PhysicalPacket::new(full_mask, 0),
-                    PhysicalPacket::new(0, full_mask),
-                    PhysicalPacket::new(full_mask, 0),
-                ],
-                "exact I=H repeat must commit Up before next Down with no overlap (width={width}, obs={with_observer})"
-            );
-            for packet in &packets {
-                assert_eq!(
-                    packet.up_mask & packet.down_mask,
-                    0,
-                    "no overlapping up/down masks"
-                );
-            }
         }
     }
 }
@@ -126,8 +118,7 @@ fn direct_dispatch_worker_blocked_overlap_commits_up_before_repeat_down_on_late_
             scan_codes: smallvec::smallvec![0x16],
         },
     ];
-    let (packets, snapshot) =
-        run_mock_worker_packets(&chords, &[0x15, 0x16], hold_us, 25_000, true);
+    let (packets, snapshot) = run_mock_worker_packets(&chords, &[0x15, 0x16], hold_us, 25_000);
     assert_eq!(snapshot.status, "finished");
     assert_eq!(snapshot.final_release_obligation_mask, 0);
     assert_eq!(snapshot.generation_accounting.activated, 3);

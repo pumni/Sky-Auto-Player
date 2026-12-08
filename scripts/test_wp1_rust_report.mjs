@@ -164,7 +164,7 @@ for (const row of selected) {
   for (const [field, value] of [
     ['effective_spin_threshold_us', undefined], ['effective_spin_threshold_us', 500],
     ['spin_threshold_source', undefined], ['spin_threshold_source', 'unknown'],
-    ['spin_threshold_source', 'test_fixed_override'],
+    ['spin_threshold_source', 'legacy_test_wide_spin'],
   ]) {
     const wrong = structuredClone(report);
     wrong.details[field] = value;

@@ -413,8 +413,12 @@ fn inherited_dependency_identity_fails_closed_when_missing_or_malformed() {
 }
 
 #[test]
-fn adapter_accepts_windows_dispatch_direct_or_inherited_and_unrelated_dev_dependencies() {
+fn adapter_accepts_no_dispatch_edge_and_validates_optional_windows_dispatch_edges() {
     let direct_workspace: toml::Value = toml::from_str("[workspace.dependencies]\n").unwrap();
+    let no_dispatch: toml::Value = toml::from_str("[dependencies]\nserde = \"1\"\n").unwrap();
+    adapter_dependency_boundary(&no_dispatch, &direct_workspace)
+        .expect("filesystem/process adapters need no unused dispatch dependency");
+
     let direct: toml::Value = toml::from_str(
         r#"
             [dev-dependencies]
@@ -471,7 +475,6 @@ fn adapter_rejects_player_in_every_kind_and_target_and_rejects_misplaced_dispatc
         "[target.'cfg(unix)'.dependencies]\ndispatch = { package = \"sky_dispatch_win32\", path = \"../sky_dispatch_win32\" }\n[target.'cfg(windows)'.dependencies]\nwin32 = { package = \"sky_dispatch_win32\", path = \"../sky_dispatch_win32\" }\n",
         "[target.'cfg(windows)'.dev-dependencies]\ndispatch = { package = \"sky_dispatch_win32\", path = \"../sky_dispatch_win32\" }\n[target.'cfg(windows)'.dependencies]\nwin32 = { package = \"sky_dispatch_win32\", path = \"../sky_dispatch_win32\" }\n",
         "[target.'cfg(windows)'.build-dependencies]\ndispatch = { package = \"sky_dispatch_win32\", path = \"../sky_dispatch_win32\" }\n[target.'cfg(windows)'.dependencies]\nwin32 = { package = \"sky_dispatch_win32\", path = \"../sky_dispatch_win32\" }\n",
-        "[dependencies]\nserde = \"1\"\n",
     ];
     for fixture in misplaced_dispatch {
         let manifest: toml::Value = toml::from_str(fixture).expect("member manifest");

@@ -2184,10 +2184,23 @@ try {
     if ((Assert-PlaybackCoreLifecycleV3LockfileBytes -RepositoryRoot $pclV3BaselineRoot -SourceRole Baseline) -ne $pclV3Profile.BaselineSuccessorLockSha256) {
         throw 'PlaybackCoreLifecycleV3 baseline lockfile byte preflight changed its pinned LF hash'
     }
-    $pclV3RustcVersion = (& rustc -Vv) -join [Environment]::NewLine
-    if ($LASTEXITCODE -ne 0) { throw 'could not identify rustc for V3 manifest contract fixtures' }
-    $pclV3CargoVersion = (& cargo -V).Trim()
-    if ($LASTEXITCODE -ne 0) { throw 'could not identify cargo for V3 manifest contract fixtures' }
+    # These manifests model the immutable historical V3 profile. Select its
+    # pinned toolchain for identity capture instead of borrowing whichever
+    # compiler happens to launch this contract test.
+    $pclV3HadRustupToolchain = Test-Path Env:RUSTUP_TOOLCHAIN
+    $pclV3PreviousRustupToolchain = $env:RUSTUP_TOOLCHAIN
+    $env:RUSTUP_TOOLCHAIN = $pclV3Profile.RustVersion
+    Push-Location $pclV3RunnerRoot
+    try {
+        $pclV3RustcVersion = (& rustc -Vv) -join [Environment]::NewLine
+        if ($LASTEXITCODE -ne 0) { throw 'could not identify rustc for V3 manifest contract fixtures' }
+        $pclV3CargoVersion = (& cargo -V).Trim()
+        if ($LASTEXITCODE -ne 0) { throw 'could not identify cargo for V3 manifest contract fixtures' }
+    } finally {
+        Pop-Location
+        if ($pclV3HadRustupToolchain) { $env:RUSTUP_TOOLCHAIN = $pclV3PreviousRustupToolchain }
+        else { Remove-Item Env:RUSTUP_TOOLCHAIN -ErrorAction SilentlyContinue }
+    }
     $pclV3BuilderPath = Join-Path $pclV3RunnerRoot 'scripts\build_dispatch_core_harness.ps1'
     $pclV3BuilderHash = (Get-FileHash -LiteralPath $pclV3BuilderPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $pclV3RunnerProvenance = @($pclV3Profile.RunnerProvenancePaths | ForEach-Object {
@@ -2366,8 +2379,18 @@ try {
         if ($SampleSeconds -gt 0) { $arguments += @('-SampleSeconds', [string]$SampleSeconds) }
         if ($Historical) { $arguments += '-HistoricalSourceAllowed' }
         if ($OwnerApproved) { $arguments += '-OwnerApprovedReceiveOnlyRun' }
-        $output = @(& (Get-Command pwsh.exe).Source @arguments 2>&1 | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
-        $exitCode = $LASTEXITCODE
+        $hadRustupToolchain = Test-Path Env:RUSTUP_TOOLCHAIN
+        $previousRustupToolchain = $env:RUSTUP_TOOLCHAIN
+        $env:RUSTUP_TOOLCHAIN = $pclV3Profile.RustVersion
+        Push-Location $pclV3RunnerRoot
+        try {
+            $output = @(& (Get-Command pwsh.exe).Source @arguments 2>&1 | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+            $exitCode = $LASTEXITCODE
+        } finally {
+            Pop-Location
+            if ($hadRustupToolchain) { $env:RUSTUP_TOOLCHAIN = $previousRustupToolchain }
+            else { Remove-Item Env:RUSTUP_TOOLCHAIN -ErrorAction SilentlyContinue }
+        }
         [pscustomobject]@{ ExitCode = $exitCode; Output = $output; OutputRoot = $caseOutputRoot }
     }
     $pclV3BaselineCaseArtifact = New-PclV3CaseArtifact -Template $pclV3ValidBaseline -Name 'baseline'

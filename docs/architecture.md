@@ -44,7 +44,7 @@ React / TypeScript
 sky_desktop_shell
         |
         +--> sky_app_core          pure application/domain policies
-        +--> sky_native_adapters   filesystem, Win32 and process adapters
+        +--> sky_native_adapters   filesystem and process adapters
         +--> sky_player            playback application/runtime service
         +--> Tauri updater plugin  signed update check/download/install
 ```

@@ -1,5 +1,66 @@
 # Historical source snapshots
 
+## Lean native input engine final source closeout
+
+Leader Review 05 accepted WP1–WP5/WP5-R within their evidence scope, froze
+production architecture and tuning, accepted hosted packaged qualification at
+the reviewed source, and accepted WP6 feasibility while keeping native
+execution blocked and G3 open. The bounded Dispatch 06 source closeout was
+authorized by [Leader Review 05 / Dispatch 06](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7502849205),
+following the [Dispatch 05 authorization](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7500481287)
+and [exact-SHA Dispatch 05 handoff](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7502270039).
+The final source closeout and its revision-bound evidence are recorded in
+[Dispatch 06](evidence/lean-native-input-engine/Dispatch06.md). The compact
+[Dispatch 05](evidence/lean-native-input-engine/Dispatch05.md) and accepted
+[WP5 evidence](evidence/lean-native-input-engine/WP5.md), including derived
+CSV records, remain preserved. Their measurements do not establish a native
+SendInput speedup, receiver improvement, G3 qualification, or merge readiness.
+
+The completed temporary SPEC and implementation plan were removed from the
+active docs tree after closeout. Their immutable source is reviewed commit
+[`af9b4b9ed676c0c94d743f697498956338f73d06`](https://github.com/pumni/Sky-Auto-Player/tree/af9b4b9ed676c0c94d743f697498956338f73d06),
+which also anchors the accepted hosted package evidence in run
+[`47964546339`](https://github.com/pumni/Sky-Auto-Player/actions/runs/47964546339).
+That run verified the hosted installer and updater sidecar; its artifact was
+not downloaded or re-hashed by the Leader. This hosted evidence is distinct
+from the incomplete local unsigned installer record in Dispatch 05. The
+subsequent exact-HEAD closeout uses the existing hosted PR lane; its current
+status is recorded in the Dispatch 06 handoff without waiting for completion.
+
+| Archived file at `af9b4b9` source | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [Lean native input engine SPEC](https://github.com/pumni/Sky-Auto-Player/blob/af9b4b9ed676c0c94d743f697498956338f73d06/docs/lean-native-input-engine-spec.md) | 19,448 | `A98563784621E000A8747AD0F3BEFDFE1A54C0F1DCFF2DD9542033070D1320F2` |
+| [Lean native input engine implementation plan and dispatches](https://github.com/pumni/Sky-Auto-Player/blob/af9b4b9ed676c0c94d743f697498956338f73d06/docs/lean-native-input-engine-implementation-plan.md) | 25,981 | `4F0B5BC8B80F3F76EB70E743C68C4EA0DB88B8F48B50025B9275534DE50CB1C` |
+
+The plan and SPEC are archival provenance, not active requirements or
+qualification authority. Current timing, scheduling, lifecycle, security and
+native qualification requirements remain in [Playback engine](playback-engine.md),
+[Playback verification](playback-verification.md) and
+[Security policy](../SECURITY.md). WP6 native execution remains blocked pending
+the Owner's separately scoped decision; source acceptance is not G3 or merge
+readiness.
+
+## Lean native input engine Dispatch 03 campaign archive
+
+Dispatch 04 removed the completed Dispatch 03 measurement reports and bulky
+WP1-R projections from the active evidence directory after deriving corrected
+paired summaries from their existing raw runs. The original records remain
+immutable at reviewed source commit
+[`03c0bef132fe2c9bbc39c22146d13e718b9e9d95`](https://github.com/pumni/Sky-Auto-Player/tree/03c0bef132fe2c9bbc39c22146d13e718b9e9d95),
+which was the accepted WP3/WP4 baseline. The [Dispatch 04 closeout](evidence/lean-native-input-engine/WP5.md)
+records the metric correction, derived artifacts, and provenance limits. These
+historical campaign results are not native qualification or current-source
+performance claims.
+
+| Archived file at `03c0bef1` source | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [WP1 evidence report](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP1.md) | 40,958 | `279E4BD49A2C982D4F420A907CF030436B81827A634113E4A36B821C3268C2E5` |
+| [WP1-R external artifact manifest](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP1-R-external-artifact-manifest.json) | 16,164 | `D64B1DA4B302C2C8738CC98609885A9227C711F7481FB74F55F140DCEBFB7111` |
+| [WP1-R foreground summary](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP1-R-foreground-summary.json) | 8,801 | `3165561CD68E9EA0D6C61216462C437D01423224E323F3E4181DAB5B3E08813A` |
+| [WP1-R representative samples](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP1-R-representative-samples.json) | 6,192 | `B3FD6F901B2B86AF1D3170FBD0574955D017A68A7DAA415D6F5B2AB459B30877` |
+| [WP1-R worker summary](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP1-R-worker-summary.json) | 212,878 | `93305DD0F2C6C4ED77AC4AB0E524D08CBD93FAD793C852609560A2A3B0271C5D` |
+| [WP3/WP4 report](https://github.com/pumni/Sky-Auto-Player/blob/03c0bef132fe2c9bbc39c22146d13e718b9e9d95/docs/evidence/lean-native-input-engine/WP3-WP4.md) | 15,896 | `79B48E02C3696BDA242B40690737DEC0ECC034A0B117945217049BB183F198D3` |
+
 ## Native input lifecycle experimental archive
 
 Leader Review 06 archived the experimental `NativeInputLifecycleV1` profile at

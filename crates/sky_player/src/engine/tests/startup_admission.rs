@@ -2597,7 +2597,6 @@ fn actual_b_worker_timestamp_hook_keeps_mixed_floor_held_down_targets_distinct()
             fault_script: FaultInjectionScript::none(),
         },
     );
-    options.wait.test_spin_threshold_us = None;
     options.wait.test_wait_policy = super::TestWaitPolicy::ProductionFixed;
     options.startup_ordering_hook = Some(Arc::clone(&hook));
     let session = NativeDispatchSession::new(options).expect("actual B worker session");
@@ -2646,7 +2645,6 @@ fn actual_b_worker_timestamp_hook_records_up_only_sender_provenance() {
             fault_script: FaultInjectionScript::none(),
         },
     );
-    options.wait.test_spin_threshold_us = None;
     options.wait.test_wait_policy = super::TestWaitPolicy::ProductionFixed;
     options.startup_ordering_hook = Some(Arc::clone(&hook));
     let session = NativeDispatchSession::new(options).expect("actual B worker session");
@@ -2680,7 +2678,6 @@ fn production_fixed_spin_threshold_initializes_before_ready_without_probe_and_ho
         },
     );
     options.profile = DispatchProfile::Production;
-    options.wait.test_spin_threshold_us = None;
     options.wait.test_wait_policy = super::TestWaitPolicy::ProductionFixed;
     options.startup_ordering_hook = Some(Arc::clone(&hook));
     let session = NativeDispatchSession::new(options).expect("fixed spin threshold session");
@@ -2731,7 +2728,6 @@ fn production_fixed_spin_threshold_initializes_before_ready_without_probe_and_ho
             },
         );
         options.profile = DispatchProfile::Production;
-        options.wait.test_spin_threshold_us = None;
         options.wait.test_wait_policy = super::TestWaitPolicy::ProductionFixed;
         options.startup_ordering_hook = Some(Arc::clone(&hook));
         let session = NativeDispatchSession::new(options).expect("fixed cancellation session");
@@ -3407,66 +3403,6 @@ fn focus_loss_during_post_wait_hook_never_sends_physical_down() {
         0,
         "physical send must NEVER be called when focus is lost during the post-wait hook"
     );
-}
-
-#[test]
-fn test_fixed_spin_override_preserves_production_waiter_and_controls() {
-    for threshold_us in [0_u64, 250, 500, 1_000] {
-        let mut options = test_session_options(
-            startup_boundary_schedule(),
-            1,
-            BackendConfig::Mock {
-                latency_base_us: 0,
-                latency_per_key_us: 0,
-                fault_script: FaultInjectionScript::none(),
-            },
-        );
-        options.profile = DispatchProfile::Production;
-        options.wait.test_wait_policy = crate::engine::TestWaitPolicy::ProductionFixed;
-        options.wait.test_spin_threshold_us = Some(threshold_us);
-        let session = NativeDispatchSession::new(options).expect("fixed override admission");
-        session.arm(50_000).expect("arm fixed override");
-        assert!(
-            session
-                .join(Duration::from_secs(5))
-                .expect("join fixed override"),
-            "fixed override threshold={threshold_us} must finish"
-        );
-        let snap = session.snapshot();
-        assert_eq!(snap.status, EnginePollStatus::Finished.as_str());
-        assert_eq!(snap.wait_strategy_acquired, "event+high_resolution_timer");
-        assert_eq!(snap.spin_threshold_source, "test_fixed_override");
-        assert_eq!(snap.effective_spin_threshold_us, threshold_us);
-        assert_eq!(snap.final_release_obligation_mask, 0);
-    }
-
-    // Pre-arm quit still aborts cleanly with zero physical send under fixed 1000 us policy.
-    let send_calls = Arc::new(AtomicU64::new(0));
-    let mut fault_script = FaultInjectionScript::none();
-    fault_script.send_call_count = Some(Arc::clone(&send_calls));
-    let mut quit_opts = test_session_options(
-        startup_boundary_schedule(),
-        1,
-        BackendConfig::Mock {
-            latency_base_us: 0,
-            latency_per_key_us: 0,
-            fault_script,
-        },
-    );
-    quit_opts.profile = DispatchProfile::Production;
-    quit_opts.wait.test_wait_policy = crate::engine::TestWaitPolicy::ProductionFixed;
-    quit_opts.wait.test_spin_threshold_us = None;
-    let quit_session = NativeDispatchSession::new(quit_opts).expect("quit admission");
-    quit_session.quit().expect("quit before arm");
-    let _ = quit_session.arm(50_000);
-    assert!(
-        quit_session
-            .join(Duration::from_secs(5))
-            .expect("join quit")
-    );
-    let quit_snap = quit_session.snapshot();
-    assert_eq!(quit_snap.status, EnginePollStatus::Quit.as_str());
-    assert_eq!(send_calls.load(Ordering::Acquire), 0);
 }
 
 type ObservedBackoffWait = (usize, Result<bool, u32>, u64);

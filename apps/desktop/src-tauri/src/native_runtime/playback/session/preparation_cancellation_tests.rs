@@ -351,7 +351,6 @@ fn prepared_mock_player_factory(
                 enable_event_wait: true,
                 supervisor_lease_timeout_us: 0,
                 modifier_hold_timeout_us: sky_player::engine::DEFAULT_MODIFIER_HOLD_TIMEOUT_US,
-                test_spin_threshold_us: Some(20_000),
                 test_wait_policy: TestWaitPolicy::LegacyTestWideSpin,
             },
             telemetry: TelemetryOptions {

@@ -47,7 +47,7 @@ pub enum ModifierKeyObservation {
 /// usable error channel for distinguishing key-up from its documented zero
 /// failure result, so zero samples intentionally remain `NoHeldObserved`.
 #[inline]
-pub fn observe_current_modifier_keys() -> ModifierKeyObservation {
+pub(super) fn observe_current_modifier_keys() -> ModifierKeyObservation {
     observe_modifier_keys_with(|virtual_key| query_async_key_state(0, virtual_key))
 }
 

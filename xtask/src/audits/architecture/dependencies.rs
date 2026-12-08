@@ -186,30 +186,22 @@ pub(super) fn app_core_dependency_boundary(manifest: &Value, workspace: &Value) 
 
 pub(super) fn adapter_dependency_boundary(manifest: &Value, workspace: &Value) -> Result<()> {
     let dependencies = resolve_manifest_dependencies(manifest, workspace, "sky_native_adapters")?;
-    let mut has_windows_dispatch_dependency = false;
     for dependency in dependencies {
         match dependency.package.as_str() {
             "sky_player" => {
                 return Err("sky_native_adapters must not depend on sky_player".into());
             }
-            "sky_dispatch_win32" => {
+            "sky_dispatch_win32"
                 if dependency.kind != "dependencies"
-                    || dependency.target.as_deref() != Some("cfg(windows)")
-                {
-                    return Err(
-                        "sky_native_adapters may depend on sky_dispatch_win32 only as a Windows normal dependency"
-                            .into(),
-                    );
-                }
-                has_windows_dispatch_dependency = true;
+                    || dependency.target.as_deref() != Some("cfg(windows)") =>
+            {
+                return Err(
+                    "sky_native_adapters may depend on sky_dispatch_win32 only as a Windows normal dependency"
+                        .into(),
+                );
             }
             _ => {}
         }
-    }
-    if !has_windows_dispatch_dependency {
-        return Err(
-            "sky_native_adapters must declare its sky_dispatch_win32 dependency for Windows".into(),
-        );
     }
     Ok(())
 }

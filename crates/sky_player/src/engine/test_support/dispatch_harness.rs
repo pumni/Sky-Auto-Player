@@ -165,6 +165,10 @@ impl ProductionDispatchTestHarness {
         config.timing.frame_base_hold_us = DISPATCH_FRAME_US;
         config.timing.timing_margin_us = DISPATCH_MARGIN_US;
         config.timing.min_hold_us = DISPATCH_EFFECTIVE_HOLD_US;
+        let target_stamp = crate::engine::worker::TargetStamp {
+            hwnd: 1,
+            generation: 0,
+        };
 
         let plan = build_onset_plan(chords, &scan_codes, config.timing.min_hold_us)
             .map_err(|error| format!("production onset plan failed: {error}"))?;
@@ -191,10 +195,7 @@ impl ProductionDispatchTestHarness {
         let playback = PlaybackClockState::new(epoch);
         let telemetry = TelemetryCollector::new(TelemetryMode::Ring, 64);
         let mut resources = WorkerResources {
-            target_stamp: crate::engine::worker::TargetStamp {
-                hwnd: 1,
-                generation: 0,
-            },
+            target_stamp,
             clock,
             waiter: HybridWaiter::new(),
             backend,
@@ -203,10 +204,15 @@ impl ProductionDispatchTestHarness {
             telemetry: Arc::new(parking_lot::Mutex::new(telemetry)),
             scheduling: WorkerSchedulingGuards::create_test_guards(),
         };
+        let target = Arc::new(SessionTarget::new(
+            target_stamp.hwnd,
+            target_stamp.generation,
+            config.focus.require_focus,
+        ));
         if let Some(proof) =
             sky_dispatch_win32::input::ReleaseOwnerProof::new_with_foreground_policy(
-                1,
-                0,
+                target_stamp.hwnd,
+                target_stamp.generation,
                 None,
                 None,
                 config.focus.require_focus,
@@ -221,12 +227,7 @@ impl ProductionDispatchTestHarness {
         timing.effective_spin_threshold_ticks = clock
             .duration_from_us(20_000)
             .map_err(|error| format!("test spin threshold conversion failed: {error:?}"))?;
-        let target = Arc::new(SessionTarget::new(1, 0, config.focus.require_focus));
-        let runtime =
-            WorkerRuntime::create_test_runtime(Some(crate::engine::worker::TargetStamp {
-                hwnd: 1,
-                generation: 0,
-            }));
+        let runtime = WorkerRuntime::create_test_runtime(Some(target_stamp));
 
         Ok(Self {
             config,

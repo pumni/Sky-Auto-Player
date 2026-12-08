@@ -1,5 +1,7 @@
 //! Owned auto-reset event used to interrupt the dispatch worker.
 
+#[cfg(test)]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 #[cfg(not(windows))]
@@ -11,17 +13,34 @@ use std::sync::atomic::AtomicBool;
 pub struct OwnedEvent {
     signal_generation: AtomicU64,
     #[cfg(windows)]
-    handle: isize,
+    handle: std::os::windows::io::OwnedHandle,
     #[cfg(not(windows))]
     signalled: AtomicBool,
     #[cfg(test)]
     take_count: AtomicU64,
+    // This field follows `handle` so its test-only drop observation runs only
+    // after the owned Win32 handle has been closed by `OwnedHandle`.
+    #[cfg(test)]
+    close_counter: EventCloseCounter,
+}
+
+#[cfg(test)]
+struct EventCloseCounter(Option<Arc<AtomicU64>>);
+
+#[cfg(test)]
+impl Drop for EventCloseCounter {
+    fn drop(&mut self) {
+        if let Some(counter) = self.0.as_ref() {
+            counter.fetch_add(1, Ordering::AcqRel);
+        }
+    }
 }
 
 impl OwnedEvent {
     pub fn new_auto_reset() -> Option<Self> {
         #[cfg(windows)]
         {
+            use std::os::windows::io::FromRawHandle;
             use windows_sys::Win32::System::Threading::CreateEventW;
 
             // SAFETY: null security attributes and name create an unnamed
@@ -32,9 +51,13 @@ impl OwnedEvent {
             } else {
                 Some(Self {
                     signal_generation: AtomicU64::new(0),
-                    handle: handle as isize,
+                    // SAFETY: CreateEventW returned a non-null, uniquely owned
+                    // handle. `OwnedEvent` stores that ownership immediately.
+                    handle: unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(handle) },
                     #[cfg(test)]
                     take_count: AtomicU64::new(0),
+                    #[cfg(test)]
+                    close_counter: EventCloseCounter(None),
                 })
             }
         }
@@ -45,8 +68,17 @@ impl OwnedEvent {
                 signalled: AtomicBool::new(false),
                 #[cfg(test)]
                 take_count: AtomicU64::new(0),
+                #[cfg(test)]
+                close_counter: EventCloseCounter(None),
             })
         }
+    }
+
+    #[cfg(test)]
+    fn new_auto_reset_with_close_counter(counter: Arc<AtomicU64>) -> Option<Self> {
+        let mut event = Self::new_auto_reset()?;
+        event.close_counter.0 = Some(counter);
+        Some(event)
     }
 
     pub fn signal(&self) -> bool {
@@ -182,22 +214,9 @@ impl OwnedEvent {
 
     #[cfg(windows)]
     pub(crate) fn raw_handle(&self) -> windows_sys::Win32::Foundation::HANDLE {
-        self.handle as windows_sys::Win32::Foundation::HANDLE
-    }
-}
+        use std::os::windows::io::AsRawHandle;
 
-impl Drop for OwnedEvent {
-    fn drop(&mut self) {
-        #[cfg(windows)]
-        {
-            let handle = self.handle as windows_sys::Win32::Foundation::HANDLE;
-            if !handle.is_null() {
-                // SAFETY: this wrapper owns the handle and Drop runs once.
-                unsafe {
-                    windows_sys::Win32::Foundation::CloseHandle(handle);
-                }
-            }
-        }
+        self.handle.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE
     }
 }
 
@@ -276,6 +295,7 @@ pub mod receive_only_completion {
 mod tests {
     use super::OwnedEvent;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -337,5 +357,39 @@ mod tests {
         });
         assert_eq!(during.wait_timeout(Duration::from_secs(1)), Ok(true));
         thread.join().expect("event signaler");
+    }
+
+    #[test]
+    fn owned_handle_lives_through_shared_release_and_closes_once() {
+        let close_count = Arc::new(AtomicU64::new(0));
+        let event = Arc::new(
+            OwnedEvent::new_auto_reset_with_close_counter(Arc::clone(&close_count))
+                .expect("owned event"),
+        );
+        let last_owner = Arc::clone(&event);
+
+        drop(event);
+        assert_eq!(close_count.load(Ordering::Acquire), 0);
+        assert!(last_owner.signal());
+        assert!(last_owner.try_take());
+
+        drop(last_owner);
+        assert_eq!(close_count.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn owned_handle_closes_once_during_unwind() {
+        let close_count = Arc::new(AtomicU64::new(0));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe({
+            let close_count = Arc::clone(&close_count);
+            move || {
+                let _event = OwnedEvent::new_auto_reset_with_close_counter(close_count)
+                    .expect("owned event");
+                panic!("exercise owned event unwind cleanup");
+            }
+        }));
+
+        assert!(result.is_err());
+        assert_eq!(close_count.load(Ordering::Acquire), 1);
     }
 }

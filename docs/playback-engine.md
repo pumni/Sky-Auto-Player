@@ -22,6 +22,18 @@ Shell-level **Quarantine** and **Retired** states remain exclusively owned by
 the desktop shell (`apps/desktop/src-tauri/src/app_state.rs` and
 `apps/desktop/src-tauri/src/native_runtime/playback/retirement.rs`).
 
+Win32 resources with close ownership use `std::os::windows::io::OwnedHandle`;
+API calls borrow the raw handle only for the duration of the call. This covers
+the retained target process object, dispatch event and waitable timer, plus
+temporary process and token handles used during identity queries. Each
+resource has one owner and no duplicated handle. `HWND` values remain opaque
+borrowed identifiers, process pseudo-handles remain borrowed, and timer
+resolution guards continue to balance `timeBeginPeriod` separately. The
+waitable timer remains confined to its creating worker thread. Final packet
+admission checks retained-process liveness with a zero-time wait; full process
+creation-time and image-path verification remains in supervisor continuity
+checks. Test-only release observers run after the owned handle is closed.
+
 The desktop supervisor thread retains an RAII `SupervisorLifetimeGuard`
 throughout active physical playback. If the supervisor thread unwinds or panics
 unexpectedly, the guard triggers prompt safety release with terminal reason
