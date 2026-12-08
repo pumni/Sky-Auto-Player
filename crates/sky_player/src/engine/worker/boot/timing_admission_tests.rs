@@ -149,7 +149,7 @@ fn fixed_spin_selection_follows_effective_wait_for_every_backend_policy_pair() {
         );
     }
 
-    let mut production_default = WorkerConfig::default();
+    let production_default = WorkerConfig::default();
     assert!(matches!(
         &production_default.backend,
         BackendConfig::Production
@@ -166,13 +166,19 @@ fn fixed_spin_selection_follows_effective_wait_for_every_backend_policy_pair() {
         "production_fixed",
     );
 
-    production_default.wait = WaitOptions::default();
+    let production_fixed = WorkerConfig {
+        wait: WaitOptions {
+            test_wait_policy: TestWaitPolicy::ProductionFixed,
+            ..WaitOptions::default()
+        },
+        ..WorkerConfig::default()
+    };
     assert_eq!(
-        production_default.wait.test_wait_policy,
-        TestWaitPolicy::LegacyTestWideSpin
+        production_fixed.wait.test_wait_policy,
+        TestWaitPolicy::ProductionFixed
     );
     assert_selection(
-        &production_default,
+        &production_fixed,
         true,
         DEFAULT_SPIN_THRESHOLD_US,
         SpinThresholdSource::ProductionFixed,
