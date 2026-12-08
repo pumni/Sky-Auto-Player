@@ -30,31 +30,26 @@ use telemetry_admission::try_new_worker_telemetry;
 use timing_admission::{ConvertedTiming, convert as convert_timing};
 
 fn select_fixed_spin_threshold(
-    config: &super::super::WorkerConfig,
+    effective_policy: EffectiveRuntimePolicy,
     metrics: &mut crate::engine::telemetry::WorkerMetricsLocal,
     qpc_clock: QpcClock,
 ) -> Result<DurationTicks, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    let (effective_spin_threshold_us, spin_threshold_source) = if effective_policy.production_wait {
+        (
+            DEFAULT_SPIN_THRESHOLD_US,
+            SpinThresholdSource::ProductionFixed,
+        )
+    } else {
+        (20_000, SpinThresholdSource::LegacyTestWideSpin)
+    };
+    #[cfg(not(any(test, feature = "test-support")))]
     let (effective_spin_threshold_us, spin_threshold_source) = {
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            match config.wait.test_wait_policy {
-                crate::engine::TestWaitPolicy::LegacyTestWideSpin => {
-                    (20_000, SpinThresholdSource::LegacyTestWideSpin)
-                }
-                crate::engine::TestWaitPolicy::ProductionFixed => (
-                    DEFAULT_SPIN_THRESHOLD_US,
-                    SpinThresholdSource::ProductionFixed,
-                ),
-            }
-        }
-        #[cfg(not(any(test, feature = "test-support")))]
-        {
-            let _ = config;
-            (
-                DEFAULT_SPIN_THRESHOLD_US,
-                SpinThresholdSource::ProductionFixed,
-            )
-        }
+        let _ = effective_policy;
+        (
+            DEFAULT_SPIN_THRESHOLD_US,
+            SpinThresholdSource::ProductionFixed,
+        )
     };
     metrics.spin_threshold_source = spin_threshold_source as u8;
     metrics.effective_spin_threshold_us = effective_spin_threshold_us;
@@ -391,7 +386,7 @@ pub(super) fn initialize(worker: &mut Worker<'_>, wait_fault: bool) -> u8 {
         return admission_failure(&mut backend, metrics, error);
     }
     let effective_spin_threshold_ticks =
-        match select_fixed_spin_threshold(config, &mut core.metrics, qpc_clock) {
+        match select_fixed_spin_threshold(effective_policy, &mut core.metrics, qpc_clock) {
             Ok(ticks) => ticks,
             Err(error) => return admission_failure(&mut backend, metrics, error),
         };

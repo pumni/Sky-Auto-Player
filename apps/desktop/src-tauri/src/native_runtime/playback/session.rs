@@ -1070,7 +1070,7 @@ impl NativePlaybackService {
                         modifier_hold_timeout_us:
                             sky_player::engine::DEFAULT_MODIFIER_HOLD_TIMEOUT_US,
                         #[cfg(feature = "tauri-test")]
-                        test_wait_policy: sky_player::engine::TestWaitPolicy::LegacyTestWideSpin,
+                        test_wait_policy: sky_player::engine::TestWaitPolicy::ProductionFixed,
                     },
                     telemetry: TelemetryOptions {
                         mode: TelemetryMode::Off,
