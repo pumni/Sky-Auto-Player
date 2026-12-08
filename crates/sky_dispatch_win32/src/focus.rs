@@ -452,29 +452,24 @@ pub fn target_integrity_compatibility(hwnd: isize) -> TargetIntegrityCompatibili
     // queries and TOKEN_QUERY is the minimum required token right.
     let current_opened =
         unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut current_token) } != 0;
-    let current_token = (!current_token.is_null()).then(|| {
-        // SAFETY: OpenProcessToken returned a non-null owned token handle.
-        unsafe { OwnedHandle::from_raw_handle(current_token) }
-    });
-    let target_opened = current_opened
+    if !current_opened || current_token.is_null() {
+        TargetIntegrityCompatibility::Unknown
+    } else {
+        // SAFETY: OpenProcessToken succeeded and returned a non-null owned token handle.
+        let current_token = unsafe { OwnedHandle::from_raw_handle(current_token) };
         // SAFETY: target_process is still open and target_token is a writable out slot.
-        && unsafe {
-            OpenProcessToken(target_process_handle, TOKEN_QUERY, &mut target_token)
-        } != 0;
-    let target_token = (!target_token.is_null()).then(|| {
-        // SAFETY: OpenProcessToken returned a non-null owned token handle.
-        unsafe { OwnedHandle::from_raw_handle(target_token) }
-    });
-    if target_opened {
-        match (current_token.as_ref(), target_token.as_ref()) {
-            (Some(current_token), Some(target_token)) => classify_integrity_rids(
+        let target_opened =
+            unsafe { OpenProcessToken(target_process_handle, TOKEN_QUERY, &mut target_token) } != 0;
+        if !target_opened || target_token.is_null() {
+            TargetIntegrityCompatibility::Unknown
+        } else {
+            // SAFETY: OpenProcessToken succeeded and returned a non-null owned token handle.
+            let target_token = unsafe { OwnedHandle::from_raw_handle(target_token) };
+            classify_integrity_rids(
                 token_integrity_rid(current_token.as_raw_handle() as HANDLE),
                 token_integrity_rid(target_token.as_raw_handle() as HANDLE),
-            ),
-            _ => TargetIntegrityCompatibility::Unknown,
+            )
         }
-    } else {
-        TargetIntegrityCompatibility::Unknown
     }
 }
 
@@ -960,17 +955,58 @@ mod tests {
                 "focus::tests::retain_window_identity_capture_error_child",
                 "--ignored",
                 "--test-threads=1",
+                "--nocapture",
             ])
             .env("SKY_TEST_WINDOW_IDENTITY_CAPTURE_ERROR_CHILD", "1")
             .output()
             .expect("run isolated process-handle-count test child");
         assert!(
-            output.status.success(),
-            "isolated handle-count test failed (status {}): stdout={} stderr={}",
+            capture_error_child_completed(output.status.success(), &output.stdout),
+            "isolated handle-count child did not report successful completion (status {}): stdout={} stderr={}",
             output.status,
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[cfg(all(windows, feature = "test-support"))]
+    const CAPTURE_ERROR_CHILD_COMPLETION_MARKER: &str = "SKY_CAPTURE_ERROR_CHILD_COMPLETED_v1";
+
+    #[cfg(all(windows, feature = "test-support"))]
+    fn capture_error_child_completed(status_success: bool, stdout: &[u8]) -> bool {
+        status_success
+            && String::from_utf8_lossy(stdout)
+                .lines()
+                .filter(|line| *line == CAPTURE_ERROR_CHILD_COMPLETION_MARKER)
+                .count()
+                == 1
+    }
+
+    #[cfg(all(windows, feature = "test-support"))]
+    #[test]
+    fn capture_error_child_completion_rejects_successful_zero_test_output() {
+        let marker = CAPTURE_ERROR_CHILD_COMPLETION_MARKER.as_bytes();
+        let mut valid_output = b"running 1 test\n".to_vec();
+        valid_output.extend_from_slice(marker);
+        valid_output.extend_from_slice(
+            b"\ntest focus::tests::retain_window_identity_capture_error_child ... ok\n",
+        );
+
+        assert!(capture_error_child_completed(true, &valid_output));
+        assert!(!capture_error_child_completed(
+            true,
+            b"running 0 tests\ntest result: ok. 0 passed\n"
+        ));
+        assert!(!capture_error_child_completed(
+            true,
+            b"running 1 test\ntest result: ok. 1 passed\n"
+        ));
+        assert!(!capture_error_child_completed(false, &valid_output));
+
+        let duplicated = format!(
+            "{CAPTURE_ERROR_CHILD_COMPLETION_MARKER}\n{CAPTURE_ERROR_CHILD_COMPLETION_MARKER}\n"
+        );
+        assert!(!capture_error_child_completed(true, duplicated.as_bytes()));
     }
 
     #[cfg(all(windows, feature = "test-support"))]
@@ -1038,6 +1074,7 @@ mod tests {
             after, before,
             "failed capture must release its OpenProcess handle"
         );
+        println!("\n{CAPTURE_ERROR_CHILD_COMPLETION_MARKER}");
     }
 
     #[test]
