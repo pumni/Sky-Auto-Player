@@ -830,14 +830,14 @@ mod scheduler_tests {
 fn sender_failure_record(
     candidate: &EffectivePacket<'_>,
     outcome: &sky_dispatch_win32::input::SendTransactionOutcome,
+    source_action_index: Option<u32>,
 ) -> String {
     let evidence = outcome.evidence;
     let source_chord = candidate
         .intent
         .down_chord()
         .map_or_else(|| "none".to_string(), |chord| chord.chord_index.to_string());
-    let source_action = candidate
-        .source_action_index()
+    let source_action = source_action_index
         .map_or_else(|| "unavailable".to_string(), |index| index.to_string());
     let packet = candidate.packet();
     format!(

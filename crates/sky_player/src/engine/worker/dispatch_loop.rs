@@ -1342,7 +1342,7 @@ pub(crate) fn dispatch_candidate(
         }
         runtime.terminal_error = Some(format!(
             "SendInput rejected before syscall; authored onset remains unattempted: {}",
-            sender_failure_record(&candidate, &send_result),
+            sender_failure_record(&candidate, &send_result, source_action_index),
         ));
         return DispatchAttemptOutcome::Exit;
     }
@@ -1351,7 +1351,7 @@ pub(crate) fn dispatch_candidate(
         runtime
             .terminal_trigger
             .get_or_insert(super::control::TerminalTrigger::SenderAnomaly);
-        let anomaly_record = sender_failure_record(&candidate, &send_result);
+        let anomaly_record = sender_failure_record(&candidate, &send_result, source_action_index);
         runtime
             .attempted_dispatch_anomaly
             .record(format!("post-call attempted anomaly: {anomaly_record}"));
@@ -1488,7 +1488,7 @@ pub(crate) fn dispatch_candidate(
     let Some(completion_qpc) = send_result.evidence.completed_ticks else {
         runtime.terminal_error = Some(format!(
             "healthy SendInput evidence lost its completion QPC: {}",
-            sender_failure_record(&candidate, &send_result),
+            sender_failure_record(&candidate, &send_result, source_action_index),
         ));
         return DispatchAttemptOutcome::Exit;
     };
