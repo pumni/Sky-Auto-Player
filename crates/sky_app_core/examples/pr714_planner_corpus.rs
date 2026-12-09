@@ -39,7 +39,8 @@ struct Row {
     source_sha256: String,
     plan_status: &'static str,
     physical_admission: &'static str,
-    generation_count: usize,
+    onset_count: usize,
+    generation_count: u64,
     impossible_same_key_repeats: usize,
     same_key_repeat_count: usize,
     zero_slack_repeat_count: usize,
@@ -190,6 +191,23 @@ fn main() -> Result<()> {
             let (status, schedule) = plan_schedule(&plan)?;
             let ready = status == "ready" && schedule.impossible_same_key_repeats == 0;
             let gaps = adjacent_gaps(schedule);
+            let onset_count = schedule.chords.len();
+            // Match sky_dispatch_core::plan::build_onset_plan: each distinct
+            // canonical key membership contributes one physical generation.
+            let generation_count = schedule.chords.iter().try_fold(0_u64, |total, chord| {
+                let chord_generations = u64::try_from(chord.scan_codes.len())
+                    .map_err(|_| "canonical chord size does not fit u64")?;
+                total
+                    .checked_add(chord_generations)
+                    .ok_or("canonical physical generation count overflow")
+            })?;
+            if usize::try_from(generation_count)? != schedule.deduplicated_note_count {
+                return Err(format!(
+                    "canonical chord membership count ({generation_count}) differs from deduplicated physical note count ({}) for {} under {}",
+                    schedule.deduplicated_note_count, song.id, profile.name
+                )
+                .into());
+            }
 
             rows.push(Row {
                 profile: profile.name,
@@ -199,7 +217,8 @@ fn main() -> Result<()> {
                 source_sha256,
                 plan_status: status,
                 physical_admission: if ready { "ready" } else { "blocked" },
-                generation_count: schedule.chords.len(),
+                onset_count,
+                generation_count,
                 impossible_same_key_repeats: schedule.impossible_same_key_repeats,
                 same_key_repeat_count: schedule.same_key_repeat_count,
                 zero_slack_repeat_count: schedule.zero_slack_repeat_count,
