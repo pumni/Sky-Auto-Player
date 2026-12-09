@@ -368,7 +368,8 @@ impl ProductionDispatchTestHarness {
     ) -> Result<DispatchSendDiagnostics, String> {
         self.resources
             .scheduler
-            .project_send_diagnostics(intent, self.resources.playback.epoch)
+            .capture_send_diagnostics(intent, self.resources.playback.epoch)
+            .map(|capture| capture.send)
             .map_err(|error| format!("test diagnostic projection failed: {error}"))
     }
 

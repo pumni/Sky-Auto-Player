@@ -1019,18 +1019,19 @@ pub(crate) fn prepare_dispatch_candidate(
     }
 
     let diagnostics = if capture_diagnostics {
-        let projected = resources
+        let capture = resources
             .scheduler
-            .project_send_diagnostics(intent, resources.playback.epoch)
-            .map_err(|error| format!("strict observer Send attribution failed: {error}"))?;
-        let up_slot_timings = if up_mask != 0 {
-            resources
-                .scheduler
-                .up_slot_timings(up_mask)
-                .map_err(|error| format!("strict observer Up-slot structure failed: {error}"))?
-        } else {
-            SmallVec::new()
-        };
+            .capture_send_diagnostics(intent, resources.playback.epoch)
+            .map_err(|error| match error {
+                sky_dispatch_core::executor::DispatchSendDiagnosticsError::Structural(error) => {
+                    format!("strict observer Send structure failed: {error}")
+                }
+                sky_dispatch_core::executor::DispatchSendDiagnosticsError::NominalTiming(error) => {
+                    format!("strict observer Send attribution failed: {error}")
+                }
+            })?;
+        let projected = capture.send;
+        let up_slot_timings = capture.up_slot_timings;
         if up_mask != 0
             && projected.up_summary.is_none_or(|summary| {
                 summary.slot_count == 0
@@ -1234,7 +1235,24 @@ pub(crate) fn dispatch_candidate(
         // their lifecycle meaning; they never authorize a fallback Up.
         FinalDownAdmissionResult::Replan => return DispatchAttemptOutcome::Replan,
         FinalDownAdmissionResult::Terminal(err) => {
-            runtime.terminal_error = Some(gate_rejection_record(&candidate, &err));
+            let (source_action_index, source_action_error) =
+                if let Some(source_action_index) = candidate.source_action_index() {
+                    (Some(source_action_index), None)
+                } else {
+                    match resources
+                        .scheduler
+                        .first_up_source_action_index(candidate.packet().up_mask)
+                    {
+                        Ok(source_action_index) => (source_action_index, None),
+                        Err(error) => (None, Some(error)),
+                    }
+                };
+            runtime.terminal_error = Some(gate_rejection_record(
+                &candidate,
+                &err,
+                source_action_index,
+                source_action_error.as_deref(),
+            ));
             return DispatchAttemptOutcome::Exit;
         }
     }
@@ -1256,23 +1274,53 @@ pub(crate) fn dispatch_candidate(
             expected_target.hwnd,
             expected_target.generation,
         );
+    if physical_packet.down_mask != 0 && send_result.evidence.attempts != 0 {
+        // Record the physical attempt before optional attribution can fail.
+        // The sender owns the syscall evidence; later diagnostics cannot undo it.
+        runtime.musical_physical_attempt_started = true;
+    }
+
     // Production carries only the execution intent into the sender. Optional
     // timing attribution is projected here, while the executor still owns the
     // selected Up slots and before completion commit can clear them.
-    let send_diagnostics = candidate.diagnostics.or_else(|| {
-        resources
+    let mut diagnostic_structure_error = None;
+    let mut timing_unavailable_source_action_index = None;
+    let send_diagnostics = if let Some(diagnostics) = candidate.diagnostics {
+        Some(diagnostics)
+    } else {
+        match resources
             .scheduler
-            .project_send_diagnostics(candidate.intent, resources.playback.epoch)
-            .ok()
-    });
-    let source_action_index = candidate.source_action_index().or_else(|| {
-        resources
-            .scheduler
-            .first_up_source_action_index(physical_packet.up_mask)
-    });
+            .capture_send_diagnostics(candidate.intent, resources.playback.epoch)
+        {
+            Ok(capture) => Some(capture.send),
+            Err(sky_dispatch_core::executor::DispatchSendDiagnosticsError::NominalTiming(_)) => {
+                // Preserve checked source identity when only nominal QPC
+                // attribution is unrepresentable. This lookup runs only on
+                // that exceptional path, never after a successful projection.
+                match resources
+                    .scheduler
+                    .first_up_source_action_index(physical_packet.up_mask)
+                {
+                    Ok(source_action_index) => {
+                        timing_unavailable_source_action_index = source_action_index;
+                    }
+                    Err(error) => diagnostic_structure_error = Some(error),
+                }
+                None
+            }
+            Err(sky_dispatch_core::executor::DispatchSendDiagnosticsError::Structural(error)) => {
+                diagnostic_structure_error = Some(error);
+                None
+            }
+        }
+    };
+    let source_action_index = selected_source_action_index(candidate.intent, send_diagnostics)
+        .or(timing_unavailable_source_action_index);
     let complete_transport_evidence = send_result.has_complete_evidence_for(physical_packet);
     let valid_sender_timing_evidence = send_result.has_valid_sender_timing_evidence();
-    let healthy_completion_evidence = complete_transport_evidence && valid_sender_timing_evidence;
+    let healthy_completion_evidence = complete_transport_evidence
+        && valid_sender_timing_evidence
+        && diagnostic_structure_error.is_none();
 
     #[cfg(any(test, feature = "test-support"))]
     if send_result.evidence.attempts != 0
@@ -1329,20 +1377,19 @@ pub(crate) fn dispatch_candidate(
         },
     );
 
-    if physical_packet.down_mask != 0 && send_result.evidence.attempts != 0 {
-        // Crossing the syscall boundary consumes this authored onset even if
-        // the sender cannot prove count or timing completion.
-        runtime.musical_physical_attempt_started = true;
-    }
-
     if send_result.evidence.attempts == 0 {
         if system_power.system_suspend_terminal() {
             runtime.terminal_trigger = Some(super::control::TerminalTrigger::SystemSuspend);
             return DispatchAttemptOutcome::Exit;
         }
+        let failure_record = sender_failure_record(&candidate, &send_result, source_action_index);
+        let diagnostic_failure = diagnostic_structure_error
+            .as_ref()
+            .map_or_else(String::new, |error| {
+                format!("; diagnostic structure error={error}")
+            });
         runtime.terminal_error = Some(format!(
-            "SendInput rejected before syscall; authored onset remains unattempted: {}",
-            sender_failure_record(&candidate, &send_result, source_action_index),
+            "SendInput rejected before syscall; authored onset remains unattempted: {failure_record}{diagnostic_failure}"
         ));
         return DispatchAttemptOutcome::Exit;
     }
@@ -1352,6 +1399,11 @@ pub(crate) fn dispatch_candidate(
             .terminal_trigger
             .get_or_insert(super::control::TerminalTrigger::SenderAnomaly);
         let anomaly_record = sender_failure_record(&candidate, &send_result, source_action_index);
+        let anomaly_record = if let Some(error) = diagnostic_structure_error.as_ref() {
+            format!("{anomaly_record}; diagnostic structure error={error}")
+        } else {
+            anomaly_record
+        };
         runtime
             .attempted_dispatch_anomaly
             .record(format!("post-call attempted anomaly: {anomaly_record}"));

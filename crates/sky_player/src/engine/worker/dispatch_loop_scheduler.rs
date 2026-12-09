@@ -859,18 +859,25 @@ fn sender_failure_record(
     )
 }
 
-fn gate_rejection_record(candidate: &EffectivePacket<'_>, reason: &str) -> String {
+fn gate_rejection_record(
+    candidate: &EffectivePacket<'_>,
+    reason: &str,
+    source_action_index: Option<u32>,
+    source_action_error: Option<&str>,
+) -> String {
     let source_chord = candidate
         .intent
         .down_chord()
         .map_or_else(|| "none".to_string(), |chord| chord.chord_index.to_string());
-    let source_action = candidate
-        .source_action_index()
+    let source_action = source_action_index
         .map_or_else(|| "unavailable".to_string(), |index| index.to_string());
+    let source_action_error = source_action_error
+        .map_or_else(String::new, |error| format!(" source_action_error={error}"));
     let packet = candidate.packet();
     format!(
-        "dispatch gate rejected before SendInput: source_action={} source_chord={} up_mask=0x{:04x} down_mask=0x{:04x} requested={} confirmed_count=unavailable first_inserted=unavailable attempts=0 status=gate_rejected win32_error=unavailable pre_call_qpc=unavailable completion_qpc=unavailable: {reason}",
+        "dispatch gate rejected before SendInput: source_action={}{} source_chord={} up_mask=0x{:04x} down_mask=0x{:04x} requested={} confirmed_count=unavailable first_inserted=unavailable attempts=0 status=gate_rejected win32_error=unavailable pre_call_qpc=unavailable completion_qpc=unavailable: {reason}",
         source_action,
+        source_action_error,
         source_chord,
         packet.up_mask,
         packet.down_mask,

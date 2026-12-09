@@ -46,8 +46,9 @@ fn absolute_qpc_no_early_down_and_completion_anchored_release() {
     assert_eq!(intent.up_mask(), 0);
     let chord = intent.down_chord().expect("Down chord");
     let timing_window = exec
-        .project_send_diagnostics(intent, epoch)
+        .capture_send_diagnostics(intent, epoch)
         .expect("Down diagnostics")
+        .send
         .timing_window;
     assert_eq!(chord.key_mask, 1);
     assert_eq!(
@@ -87,8 +88,9 @@ fn absolute_qpc_no_early_down_and_completion_anchored_release() {
     assert_eq!(intent.up_mask(), 1);
     assert!(intent.down_chord().is_none());
     let timing_window = exec
-        .project_send_diagnostics(intent, epoch)
+        .capture_send_diagnostics(intent, epoch)
         .expect("Up diagnostics")
+        .send
         .timing_window;
     assert_eq!(
         timing_window.musical_up_not_before_qpc,

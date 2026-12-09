@@ -141,6 +141,31 @@ pub struct DispatchSendDiagnostics {
     pub up_summary: Option<UpSlotTimingSummary>,
 }
 
+/// Structural contradictions are distinct from optional nominal timing
+/// arithmetic loss. Production may omit the latter after a send, but must
+/// reconcile and terminate if the selected intent no longer matches the
+/// executor state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DispatchSendDiagnosticsError {
+    Structural(String),
+    NominalTiming(TimeArithmeticError),
+}
+
+impl std::fmt::Display for DispatchSendDiagnosticsError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Structural(error) => {
+                write!(formatter, "structural Send attribution error: {error}")
+            }
+            Self::NominalTiming(error) => {
+                write!(formatter, "nominal Send timing unavailable: {error}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DispatchSendDiagnosticsError {}
+
 /// Scheduler-owned absolute QPC eligibility evidence for one physical packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DispatchTimingWindow {
@@ -499,6 +524,13 @@ pub struct UpSlotTimingSummary {
     pub hold_floor_mask: u16,
 }
 
+/// One checked projection of packet-level and per-slot diagnostic evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchSendDiagnosticCapture {
+    pub send: DispatchSendDiagnostics,
+    pub up_slot_timings: SmallVec<[UpSlotTiming; MAX_KEYS]>,
+}
+
 /// Bounded 15-slot completion-anchored pulse executor.
 #[derive(Debug, Clone)]
 pub struct DispatchExecutor {
@@ -611,6 +643,12 @@ impl DispatchExecutor {
                 .chords
                 .get(self.active_slot_chord_index[slot_idx])
                 .ok_or_else(|| format!("active Up slot {slot_idx} has no source chord"))?;
+            let source_chord_index = self.active_slot_chord_index[slot_idx];
+            if source_chord_index >= self.cursor || chord.chord_index != source_chord_index {
+                return Err(format!(
+                    "active Up slot {slot_idx} has an unowned source chord"
+                ));
+            }
             let slot_bit = 1u16 << slot_idx;
             if chord.key_mask & slot_bit == 0 {
                 return Err(format!(
@@ -628,16 +666,10 @@ impl DispatchExecutor {
         Ok(timings)
     }
 
-    /// Return the first active slot's source action identity for an Up mask
-    /// without building per-slot diagnostic evidence.
-    pub fn first_up_source_action_index(&self, up_mask: u16) -> Option<u32> {
-        if up_mask == 0 || up_mask & !self.active_mask != 0 {
-            return None;
-        }
-        let slot_idx = up_mask.trailing_zeros() as usize;
-        self.chords
-            .get(self.active_slot_chord_index[slot_idx])
-            .map(|chord| chord.source_action_index)
+    /// Return the checked first active Up slot's source action identity.
+    pub fn first_up_source_action_index(&self, up_mask: u16) -> Result<Option<u32>, String> {
+        let timings = self.up_slot_timings(up_mask)?;
+        Ok(timings.first().map(|timing| timing.source_action_index))
     }
 
     /// Return the earliest completion-anchored release deadline among every
@@ -870,28 +902,23 @@ impl DispatchExecutor {
     /// Projects `DispatchTimingWindow` and `Option<UpSlotTimingSummary>` from
     /// the selected masks and the same `epoch_qpc` without altering eligibility.
     fn project_send_timing(
-        &self,
         intent: DispatchSendIntent,
         epoch_qpc: QpcTicks,
+        up_slot_timings: &[UpSlotTiming],
     ) -> Result<(DispatchTimingWindow, Option<UpSlotTimingSummary>), TimeArithmeticError> {
         let mut up_authored_qpc: Option<QpcTicks> = None;
         let mut up_first_source_action_index: Option<u32> = None;
         let mut up_hold_floor_mask = 0u16;
 
-        let mut ups = intent.up_mask;
-        while ups != 0 {
-            let slot_idx = ups.trailing_zeros() as usize;
-            let slot_bit = 1u16 << slot_idx;
-            ups &= !slot_bit;
-
-            let chord = self.chords[self.active_slot_chord_index[slot_idx]];
-            up_first_source_action_index.get_or_insert(chord.source_action_index);
+        for slot in up_slot_timings {
+            let slot_bit = 1u16 << slot.slot;
+            up_first_source_action_index.get_or_insert(slot.source_action_index);
             let nominal_up_qpc = epoch_qpc.checked_add_duration(DurationTicks::from_raw(
-                chord.nominal_up_offset_ticks.as_u64(),
+                slot.nominal_up_offset_ticks.as_u64(),
             ))?;
             up_authored_qpc =
                 Some(up_authored_qpc.map_or(nominal_up_qpc, |value| value.min(nominal_up_qpc)));
-            if self.release_not_before_qpc[slot_idx] > nominal_up_qpc {
+            if slot.release_not_before_qpc > nominal_up_qpc {
                 up_hold_floor_mask |= slot_bit;
             }
         }
@@ -946,18 +973,74 @@ impl DispatchExecutor {
         self.select_at(now_qpc, epoch_qpc)
     }
 
-    /// Project optional observer and reporting evidence for a selected Send.
-    /// Ordinary Production eligibility does not depend on nominal Up
-    /// arithmetic or attribution.
-    pub fn project_send_diagnostics(
+    fn validate_send_intent(
         &self,
         intent: DispatchSendIntent,
         epoch_qpc: QpcTicks,
-    ) -> Result<DispatchSendDiagnostics, TimeArithmeticError> {
-        let (timing_window, up_summary) = self.project_send_timing(intent, epoch_qpc)?;
-        Ok(DispatchSendDiagnostics {
-            timing_window,
-            up_summary,
+        up_slot_timings: &[UpSlotTiming],
+    ) -> Result<(), String> {
+        let up_floor = up_slot_timings
+            .iter()
+            .map(|timing| timing.release_not_before_qpc)
+            .max();
+        if up_floor != intent.up_not_before_qpc {
+            return Err("selected Up floor disagrees with active-slot release floors".into());
+        }
+
+        match (intent.down_chord, intent.down_authored_qpc) {
+            (Some(chord), Some(authored_qpc)) => {
+                if chord.chord_index != self.cursor
+                    || self.chords.get(self.cursor).copied() != Some(chord)
+                {
+                    return Err("selected Down intent no longer owns the scheduler cursor".into());
+                }
+                if chord.key_mask == 0 || chord.key_mask & !ALL_KEYS_MASK != 0 {
+                    return Err("selected Down intent has an invalid slot mask".into());
+                }
+                if chord.key_mask & intent.up_mask != 0 {
+                    return Err("selected Up and Down masks overlap".into());
+                }
+                let expected_authored_qpc = epoch_qpc
+                    .checked_add_duration(DurationTicks::from_raw(chord.onset_ticks.as_u64()))
+                    .map_err(|error| {
+                        format!("selected Down floor is not representable: {error}")
+                    })?;
+                if authored_qpc != expected_authored_qpc {
+                    return Err("selected Down floor disagrees with its authored onset".into());
+                }
+            }
+            (None, None) => {}
+            _ => return Err("selected Down identity and authored floor disagree".into()),
+        }
+
+        if intent.up_mask == 0 && intent.down_chord.is_none() {
+            return Err("selected Send intent contains no direction".into());
+        }
+        Ok(())
+    }
+
+    /// Capture checked structural attribution first, then project optional
+    /// nominal QPC evidence. Production calls this after transport; the strict
+    /// observer calls it before transport.
+    pub fn capture_send_diagnostics(
+        &self,
+        intent: DispatchSendIntent,
+        epoch_qpc: QpcTicks,
+    ) -> Result<DispatchSendDiagnosticCapture, DispatchSendDiagnosticsError> {
+        let up_slot_timings = self
+            .up_slot_timings(intent.up_mask)
+            .map_err(DispatchSendDiagnosticsError::Structural)?;
+        self.validate_send_intent(intent, epoch_qpc, &up_slot_timings)
+            .map_err(DispatchSendDiagnosticsError::Structural)?;
+        let (timing_window, up_summary) =
+            Self::project_send_timing(intent, epoch_qpc, &up_slot_timings)
+                .map_err(DispatchSendDiagnosticsError::NominalTiming)?;
+        Ok(DispatchSendDiagnosticCapture {
+            send: DispatchSendDiagnostics {
+                timing_window,
+                up_summary,
+            },
+            up_slot_timings,
         })
     }
 

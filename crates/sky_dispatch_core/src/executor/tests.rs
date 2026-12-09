@@ -196,8 +196,9 @@ fn diagnostic_nominal_up_preserves_exact_ceil_rounding_at_nonintegral_qpc_and_la
     };
     assert_eq!(intent.up_mask(), 1);
     let summary = exec
-        .project_send_diagnostics(intent, epoch)
+        .capture_send_diagnostics(intent, epoch)
         .expect("diagnostics")
+        .send
         .up_summary
         .expect("Up summary");
     assert_eq!(summary.authored_target_qpc, QpcTicks::from_raw(1_015));
@@ -223,6 +224,49 @@ fn diagnostic_nominal_up_preserves_exact_ceil_rounding_at_nonintegral_qpc_and_la
         late_timings[0].release_not_before_qpc,
         QpcTicks::from_raw(1_108)
     );
+}
+
+#[test]
+fn checked_send_diagnostic_capture_rejects_structural_slot_and_floor_mismatches() {
+    let mut exec = make_executor(&[(7, 0, &[0x15])], &[0x15], 16_667);
+    let epoch = QpcTicks::from_raw(1_000);
+    exec.on_send_completed_at(0, 1, epoch)
+        .expect("commit active Down");
+    let due = exec
+        .slot_release_not_before_qpc(0)
+        .expect("active slot floor");
+    let DispatchDecision::Send(intent) = exec.evaluate_at(due, epoch).expect("select Up intent")
+    else {
+        panic!("expected Up intent");
+    };
+
+    let mut invalid_mask = intent;
+    invalid_mask.up_mask = 1 << MAX_KEYS;
+    assert!(matches!(
+        exec.capture_send_diagnostics(invalid_mask, epoch),
+        Err(DispatchSendDiagnosticsError::Structural(error)) if error.contains("out-of-range")
+    ));
+
+    let mut stale_floor = intent;
+    stale_floor.up_not_before_qpc = Some(QpcTicks::from_raw(due.as_u64() + 1));
+    assert!(matches!(
+        exec.capture_send_diagnostics(stale_floor, epoch),
+        Err(DispatchSendDiagnosticsError::Structural(error)) if error.contains("release floors")
+    ));
+
+    let mut invalid_origin = exec.clone();
+    invalid_origin.active_slot_chord_index[0] = usize::MAX;
+    assert!(matches!(
+        invalid_origin.capture_send_diagnostics(intent, epoch),
+        Err(DispatchSendDiagnosticsError::Structural(error)) if error.contains("no source chord")
+    ));
+
+    exec.on_send_completed_at(1, 0, due)
+        .expect("release scheduler generation while keeping the copied intent stale");
+    assert!(matches!(
+        exec.capture_send_diagnostics(intent, epoch),
+        Err(DispatchSendDiagnosticsError::Structural(error)) if error.contains("inactive slot")
+    ));
 }
 
 #[test]
@@ -447,9 +491,12 @@ fn epoch_overflow_during_optional_up_projection_does_not_block_execution_intent(
         Some(QpcTicks::from_raw(u64::MAX - 10_000))
     );
     let err = exec
-        .project_send_diagnostics(intent, near_max_epoch)
+        .capture_send_diagnostics(intent, near_max_epoch)
         .expect_err("strict optional projection still reports nominal Up overflow");
-    assert!(matches!(err, TimeArithmeticError::Overflow));
+    assert!(matches!(
+        err,
+        DispatchSendDiagnosticsError::NominalTiming(TimeArithmeticError::Overflow)
+    ));
 }
 
 #[test]
@@ -462,13 +509,21 @@ fn compact_active_slot_origin_resets_cleanly_on_cleanup_and_terminal_shutdown() 
     let epoch = QpcTicks::from_raw(1_000);
     exec.on_send_completed_at(0, 0b11, epoch)
         .expect("commit Down");
-    assert_eq!(exec.first_up_source_action_index(0b11), Some(10));
+    assert_eq!(
+        exec.first_up_source_action_index(0b11)
+            .expect("checked source identity"),
+        Some(10)
+    );
     assert!(exec.active_generation_for_slot(0).is_some());
     assert!(exec.active_generation_for_slot(1).is_some());
 
     assert_eq!(exec.on_verified_cleanup().expect("cleanup"), 2);
     assert_eq!(exec.active_mask(), 0);
-    assert_eq!(exec.first_up_source_action_index(0b11), None);
+    assert!(
+        exec.first_up_source_action_index(0b11)
+            .expect_err("inactive Up attribution is structural")
+            .contains("inactive slot")
+    );
     assert_eq!(exec.active_generation_for_slot(0), None);
     exec.check_invariants().unwrap();
 

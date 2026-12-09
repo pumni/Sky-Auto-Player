@@ -128,19 +128,22 @@ fixed pulse hold `H`. Each active slot retains only a compact chord index into
 the immutable `PreparedChord` slice (no duplicated per-slot origin metadata).
 Canonical eligibility selection (`select_at`) returns an execution-only
 `DispatchSendIntent`: selected masks, the actual completion-anchored Up floor,
-and (when present) the Down chord and its authored target. Diagnostic timing
-projection (`project_send_diagnostics`) is separate. Production does not
-project nominal Up attribution before the sender call; it may project after the
-sender returns while the selected Up slots are still available. If optional
-Production attribution cannot be represented, the send remains governed by
-the execution intent, the attribution is reported unavailable, and the
-existing timing arithmetic anomaly counter records the omission. Observer and
-qualification paths project attribution before transport and fail closed on
-projection or Up-slot structure errors. A healthy chord uses one prepared
-packet and is never split across packets. When disjoint Up and Down obligations
-are due together, they may share a packet with every Up ordered before every
-Down. Authored Down order is retained, and each slot's eligible Up is tracked
-independently.
+and (when present) the Down chord and its authored target. Checked diagnostic
+capture is separate from eligibility and validates active slots, source-chord
+ownership, and selected Up floors before projecting nominal timing. Production
+captures after the sender returns while the selected Up slots remain available.
+If nominal Up arithmetic is unavailable, the send remains governed by its
+execution intent, optional Up attribution is omitted, and the existing timing
+arithmetic anomaly counter records the omission; a valid Down authored target
+and checked Up source identity remain available independently. A structural
+contradiction is terminal: before transport the observer path rejects it, and
+after transport Production records the attempt first and enters existing
+anomaly reconciliation and cleanup. A healthy chord uses one prepared packet
+and is never split across packets. When disjoint Up and Down obligations are
+due together, they may share a packet with every Up ordered before every Down.
+Authored Down order is retained, and each slot's eligible Up is tracked
+independently. Trace Up-floor and Down-floor fields are absent when their
+direction is absent from the packet.
 
 If final modifier admission rejects the Down part of an already selected
 Mixed packet, the worker keeps its initialized Up prefix and its actual Up

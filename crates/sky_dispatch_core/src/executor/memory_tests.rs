@@ -133,8 +133,9 @@ fn up_slot_timings_derives_nominal_up_and_preserves_completion_floor() {
     };
     assert_eq!(intent.up_mask(), 0b11);
     let summary = exec
-        .project_send_diagnostics(intent, epoch)
+        .capture_send_diagnostics(intent, epoch)
         .expect("diagnostics")
+        .send
         .up_summary
         .expect("Up summary");
     assert_eq!(summary.slot_count, 2);
