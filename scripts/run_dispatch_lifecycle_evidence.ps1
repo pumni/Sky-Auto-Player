@@ -44,7 +44,10 @@ try {
     $report = $jsonText | ConvertFrom-Json -AsHashtable
     Assert-DispatchReportSourceIdentity -Report $report -SourceSha $sourceSha -SourceTreeSha $sourceTree
     $contract = Test-DispatchLifecycleReport -Report $report
-    if ($contract.EvidenceClass -ne 'live_scheduler') { throw 'runner expected schema v2 live scheduler evidence' }
+    if ($contract.SchemaVersion -ne 4 -or
+        $contract.EvidenceClass -cne 'verified_cleanup_resume_live_scheduler') {
+        throw 'runner expected schema v4 verified cleanup/resume live scheduler evidence'
+    }
 
     $parent = [System.IO.Path]::GetDirectoryName($resolvedOutputPath)
     if (-not [System.IO.Directory]::Exists($parent)) {
