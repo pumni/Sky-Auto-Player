@@ -81,18 +81,14 @@ pub(in crate::engine::worker::dispatch) fn down_send_trace_timing(
                 .packet_not_before_qpc
                 .as_u64(),
         ),
-        hold_floor_qpc_ticks: Some(
-            observation
-                .physical_timing_window
-                .musical_up_not_before_qpc
-                .as_u64(),
-        ),
-        down_not_before_qpc_ticks: Some(
-            observation
-                .physical_timing_window
-                .down_not_before_qpc
-                .as_u64(),
-        ),
+        hold_floor_qpc_ticks: observation
+            .physical_timing_window
+            .musical_up_not_before_qpc
+            .map(|ticks| ticks.as_u64()),
+        down_not_before_qpc_ticks: observation
+            .physical_timing_window
+            .down_not_before_qpc
+            .map(|ticks| ticks.as_u64()),
         previous_sendinput_completion_qpc_ticks: observation
             .previous_sendinput_completion_qpc
             .map(|ticks| ticks.as_u64()),

@@ -45,17 +45,13 @@ fn run_trace(
                 assert!(deadline_qpc > now, "wait deadline must strictly advance");
                 now = deadline_qpc;
             }
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                timing_window,
-                ..
-            } => {
-                let down_mask = down_chord.map_or(0, |c| c.key_mask);
+            DispatchDecision::Send(intent) => {
+                let up_mask = intent.up_mask();
+                let down_mask = intent.down_chord().map_or(0, |c| c.key_mask);
                 assert_eq!(up_mask & down_mask, 0, "Up and Down masks must be disjoint");
                 assert_ne!(up_mask | down_mask, 0, "Send must carry Up or Down");
                 assert!(
-                    now >= timing_window.packet_not_before_qpc,
+                    now >= intent.packet_not_before_qpc(),
                     "never send before packet_not_before_qpc"
                 );
                 let latency = latencies_ticks.get(latency_idx).copied().unwrap_or(0);

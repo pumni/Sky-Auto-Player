@@ -203,7 +203,8 @@ pub struct StartupOrderingHook {
     down_sender_start_qpc_ticks: AtomicU64,
     down_sender_authored_target_qpc_ticks: AtomicU64,
     down_sender_packet_not_before_qpc_ticks: AtomicU64,
-    pub(crate) up_only_sender_attempt_qpc_ticks: std::sync::Mutex<Option<(Option<u64>, u64, u64)>>,
+    pub(crate) up_only_sender_attempt_qpc_ticks:
+        std::sync::Mutex<Option<UpOnlySenderAttemptEvidence>>,
     down_sender_wake_qpc_ticks: AtomicU64,
     down_sender_attempt_count: AtomicU64,
     focus_gate_rejected_count: AtomicU64,
@@ -229,6 +230,14 @@ pub struct StartupOrderingHook {
     pub(crate) hol: hol::HolStallController,
     scheduling_threads:
         std::sync::Mutex<(Option<std::thread::ThreadId>, Option<std::thread::ThreadId>)>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct UpOnlySenderAttemptEvidence {
+    pub(crate) sender_start_qpc_ticks: Option<u64>,
+    pub(crate) authored_target_qpc_ticks: Option<u64>,
+    pub(crate) packet_not_before_qpc_ticks: u64,
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -65,11 +65,11 @@ fn measure(generation_count: usize, polyphony: usize, samples: usize) -> serde_j
             .evaluate_at(QpcTicks::ZERO, QpcTicks::ZERO)
             .expect("first production dispatch decision")
         {
-            DispatchDecision::Send {
-                up_mask: 0,
-                down_chord: Some(chord),
-                ..
-            } => chord.key_mask,
+            DispatchDecision::Send(intent)
+                if intent.up_mask() == 0 && intent.down_chord().is_some() =>
+            {
+                intent.down_chord().expect("Down chord").key_mask
+            }
             decision => panic!("expected first chord Down, got {decision:?}"),
         };
         let started = Instant::now();

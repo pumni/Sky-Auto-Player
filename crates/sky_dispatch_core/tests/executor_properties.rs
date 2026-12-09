@@ -263,13 +263,10 @@ fn candidate_executor_matches_independent_oracle_across_randomized_workloads() {
                         up_mask: exp_u,
                         down_mask: exp_d,
                     },
-                    DispatchDecision::Send {
-                        up_mask: act_u,
-                        down_chord,
-                        ..
-                    },
+                    DispatchDecision::Send(intent),
                 ) => {
-                    let act_d = down_chord.map_or(0, |c| c.key_mask);
+                    let act_u = intent.up_mask();
+                    let act_d = intent.down_chord().map_or(0, |c| c.key_mask);
                     assert_eq!(
                         (act_u, act_d),
                         (exp_u, exp_d),

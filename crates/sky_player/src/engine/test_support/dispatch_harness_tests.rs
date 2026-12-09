@@ -61,27 +61,19 @@ fn dispatch_live_scheduler_next(
 ) -> (u16, u16, crate::engine::worker::DispatchOutcome) {
     use sky_dispatch_core::executor::DispatchDecision;
 
-    let (up_mask, down_chord, timing_window): (
-        u16,
-        Option<sky_dispatch_core::executor::PreparedChord>,
-        sky_dispatch_core::executor::DispatchTimingWindow,
-    ) = match harness
+    let intent = match harness
         .resources
         .scheduler
         .evaluate_at(now, epoch)
         .expect("live scheduler evaluation")
     {
-        DispatchDecision::Send {
-            up_mask,
-            down_chord,
-            timing_window,
-            ..
-        } => (up_mask, down_chord, timing_window),
+        DispatchDecision::Send(intent) => intent,
         decision => panic!("expected production scheduler Send decision, got {decision:?}"),
     };
-    let down_mask = down_chord.map_or(0, |chord| chord.key_mask);
+    let up_mask = intent.up_mask();
+    let down_mask = intent.down_chord().map_or(0, |chord| chord.key_mask);
     let candidate = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, intent.down_chord(), intent)
         .expect("stage live scheduler candidate")
         .expect("live scheduler Send candidate");
     let sender_start = harness
@@ -359,7 +351,12 @@ fn live_scheduler_late_wake_sends_both_scheduled_down_generations() {
     let hold = clock
         .duration_from_us(harness.config.timing.min_hold_us)
         .expect("live scheduler H conversion");
-    let up_floor = harness.resources.scheduler.up_slot_timings(1)[0].release_not_before_qpc;
+    let up_floor = harness
+        .resources
+        .scheduler
+        .up_slot_timings(1)
+        .expect("strict Up slots")[0]
+        .release_not_before_qpc;
     let committed_down_completion = harness
         .runtime
         .last_physical_send_completion_qpc
@@ -433,11 +430,8 @@ fn live_scheduler_late_wake_sends_both_scheduled_down_generations() {
     assert!(
         matches!(
             &repeat_decision,
-            DispatchDecision::Send {
-                up_mask: 0,
-                down_chord: Some(_),
-                ..
-            }
+            DispatchDecision::Send(intent)
+                if intent.up_mask() == 0 && intent.down_chord().is_some()
         ),
         "committed Up makes an authored-due same-key repeat eligible without a musical gap: {repeat_decision:?}"
     );
@@ -456,10 +450,7 @@ fn live_scheduler_late_wake_sends_both_scheduled_down_generations() {
             .scheduler
             .evaluate_at(up_completion, epoch)
             .expect("repeat remains eligible after Up commit"),
-        DispatchDecision::Send {
-            down_chord: Some(_),
-            ..
-        }
+        DispatchDecision::Send(intent) if intent.down_chord().is_some()
     ));
     let retrigger_now = clock.now().expect("authored repeat QPC");
     let (up_mask, down_mask, retrigger_outcome) =
@@ -478,7 +469,12 @@ fn live_scheduler_late_wake_sends_both_scheduled_down_generations() {
         .expect("successful repeated Down packet evidence");
     assert!(retrigger_evidence.completed_ticks.is_some());
 
-    let final_up_floor = harness.resources.scheduler.up_slot_timings(1)[0].release_not_before_qpc;
+    let final_up_floor = harness
+        .resources
+        .scheduler
+        .up_slot_timings(1)
+        .expect("strict Up slots")[0]
+        .release_not_before_qpc;
     wait_until_qpc(clock, final_up_floor);
     let final_up_now = clock.now().expect("final production Up QPC");
     let (up_mask, down_mask, final_up_outcome) =
@@ -1040,7 +1036,12 @@ fn generation_and_release_obligation_lifecycle() {
     assert_eq!(harness.generation_accounting_for_test().activated, 1);
     assert_eq!(harness.generation_accounting_for_test().released, 0);
 
-    let up_floor = harness.resources.scheduler.up_slot_timings(1)[0].release_not_before_qpc;
+    let up_floor = harness
+        .resources
+        .scheduler
+        .up_slot_timings(1)
+        .expect("strict Up slots")[0]
+        .release_not_before_qpc;
     wait_until_qpc(harness.resources.clock, up_floor);
 
     let up_candidate = harness

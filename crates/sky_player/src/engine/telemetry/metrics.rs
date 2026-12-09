@@ -22,7 +22,7 @@ fn signed_qpc_delta(value: u64, baseline: u64) -> Option<i64> {
 pub(crate) struct PrecisionPacketTimingObservation {
     pub(crate) sendinput_attempts: u8,
     pub(crate) healthy_completion: bool,
-    pub(crate) authored_target_qpc: u64,
+    pub(crate) authored_target_qpc: Option<u64>,
     pub(crate) packet_not_before_qpc: u64,
     pub(crate) pre_call_qpc: Option<u64>,
     pub(crate) sendinput_completion_qpc: Option<u64>,
@@ -306,40 +306,54 @@ impl WorkerMetricsLocal {
             .transport_anomalies
             .saturating_add(u64::from(transport_anomaly));
 
-        if sendinput_attempts == 0 || !healthy_completion {
+        if sendinput_attempts == 0 {
             return;
         }
 
-        match packet_not_before_qpc.checked_sub(authored_target_qpc) {
-            Some(displacement) => {
-                self.physical_floor_displacement_samples =
-                    self.physical_floor_displacement_samples.saturating_add(1);
-                self.max_physical_floor_displacement_ticks =
-                    self.max_physical_floor_displacement_ticks.max(displacement);
-            }
-            None => {
-                self.timing_arithmetic_anomalies =
-                    self.timing_arithmetic_anomalies.saturating_add(1);
+        if authored_target_qpc.is_none() {
+            self.timing_arithmetic_anomalies = self
+                .timing_arithmetic_anomalies
+                .saturating_add(sendinput_attempts);
+        }
+        if !healthy_completion {
+            return;
+        }
+
+        if let Some(authored_target_qpc) = authored_target_qpc {
+            match packet_not_before_qpc.checked_sub(authored_target_qpc) {
+                Some(displacement) => {
+                    self.physical_floor_displacement_samples =
+                        self.physical_floor_displacement_samples.saturating_add(1);
+                    self.max_physical_floor_displacement_ticks =
+                        self.max_physical_floor_displacement_ticks.max(displacement);
+                }
+                None => {
+                    self.timing_arithmetic_anomalies =
+                        self.timing_arithmetic_anomalies.saturating_add(1);
+                }
             }
         }
 
         if let Some(pre_call) = pre_call_qpc {
-            if let Some(lateness) = signed_qpc_delta(pre_call, authored_target_qpc) {
-                self.authored_lateness_samples = self.authored_lateness_samples.saturating_add(1);
-                self.max_authored_lateness_ticks = if self.authored_lateness_samples == 1 {
-                    lateness
+            if let Some(authored_target_qpc) = authored_target_qpc {
+                if let Some(lateness) = signed_qpc_delta(pre_call, authored_target_qpc) {
+                    self.authored_lateness_samples =
+                        self.authored_lateness_samples.saturating_add(1);
+                    self.max_authored_lateness_ticks = if self.authored_lateness_samples == 1 {
+                        lateness
+                    } else {
+                        self.max_authored_lateness_ticks.max(lateness)
+                    };
+                    self.max_authored_lateness_abs_ticks = self
+                        .max_authored_lateness_abs_ticks
+                        .max(lateness.unsigned_abs());
+                    self.overdue_packet_observations = self
+                        .overdue_packet_observations
+                        .saturating_add(u64::from(lateness > 0));
                 } else {
-                    self.max_authored_lateness_ticks.max(lateness)
-                };
-                self.max_authored_lateness_abs_ticks = self
-                    .max_authored_lateness_abs_ticks
-                    .max(lateness.unsigned_abs());
-                self.overdue_packet_observations = self
-                    .overdue_packet_observations
-                    .saturating_add(u64::from(lateness > 0));
-            } else {
-                self.timing_arithmetic_anomalies =
-                    self.timing_arithmetic_anomalies.saturating_add(1);
+                    self.timing_arithmetic_anomalies =
+                        self.timing_arithmetic_anomalies.saturating_add(1);
+                }
             }
 
             if let Some(residual) = signed_qpc_delta(pre_call, packet_not_before_qpc) {

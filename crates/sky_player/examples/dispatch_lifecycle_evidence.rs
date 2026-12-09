@@ -131,19 +131,11 @@ fn dispatch_next(
         match harness.evaluate_live_scheduler_for_test(now, epoch)? {
             DispatchDecision::Finished => return Ok(None),
             DispatchDecision::Wait { deadline_qpc } => wait_until(clock, deadline_qpc)?,
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                timing_window,
-                ..
-            } => {
-                let down_mask = down_chord.as_ref().map_or(0, |chord| chord.key_mask);
+            DispatchDecision::Send(intent) => {
+                let up_mask = intent.up_mask();
+                let down_mask = intent.down_chord().map_or(0, |chord| chord.key_mask);
                 let candidate = harness
-                    .prepare_candidate_with_scheduler_window_for_test(
-                        up_mask,
-                        down_chord,
-                        timing_window,
-                    )?
+                    .prepare_candidate_from_intent_for_test(intent, false)?
                     .ok_or("live scheduler Send decision did not prepare a candidate")?;
                 let sender_start = clock
                     .now()
@@ -281,34 +273,29 @@ fn run_pause_resume(clock: QpcClock, frequency_hz: u64) -> Result<Value, String>
     if harness.is_paused_for_test() {
         return Err("Resume control did not close the manual pause".into());
     }
-    let (up_mask, down_chord, timing_window) =
-        match harness.evaluate_live_scheduler_for_test(resume_commit_qpc, resumed_epoch)? {
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                timing_window,
-                ..
-            } => (up_mask, down_chord, timing_window),
-            decision => {
-                return Err(format!(
-                    "scheduler did not admit its authored Down after Resume: {decision:?}"
-                ));
-            }
-        };
-    if up_mask != 0 || timing_window.packet_not_before_qpc > resume_commit_qpc {
+    let intent = match harness.evaluate_live_scheduler_for_test(resume_commit_qpc, resumed_epoch)? {
+        DispatchDecision::Send(intent) => intent,
+        decision => {
+            return Err(format!(
+                "scheduler did not admit its authored Down after Resume: {decision:?}"
+            ));
+        }
+    };
+    if intent.up_mask() != 0 || intent.packet_not_before_qpc() > resume_commit_qpc {
         return Err(
             "fresh Resume admission added a physical deadline after the authored target was due"
                 .into(),
         );
     }
+    let resumed_authored_target_qpc = intent
+        .down_authored_qpc()
+        .ok_or("resumed Down intent lost its authored target")?;
+    let candidate_packet_not_before_qpc = intent.packet_not_before_qpc();
     let candidate = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)?
+        .prepare_candidate_from_intent_for_test(intent, false)?
         .ok_or("resumed Down did not prepare after committed Resume")?;
-    let prepared_window = harness.candidate_timing_window_for_test(&candidate);
-    if prepared_window.authored_target_qpc > resume_commit_qpc
-        || prepared_window.packet_not_before_qpc > resume_commit_qpc
-    {
-        return Err("preparation changed the fresh authored Resume admission window".into());
+    if candidate_packet_not_before_qpc > resume_commit_qpc {
+        return Err("preparation changed the fresh physical Resume eligibility floor".into());
     }
     let sender_start = clock
         .now()
@@ -376,8 +363,8 @@ fn run_pause_resume(clock: QpcClock, frequency_hz: u64) -> Result<Value, String>
         "resume_control_committed": true,
         "resume_commit_qpc_ticks": resume_commit_qpc.as_u64(),
         "resumed_epoch_qpc_ticks": resumed_epoch.as_u64(),
-        "resumed_authored_target_qpc_ticks": prepared_window.authored_target_qpc.as_u64(),
-        "candidate_packet_not_before_qpc_ticks": prepared_window.packet_not_before_qpc.as_u64(),
+        "resumed_authored_target_qpc_ticks": resumed_authored_target_qpc.as_u64(),
+        "candidate_packet_not_before_qpc_ticks": candidate_packet_not_before_qpc.as_u64(),
         "resumed_sender_start_qpc_ticks": resumed_sender_start,
         "final_release_obligation_mask": final_obligation,
         "passed": true,

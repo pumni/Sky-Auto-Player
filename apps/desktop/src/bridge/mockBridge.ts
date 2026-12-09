@@ -37,17 +37,18 @@ import type { MockUpdateFixtureOptions } from './mockUpdateFixtures';
 
 function mockNominalTiming(
   status: NominalTimingSummaryDto['status'],
-  dryRun: boolean,
+  config: PlaybackConfig,
   zeroSlackRepeats = 0,
 ): NominalTimingSummaryDto {
+  const frameUs = Math.ceil(1_000_000 / config.fps);
   return {
     status,
     generation_count: status === 'analyzed' ? 12 : null,
-    hold_us: 17_467,
+    hold_us: Math.ceil(config.hold_frames * frameUs) + config.timing_margin_us,
     min_same_key_slack_us: zeroSlackRepeats > 0 ? 0 : 500,
     same_key_repeat_count: 2,
     zero_slack_repeat_count: zeroSlackRepeats,
-    dry_run_is_hypothetical: dryRun,
+    dry_run_is_hypothetical: config.dry_run,
   };
 }
 const MOCK_NATIVE: Bootstrap['native_build'] = {
@@ -1319,11 +1320,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
                   decision: 'proceed',
                   config: request.config,
                   plan_fingerprint: 'mock-plan',
-                  nominal_timing: mockNominalTiming(
-                    proceedNominalTimingStatus,
-                    request.config.dry_run,
-                    0,
-                  ),
+                  nominal_timing: mockNominalTiming(proceedNominalTimingStatus, request.config, 0),
                 },
               ]
             : [
@@ -1331,7 +1328,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
                   decision: 'proceed',
                   config: request.config,
                   plan_fingerprint: 'mock-plan',
-                  nominal_timing: mockNominalTiming('analyzed', request.config.dry_run, 1),
+                  nominal_timing: mockNominalTiming('analyzed', request.config, 1),
                 },
                 ...(hasDryRunVariant
                   ? [
@@ -1339,7 +1336,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
                         decision: 'dry_run' as const,
                         config: dryRunConfig,
                         plan_fingerprint: 'mock-dry-run-plan',
-                        nominal_timing: mockNominalTiming('analyzed', true, 1),
+                        nominal_timing: mockNominalTiming('analyzed', dryRunConfig, 1),
                       },
                     ]
                   : []),

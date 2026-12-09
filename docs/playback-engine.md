@@ -125,13 +125,29 @@ exact current foreground owner.
 One fixed 15-slot executor (`DispatchExecutor`) owns musical Down and Up
 eligibility over a flat onset-only chord plan (`Vec<PreparedChord>`) and one
 fixed pulse hold `H`. Each active slot retains only a compact chord index into
-the immutable `PreparedChord` slice (no duplicated per-slot origin metadata),
-and canonical eligibility selection (`select_at`) is separated from diagnostic
-timing projection (`project_send_timing`). A healthy chord uses one prepared
+the immutable `PreparedChord` slice (no duplicated per-slot origin metadata).
+Canonical eligibility selection (`select_at`) returns an execution-only
+`DispatchSendIntent`: selected masks, the actual completion-anchored Up floor,
+and (when present) the Down chord and its authored target. Diagnostic timing
+projection (`project_send_diagnostics`) is separate. Production does not
+project nominal Up attribution before the sender call; it may project after the
+sender returns while the selected Up slots are still available. If optional
+Production attribution cannot be represented, the send remains governed by
+the execution intent, the attribution is reported unavailable, and the
+existing timing arithmetic anomaly counter records the omission. Observer and
+qualification paths project attribution before transport and fail closed on
+projection or Up-slot structure errors. A healthy chord uses one prepared
 packet and is never split across packets. When disjoint Up and Down obligations
 are due together, they may share a packet with every Up ordered before every
 Down. Authored Down order is retained, and each slot's eligible Up is tracked
 independently.
+
+If final modifier admission rejects the Down part of an already selected
+Mixed packet, the worker keeps its initialized Up prefix and its actual Up
+floor, drops only the Down part, and runs the complete fresh Up-only admission
+path. It neither reselects scheduler work nor prepares another packet. This
+preserves independent due Up traffic while every applicable identity,
+foreground, lease, control, and final sender check remains in force.
 
 Let T be the ceiling of 1,000,000 divided by configured FPS, in microseconds.
 The sender timing policy is:

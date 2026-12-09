@@ -348,7 +348,7 @@ pub(crate) struct WorkerRuntime {
 #[derive(Clone, Copy)]
 pub(crate) struct DeferredProductionPacketResult {
     packet: sky_dispatch_win32::input::PhysicalPacket,
-    source_action_index: u32,
+    source_action_index: Option<u32>,
     target_qpc: QpcTicks,
     pre_call_qpc: Option<QpcTicks>,
     completion_qpc: QpcTicks,
@@ -393,7 +393,7 @@ impl WorkerRuntime {
     pub(crate) fn defer_production_packet_result(
         &mut self,
         packet: sky_dispatch_win32::input::PhysicalPacket,
-        source_action_index: u32,
+        source_action_index: Option<u32>,
         target_qpc: QpcTicks,
         pre_call_qpc: Option<QpcTicks>,
         completion_qpc: QpcTicks,

@@ -50,20 +50,11 @@ pub(super) fn prepare_from_worker_direct_evaluation(
     let action =
         super::super::evaluate_scheduler_action(&harness.resources.scheduler, now_qpc, epoch)
             .expect("worker scheduler evaluation");
-    let sky_dispatch_core::executor::DispatchDecision::Send {
-        up_mask,
-        down_chord,
-        timing_window,
-        up_summary,
-    } = action
-    else {
+    let sky_dispatch_core::executor::DispatchDecision::Send(intent) = action else {
         panic!("expected due Send decision, got {action:?}");
     };
     let candidate = super::super::prepare_dispatch_candidate(
-        up_mask,
-        down_chord,
-        timing_window,
-        up_summary,
+        intent,
         false,
         &harness.target,
         &mut harness.resources,
@@ -119,7 +110,7 @@ fn immediate_resume_worker_decision_sends_due_down_before_retired_cleanup_floor(
         )
         .expect("stage active first Down")
         .expect("first Down candidate");
-    assert_eq!(first_down.source_action_index(), 900);
+    assert_eq!(first_down.source_action_index(), Some(900));
     harness.set_mock_sender_start_qpc_for_test(first_down_now);
     assert_eq!(
         harness.dispatch_candidate_for_test(first_down, false),
@@ -196,13 +187,10 @@ fn immediate_resume_worker_decision_sends_due_down_before_retired_cleanup_floor(
     .expect("first worker scheduler decision after Resume");
     assert!(matches!(
         first_action,
-        sky_dispatch_core::executor::DispatchDecision::Send {
-            up_mask: 0,
-            down_chord: Some(chord),
-            timing_window,
-            ..
-        } if chord.source_action_index == 902
-            && timing_window.packet_not_before_qpc <= resume_commit_qpc
+        sky_dispatch_core::executor::DispatchDecision::Send(intent)
+            if intent.up_mask() == 0
+                && intent.down_chord().is_some_and(|chord| chord.source_action_index == 902)
+                && intent.packet_not_before_qpc() <= resume_commit_qpc
     ));
 }
 
@@ -227,7 +215,9 @@ fn wait_for_deadline(
     })
 }
 
-fn prepare_due_mixed_fallback_candidate() -> (
+fn prepare_due_mixed_fallback_candidate(
+    capture_diagnostics: bool,
+) -> (
     ProductionDispatchTestHarness,
     crate::engine::test_support::PacketCapture,
     crate::engine::worker::DispatchCandidate,
@@ -304,7 +294,7 @@ fn prepare_due_mixed_fallback_candidate() -> (
             1,
             harness.current_executor_chord_for_test(),
             sky_dispatch_core::time::TimelineTicks::from_raw(elapsed.as_u64()),
-            true,
+            capture_diagnostics,
         )
         .expect("stage scheduler-due Mixed packet")
         .expect("scheduler-produced Mixed candidate");
@@ -312,7 +302,8 @@ fn prepare_due_mixed_fallback_candidate() -> (
         mixed.packet_masks(),
         sky_dispatch_win32::input::PhysicalPacket::new(1, 2)
     );
-    assert!(mixed.up_only_timing_window().is_some());
+    assert_eq!(mixed.diagnostics.is_some(), capture_diagnostics);
+    assert_eq!(mixed.up_only_timing_window().is_some(), capture_diagnostics);
     packets.lock().expect("packet capture").clear();
     (harness, packets, mixed)
 }
@@ -481,12 +472,12 @@ fn scheduler_selects_independent_up_before_down_and_replans_after_interrupt() {
         sky_dispatch_win32::input::PhysicalPacket::new(1, 0)
     );
     assert_eq!(
-        replanned_candidate.timing_window.packet_not_before_qpc,
+        replanned_candidate.intent.packet_not_before_qpc(),
         up_deadline
     );
     assert!(
-        replanned_candidate.up_only_timing_window().is_none(),
-        "a scheduler-native UpOnly candidate keeps its authored timing window"
+        replanned_candidate.diagnostics.is_none(),
+        "Production carries no optional Up attribution into admission"
     );
     harness.set_mock_sender_start_qpc_for_test(send_start);
     assert_eq!(
@@ -518,14 +509,17 @@ fn scheduler_selects_independent_up_before_down_and_replans_after_interrupt() {
 fn scheduler_reachable_mixed_modifier_fallback_trace_spans_both_gates_without_wake() {
     let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
     let _foreground_reset = ForegroundOverrideReset;
-    let (mut harness, packets, mixed) = prepare_due_mixed_fallback_candidate();
+    let (mut harness, packets, mixed) = prepare_due_mixed_fallback_candidate(true);
     let qpc_clock = harness.resources.clock;
     let up_window = mixed
         .up_only_timing_window()
         .expect("scheduler-derived Mixed Up timing window");
     assert!(mixed.packet_masks().down_mask != 0);
     assert!(mixed.packet_masks().up_mask != 0);
-    assert!(up_window.musical_up_not_before_qpc <= harness.qpc_now_for_test().unwrap());
+    assert!(
+        up_window.musical_up_not_before_qpc.expect("Up floor")
+            <= harness.qpc_now_for_test().unwrap()
+    );
     assert!(up_window.packet_not_before_qpc <= harness.qpc_now_for_test().unwrap());
 
     let markers = Arc::new(Mutex::new(Vec::with_capacity(4)));
@@ -654,12 +648,71 @@ fn scheduler_reachable_mixed_modifier_fallback_trace_spans_both_gates_without_wa
 }
 
 #[test]
+fn production_mixed_modifier_fallback_uses_up_floor_without_optional_diagnostics() {
+    let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
+    let _foreground_reset = ForegroundOverrideReset;
+    let (mut harness, packets, mixed) = prepare_due_mixed_fallback_candidate(false);
+    let up_floor = mixed
+        .intent
+        .up_not_before_qpc()
+        .expect("selected Up retains its completion floor");
+    assert!(mixed.diagnostics.is_none());
+
+    let markers = Arc::new(Mutex::new(Vec::with_capacity(4)));
+    install_held_modifier_and_gate_trace(&mut harness, Arc::clone(&markers));
+    sky_dispatch_win32::focus::reset_foreground_query_count();
+    sky_dispatch_win32::focus::reset_process_identity_counts_for_test();
+    harness.reset_target_proof_counts_for_test();
+    harness.runtime.final_lease_qpc_sample_count_for_test = 0;
+    harness
+        .supervisor_expired
+        .reset(harness.qpc_now_for_test().unwrap());
+    let sender_start = harness.qpc_now_for_test().expect("fallback sender start");
+    assert!(sender_start >= up_floor);
+    harness.set_mock_sender_start_qpc_for_test(sender_start);
+
+    assert_eq!(
+        harness.dispatch_candidate_for_test(mixed, false),
+        super::super::DispatchOutcome::Dispatched
+    );
+    let packets = packets.lock().expect("fallback packet capture");
+    assert_eq!(packets.len(), 1);
+    assert_eq!(
+        packets[0].0,
+        sky_dispatch_win32::input::PhysicalPacket::new(1, 0)
+    );
+    assert_eq!(packets[0].1.requested_mask, 1);
+    assert_eq!(packets[0].1.attempts, 1);
+    drop(packets);
+
+    let markers = markers.lock().expect("final gate marker capture");
+    assert_eq!(markers.len(), 4);
+    assert_eq!(
+        markers[0].packet,
+        sky_dispatch_win32::input::PhysicalPacket::new(1, 2)
+    );
+    assert_eq!(
+        markers[2].packet,
+        sky_dispatch_win32::input::PhysicalPacket::new(1, 0)
+    );
+    drop(markers);
+
+    assert_fresh_up_admission_keeps_required_checks(&harness);
+    assert_eq!(harness.runtime.precision_gate_qpc_sample_count_for_test, 0);
+    assert!(harness.observer.pop_front().is_none());
+    assert_eq!(harness.release_obligation_mask_for_test(), 0);
+    assert_eq!(harness.resources.scheduler.active_mask(), 0);
+    assert_eq!(harness.resources.scheduler.chord_cursor(), 1);
+    let _ = harness.finalize_for_test();
+}
+
+#[test]
 fn missing_optional_gate_qpc_evidence_does_not_change_authorization() {
     let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
     let _foreground_reset = ForegroundOverrideReset;
 
     for failure_index in [0, 1] {
-        let (mut harness, packets, mixed) = prepare_due_mixed_fallback_candidate();
+        let (mut harness, packets, mixed) = prepare_due_mixed_fallback_candidate(true);
         let markers = Arc::new(Mutex::new(Vec::with_capacity(4)));
         install_held_modifier_and_gate_trace(&mut harness, Arc::clone(&markers));
         sky_dispatch_win32::focus::reset_foreground_query_count();
@@ -719,7 +772,7 @@ fn missing_optional_gate_qpc_evidence_does_not_change_authorization() {
 
     // Missing optional trace evidence cannot turn an invalid target into Up
     // permission. The same scheduler-derived candidate remains fail-closed.
-    let (mut invalid, packets, mixed) = prepare_due_mixed_fallback_candidate();
+    let (mut invalid, packets, mixed) = prepare_due_mixed_fallback_candidate(true);
     let markers = Arc::new(Mutex::new(Vec::with_capacity(2)));
     install_held_modifier_and_gate_trace(&mut invalid, Arc::clone(&markers));
     invalid
@@ -743,7 +796,7 @@ fn missing_optional_gate_qpc_evidence_does_not_change_authorization() {
 fn observer_disabled_full_mixed_dispatch_takes_no_optional_gate_qpc_samples() {
     let _foreground_lock = sky_dispatch_win32::focus::lock_foreground_window_for_test();
     let _foreground_reset = ForegroundOverrideReset;
-    let (mut harness, packets, mixed) = prepare_due_mixed_fallback_candidate();
+    let (mut harness, packets, mixed) = prepare_due_mixed_fallback_candidate(true);
     harness.set_mock_sender_start_qpc_for_test(
         harness.qpc_now_for_test().expect("full Mixed sender QPC"),
     );

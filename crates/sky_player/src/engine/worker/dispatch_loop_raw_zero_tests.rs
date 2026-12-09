@@ -51,18 +51,11 @@ fn stage_at_qpc(
         .evaluate_live_scheduler_for_test(at, epoch)
         .expect("evaluate production scheduler")
     {
-        DispatchDecision::Send {
-            up_mask,
-            down_chord,
-            timing_window,
-            ..
-        } => {
+        DispatchDecision::Send(intent) => {
+            let up_mask = intent.up_mask();
+            let down_chord = intent.down_chord();
             let candidate = harness
-                .prepare_candidate_with_scheduler_window_for_test(
-                    up_mask,
-                    down_chord,
-                    timing_window,
-                )
+                .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, intent)
                 .expect("stage production candidate")
                 .expect("candidate is available");
             (up_mask, down_chord, candidate)
@@ -142,7 +135,7 @@ fn proven_raw_zero_down_only_clears_only_the_new_obligation_and_terminates() {
         )
         .expect("stage A Down")
         .expect("A Down candidate");
-    assert_eq!(first.source_action_index(), 600);
+    assert_eq!(first.source_action_index(), Some(600));
     assert_eq!(
         harness.dispatch_candidate_for_test(first, false),
         DispatchOutcome::Dispatched
@@ -200,7 +193,7 @@ fn raw_zero_does_not_create_a_completion_floor_or_send_later_events() {
         )
         .expect("stage A Down")
         .expect("A Down candidate");
-    assert_eq!(first.source_action_index(), 600);
+    assert_eq!(first.source_action_index(), Some(600));
     assert_eq!(
         harness.dispatch_candidate_for_test(first, false),
         DispatchOutcome::Dispatched
@@ -895,7 +888,7 @@ fn measured_final_admission_operations_for_healthy_packet_shapes() {
     reset_counts(&mixed);
     let (up_mask, down_chord, timing_window) = send_decision_at(&mut mixed, mixed_at, epoch);
     let mixed_candidate = mixed
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -958,7 +951,7 @@ fn measured_final_admission_operations_for_healthy_packet_shapes() {
     reset_counts(&fallback);
     let (up_mask, down_chord, timing_window) = send_decision_at(&mut fallback, fallback_at, epoch);
     let candidate = fallback
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .unwrap()
         .unwrap();
     assert_eq!(

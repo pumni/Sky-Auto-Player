@@ -40,15 +40,15 @@ fn absolute_qpc_no_early_down_and_completion_anchored_release() {
     let decision = exec
         .evaluate_at(QpcTicks::from_raw(5_001_000), epoch)
         .unwrap();
-    let DispatchDecision::Send {
-        up_mask: 0,
-        down_chord: Some(chord),
-        timing_window,
-        ..
-    } = decision
-    else {
+    let DispatchDecision::Send(intent) = decision else {
         panic!("expected Down send, got {decision:?}");
     };
+    assert_eq!(intent.up_mask(), 0);
+    let chord = intent.down_chord().expect("Down chord");
+    let timing_window = exec
+        .project_send_diagnostics(intent, epoch)
+        .expect("Down diagnostics")
+        .timing_window;
     assert_eq!(chord.key_mask, 1);
     assert_eq!(
         timing_window.authored_target_qpc,
@@ -56,7 +56,7 @@ fn absolute_qpc_no_early_down_and_completion_anchored_release() {
     );
     assert_eq!(
         timing_window.down_not_before_qpc,
-        QpcTicks::from_raw(5_001_000)
+        Some(QpcTicks::from_raw(5_001_000))
     );
 
     // Late Down completion at epoch + 1_500 -> release floor = epoch + 1_500 + 16_667 = 5_018_167.
@@ -81,18 +81,18 @@ fn absolute_qpc_no_early_down_and_completion_anchored_release() {
     let up_decision = exec
         .evaluate_at(QpcTicks::from_raw(5_018_167), epoch)
         .unwrap();
-    let DispatchDecision::Send {
-        up_mask: 1,
-        down_chord: None,
-        timing_window,
-        ..
-    } = up_decision
-    else {
+    let DispatchDecision::Send(intent) = up_decision else {
         panic!("expected Up send, got {up_decision:?}");
     };
+    assert_eq!(intent.up_mask(), 1);
+    assert!(intent.down_chord().is_none());
+    let timing_window = exec
+        .project_send_diagnostics(intent, epoch)
+        .expect("Up diagnostics")
+        .timing_window;
     assert_eq!(
         timing_window.musical_up_not_before_qpc,
-        QpcTicks::from_raw(5_018_167)
+        Some(QpcTicks::from_raw(5_018_167))
     );
     assert_eq!(timing_window.hold_floor_mask, 1);
 
@@ -130,14 +130,8 @@ fn blocked_same_key_repeat_waits_for_blocking_release_without_spinning() {
     let up_only = exec
         .evaluate_at(QpcTicks::from_raw(12_000 + h), epoch)
         .unwrap();
-    assert!(matches!(
-        up_only,
-        DispatchDecision::Send {
-            up_mask: 1,
-            down_chord: None,
-            ..
-        }
-    ));
+    assert!(matches!(up_only, DispatchDecision::Send(intent)
+        if intent.up_mask() == 1 && intent.down_chord().is_none()));
 
     // After Up commits, re-Down is immediately eligible with no G!
     exec.on_send_completed_at(1, 0, QpcTicks::from_raw(12_000 + h + 5))
@@ -147,11 +141,9 @@ fn blocked_same_key_repeat_waits_for_blocking_release_without_spinning() {
         .unwrap();
     assert!(matches!(
         re_down,
-        DispatchDecision::Send {
-            up_mask: 0,
-            down_chord: Some(chord),
-            ..
-        } if chord.chord_index == 1 && chord.key_mask == 1
+        DispatchDecision::Send(intent)
+            if intent.up_mask() == 0
+                && intent.down_chord().is_some_and(|chord| chord.chord_index == 1 && chord.key_mask == 1)
     ));
 }
 
@@ -170,11 +162,9 @@ fn disjoint_due_up_and_next_down_combine_in_one_packet() {
         .unwrap();
     assert!(matches!(
         decision,
-        DispatchDecision::Send {
-            up_mask: 1,
-            down_chord: Some(chord),
-            ..
-        } if chord.chord_index == 1 && chord.key_mask == 2
+        DispatchDecision::Send(intent)
+            if intent.up_mask() == 1
+                && intent.down_chord().is_some_and(|chord| chord.chord_index == 1 && chord.key_mask == 2)
     ));
 }
 

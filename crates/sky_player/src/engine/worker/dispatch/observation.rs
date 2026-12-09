@@ -175,8 +175,8 @@ impl DownObservation {
             physical_target_qpc: authored_target_qpc,
             physical_timing_window: PhysicalTimingWindow {
                 authored_target_qpc,
-                musical_up_not_before_qpc: authored_target_qpc,
-                down_not_before_qpc: authored_target_qpc,
+                musical_up_not_before_qpc: Some(authored_target_qpc),
+                down_not_before_qpc: Some(authored_target_qpc),
                 packet_not_before_qpc: authored_target_qpc,
                 hold_floor_mask: 0,
             },

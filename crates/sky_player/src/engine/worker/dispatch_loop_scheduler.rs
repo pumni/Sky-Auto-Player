@@ -136,13 +136,13 @@ fn attribute_modifier_up_deadline_wake(
         sky_dispatch_win32::clock::QpcTicks,
     )>,
     up_mask: u16,
-    musical_up_not_before_qpc: sky_dispatch_win32::clock::QpcTicks,
+    up_not_before_qpc: Option<sky_dispatch_win32::clock::QpcTicks>,
     runtime: &mut super::WorkerRuntime,
 ) {
     let Some((up_deadline_qpc, wake_qpc)) = pending_wake else {
         return;
     };
-    if up_mask != 0 && musical_up_not_before_qpc == up_deadline_qpc {
+    if up_mask != 0 && up_not_before_qpc == Some(up_deadline_qpc) {
         runtime.last_dispatch_deadline_wake_qpc = Some(wake_qpc);
         runtime.last_dispatch_deadline_target_qpc = Some(up_deadline_qpc);
     }
@@ -220,8 +220,8 @@ fn up_only_timing_window(
 ) -> sky_dispatch_core::executor::DispatchTimingWindow {
     sky_dispatch_core::executor::DispatchTimingWindow {
         authored_target_qpc: summary.authored_target_qpc,
-        musical_up_not_before_qpc: summary.musical_up_not_before_qpc,
-        down_not_before_qpc: summary.authored_target_qpc,
+        musical_up_not_before_qpc: Some(summary.musical_up_not_before_qpc),
+        down_not_before_qpc: None,
         packet_not_before_qpc: summary.musical_up_not_before_qpc,
         hold_floor_mask: summary.hold_floor_mask,
     }
@@ -514,7 +514,7 @@ mod scheduler_tests {
             .prepare_candidate_for_test(1, None, up_offset)
             .expect("prepare release at its deadline")
             .expect("Up candidate");
-        assert_eq!(candidate.timing_window.musical_up_not_before_qpc, deadline);
+        assert_eq!(candidate.intent.up_not_before_qpc(), Some(deadline));
 
         let wake = epoch
             .checked_add_duration(harness.resources.clock.duration_from_us(17_177).unwrap())
@@ -523,7 +523,7 @@ mod scheduler_tests {
         attribute_modifier_up_deadline_wake(
             Some((deadline, wake)),
             candidate.packet_masks().up_mask,
-            candidate.timing_window.musical_up_not_before_qpc,
+            candidate.intent.up_not_before_qpc(),
             &mut runtime,
         );
         assert_eq!(runtime.last_dispatch_deadline_target_qpc, Some(deadline));
@@ -536,7 +536,7 @@ mod scheduler_tests {
         attribute_modifier_up_deadline_wake(
             Some((mismatched_deadline, wake)),
             candidate.packet_masks().up_mask,
-            candidate.timing_window.musical_up_not_before_qpc,
+            candidate.intent.up_not_before_qpc(),
             &mut unrelated_runtime,
         );
         assert_eq!(unrelated_runtime.last_dispatch_deadline_target_qpc, None);
@@ -588,11 +588,8 @@ mod scheduler_tests {
                 .scheduler
                 .evaluate_at(at_16_5ms, epoch)
                 .expect("16.5-ms scheduler decision"),
-            DispatchDecision::Send {
-                up_mask: 0,
-                down_chord: Some(_),
-                ..
-            }
+            DispatchDecision::Send(intent)
+                if intent.up_mask() == 0 && intent.down_chord().is_some()
         ));
 
         let default_max_hold = at_16_5ms
@@ -610,11 +607,8 @@ mod scheduler_tests {
                 .scheduler
                 .evaluate_at(at_up, epoch)
                 .expect("Up scheduler decision"),
-            DispatchDecision::Send {
-                up_mask: 1,
-                down_chord: Some(_),
-                ..
-            }
+            DispatchDecision::Send(intent)
+                if intent.up_mask() == 1 && intent.down_chord().is_some()
         ));
         assert_eq!(
             modifier_replan_deadline(at_up, Some(active_up_deadline), default_max_hold, clock)
@@ -717,7 +711,7 @@ mod scheduler_tests {
             scheduler
                 .evaluate_at(authored_up, epoch)
                 .expect("first Up becomes eligible"),
-            DispatchDecision::Send { up_mask: 1, .. }
+            DispatchDecision::Send(intent) if intent.up_mask() == 1
         ));
         let late_up_completion = epoch
             .checked_add_duration(clock.duration_from_us(25_000).unwrap())
@@ -732,11 +726,8 @@ mod scheduler_tests {
             scheduler
                 .evaluate_at(authored_repeat, epoch)
                 .expect("authored repeat is due after Up commit"),
-            DispatchDecision::Send {
-                up_mask: 0,
-                down_chord: Some(_),
-                ..
-            }
+            DispatchDecision::Send(intent)
+                if intent.up_mask() == 0 && intent.down_chord().is_some()
         ));
     }
 
@@ -768,10 +759,10 @@ mod scheduler_tests {
             evaluate_scheduler_action(&harness.resources.scheduler, deadline_qpc, epoch)
                 .expect("post-wake direct scheduler decision");
         assert_eq!(super::scheduler_evaluation_count_for_test(), 2);
-        let DispatchDecision::Send { down_chord, .. } = at_deadline else {
+        let DispatchDecision::Send(intent) = at_deadline else {
             panic!("post-wake evaluation at deadline must return Send");
         };
-        assert_eq!(down_chord, Some(expected));
+        assert_eq!(intent.down_chord(), Some(expected));
     }
 
     #[test]
@@ -815,18 +806,24 @@ mod scheduler_tests {
             .expect("prepare Up with observer")
             .expect("Up candidate with observer");
 
-        assert!(without_observer.up_slot_timings.is_none());
-        let summary = without_observer
-            .up_slot_timing_summary
-            .expect("scalar Up summary remains available");
-        let captured = with_observer
-            .up_slot_timings
+        assert!(without_observer.diagnostics.is_none());
+        let with_diagnostics = with_observer
+            .diagnostics
             .as_ref()
-            .expect("observer per-slot attribution");
+            .expect("observer diagnostic projection");
+        let summary = with_diagnostics
+            .send
+            .up_summary
+            .expect("observer Up summary");
+        let captured = &with_diagnostics.up_slot_timings;
         assert_eq!(captured.len(), usize::from(summary.slot_count));
         assert_eq!(captured[0].source_action_index, 3);
         assert_eq!(captured[0].source_action_index, summary.first_source_action_index);
-        assert_eq!(without_observer.timing_window, with_observer.timing_window);
+        assert_eq!(without_observer.intent, with_observer.intent);
+        let explicit = harness
+            .diagnostics_for_intent_for_test(without_observer.intent)
+            .expect("explicit test projection");
+        assert_eq!(explicit, with_diagnostics.send);
     }
 }
 
@@ -836,13 +833,16 @@ fn sender_failure_record(
 ) -> String {
     let evidence = outcome.evidence;
     let source_chord = candidate
-        .down_chord
-        .as_ref()
+        .intent
+        .down_chord()
         .map_or_else(|| "none".to_string(), |chord| chord.chord_index.to_string());
+    let source_action = candidate
+        .source_action_index()
+        .map_or_else(|| "unavailable".to_string(), |index| index.to_string());
     let packet = candidate.packet();
     format!(
         "source_action={} source_chord={} up_mask=0x{:04x} down_mask=0x{:04x} requested={} confirmed_count={} first_inserted={} attempts={} status={:?} retry_reason={:?} win32_error={:?} pre_call_qpc={} completion_qpc={} timing_error={:?}",
-        candidate.source_action_index,
+        source_action,
         source_chord,
         packet.up_mask,
         packet.down_mask,
@@ -861,13 +861,16 @@ fn sender_failure_record(
 
 fn gate_rejection_record(candidate: &EffectivePacket<'_>, reason: &str) -> String {
     let source_chord = candidate
-        .down_chord
-        .as_ref()
+        .intent
+        .down_chord()
         .map_or_else(|| "none".to_string(), |chord| chord.chord_index.to_string());
+    let source_action = candidate
+        .source_action_index()
+        .map_or_else(|| "unavailable".to_string(), |index| index.to_string());
     let packet = candidate.packet();
     format!(
         "dispatch gate rejected before SendInput: source_action={} source_chord={} up_mask=0x{:04x} down_mask=0x{:04x} requested={} confirmed_count=unavailable first_inserted=unavailable attempts=0 status=gate_rejected win32_error=unavailable pre_call_qpc=unavailable completion_qpc=unavailable: {reason}",
-        candidate.source_action_index,
+        source_action,
         source_chord,
         packet.up_mask,
         packet.down_mask,

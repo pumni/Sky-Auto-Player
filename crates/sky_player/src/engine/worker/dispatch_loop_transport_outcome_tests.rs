@@ -19,7 +19,10 @@ fn dispatch_with_source(
     candidate: crate::engine::worker::DispatchCandidate,
     expected_source_action: &AtomicU32,
 ) {
-    expected_source_action.store(candidate.source_action_index(), Ordering::Release);
+    expected_source_action.store(
+        candidate.source_action_index().unwrap_or(u32::MAX),
+        Ordering::Release,
+    );
     assert!(matches!(
         harness.dispatch_candidate_for_test(candidate, false),
         DispatchOutcome::Dispatched
@@ -77,13 +80,13 @@ fn assert_up_only_anomaly_terminates(fault: UpOnlyQpcFault) {
     harness.attach_executor_for_test().expect("attach executor");
 
     let first = candidate_at(&mut harness, epoch, epoch);
-    assert_eq!(first.source_action_index(), 10);
+    assert_eq!(first.source_action_index(), Some(10));
     dispatch_with_source(&mut harness, first, source.as_ref());
 
     let up_a_target = target_at(&harness, epoch, 20_000);
     wait_until_qpc(&harness, up_a_target);
     let up_a = candidate_at(&mut harness, up_a_target, epoch);
-    assert_eq!(up_a.source_action_index(), 10);
+    assert_eq!(up_a.source_action_index(), None);
     assert_eq!(up_a.packet_masks(), PhysicalPacket::new(1, 0));
     let qualified_before = (
         harness.local_metrics.authored_lateness_samples,
@@ -92,7 +95,7 @@ fn assert_up_only_anomaly_terminates(fault: UpOnlyQpcFault) {
         harness.local_metrics.sendinput_envelope_samples,
         harness.local_metrics.physical_floor_displacement_samples,
     );
-    source.store(10, Ordering::Release);
+    source.store(u32::MAX, Ordering::Release);
     assert_eq!(
         harness.dispatch_candidate_for_test(up_a, false),
         DispatchOutcome::Exit,
@@ -151,7 +154,7 @@ fn assert_up_only_anomaly_terminates(fault: UpOnlyQpcFault) {
             .as_slice(),
         &[
             (10, PhysicalPacket::new(0, 1)),
-            (10, PhysicalPacket::new(1, 0)),
+            (u32::MAX, PhysicalPacket::new(1, 0)),
         ],
         "no retry of the Up and no later Down after the first anomaly"
     );
@@ -342,8 +345,8 @@ fn up_only_anomaly_preserves_residual_when_late_suspend_arrives_before_finalize(
     let up_target = target_at(&harness, epoch, 20_000);
     wait_until_qpc(&harness, up_target);
     let up = candidate_at(&mut harness, up_target, epoch);
-    assert_eq!(up.source_action_index(), 0);
-    source.store(0, Ordering::Release);
+    assert_eq!(up.source_action_index(), None);
+    source.store(u32::MAX, Ordering::Release);
     assert_eq!(
         harness.dispatch_candidate_for_test(up, false),
         DispatchOutcome::Exit
@@ -356,7 +359,7 @@ fn up_only_anomaly_preserves_residual_when_late_suspend_arrives_before_finalize(
             .as_slice(),
         &[
             (0, PhysicalPacket::new(0, 1)),
-            (0, PhysicalPacket::new(1, 0)),
+            (u32::MAX, PhysicalPacket::new(1, 0)),
         ],
         "the attempted Up is not replayed and no later Down is sent"
     );

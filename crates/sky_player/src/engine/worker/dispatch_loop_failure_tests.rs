@@ -1,5 +1,5 @@
 use super::support::{
-    DispatchOutcome, PacketRetryReason, PreparedChord, ProductionDispatchTestHarness, SendEvidence,
+    DispatchOutcome, PacketRetryReason, ProductionDispatchTestHarness, SendEvidence,
     SendTransactionOutcome, SendTransactionStatus, TimelineTicks, test_chord,
 };
 
@@ -322,26 +322,19 @@ fn mixed_post_call_qpc_failure_consumes_attempt_after_verified_cleanup_without_r
         while harness.qpc_now_for_test().expect("wait for mixed target") < mixed_target {
             std::thread::yield_now();
         }
-        let (up_mask, down_chord, timing_window): (
-            u16,
-            Option<PreparedChord>,
-            sky_dispatch_core::executor::DispatchTimingWindow,
-        ) = match harness
+        let intent = match harness
             .evaluate_live_scheduler_for_test(mixed_target, epoch)
             .expect("live scheduler mixed evaluation")
         {
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                timing_window,
-                ..
-            } => (up_mask, down_chord, timing_window),
+            DispatchDecision::Send(intent) => intent,
             decision => panic!("expected production mixed Up+Down, got {decision:?}"),
         };
+        let up_mask = intent.up_mask();
+        let down_chord = intent.down_chord();
         assert_eq!(up_mask, 0b01);
         assert_eq!(down_chord.as_ref().map(|chord| chord.key_mask), Some(0b10));
         let candidate = harness
-            .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+            .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, intent)
             .expect("stage production mixed packet")
             .expect("mixed packet candidate");
         assert_eq!(candidate.packet_masks().up_mask, 0b01);
@@ -483,29 +476,19 @@ fn invalidated_session_target_does_not_send_origin_up() {
     while harness.qpc_now_for_test().expect("wait for mixed target") < mixed_target {
         std::thread::yield_now();
     }
-    let (up_mask, down_chord, timing_window): (
-        u16,
-        Option<PreparedChord>,
-        sky_dispatch_core::executor::DispatchTimingWindow,
-    ) = match harness
+    let intent = match harness
         .evaluate_live_scheduler_for_test(mixed_target, epoch)
         .expect("live mixed scheduler evaluation")
     {
-        DispatchDecision::Send {
-            up_mask,
-            down_chord,
-            timing_window,
-            ..
-        } => (up_mask, down_chord, timing_window),
+        DispatchDecision::Send(intent) => intent,
         decision => panic!("expected mixed Up+Down candidate, got {decision:?}"),
     };
+    let up_mask = intent.up_mask();
+    let down_chord = intent.down_chord();
     assert_eq!(up_mask, 0b01);
     let mixed = harness
-        .prepare_candidate_with_scheduler_window_and_observer_for_test(
-            up_mask,
-            down_chord,
-            timing_window,
-            true,
+        .prepare_candidate_with_selected_intent_and_observer_for_test(
+            up_mask, down_chord, intent, true,
         )
         .expect("stage mixed candidate")
         .expect("mixed candidate");
@@ -590,7 +573,7 @@ fn suspend_after_sender_return_up_only_commits_without_phantom_up() {
     assert_eq!(up_mask, 1);
     assert!(down_chord.is_none());
     let up_candidate = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .expect("stage Up")
         .expect("Up candidate");
 
@@ -682,7 +665,7 @@ fn suspend_after_sender_return_mixed_commits_and_preserves_remaining_down_safety
     assert_eq!(up_mask, 0b01);
     assert!(down_chord.is_some());
     let mixed_candidate = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .expect("stage Mixed")
         .expect("Mixed candidate");
     assert_eq!(mixed_candidate.packet_masks().up_mask, 0b01);

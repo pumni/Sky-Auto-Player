@@ -1,7 +1,5 @@
 pub(super) use crate::engine::test_support::ProductionDispatchTestHarness;
-pub(super) use sky_dispatch_core::executor::{
-    DispatchDecision, DispatchTimingWindow, PreparedChord,
-};
+pub(super) use sky_dispatch_core::executor::{DispatchDecision, DispatchSendIntent, PreparedChord};
 pub(super) use sky_dispatch_core::model::OnsetChordInput;
 pub(super) use sky_dispatch_core::time::{DurationTicks, QpcTicks, TimelineTicks};
 pub(super) use sky_dispatch_win32::input::{
@@ -15,17 +13,12 @@ pub(super) fn send_decision_at(
     harness: &mut ProductionDispatchTestHarness,
     at: QpcTicks,
     epoch: QpcTicks,
-) -> (u16, Option<PreparedChord>, DispatchTimingWindow) {
+) -> (u16, Option<PreparedChord>, DispatchSendIntent) {
     match harness
         .evaluate_live_scheduler_for_test(at, epoch)
         .expect("evaluate production scheduler")
     {
-        DispatchDecision::Send {
-            up_mask,
-            down_chord,
-            timing_window,
-            ..
-        } => (up_mask, down_chord, timing_window),
+        DispatchDecision::Send(intent) => (intent.up_mask(), intent.down_chord(), intent),
         decision => panic!("expected packet send at {at:?}, got {decision:?}"),
     }
 }
@@ -45,9 +38,9 @@ pub(super) fn candidate_at(
     at: QpcTicks,
     epoch: QpcTicks,
 ) -> crate::engine::worker::DispatchCandidate {
-    let (up_mask, down_chord, timing_window) = send_decision_at(harness, at, epoch);
+    let (_, _, intent) = send_decision_at(harness, at, epoch);
     harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_from_intent_for_test(intent, false)
         .expect("prepare production candidate")
         .expect("candidate is due")
 }

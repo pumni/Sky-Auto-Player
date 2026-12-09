@@ -51,7 +51,7 @@ fn late_due_evaluates_newly_due_up_with_disjoint_down_directly() {
         )
         .expect("stage initial B1 Down")
         .expect("initial chord candidate");
-    assert_eq!(first.source_action_index(), 6680);
+    assert_eq!(first.source_action_index(), Some(6680));
     assert_eq!(
         first.packet_masks(),
         sky_dispatch_win32::input::PhysicalPacket::new(0, 2)
@@ -76,7 +76,7 @@ fn late_due_evaluates_newly_due_up_with_disjoint_down_directly() {
     assert_eq!(up_b_mask, 2);
     assert!(down_chord.is_none());
     let up_b = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_b_mask, down_chord, up_b_window)
+        .prepare_candidate_with_selected_intent_for_test(up_b_mask, down_chord, up_b_window)
         .expect("stage B1 Up")
         .expect("B1 Up candidate");
     let h_ticks = clock
@@ -91,7 +91,7 @@ fn late_due_evaluates_newly_due_up_with_disjoint_down_directly() {
     let b_h_floor = b1_down_completion
         .checked_add_duration(h_ticks)
         .expect("B1 H floor");
-    assert_eq!(up_b.timing_window.packet_not_before_qpc, b_h_floor);
+    assert_eq!(up_b.intent.packet_not_before_qpc(), b_h_floor);
     harness.set_mock_sender_start_qpc_for_test(b1_up_eval);
     assert_eq!(
         harness.dispatch_candidate_for_test(up_b, false),
@@ -113,7 +113,7 @@ fn late_due_evaluates_newly_due_up_with_disjoint_down_directly() {
     assert_eq!(a_up_mask, 0);
     assert_eq!(a_down_chord.map(|c| c.source_action_index), Some(6681));
     let a_down = harness
-        .prepare_candidate_with_scheduler_window_for_test(a_up_mask, a_down_chord, a_window)
+        .prepare_candidate_with_selected_intent_for_test(a_up_mask, a_down_chord, a_window)
         .expect("stage A Down")
         .expect("A Down candidate");
     assert_eq!(
@@ -237,13 +237,13 @@ fn late_due_evaluates_newly_due_up_with_disjoint_down_directly() {
         .evaluate_and_prepare_at_wake_for_test(late_wake_qpc, false)
         .expect("post-wake direct evaluation")
         .expect("expected post-wake Send(Up A + Down B2)");
-    assert_eq!(direct_mixed.source_action_index(), 6682);
+    assert_eq!(direct_mixed.source_action_index(), Some(6682));
     assert_eq!(
         direct_mixed.packet_masks(),
         sky_dispatch_win32::input::PhysicalPacket::new(1, 2)
     );
-    assert!(direct_mixed.timing_window.packet_not_before_qpc >= a_up_physical_target);
-    assert!(late_wake_qpc >= direct_mixed.timing_window.packet_not_before_qpc);
+    assert!(direct_mixed.intent.packet_not_before_qpc() >= a_up_physical_target);
+    assert!(late_wake_qpc >= direct_mixed.intent.packet_not_before_qpc());
     harness.runtime.last_dispatch_deadline_wake_qpc = Some(late_wake_qpc);
     harness.runtime.last_dispatch_deadline_target_qpc = Some(b2_authored);
     harness.set_mock_sender_start_qpc_for_test(late_wake_qpc);
@@ -280,7 +280,7 @@ fn late_due_evaluates_newly_due_up_with_disjoint_down_directly() {
         .evaluate_and_prepare_at_wake_for_test(late_wake_qpc, false)
         .expect("fresh next-iteration direct evaluation")
         .expect("next iteration selects C Down");
-    assert_eq!(c_down.source_action_index(), 6683);
+    assert_eq!(c_down.source_action_index(), Some(6683));
     assert_eq!(
         c_down.packet_masks(),
         sky_dispatch_win32::input::PhysicalPacket::new(0, 4)
@@ -399,7 +399,7 @@ fn direct_post_wake_evaluation_handles_multiple_ups_timely_wake_early_wake_and_m
         .expect("t10");
     let (u1, d1, w1) = send_decision_at(&mut harness, t10, epoch);
     let c1 = harness
-        .prepare_candidate_with_scheduler_window_for_test(u1, d1, w1)
+        .prepare_candidate_with_selected_intent_for_test(u1, d1, w1)
         .expect("stage c1")
         .expect("c1");
     harness.set_mock_sender_start_qpc_for_test(t10);
@@ -483,7 +483,7 @@ fn direct_post_wake_evaluation_handles_multiple_ups_timely_wake_early_wake_and_m
     // without sending a new Down.
     let (u3, d3, w3) = send_decision_at(&mut harness, t35, epoch);
     let stage_c3 = |h: &mut ProductionDispatchTestHarness| {
-        h.prepare_candidate_with_scheduler_window_for_test(u3, d3, w3)
+        h.prepare_candidate_with_selected_intent_for_test(u3, d3, w3)
             .expect("stage c3")
             .expect("c3")
     };
@@ -689,7 +689,12 @@ fn direct_post_wake_with_observer_preserves_original_wait_and_fresh_dispatch_evi
         .evaluate_and_prepare_at_wake_for_test(late_wake, true)
         .expect("direct evaluation with observer")
         .expect("direct mixed candidate");
-    let expected_timing_window = direct_mixed.timing_window;
+    let expected_timing_window = direct_mixed
+        .diagnostics
+        .as_ref()
+        .expect("strict observer projection")
+        .send
+        .timing_window;
     assert_eq!(
         direct_mixed.packet_masks(),
         sky_dispatch_win32::input::PhysicalPacket::new(0b101, 0b010)

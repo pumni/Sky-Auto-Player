@@ -256,7 +256,7 @@ fn attempted_mixed_down_terminates_after_one_packet_and_verified_cleanup() {
         )
         .expect("stage authored onset 10")
         .expect("first Down candidate");
-    assert_eq!(first.source_action_index(), 10);
+    assert_eq!(first.source_action_index(), Some(10));
     harness.set_mock_sender_start_qpc_for_test(first_now);
     assert!(matches!(
         harness.dispatch_candidate_for_test(first, false),
@@ -276,10 +276,10 @@ fn attempted_mixed_down_terminates_after_one_packet_and_verified_cleanup() {
     assert_eq!(up_mask, 0b0001, "authored A Up stays before B Down");
     assert_eq!(down_chord.map(|chord| chord.source_action_index), Some(12));
     let mixed = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .expect("stage mixed packet")
         .expect("mixed candidate");
-    assert_eq!(mixed.source_action_index(), 12);
+    assert_eq!(mixed.source_action_index(), Some(12));
     assert_eq!(mixed.packet_masks(), PhysicalPacket::new(0b0001, 0b0010));
 
     let anomaly_packets = Arc::new(Mutex::new(Vec::with_capacity(1)));
@@ -481,10 +481,10 @@ fn musical_up_only_fresh_foreground_loss_pauses_without_crossing_sender_boundary
     assert_eq!(up_mask, 1);
     assert!(down.is_none());
     let up = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down, window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down, window)
         .expect("stage musical Up-only")
         .expect("Up candidate");
-    assert_eq!(up.source_action_index(), 20);
+    assert_eq!(up.source_action_index(), None);
     harness.set_final_gate_before_syscall_hook(move || {
         sky_dispatch_win32::focus::set_foreground_window_for_test(Some(2));
         sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(202)));
@@ -601,7 +601,7 @@ fn focus_loss_before_first_down_keeps_onset_unattempted_until_safe_resume() {
         )
         .expect("re-stage same onset after focus restore")
         .expect("same unattempted Down");
-    assert_eq!(resumed.source_action_index(), 25);
+    assert_eq!(resumed.source_action_index(), Some(25));
     harness.set_mock_sender_start_qpc_for_test(restored_at);
     assert!(matches!(
         harness.dispatch_candidate_for_test(resumed, false),
@@ -675,9 +675,9 @@ fn fresh_foreground_rejection_latches_focus_pause_until_explicit_resume() {
     let b_eval_qpc = clock.now().expect("due B scheduler QPC");
     let (b, evaluations) = prepare_from_worker_direct_evaluation(&mut harness, b_eval_qpc);
     assert_eq!(evaluations, 1);
-    assert_eq!(b.source_action_index(), 6661);
+    assert_eq!(b.source_action_index(), Some(6661));
     assert_eq!(b.packet_masks(), PhysicalPacket::new(0, 2));
-    assert!(b.timing_window.packet_not_before_qpc <= b_eval_qpc);
+    assert!(b.intent.packet_not_before_qpc() <= b_eval_qpc);
     assert_eq!(
         harness.pre_wait_admission_for_test(),
         super::super::PreWaitAdmission::Proceed,
@@ -885,20 +885,17 @@ fn fresh_foreground_rejection_latches_focus_pause_until_explicit_resume() {
         harness
             .evaluate_live_scheduler_for_test(resumed_at, harness.resources.playback.epoch)
             .expect("B after Resume commits"),
-        DispatchDecision::Send {
-            up_mask: 0,
-            down_chord: Some(chord),
-            timing_window,
-            ..
-        } if chord.source_action_index == 6661
-            && timing_window.packet_not_before_qpc <= resumed_at
+        DispatchDecision::Send(intent)
+            if intent.up_mask() == 0
+                && intent.down_chord().is_some_and(|chord| chord.source_action_index == 6661)
+                && intent.packet_not_before_qpc() <= resumed_at
     ));
     let resumed_qpc = clock.now().expect("resumed B scheduler QPC");
     let (b, evaluations) = prepare_from_worker_direct_evaluation(&mut harness, resumed_qpc);
     assert_eq!(evaluations, 1);
-    assert_eq!(b.source_action_index(), 6661);
+    assert_eq!(b.source_action_index(), Some(6661));
     assert_eq!(b.packet_masks(), PhysicalPacket::new(0, 2));
-    assert!(b.timing_window.packet_not_before_qpc <= resumed_qpc);
+    assert!(b.intent.packet_not_before_qpc() <= resumed_qpc);
     assert_eq!(
         harness.pre_wait_admission_for_test(),
         super::super::PreWaitAdmission::Proceed
@@ -1242,7 +1239,7 @@ fn fresh_focus_rejection_keeps_qpc_failure_terminal() {
         )
         .expect("stage pending onset")
         .expect("Down candidate");
-    assert_eq!(candidate.source_action_index(), 6688);
+    assert_eq!(candidate.source_action_index(), Some(6688));
 
     sky_dispatch_win32::focus::set_foreground_window_for_test(Some(2));
     sky_dispatch_win32::focus::set_foreground_owner_for_test(Some(Some(202)));
@@ -1325,10 +1322,10 @@ fn attempted_musical_up_only_is_not_replayed_and_terminates_before_next_down() {
     assert_eq!(up_mask, 1);
     assert!(down_chord.is_none());
     let up = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .expect("stage A Up-only")
         .expect("Up-only packet");
-    assert_eq!(up.source_action_index(), 40);
+    assert_eq!(up.source_action_index(), None);
 
     let up_packets = Arc::new(Mutex::new(Vec::with_capacity(1)));
     let captured_up = Arc::clone(&up_packets);
@@ -1476,7 +1473,7 @@ fn mixed_packet_with_final_modifier_rejection_replans_as_up_only() {
     assert_eq!(up_mask, 1);
     assert_eq!(down_chord.map(|chord| chord.source_action_index), Some(34));
     let mixed = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .expect("stage mixed packet")
         .expect("mixed candidate");
     assert_eq!(mixed.packet_masks(), PhysicalPacket::new(1, 2));
@@ -2046,7 +2043,7 @@ fn post_focus_race_hook_flips_focus_active_mixed_dispatches_safe_up_and_aborts_d
     assert_eq!(up_mask, 1);
     assert_eq!(down_chord.map(|chord| chord.source_action_index), Some(34));
     let mixed = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .expect("stage mixed packet")
         .expect("mixed candidate");
     assert_eq!(mixed.packet_masks(), PhysicalPacket::new(1, 2));
@@ -2142,7 +2139,7 @@ fn post_focus_race_hook_invalidates_target_mixed_fails_closed_without_down() {
     }
     let (up_mask, down_chord, timing_window) = send_decision_at(&mut harness, mixed_target, epoch);
     let mixed = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .expect("stage mixed packet")
         .expect("mixed candidate");
     assert_eq!(mixed.packet_masks(), PhysicalPacket::new(1, 2));
@@ -2233,7 +2230,7 @@ fn post_focus_race_hook_flips_focus_active_up_only_focus_required_replans_and_ab
     assert_eq!(up_mask, 1);
     assert_eq!(down_chord, None);
     let up_only = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .expect("stage up-only packet")
         .expect("up-only candidate");
     assert_eq!(up_only.packet_masks(), PhysicalPacket::new(1, 0));
@@ -2324,7 +2321,7 @@ fn post_focus_race_hook_invalidates_target_up_only_focus_required_fails_closed_w
     let (up_mask, down_chord, timing_window) = send_decision_at(&mut harness, up_target, epoch);
     assert_eq!(up_mask, 1);
     let up_only = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .expect("stage up-only packet")
         .expect("up-only candidate");
     assert_eq!(up_only.packet_masks(), PhysicalPacket::new(1, 0));
@@ -2404,7 +2401,7 @@ fn post_focus_race_hook_invalidates_target_up_only_focus_not_required_fails_clos
     let (up_mask, down_chord, timing_window) = send_decision_at(&mut harness, up_target, epoch);
     assert_eq!(up_mask, 1);
     let up_only = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(up_mask, down_chord, timing_window)
         .expect("stage up-only packet")
         .expect("up-only candidate");
 

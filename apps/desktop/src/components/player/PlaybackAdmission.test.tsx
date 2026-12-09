@@ -62,7 +62,7 @@ describe('PlaybackAdmission recovery actions', () => {
     const nominalTiming = container.querySelector('[data-slot="nominal-timing-summary"]');
     expect(nominalTiming).toHaveTextContent('Canonical generations: 12');
     expect(nominalTiming).toHaveTextContent(
-      'Same-key repeats: 2 · min nominal slack (I - H): 0 µs · zero-slack repeats: 1 · minimum hold H: 17467 µs',
+      'Same-key repeats: 2 · min nominal slack (I - H): 0 µs · zero-slack repeats: 1 · minimum hold H: 17167 µs',
     );
     expect(screen.getAllByRole('button')).toHaveLength(3);
     const proceedButton = screen.getByRole('button', { name: 'Proceed with current settings' });

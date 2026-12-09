@@ -54,7 +54,7 @@ struct ProductionHoldAnchor {
 pub(crate) struct ProductionForensicsAnomaly {
     pub(crate) kind: u8,
     pub(crate) slot: u8,
-    pub(crate) source_action_index: u32,
+    pub(crate) source_action_index: Option<u32>,
     pub(crate) mask: u16,
     pub(crate) target_ticks: u64,
     pub(crate) observed_ticks: u64,
@@ -104,7 +104,7 @@ impl ProductionHoldForensics {
     pub(crate) fn observe_packet_result<P: Into<Option<QpcTicks>>>(
         &mut self,
         packet: PhysicalPacket,
-        source_action_index: u32,
+        source_action_index: Option<u32>,
         target_qpc: QpcTicks,
         pre_call_qpc: P,
         completion_qpc: QpcTicks,
@@ -129,7 +129,7 @@ impl ProductionHoldForensics {
     pub(crate) fn observe_packet<P: Into<Option<QpcTicks>>>(
         &mut self,
         packet: PhysicalPacket,
-        _source_action_index: u32,
+        _source_action_index: Option<u32>,
         _target_qpc: QpcTicks,
         pre_call_qpc: P,
         completion_qpc: QpcTicks,
@@ -210,7 +210,7 @@ impl ProductionHoldForensics {
         self.observe_ups(
             up_mask,
             0,
-            source_action_index,
+            Some(source_action_index),
             target_qpc.as_u64(),
             started_qpc.as_u64(),
             completed_qpc.as_u64(),
@@ -222,7 +222,7 @@ impl ProductionHoldForensics {
         &mut self,
         mut up_mask: u16,
         same_call_down_mask: u16,
-        #[cfg(test)] source_action_index: u32,
+        #[cfg(test)] source_action_index: Option<u32>,
         #[cfg(test)] target: u64,
         up_start: u64,
         _completion: u64,
@@ -293,7 +293,7 @@ impl ProductionHoldForensics {
     fn observe_downs(
         &mut self,
         mut down_mask: u16,
-        #[cfg(test)] source_action_index: u32,
+        #[cfg(test)] source_action_index: Option<u32>,
         #[cfg(test)] target: u64,
         #[cfg(test)] pre_call: u64,
         completion: u64,
@@ -341,7 +341,7 @@ impl ProductionHoldForensics {
         &mut self,
         kind: u8,
         slot: usize,
-        source_action_index: u32,
+        source_action_index: Option<u32>,
         mask: u16,
         target_ticks: u64,
         observed_ticks: u64,

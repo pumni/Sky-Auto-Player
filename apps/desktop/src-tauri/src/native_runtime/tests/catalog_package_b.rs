@@ -982,7 +982,7 @@ fn catalog_cache_reconciliation_requires_exact_identity_and_path() {
 }
 
 #[test]
-fn catalog_reload_completes_while_prepare_model_is_paused_and_supersedes_it() {
+fn catalog_reload_completes_while_prepare_publication_is_paused_and_supersedes_it() {
     let suffix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")

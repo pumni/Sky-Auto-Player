@@ -630,34 +630,33 @@ pub(crate) fn apply_scheduler_resumable_lifecycle_transition_for_test(
 
 #[derive(Debug)]
 pub struct DispatchCandidate {
-    pub(crate) down_chord: Option<sky_dispatch_core::executor::PreparedChord>,
+    pub(crate) intent: sky_dispatch_core::executor::DispatchSendIntent,
     pub(crate) prepared_packet: sky_dispatch_win32::input::PreparedPhysicalPacket,
-    pub(crate) authored_target_ticks: TimelineTicks,
-    pub(crate) timing_window: sky_dispatch_core::executor::DispatchTimingWindow,
-    pub(crate) up_slot_timing_summary: Option<sky_dispatch_core::executor::UpSlotTimingSummary>,
-    pub(crate) up_slot_timings: Option<SmallVec<[sky_dispatch_core::executor::UpSlotTiming; 15]>>,
+    diagnostics: Option<DispatchCandidateDiagnostics>,
+}
+
+#[derive(Debug)]
+struct DispatchCandidateDiagnostics {
+    send: sky_dispatch_core::executor::DispatchSendDiagnostics,
+    up_slot_timings: SmallVec<[sky_dispatch_core::executor::UpSlotTiming; 15]>,
 }
 
 impl DispatchCandidate {
+    #[cfg(test)]
     #[inline]
     pub(crate) fn packet_masks(&self) -> sky_dispatch_win32::input::PhysicalPacket {
         self.prepared_packet.packet()
     }
 
+    #[cfg(test)]
     #[inline]
-    pub(crate) fn source_action_index(&self) -> u32 {
-        self.down_chord.map_or_else(
-            || {
-                self.up_slot_timing_summary
-                    .map_or(0, |summary| summary.first_source_action_index)
-            },
-            |chord| chord.source_action_index,
+    pub(crate) fn source_action_index(&self) -> Option<u32> {
+        selected_source_action_index(
+            self.intent,
+            self.diagnostics
+                .as_ref()
+                .map(|diagnostics| diagnostics.send),
         )
-    }
-
-    #[inline]
-    pub(crate) fn trace_kind(&self) -> u8 {
-        trace_kind_for_packet(self.prepared_packet.packet())
     }
 
     #[cfg(test)]
@@ -669,10 +668,27 @@ impl DispatchCandidate {
         if packet.up_mask == 0 || packet.down_mask == 0 {
             return None;
         }
-        self.up_slot_timing_summary
+        self.diagnostics
+            .as_ref()
+            .and_then(|diagnostics| diagnostics.send.up_summary)
             .filter(|summary| summary.slot_count != 0)
             .map(up_only_timing_window)
     }
+}
+
+#[inline]
+fn selected_source_action_index(
+    intent: sky_dispatch_core::executor::DispatchSendIntent,
+    diagnostics: Option<sky_dispatch_core::executor::DispatchSendDiagnostics>,
+) -> Option<u32> {
+    intent
+        .down_chord()
+        .map(|chord| chord.source_action_index)
+        .or_else(|| {
+            diagnostics
+                .and_then(|diagnostics| diagnostics.up_summary)
+                .map(|summary| summary.first_source_action_index)
+        })
 }
 
 #[inline]
@@ -687,12 +703,8 @@ fn trace_kind_for_packet(packet: sky_dispatch_win32::input::PhysicalPacket) -> u
 #[derive(Clone, Copy)]
 struct EffectivePacket<'a> {
     view: sky_dispatch_win32::input::PreparedPacketView<'a>,
-    down_chord: Option<sky_dispatch_core::executor::PreparedChord>,
-    authored_target_ticks: TimelineTicks,
-    timing_window: sky_dispatch_core::executor::DispatchTimingWindow,
-    source_action_index: u32,
-    trace_kind: u8,
-    up_slot_timing_summary: Option<sky_dispatch_core::executor::UpSlotTimingSummary>,
+    intent: sky_dispatch_core::executor::DispatchSendIntent,
+    diagnostics: Option<sky_dispatch_core::executor::DispatchSendDiagnostics>,
     up_slot_timings: Option<&'a [sky_dispatch_core::executor::UpSlotTiming]>,
 }
 
@@ -710,14 +722,8 @@ impl EffectivePacket<'_> {
     }
 
     #[inline]
-    fn authored_target_qpc(&self) -> sky_dispatch_win32::clock::QpcTicks {
-        self.timing_window.authored_target_qpc
-    }
-
-    #[inline]
-    fn down_authored_target(&self) -> Option<(TimelineTicks, sky_dispatch_win32::clock::QpcTicks)> {
-        self.down_chord
-            .map(|chord| (chord.onset_ticks, self.timing_window.down_not_before_qpc))
+    fn source_action_index(&self) -> Option<u32> {
+        selected_source_action_index(self.intent, self.diagnostics)
     }
 }
 
@@ -780,49 +786,53 @@ fn record_final_admission_gate_marker(
 fn effective_packet(candidate: &DispatchCandidate) -> EffectivePacket<'_> {
     EffectivePacket {
         view: candidate.prepared_packet.as_view(),
-        down_chord: candidate.down_chord,
-        authored_target_ticks: candidate.authored_target_ticks,
-        timing_window: candidate.timing_window,
-        source_action_index: candidate.source_action_index(),
-        trace_kind: candidate.trace_kind(),
-        up_slot_timing_summary: candidate.up_slot_timing_summary,
-        up_slot_timings: candidate.up_slot_timings.as_deref(),
+        intent: candidate.intent,
+        diagnostics: candidate
+            .diagnostics
+            .as_ref()
+            .map(|diagnostics| diagnostics.send),
+        up_slot_timings: candidate
+            .diagnostics
+            .as_ref()
+            .map(|diagnostics| diagnostics.up_slot_timings.as_slice()),
     }
 }
 
-fn effective_up_prefix(
-    candidate: &DispatchCandidate,
-    epoch_qpc: sky_dispatch_win32::clock::QpcTicks,
-) -> Result<EffectivePacket<'_>, String> {
+fn effective_up_prefix(candidate: &DispatchCandidate) -> Result<EffectivePacket<'_>, String> {
     let original_packet = candidate.prepared_packet.packet();
     if original_packet.up_mask == 0 || original_packet.down_mask == 0 {
         return Err("Up-prefix fallback requires a prepared Mixed packet".to_string());
     }
 
-    let summary = candidate
-        .up_slot_timing_summary
-        .filter(|summary| summary.slot_count != 0)
+    let intent = candidate
+        .intent
+        .up_prefix()
         .ok_or_else(|| "Up-prefix selection has no active scheduler Up slots".to_string())?;
     let view = candidate
         .prepared_packet
         .up_prefix_view()
         .ok_or_else(|| "prepared Mixed packet has no initialized Up prefix".to_string())?;
-    let timing_window = up_only_timing_window(summary);
-    let authored_target_ticks = timing_window
-        .authored_target_qpc
-        .checked_duration_since(epoch_qpc)
-        .map(|ticks| TimelineTicks::from_raw(ticks.as_u64()))
-        .map_err(|error| format!("Up-only authored target precedes playback epoch: {error}"))?;
+    let up_summary = candidate
+        .diagnostics
+        .as_ref()
+        .and_then(|diagnostics| diagnostics.send.up_summary)
+        .filter(|summary| summary.slot_count != 0);
+    let diagnostics =
+        up_summary.map(
+            |summary| sky_dispatch_core::executor::DispatchSendDiagnostics {
+                timing_window: up_only_timing_window(summary),
+                up_summary: Some(summary),
+            },
+        );
 
     Ok(EffectivePacket {
         view,
-        down_chord: None,
-        authored_target_ticks,
-        timing_window,
-        source_action_index: summary.first_source_action_index,
-        trace_kind: crate::engine::TRACE_KIND_UP,
-        up_slot_timing_summary: candidate.up_slot_timing_summary,
-        up_slot_timings: candidate.up_slot_timings.as_deref(),
+        intent,
+        diagnostics,
+        up_slot_timings: candidate
+            .diagnostics
+            .as_ref()
+            .map(|diagnostics| diagnostics.up_slot_timings.as_slice()),
     })
 }
 
@@ -841,10 +851,10 @@ fn proven_raw_zero_down_only(
 
     packet.up_mask == 0
         && packet.down_mask != 0
-        && candidate.down_chord.is_some_and(|chord| {
-            chord.source_action_index == candidate.source_action_index
-                && chord.key_mask == packet.down_mask
-        })
+        && candidate
+            .intent
+            .down_chord()
+            .is_some_and(|chord| chord.key_mask == packet.down_mask)
         && packet.event_count() == packet.down_mask.count_ones() as u8
         && outcome.status == sky_dispatch_win32::input::SendTransactionStatus::ZeroProgress
         && evidence.requested_mask == packet.down_mask
@@ -864,11 +874,20 @@ fn proven_raw_zero_down_only(
 }
 
 fn source_action_target(
-    packet_ticks: TimelineTicks,
-    packet_qpc: sky_dispatch_win32::clock::QpcTicks,
-    down_target: Option<(TimelineTicks, sky_dispatch_win32::clock::QpcTicks)>,
-) -> (TimelineTicks, sky_dispatch_win32::clock::QpcTicks) {
-    down_target.unwrap_or((packet_ticks, packet_qpc))
+    candidate: &EffectivePacket<'_>,
+    diagnostics: Option<sky_dispatch_core::executor::DispatchSendDiagnostics>,
+    epoch_qpc: sky_dispatch_win32::clock::QpcTicks,
+) -> Option<(TimelineTicks, sky_dispatch_win32::clock::QpcTicks)> {
+    if let Some(chord) = candidate.intent.down_chord() {
+        return Some((chord.onset_ticks, candidate.intent.down_authored_qpc()?));
+    }
+    let summary = diagnostics?.up_summary?;
+    let target_ticks = summary
+        .authored_target_qpc
+        .checked_duration_since(epoch_qpc)
+        .ok()
+        .map(|ticks| TimelineTicks::from_raw(ticks.as_u64()))?;
+    Some((target_ticks, summary.authored_target_qpc))
 }
 
 include!("dispatch_loop_scheduler.rs");
@@ -962,15 +981,14 @@ pub(crate) struct DispatchAttemptContext<'a> {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_dispatch_candidate(
-    up_mask: u16,
-    down_chord: Option<sky_dispatch_core::executor::PreparedChord>,
-    timing_window: sky_dispatch_core::executor::DispatchTimingWindow,
-    up_slot_timing_summary: Option<sky_dispatch_core::executor::UpSlotTimingSummary>,
-    capture_up_slot_timings: bool,
+    intent: sky_dispatch_core::executor::DispatchSendIntent,
+    capture_diagnostics: bool,
     target: &SessionTarget,
     resources: &mut super::WorkerResources,
     runtime: &mut super::WorkerRuntime,
 ) -> Result<Option<DispatchCandidate>, String> {
+    let up_mask = intent.up_mask();
+    let down_chord = intent.down_chord();
     let down_mask = down_chord.map_or(0, |c| c.key_mask);
     let has_down = down_mask != 0;
     let packet_masks = sky_dispatch_win32::input::PhysicalPacket::new(up_mask, down_mask);
@@ -1000,34 +1018,56 @@ pub(crate) fn prepare_dispatch_candidate(
         }
     }
 
-    if up_mask != 0
-        && up_slot_timing_summary.is_none_or(|summary| {
-            summary.slot_count == 0
-                || usize::from(summary.slot_count) != up_mask.count_ones() as usize
-        })
-    {
-        return Err("missing or inconsistent Up slot timing summary from scheduler".to_string());
-    }
-    let up_slot_timings = capture_up_slot_timings.then(|| {
-        if up_mask != 0 {
-            resources.scheduler.up_slot_timings(up_mask)
+    let diagnostics = if capture_diagnostics {
+        let projected = resources
+            .scheduler
+            .project_send_diagnostics(intent, resources.playback.epoch)
+            .map_err(|error| format!("strict observer Send attribution failed: {error}"))?;
+        let up_slot_timings = if up_mask != 0 {
+            resources
+                .scheduler
+                .up_slot_timings(up_mask)
+                .map_err(|error| format!("strict observer Up-slot structure failed: {error}"))?
         } else {
             SmallVec::new()
+        };
+        if up_mask != 0
+            && projected.up_summary.is_none_or(|summary| {
+                summary.slot_count == 0
+                    || usize::from(summary.slot_count) != up_mask.count_ones() as usize
+                    || Some(summary.musical_up_not_before_qpc) != intent.up_not_before_qpc()
+                    || summary.hold_floor_mask & !up_mask != 0
+            })
+        {
+            return Err(
+                "missing or inconsistent Up slot timing summary from scheduler".to_string(),
+            );
         }
-    });
-    if let Some(timings) = &up_slot_timings
-        && timings.len()
-            != usize::from(up_slot_timing_summary.map_or(0, |summary| summary.slot_count))
-    {
-        return Err("Up slot timing summary disagrees with observer attribution".to_string());
-    }
-
-    let authored_target_ticks = timing_window
-        .authored_target_qpc
-        .checked_duration_since(resources.playback.epoch)
-        .map_err(|error| format!("authored target precedes current playback epoch: {error}"))?
-        .as_u64();
-    let authored_target_ticks = TimelineTicks::from_raw(authored_target_ticks);
+        if projected.timing_window.packet_not_before_qpc != intent.packet_not_before_qpc()
+            || up_mask != 0
+                && projected.timing_window.musical_up_not_before_qpc != intent.up_not_before_qpc()
+            || projected.timing_window.down_not_before_qpc != intent.down_authored_qpc()
+        {
+            return Err(format!(
+                "observer timing projection disagrees with execution floors (projected packet floor {:?}, intent packet floor {:?}, projected Up floor {:?}, intent Up floor {:?})",
+                projected.timing_window.packet_not_before_qpc,
+                intent.packet_not_before_qpc(),
+                projected.timing_window.musical_up_not_before_qpc,
+                intent.up_not_before_qpc(),
+            ));
+        }
+        if up_slot_timings.len()
+            != usize::from(projected.up_summary.map_or(0, |summary| summary.slot_count))
+        {
+            return Err("Up slot timing summary disagrees with observer attribution".to_string());
+        }
+        Some(DispatchCandidateDiagnostics {
+            send: projected,
+            up_slot_timings,
+        })
+    } else {
+        None
+    };
 
     let prepared_packet =
         match sky_dispatch_win32::input::PreparedPhysicalPacket::try_new_with_profile(
@@ -1039,12 +1079,9 @@ pub(crate) fn prepare_dispatch_candidate(
         };
 
     Ok(Some(DispatchCandidate {
-        down_chord,
+        intent,
         prepared_packet,
-        authored_target_ticks,
-        timing_window,
-        up_slot_timing_summary,
-        up_slot_timings,
+        diagnostics,
     }))
 }
 
@@ -1081,32 +1118,26 @@ pub(crate) fn dispatch_candidate(
     if candidate.kind().has_down()
         && let Some(hook) = runtime.startup_ordering_hook.as_ref()
     {
+        let down_target_qpc = candidate
+            .intent
+            .down_authored_qpc()
+            .expect("selected Down intent retains its authored target");
         hook.record_down_window(
-            candidate.timing_window.authored_target_qpc.as_u64(),
-            candidate.timing_window.packet_not_before_qpc.as_u64(),
+            down_target_qpc.as_u64(),
+            candidate.intent.packet_not_before_qpc().as_u64(),
         );
         hook.visit_startup_checkpoint(super::super::config::StartupCheckpoint::FirstDownAdmission);
         hook.mark_first_physical_send_started();
         let source_idx = candidate
-            .down_chord
-            .as_ref()
-            .map_or(0, |c| c.source_action_index);
+            .intent
+            .down_chord()
+            .map_or(0, |chord| chord.source_action_index);
         hook.maybe_inject_hol_stall(candidate.packet().down_mask, source_idx, qpc_clock);
     }
 
-    if prepared_candidate.packet_masks().up_mask != 0
-        && prepared_candidate.up_slot_timing_summary.is_none()
-    {
+    if observer.is_some() && prepared_candidate.diagnostics.is_none() {
         runtime.terminal_error =
-            Some("missing Up slot timing summary in prepared candidate".to_string());
-        return DispatchAttemptOutcome::Exit;
-    }
-    if observer.is_some()
-        && prepared_candidate.packet_masks().up_mask != 0
-        && prepared_candidate.up_slot_timings.is_none()
-    {
-        runtime.terminal_error =
-            Some("observer Up-slot attribution missing from prepared candidate".to_string());
+            Some("strict observer diagnostics missing from prepared candidate".to_string());
         return DispatchAttemptOutcome::Exit;
     }
 
@@ -1177,8 +1208,7 @@ pub(crate) fn dispatch_candidate(
                 // The modifier blocks only the Down half. Reuse the prepared
                 // packet's initialized Up prefix, then run the complete fresh
                 // Up-only admission contract before any sender effects.
-                candidate = match effective_up_prefix(&prepared_candidate, resources.playback.epoch)
-                {
+                candidate = match effective_up_prefix(&prepared_candidate) {
                     Ok(candidate) => candidate,
                     Err(error) => {
                         runtime.terminal_error = Some(error);
@@ -1226,6 +1256,20 @@ pub(crate) fn dispatch_candidate(
             expected_target.hwnd,
             expected_target.generation,
         );
+    // Production carries only the execution intent into the sender. Optional
+    // timing attribution is projected here, while the executor still owns the
+    // selected Up slots and before completion commit can clear them.
+    let send_diagnostics = candidate.diagnostics.or_else(|| {
+        resources
+            .scheduler
+            .project_send_diagnostics(candidate.intent, resources.playback.epoch)
+            .ok()
+    });
+    let source_action_index = candidate.source_action_index().or_else(|| {
+        resources
+            .scheduler
+            .first_up_source_action_index(physical_packet.up_mask)
+    });
     let complete_transport_evidence = send_result.has_complete_evidence_for(physical_packet);
     let valid_sender_timing_evidence = send_result.has_valid_sender_timing_evidence();
     let healthy_completion_evidence = complete_transport_evidence && valid_sender_timing_evidence;
@@ -1241,8 +1285,15 @@ pub(crate) fn dispatch_candidate(
                 .evidence
                 .started_ticks
                 .map(|ticks| ticks.as_u64()),
-            authored_target_qpc_ticks: candidate.timing_window.authored_target_qpc.as_u64(),
-            packet_not_before_qpc_ticks: candidate.timing_window.packet_not_before_qpc.as_u64(),
+            authored_target_qpc_ticks: candidate
+                .intent
+                .down_authored_qpc()
+                .map(|target| target.as_u64())
+                .or_else(|| {
+                    send_diagnostics
+                        .map(|diagnostics| diagnostics.timing_window.authored_target_qpc.as_u64())
+                }),
+            packet_not_before_qpc_ticks: candidate.intent.packet_not_before_qpc().as_u64(),
             wake_qpc_ticks: runtime
                 .last_dispatch_deadline_wake_qpc
                 .map(|ticks| ticks.as_u64()),
@@ -1253,8 +1304,9 @@ pub(crate) fn dispatch_candidate(
         crate::engine::telemetry::metrics::PrecisionPacketTimingObservation {
             sendinput_attempts: send_result.evidence.attempts,
             healthy_completion: healthy_completion_evidence,
-            authored_target_qpc: candidate.timing_window.authored_target_qpc.as_u64(),
-            packet_not_before_qpc: candidate.timing_window.packet_not_before_qpc.as_u64(),
+            authored_target_qpc: send_diagnostics
+                .map(|diagnostics| diagnostics.timing_window.authored_target_qpc.as_u64()),
+            packet_not_before_qpc: candidate.intent.packet_not_before_qpc().as_u64(),
             pre_call_qpc: send_result
                 .evidence
                 .started_ticks
@@ -1309,7 +1361,8 @@ pub(crate) fn dispatch_candidate(
 
         if proven_raw_zero_down_only(&candidate, send_result) {
             let chord = candidate
-                .down_chord
+                .intent
+                .down_chord()
                 .expect("proven raw-zero Down retains its authored chord identity");
             if let Err(error) = resources
                 .scheduler
@@ -1409,7 +1462,8 @@ pub(crate) fn dispatch_candidate(
 
         if physical_packet.down_mask != 0 {
             let chord = candidate
-                .down_chord
+                .intent
+                .down_chord()
                 .expect("Down-bearing packet retains its authored chord identity");
             if let Err(error) = resources
                 .scheduler
@@ -1445,12 +1499,11 @@ pub(crate) fn dispatch_candidate(
     {
         hook.visit_startup_checkpoint(super::super::config::StartupCheckpoint::FirstDownCommitted);
     }
-    let (source_action_target_ticks, source_action_target_qpc) = source_action_target(
-        candidate.authored_target_ticks,
-        candidate.authored_target_qpc(),
-        candidate.down_authored_target(),
-    );
-    if let Some(started_qpc) = send_result.evidence.started_ticks {
+    let source_target =
+        source_action_target(&candidate, send_diagnostics, resources.playback.epoch);
+    if let (Some(started_qpc), Some((_, source_action_target_qpc))) =
+        (send_result.evidence.started_ticks, source_target)
+    {
         let _ = super::health::record_sendinput_pre_call_lateness(
             source_action_target_qpc,
             started_qpc,
@@ -1486,20 +1539,24 @@ pub(crate) fn dispatch_candidate(
     let pre_call_qpc = send_result.evidence.started_ticks;
     runtime.defer_production_packet_result(
         physical_packet,
-        candidate.source_action_index,
-        source_action_target_qpc,
+        source_action_index,
+        candidate.intent.packet_not_before_qpc(),
         pre_call_qpc,
         completion_qpc,
         send_result.status,
     );
 
     if let Some(observer) = observer {
-        let up_slot_count = usize::from(
-            candidate
-                .up_slot_timing_summary
-                .map_or(0, |summary| summary.slot_count),
-        );
-        let up_slot_timings = candidate.up_slot_timings.unwrap_or_default();
+        let observer_diagnostics = send_diagnostics
+            .expect("strict observer diagnostic projection was required before transport");
+        let timing_window = observer_diagnostics.timing_window;
+        let up_summary = observer_diagnostics.up_summary;
+        let up_slot_count = usize::from(up_summary.map_or(0, |summary| summary.slot_count));
+        let up_slot_timings = candidate
+            .up_slot_timings
+            .expect("strict observer Up attribution was required before transport");
+        let (source_action_target_ticks, _) = source_target
+            .expect("strict observer source-action attribution was required before transport");
         let mut up_slots = if up_slot_count == 0 {
             None
         } else {
@@ -1539,8 +1596,8 @@ pub(crate) fn dispatch_candidate(
             up_pre_call_available: send_result.evidence.started_ticks.is_some(),
             epoch_qpc: resources.playback.epoch,
             allow_pre_epoch_startup_dispatch: runtime.allow_pre_epoch_startup_dispatch,
-            physical_target_qpc: candidate.authored_target_qpc(),
-            physical_timing_window: candidate.timing_window,
+            physical_target_qpc: timing_window.authored_target_qpc,
+            physical_timing_window: timing_window,
             final_policy_qpc: precision_gate_end_qpc,
             pre_call_qpc,
             sendinput_completion_qpc: completion_qpc,
@@ -1553,9 +1610,14 @@ pub(crate) fn dispatch_candidate(
             confirmed_mask: send_result.evidence.confirmed_mask,
             skipped_mask: send_result.evidence.skipped_mask,
             trace: crate::engine::worker::dispatch::observation::DownTraceObservation {
-                event_index: candidate.source_action_index,
-                authored_down_chord_index: candidate.down_chord.map(|c| c.chord_index as u64),
-                trace_kind: candidate.trace_kind,
+                event_index: candidate
+                    .source_action_index()
+                    .expect("strict observer source-action identity was required"),
+                authored_down_chord_index: candidate
+                    .intent
+                    .down_chord()
+                    .map(|chord| chord.chord_index as u64),
+                trace_kind: trace_kind_for_packet(physical_packet),
                 result_status: send_result.status,
                 send_attempts: send_result.evidence.attempts,
                 retry_reason: send_result.evidence.retry_reason,
@@ -1571,8 +1633,8 @@ pub(crate) fn dispatch_candidate(
             up_slot_count,
             local_metrics,
         );
-    } else if let Some(summary) = candidate.up_slot_timing_summary {
-        account_unobserved_up_slots(local_metrics, usize::from(summary.slot_count));
+    } else if physical_packet.up_mask != 0 {
+        account_unobserved_up_slots(local_metrics, physical_packet.up_mask.count_ones() as usize);
     }
     super::dispatch::publish_pending_wait_observation(runtime, observer, local_metrics);
 
@@ -2194,24 +2256,19 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                 }
             };
 
-            let (up_mask, down_chord, timing_window, up_summary) = match decision {
+            let intent = match decision {
                 sky_dispatch_core::executor::DispatchDecision::Finished => break,
-                sky_dispatch_core::executor::DispatchDecision::Send {
-                    up_mask,
-                    down_chord,
-                    timing_window,
-                    up_summary,
-                } => {
+                sky_dispatch_core::executor::DispatchDecision::Send(intent) => {
                     // Already due now; no timer wait armed.
                     // Carry an Up-deadline wake from modifier backoff for one
                     // pass only, attaching it only to an Up at that exact floor.
                     attribute_modifier_up_deadline_wake(
                         pending_modifier_up_deadline_wake.take(),
-                        up_mask,
-                        timing_window.musical_up_not_before_qpc,
+                        intent.up_mask(),
+                        intent.up_not_before_qpc(),
                         &mut core.runtime,
                     );
-                    (up_mask, down_chord, timing_window, up_summary)
+                    intent
                 }
                 sky_dispatch_core::executor::DispatchDecision::Wait { deadline_qpc } => {
                     let _ = pending_modifier_up_deadline_wake.take();
@@ -2328,12 +2385,15 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                                 dispatch_qpc,
                                 resources.playback.epoch,
                             ) {
-                                Ok(sky_dispatch_core::executor::DispatchDecision::Send {
-                                    up_mask,
-                                    down_chord,
-                                    timing_window,
-                                    up_summary,
-                                }) => (up_mask, down_chord, timing_window, up_summary),
+                                Ok(sky_dispatch_core::executor::DispatchDecision::Send(intent)) => {
+                                    attribute_modifier_up_deadline_wake(
+                                        pending_modifier_up_deadline_wake.take(),
+                                        intent.up_mask(),
+                                        intent.up_not_before_qpc(),
+                                        &mut core.runtime,
+                                    );
+                                    intent
+                                }
                                 Ok(sky_dispatch_core::executor::DispatchDecision::Wait {
                                     ..
                                 }) => continue,
@@ -2375,10 +2435,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
             };
 
             let candidate = match prepare_dispatch_candidate(
-                up_mask,
-                down_chord,
-                timing_window,
-                up_summary,
+                intent,
                 core.observer.pending.is_some(),
                 target,
                 resources,
@@ -2634,6 +2691,8 @@ mod tests {
     mod deadline_post_due_control;
     #[path = "../../dispatch_loop_deadline_real_waiter_tests.rs"]
     mod deadline_real_waiter;
+    #[path = "../../dispatch_loop_diagnostic_separation_tests.rs"]
+    mod diagnostic_separation;
     #[path = "../../dispatch_loop_direct_dispatch_tests.rs"]
     mod direct_dispatch;
     #[path = "../../dispatch_loop_failure_tests.rs"]
