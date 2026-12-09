@@ -140,71 +140,21 @@ pub struct RiskDecisionDto {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
-pub enum TimingAdvisoryStatus {
-    NotAnalyzed,
+pub enum NominalTimingStatus {
     Unavailable,
     Analyzed,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS, PartialEq, Eq)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum DispatchModelStatus {
-    NotAnalyzed,
-    Unavailable,
-    NoModeledDisplacement,
-    ModeledDisplacement,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
-pub struct DispatchModelScenarioDto {
-    pub scenario_id: String,
-    pub label: String,
-    pub estimated_sender_setup_us: u64,
-    pub estimated_per_input_us: u64,
-    pub estimated_post_send_us: u64,
-    pub modeled_send_count: u64,
-    pub modeled_down_packet_count: u64,
-    pub modeled_up_packet_count: u64,
-    pub modeled_late_down_count: u64,
-    pub max_modeled_down_lateness_us: u64,
-    pub modeled_key_readiness_displaced_down_count: u64,
-    pub max_modeled_key_readiness_displacement_us: u64,
-    pub modeled_cursor_order_displaced_down_count: u64,
-    pub max_modeled_cursor_order_displacement_us: u64,
-    pub modeled_worker_occupancy_displaced_down_count: u64,
-    pub max_modeled_worker_occupancy_residual_us: u64,
-    pub modeled_up_slot_count: u64,
-    pub modeled_h_floor_displaced_up_slot_count: u64,
-    pub max_modeled_h_floor_displacement_us: u64,
-    pub modeled_late_up_packet_count: u64,
-    pub max_modeled_up_lateness_us: u64,
-    pub max_modeled_up_pre_call_above_floor_us: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq, Eq)]
-#[ts(export)]
-#[serde(deny_unknown_fields)]
-pub struct GenerationTimingAdvisoryDto {
-    pub status: TimingAdvisoryStatus,
-    pub plan_fingerprint: String,
-    pub explanation: String,
-    pub total_authored_timestamp_group_count: Option<u64>,
-    pub down_generation_count: Option<u64>,
-    pub unmatched_up_count: Option<u64>,
-    pub generation_limit: u64,
-    pub work_limit_units: u64,
-    pub working_memory_limit_bytes: u64,
+pub struct NominalTimingSummaryDto {
+    pub status: NominalTimingStatus,
+    pub generation_count: Option<u64>,
+    pub hold_us: u64,
     pub min_same_key_slack_us: Option<u64>,
     pub same_key_repeat_count: u64,
     pub zero_slack_repeat_count: u64,
-    pub effective_hold_floor_h_us: Option<u64>,
-    pub dispatch_model_status: DispatchModelStatus,
-    pub dispatch_model_explanation: String,
-    pub model_cost_disclaimer: String,
-    pub scenarios: Vec<DispatchModelScenarioDto>,
     pub dry_run_is_hypothetical: bool,
 }
 
@@ -215,9 +165,7 @@ pub struct PlaybackPlanVariantDto {
     pub decision: PlaybackDecision,
     pub config: PlaybackConfigDto,
     pub plan_fingerprint: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub timing_advisory: Option<GenerationTimingAdvisoryDto>,
+    pub nominal_timing: NominalTimingSummaryDto,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

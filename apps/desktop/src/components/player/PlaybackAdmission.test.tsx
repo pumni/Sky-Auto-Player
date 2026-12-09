@@ -25,7 +25,7 @@ async function setupPlaying(emitSnapshots = true) {
 describe('PlaybackAdmission recovery actions', () => {
   afterEach(cleanup);
 
-  it('shows the confirmation warning with nominal slack advisory, Proceed, and Dry Run while preserving settings', async () => {
+  it('shows the confirmation warning with nominal timing summary, Proceed, and Dry Run while preserving settings', async () => {
     const store = createDesktopStore(createMockBridge());
     await act(async () => store.getState().initialize());
     const row = selectRowAtIndex(store.getState().library, 0);
@@ -51,22 +51,18 @@ describe('PlaybackAdmission recovery actions', () => {
       'playback-decision-description-dry_run',
     );
     expect(screen.getByRole('button', { name: 'Not now' })).toBeEnabled();
-    const estimates = screen.getAllByText('Timing estimate (min slack 0 µs)', {
+    const estimates = screen.getAllByText('Nominal timing (min slack 0 µs)', {
       selector: 'summary',
     });
     expect(estimates).toHaveLength(2);
     estimates.forEach((summary) => expect(summary).toBeVisible());
     expect(
-      container.querySelector('[data-plan-fingerprint="mock-plan"]')?.getAttribute('data-status'),
+      container.querySelector('[data-slot="nominal-timing-summary"]')?.getAttribute('data-status'),
     ).toBe('analyzed');
-    expect(container.querySelector('[data-plan-fingerprint="mock-plan"]')).toHaveTextContent(
-      'Same-key repeats: 2 · min nominal slack (I - H): 0 µs · zero-slack (I = H): 1 · minimum hold H: 17467 µs',
-    );
-    expect(container.querySelector('[data-plan-fingerprint="mock-plan"]')).toHaveTextContent(
-      'Bounds: 50000 generations, 3000000 work units, and 64 MiB working memory.',
-    );
-    expect(container.querySelector('[data-plan-fingerprint="mock-plan"]')).toHaveTextContent(
-      'Component maxima are independent across chords.',
+    const nominalTiming = container.querySelector('[data-slot="nominal-timing-summary"]');
+    expect(nominalTiming).toHaveTextContent('Canonical generations: 12');
+    expect(nominalTiming).toHaveTextContent(
+      'Same-key repeats: 2 · min nominal slack (I - H): 0 µs · zero-slack repeats: 1 · minimum hold H: 17467 µs',
     );
     expect(screen.getAllByRole('button')).toHaveLength(3);
     const proceedButton = screen.getByRole('button', { name: 'Proceed with current settings' });
@@ -109,7 +105,7 @@ describe('PlaybackAdmission recovery actions', () => {
     expect(screen.getByText(prepared.risk.reasons[0]!)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Proceed with current settings' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Test playback (no input)' })).toBeEnabled();
-    const estimates = screen.getAllByText('Timing estimate (min slack 0 µs)', {
+    const estimates = screen.getAllByText('Nominal timing (min slack 0 µs)', {
       selector: 'summary',
     });
     expect(estimates).toHaveLength(2);
@@ -135,14 +131,12 @@ describe('PlaybackAdmission recovery actions', () => {
 
     const proceedVariant = prepared.variants.find((variant) => variant.decision === 'proceed');
     if (!proceedVariant) throw new Error('expected a Proceed plan variant');
-    const timingAdvisory = proceedVariant.timing_advisory;
-    if (!timingAdvisory) throw new Error('expected a Proceed timing advisory');
+    const nominalTiming = proceedVariant.nominal_timing;
     const independentRiskVariant = {
       ...proceedVariant,
-      timing_advisory: {
-        ...timingAdvisory,
+      nominal_timing: {
+        ...nominalTiming,
         status: 'analyzed' as const,
-        explanation: '2 same-key repeat(s); minimum nominal scheduling slack (I - H) is 500 µs.',
         min_same_key_slack_us: 500,
         zero_slack_repeat_count: 0,
       },
@@ -265,8 +259,10 @@ describe('PlaybackAdmission recovery actions', () => {
     await waitFor(() => expect(startedDecisions).toEqual(['use_recommended']));
   });
 
-  it('keeps ready-plan timing data without flashing an advisory before Play', async () => {
-    const store = createDesktopStore(createMockBridge({ readyPlanAdvisoryStatus: 'analyzed' }));
+  it('keeps ready-plan nominal timing without flashing a summary before Play', async () => {
+    const store = createDesktopStore(
+      createMockBridge({ readyPlanNominalTimingStatus: 'analyzed' }),
+    );
     await act(async () => store.getState().initialize());
     const row = selectRowAtIndex(store.getState().library, 1);
     if (!row) throw new Error('mock Library is empty');
@@ -280,21 +276,25 @@ describe('PlaybackAdmission recovery actions', () => {
         <PlaybackAdmission useStore={store} />
       </>,
     );
-    const readyAdvisory = store
+    const readyTiming = store
       .getState()
       .playback.prepared?.variants.find(
         (variant) => variant.decision === 'proceed',
-      )?.timing_advisory;
-    expect(readyAdvisory?.status).toBe('analyzed');
-    expect(readyAdvisory?.plan_fingerprint).toBe('mock-plan');
-    expect(screen.queryByLabelText('Prepared playback timing advisory')).not.toBeInTheDocument();
+      )?.nominal_timing;
+    expect(readyTiming?.status).toBe('analyzed');
+    expect(readyTiming?.generation_count).toBe(12);
+    expect(
+      screen.queryByLabelText('Prepared playback nominal timing summary'),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     });
     await waitFor(() => expect(store.getState().playback.state).toBe('playing'));
-    expect(screen.queryByLabelText('Prepared playback timing advisory')).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText('Prepared playback nominal timing summary'),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Playback confirmation' })).not.toBeInTheDocument();
   });
 

@@ -49,34 +49,15 @@ prepare time. The worker moves prepared storage into its executor; it does not
 compile, materialize, or reconvert microseconds on the hot path. Healthy
 dispatch does not allocate.
 
-Prepare reports two independent diagnostic signals:
-
-- **Nominal same-key scheduling slack (`I - H`)**: reports `min_same_key_slack_us`
-  (`None` when there are no feasible same-key repeats), `same_key_repeat_count`,
-  and `zero_slack_repeat_count` (`I == H`). There is no frame-based release-gap
-  threshold, no gap-risk status, and no runtime gate; `I == H` is valid under
-  Hold-only and reported as zero nominal slack.
-- **Bounded offline executor scenarios**: sequentially advances the shared
-  immutable plan through the production `DispatchExecutor` under three
-  deterministic **illustrative modeled cost** assumptions (`ideal` 0 µs,
-  `reference` 10 µs + 3 µs/event + 5 µs, `stress` 100 µs + 10 µs/event + 50 µs)
-  within fixed generation, work, and memory bounds. Per-Down lateness is
-  decomposed without double counting into `modeled_key_readiness_displacement`,
-  `modeled_cursor_order_displacement`, and `worker_occupancy_residual`; musical
-  Up slots retain independent nominal-vs-H-floor and pre-call-vs-floor
-  attribution even inside mixed packets. Each reported component maximum is
-  independent across the schedule; the maxima need not occur in the same
-  chord and must not be summed as a worst-case Down delay. The model work
-  counter charges one unit per inspected generation, executor iteration, and
-  attributed Up slot, shared across all three scenarios. Preparation and
-  other bounded scans are not individual work units: the timestamp-group scan
-  is linear in the canonical chord count with cancellation checkpoints; after
-  the 50,000-generation admission limit, each scenario has at most `4N + 2`
-  executor iterations and at most `N` Down and Up slots each (`N` is the
-  generation count). The memory limit is checked separately. These scenarios
-  are diagnostic only:
-  they are not measured `SendInput` latency, do not change admission, schedule
-  timing, or playback, and do not predict game observation.
+Each prepared playback variant carries a compact nominal timing summary from
+its canonical schedule: physical generation count when the onset plan was
+compiled, hold floor `H`, minimum feasible same-key slack `I - H`, repeat and
+zero-slack counts, and whether the variant is a hypothetical dry run. If a
+dry-run onset plan cannot be compiled, its generation count is unavailable;
+the summary does not block admission. There is no frame-based release-gap
+threshold or runtime gate for nominal slack. A physical repeat with `I < H`
+remains inadmissible, while `I == H` is valid under Hold-only and is reported
+as zero nominal slack.
 
 ## Session authority and final admission
 

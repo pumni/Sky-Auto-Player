@@ -31,117 +31,25 @@ import type {
   UpdateSnapshotPayload,
 } from './DesktopBridge';
 import type { DiagnosticsBackend } from './DesktopBridge';
-import type { GenerationTimingAdvisoryDto } from './generated';
+import type { NominalTimingSummaryDto } from './generated';
 import { getMockUpdateFixtureOptions } from './mockUpdateFixtures';
 import type { MockUpdateFixtureOptions } from './mockUpdateFixtures';
 
-function mockTimingAdvisory(
-  fingerprint: string,
-  status: GenerationTimingAdvisoryDto['status'],
+function mockNominalTiming(
+  status: NominalTimingSummaryDto['status'],
   dryRun: boolean,
   zeroSlackRepeats = 0,
-): GenerationTimingAdvisoryDto {
-  const minSlack = zeroSlackRepeats > 0 ? 0 : 500;
+): NominalTimingSummaryDto {
   return {
     status,
-    plan_fingerprint: fingerprint,
-    explanation:
-      zeroSlackRepeats > 0
-        ? `${zeroSlackRepeats} of 2 same-key repeat(s) have zero nominal scheduling slack (I = H; minimum slack 0 µs). Hold-only allows I = H; transport overhead can displace the following Down.`
-        : '2 same-key repeat(s); minimum nominal scheduling slack (I - H) is 500 µs.',
-    total_authored_timestamp_group_count: 12,
-    down_generation_count: 12,
-    unmatched_up_count: 0,
-    generation_limit: 50_000,
-    work_limit_units: 3_000_000,
-    working_memory_limit_bytes: 67_108_864,
-    min_same_key_slack_us: minSlack,
+    generation_count: status === 'analyzed' ? 12 : null,
+    hold_us: 17_467,
+    min_same_key_slack_us: zeroSlackRepeats > 0 ? 0 : 500,
     same_key_repeat_count: 2,
     zero_slack_repeat_count: zeroSlackRepeats,
-    effective_hold_floor_h_us: 17_467,
-    dispatch_model_status: 'modeled_displacement',
-    dispatch_model_explanation:
-      'Reference illustrative model: 1 late Down(s) (max 31 µs), 2 H-floor Up slot(s) (max 13 µs), 0 cursor-order Down(s) (max 0 µs).',
-    model_cost_disclaimer:
-      'Illustrative modeled cost only — not measured SendInput latency or a predictive gameplay guarantee.',
-    scenarios: [
-      {
-        scenario_id: 'ideal',
-        label: 'Ideal (illustrative modeled cost: 0 µs)',
-        estimated_sender_setup_us: 0,
-        estimated_per_input_us: 0,
-        estimated_post_send_us: 0,
-        modeled_send_count: 4,
-        modeled_down_packet_count: 2,
-        modeled_up_packet_count: 2,
-        modeled_late_down_count: 0,
-        max_modeled_down_lateness_us: 0,
-        modeled_key_readiness_displaced_down_count: 0,
-        max_modeled_key_readiness_displacement_us: 0,
-        modeled_cursor_order_displaced_down_count: 0,
-        max_modeled_cursor_order_displacement_us: 0,
-        modeled_worker_occupancy_displaced_down_count: 0,
-        max_modeled_worker_occupancy_residual_us: 0,
-        modeled_up_slot_count: 2,
-        modeled_h_floor_displaced_up_slot_count: 0,
-        max_modeled_h_floor_displacement_us: 0,
-        modeled_late_up_packet_count: 0,
-        max_modeled_up_lateness_us: 0,
-        max_modeled_up_pre_call_above_floor_us: 0,
-      },
-      {
-        scenario_id: 'reference',
-        label: 'Reference (illustrative modeled cost: 10 µs + 3 µs/event + 5 µs)',
-        estimated_sender_setup_us: 10,
-        estimated_per_input_us: 3,
-        estimated_post_send_us: 5,
-        modeled_send_count: 4,
-        modeled_down_packet_count: 2,
-        modeled_up_packet_count: 2,
-        modeled_late_down_count: 1,
-        max_modeled_down_lateness_us: 31,
-        modeled_key_readiness_displaced_down_count: 1,
-        max_modeled_key_readiness_displacement_us: 31,
-        modeled_cursor_order_displaced_down_count: 0,
-        max_modeled_cursor_order_displacement_us: 0,
-        modeled_worker_occupancy_displaced_down_count: 0,
-        max_modeled_worker_occupancy_residual_us: 0,
-        modeled_up_slot_count: 2,
-        modeled_h_floor_displaced_up_slot_count: 2,
-        max_modeled_h_floor_displacement_us: 13,
-        modeled_late_up_packet_count: 2,
-        max_modeled_up_lateness_us: 44,
-        max_modeled_up_pre_call_above_floor_us: 0,
-      },
-      {
-        scenario_id: 'stress',
-        label: 'Stress (illustrative modeled cost: 100 µs + 10 µs/event + 50 µs)',
-        estimated_sender_setup_us: 100,
-        estimated_per_input_us: 10,
-        estimated_post_send_us: 50,
-        modeled_send_count: 4,
-        modeled_down_packet_count: 2,
-        modeled_up_packet_count: 2,
-        modeled_late_down_count: 1,
-        max_modeled_down_lateness_us: 270,
-        modeled_key_readiness_displaced_down_count: 1,
-        max_modeled_key_readiness_displacement_us: 270,
-        modeled_cursor_order_displaced_down_count: 0,
-        max_modeled_cursor_order_displacement_us: 0,
-        modeled_worker_occupancy_displaced_down_count: 0,
-        max_modeled_worker_occupancy_residual_us: 0,
-        modeled_up_slot_count: 2,
-        modeled_h_floor_displaced_up_slot_count: 2,
-        max_modeled_h_floor_displacement_us: 380,
-        modeled_late_up_packet_count: 2,
-        max_modeled_up_lateness_us: 380,
-        max_modeled_up_pre_call_above_floor_us: 0,
-      },
-    ],
     dry_run_is_hypothetical: dryRun,
   };
 }
-
 const MOCK_NATIVE: Bootstrap['native_build'] = {
   native_build_commit: 'mock-native-build',
   native_version: '3.5.0-mock',
@@ -358,7 +266,7 @@ export interface MockBridgeOptions {
     resolved: (requestId: number, request: SearchRequest) => void;
   };
   diagnosticsBackendStatus?: DiagnosticsBackend;
-  readyPlanAdvisoryStatus?: GenerationTimingAdvisoryDto['status'];
+  readyPlanNominalTimingStatus?: NominalTimingSummaryDto['status'];
   playbackDurationMs?: number;
   playbackTotalUs?: number;
   playbackStartOffsetUs?: number;
@@ -1334,8 +1242,8 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
           error_message: 'Explicit conversion loss consent is required before preparation.',
         };
       }
-      const proceedAdvisoryStatus =
-        risk === 'low' ? (options.readyPlanAdvisoryStatus ?? 'analyzed') : 'analyzed';
+      const proceedNominalTimingStatus =
+        risk === 'low' ? (options.readyPlanNominalTimingStatus ?? 'analyzed') : 'analyzed';
       const preparedId = `prepared-${++preparedPlaybackSequence}-${found.song_id}`;
       preparedConfigs.set(preparedId, request.config);
       preparedSongIds.set(preparedId, found.song_id);
@@ -1411,9 +1319,8 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
                   decision: 'proceed',
                   config: request.config,
                   plan_fingerprint: 'mock-plan',
-                  timing_advisory: mockTimingAdvisory(
-                    'mock-plan',
-                    proceedAdvisoryStatus,
+                  nominal_timing: mockNominalTiming(
+                    proceedNominalTimingStatus,
                     request.config.dry_run,
                     0,
                   ),
@@ -1424,12 +1331,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
                   decision: 'proceed',
                   config: request.config,
                   plan_fingerprint: 'mock-plan',
-                  timing_advisory: mockTimingAdvisory(
-                    'mock-plan',
-                    'analyzed',
-                    request.config.dry_run,
-                    1,
-                  ),
+                  nominal_timing: mockNominalTiming('analyzed', request.config.dry_run, 1),
                 },
                 ...(hasDryRunVariant
                   ? [
@@ -1437,12 +1339,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
                         decision: 'dry_run' as const,
                         config: dryRunConfig,
                         plan_fingerprint: 'mock-dry-run-plan',
-                        timing_advisory: mockTimingAdvisory(
-                          'mock-dry-run-plan',
-                          'analyzed',
-                          true,
-                          1,
-                        ),
+                        nominal_timing: mockNominalTiming('analyzed', true, 1),
                       },
                     ]
                   : []),

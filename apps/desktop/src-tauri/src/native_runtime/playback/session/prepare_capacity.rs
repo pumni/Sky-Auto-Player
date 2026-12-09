@@ -255,18 +255,6 @@ fn sheet_analysis_capacity_bytes(
     ])
 }
 
-fn generation_timing_advisory_capacity_bytes(
-    advisory: Option<&crate::commands::GenerationTimingAdvisoryDto>,
-) -> Result<usize, String> {
-    let Some(advisory) = advisory else {
-        return Ok(0);
-    };
-    checked_capacity_sum([
-        advisory.plan_fingerprint.capacity(),
-        advisory.explanation.capacity(),
-    ])
-}
-
 fn prepared_dto_capacity_bytes(
     dto: &crate::commands::PreparedPlaybackDto,
 ) -> Result<usize, String> {
@@ -302,9 +290,7 @@ fn prepared_dto_capacity_bytes(
             .ok_or_else(|| "prepared decision capacity overflow".to_string())?;
     }
     for variant in &dto.variants {
-        let advisory_bytes =
-            generation_timing_advisory_capacity_bytes(variant.timing_advisory.as_ref())?;
-        total = checked_capacity_sum([total, variant.plan_fingerprint.capacity(), advisory_bytes])?;
+        total = checked_capacity_sum([total, variant.plan_fingerprint.capacity()])?;
     }
     Ok(total)
 }

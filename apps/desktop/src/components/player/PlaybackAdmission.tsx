@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { DesktopStoreHook } from '../../state/store';
 import { playbackIssuePresentation } from '../../state/store';
 import { admissionDecisionDescription, admissionDecisionLabel } from './playerFormatting';
-import { TimingAdvisory } from './TimingAdvisory';
+import { NominalTimingSummary } from './NominalTimingSummary';
 import { Button } from '../ui/button';
 import {
   ScrollAreaContent,
@@ -101,16 +101,16 @@ export function PlaybackAdmission({ useStore }: PlaybackAdmissionProps) {
                     const variant = prepared.variants.find(
                       (item) => item.decision === decision.decision,
                     );
-                    const status = variant?.timing_advisory?.status;
+                    const timing = variant?.nominal_timing;
                     const isPrimary = decision.decision === primaryDecision;
                     const descriptionId = `playback-decision-description-${decision.decision}`;
-                    const estimateLabel =
-                      status === 'analyzed'
-                        ? variant?.timing_advisory?.min_same_key_slack_us !== null &&
-                          variant?.timing_advisory?.min_same_key_slack_us !== undefined
-                          ? `Timing estimate (min slack ${variant.timing_advisory.min_same_key_slack_us} µs)`
-                          : 'Timing estimate (no same-key repeats)'
-                        : 'View timing estimate';
+                    const estimateLabel = !timing
+                      ? 'Nominal timing unavailable'
+                      : timing.min_same_key_slack_us !== null
+                        ? `Nominal timing (min slack ${timing.min_same_key_slack_us} µs)`
+                        : timing.generation_count === null
+                          ? 'Nominal timing (generation count unavailable)'
+                          : 'Nominal timing (no same-key repeats)';
                     return (
                       <div
                         className="grid min-w-0 grid-rows-[minmax(48px,auto)_auto_auto] content-start gap-1.5"
@@ -147,7 +147,7 @@ export function PlaybackAdmission({ useStore }: PlaybackAdmissionProps) {
                           <summary className="cursor-pointer break-words py-1 hover:text-foreground">
                             {estimateLabel}
                           </summary>
-                          <TimingAdvisory advisory={variant?.timing_advisory} />
+                          <NominalTimingSummary summary={variant?.nominal_timing} />
                         </details>
                       </div>
                     );
@@ -183,10 +183,9 @@ export function PlaybackAdmission({ useStore }: PlaybackAdmissionProps) {
           message: blockedMessage,
         }
       : null);
-  // A ready plan auto-starts from Play. Rendering its informational timing
-  // advisory here makes a transient popover flash between prepare and start.
-  // Keep plan diagnostics in the prepared DTO, but only interrupt for actual
-  // confirmation or actionable playback errors.
+  // A ready plan auto-starts from Play. Rendering its nominal timing summary
+  // here would flash a transient popover between prepare and start. Keep the
+  // summary in the prepared DTO and interrupt only for confirmation or errors.
   if (!presentedIssue) return null;
 
   const ownedSession = playback.sessionId !== null;

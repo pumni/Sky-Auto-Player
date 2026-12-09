@@ -253,8 +253,6 @@ impl NativePlaybackService {
             settings_invalidation_count: AtomicU64::new(0),
             #[cfg(test)]
             prepare_before_publication_test_hook: Mutex::new(None),
-            #[cfg(test)]
-            prepare_before_model_test_hook: Mutex::new(None),
             #[cfg(all(test, feature = "tauri-test"))]
             monitor_progress_test_hook: None,
             #[cfg(all(test, feature = "tauri-test"))]
@@ -2001,8 +1999,6 @@ impl NativePlaybackServiceHandle {
             settings_invalidation_count: AtomicU64::new(0),
             #[cfg(test)]
             prepare_before_publication_test_hook: Mutex::new(None),
-            #[cfg(test)]
-            prepare_before_model_test_hook: Mutex::new(None),
             #[cfg(all(test, feature = "tauri-test"))]
             monitor_progress_test_hook: None,
             #[cfg(all(test, feature = "tauri-test"))]

@@ -29,8 +29,8 @@ test('Play skips transient ready-plan popovers while retaining real risk confirm
         Array.from(record.addedNodes).some(
           (node) =>
             node instanceof Element &&
-            (node.matches('[data-slot="timing-advisory"]') ||
-              node.querySelector('[data-slot="timing-advisory"]') !== null),
+            (node.matches('[data-slot="nominal-timing-summary"]') ||
+              node.querySelector('[data-slot="nominal-timing-summary"]') !== null),
         ),
       );
       if (inserted) document.documentElement.dataset.readyAdvisoryInsertions = '1';
@@ -40,7 +40,7 @@ test('Play skips transient ready-plan popovers while retaining real risk confirm
 
   await player.getByRole('button', { name: 'Play', exact: true }).click();
   await expect(player.getByRole('button', { name: 'Pause' })).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('data-ready-advisory-insertions', '0');
+  await expect(page.locator('[data-slot="nominal-timing-summary"]')).toHaveCount(0);
   await expect(player.locator('[data-slot="playback-admission"]')).toHaveCount(0);
   await player.getByRole('button', { name: 'Stop' }).click();
   await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();

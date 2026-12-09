@@ -873,15 +873,16 @@ fn native_prepare_small_nominal_slack_stays_ready_without_gate_and_reports_diagn
     assert_eq!(proceed.config.tempo_scale, base_config.tempo_scale);
     assert_eq!(proceed.config.fps, base_config.fps);
     assert_eq!(proceed.config.dry_run, base_config.dry_run);
-    let advisory = proceed.timing_advisory.as_ref().expect("Proceed advisory");
+    let timing = &proceed.nominal_timing;
     assert_eq!(
-        advisory.status,
-        crate::commands::TimingAdvisoryStatus::Analyzed
+        timing.status,
+        crate::commands::NominalTimingStatus::Analyzed
     );
-    assert_eq!(advisory.same_key_repeat_count, 1);
-    assert_eq!(advisory.zero_slack_repeat_count, 0);
-    assert_eq!(advisory.min_same_key_slack_us, Some(533));
-    assert_eq!(advisory.plan_fingerprint, proceed.plan_fingerprint);
+    assert_eq!(timing.generation_count, Some(2));
+    assert_eq!(timing.hold_us, 17_467);
+    assert_eq!(timing.same_key_repeat_count, 1);
+    assert_eq!(timing.zero_slack_repeat_count, 0);
+    assert_eq!(timing.min_same_key_slack_us, Some(533));
     let prepared_id = prepared_dto
         .prepared_id
         .as_ref()
@@ -913,11 +914,11 @@ fn native_prepare_small_nominal_slack_stays_ready_without_gate_and_reports_diagn
     assert_eq!(native_proceed.config.fps, proceed.config.fps);
     assert_eq!(native_proceed.config.dry_run, proceed.config.dry_run);
     assert!(native_proceed.prepared_schedule.is_some());
-    assert!(!advisory.dry_run_is_hypothetical);
+    assert!(!timing.dry_run_is_hypothetical);
 }
 
 #[test]
-fn settings_patch_cancels_inflight_prepare_without_waiting_for_generation_timing_analysis() {
+fn settings_patch_cancels_inflight_prepare_while_publication_is_paused() {
     let suffix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
@@ -962,9 +963,9 @@ fn settings_patch_cancels_inflight_prepare_without_waiting_for_generation_timing
     let release_hook = Arc::clone(&release);
     *runtime
         .playback
-        .prepare_before_model_test_hook
+        .prepare_before_publication_test_hook
         .lock()
-        .expect("model hook") = Some(Arc::new(move || {
+        .expect("publication hook") = Some(Arc::new(move || {
         entered_hook.wait();
         release_hook.wait();
     }));
@@ -987,7 +988,7 @@ fn settings_patch_cancels_inflight_prepare_without_waiting_for_generation_timing
             auto_play: None,
             update_preferences: None,
         })
-        .expect("settings mutation completes while analysis is paused");
+        .expect("settings mutation completes while publication is paused");
     release.wait();
     assert!(
         prepare
@@ -1055,9 +1056,9 @@ fn appearance_and_palette_only_patch_preserves_inflight_prepare_and_native_start
     let release_hook = Arc::clone(&release);
     *runtime
         .playback
-        .prepare_before_model_test_hook
+        .prepare_before_publication_test_hook
         .lock()
-        .expect("model hook") = Some(Arc::new(move || {
+        .expect("publication hook") = Some(Arc::new(move || {
         entered_hook.wait();
         release_hook.wait();
     }));
@@ -1075,7 +1076,7 @@ fn appearance_and_palette_only_patch_preserves_inflight_prepare_and_native_start
             auto_play: None,
             update_preferences: None,
         })
-        .expect("palette mutation completes while analysis is paused");
+        .expect("palette mutation completes while publication is paused");
     assert_eq!(
         runtime
             .reload_settings_snapshot()
