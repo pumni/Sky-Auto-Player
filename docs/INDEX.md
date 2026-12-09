@@ -8,6 +8,7 @@ changed behavior; follow its source/test references only as needed.
 | Module ownership, IPC/native boundaries | [Architecture](architecture.md) |
 | Native scheduling, admission, timing, cleanup, retirement | [Playback engine](playback-engine.md) |
 | Windows tests, timing evidence and authorization | [Playback verification](playback-verification.md) |
+| PR #714 final source closeout and evidence | [WP3](evidence/lean-native-playback/pr714-wp3.md) |
 | Native input engine closeout evidence | [Dispatch 05](evidence/lean-native-input-engine/Dispatch05.md), [Dispatch 06](evidence/lean-native-input-engine/Dispatch06.md), [Dispatch 07](evidence/lean-native-input-engine/Dispatch07.md) |
 | Desktop behavior, layout and preparation UI | [Workbench](desktop-workbench.md) |
 | Desktop frontend stack and type boundary | [Type boundary](desktop-type-boundary.md) |

@@ -277,3 +277,24 @@ needed.
   [song numeric compatibility inventory](https://github.com/pumni/Sky-Auto-Player/blob/3ed063b45fc546fb687437b433678c33b9ba50d8/docs/song-numeric-compatibility.md),
   and [release execution topology with deployed v4.2.0 evidence](https://github.com/pumni/Sky-Auto-Player/blob/3ed063b45fc546fb687437b433678c33b9ba50d8/docs/v4-release-execution-topology.md).
 - **Published v4.3.0 release and source snapshots:** Published notes remain at [GitHub Releases](https://github.com/pumni/Sky-Auto-Player/releases/tag/v4.3.0). Checkpoint E source snapshots include the [root changelog](https://github.com/pumni/Sky-Auto-Player/blob/35aebb64e78d4ec1fcb1665fb3472d3e888ad778/CHANGELOG.md), [wake-calibration qualification JSON](https://github.com/pumni/Sky-Auto-Player/blob/35aebb64e78d4ec1fcb1665fb3472d3e888ad778/docs/evidence/wake-calibration-qualification-20261018.json), [JSON checksum](https://github.com/pumni/Sky-Auto-Player/blob/35aebb64e78d4ec1fcb1665fb3472d3e888ad778/docs/evidence/wake-calibration-qualification-20261018.json.sha256), and [v4.3.0 source notes](https://github.com/pumni/Sky-Auto-Player/blob/35aebb64e78d4ec1fcb1665fb3472d3e888ad778/docs/releases/v4.3.0.md).
+
+## PR #714 workload-driven playback closeout
+
+WP3 archived the completed SPEC and implementation work order after source
+closeout. Their immutable source is accepted WP2 commit
+[`4b6cc7f8cd1d0eeb958d447a36eb4feb07dbfc57`](https://github.com/pumni/Sky-Auto-Player/tree/4b6cc7f8cd1d0eeb958d447a36eb4feb07dbfc57)
+and the [binding Leader Review 02R / Dispatch 03](https://github.com/pumni/Sky-Auto-Player/pull/714#issuecomment-7560473655).
+The files are planning provenance, not active requirements:
+
+| Archived file at `4b6cc7f` source | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [Lean playback SPEC](https://github.com/pumni/Sky-Auto-Player/blob/4b6cc7f8cd1d0eeb958d447a36eb4feb07dbfc57/docs/work-orders/sky-lean-playback-spec.md) | 23,736 | `2c2f53f0db3e43efe13dec5ce5a1c9ad7a9c7ee468e1bf831fc3149d0ee4cd26` |
+| [Lean playback implementation plan and dispatches](https://github.com/pumni/Sky-Auto-Player/blob/4b6cc7f8cd1d0eeb958d447a36eb4feb07dbfc57/docs/work-orders/sky-lean-playback-implementation-plan.md) | 20,479 | `cf4de09488090578a89b5f48e9c91c4beda573edafec529a2e0354f2165f646f` |
+
+The source closeout and evidence are recorded in
+[PR #714 WP3](evidence/lean-native-playback/pr714-wp3.md). Current timing,
+safety, and native qualification authority remain in
+[playback-engine.md](playback-engine.md),
+[playback-verification.md](playback-verification.md), and
+[SECURITY.md](../SECURITY.md). Native input, ReceiveOnly, and gameplay remain
+**NOT RUN**; G3 remains **OPEN**.

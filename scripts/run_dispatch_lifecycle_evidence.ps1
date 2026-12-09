@@ -16,8 +16,10 @@ if ($resolvedOutputPath.StartsWith($rootPrefix, [System.StringComparison]::Ordin
 
 Push-Location -LiteralPath $repositoryRoot
 try {
-    $branch = (& git branch --show-current).Trim()
+    $branchLines = @(& git branch --show-current)
     if ($LASTEXITCODE -ne 0) { throw 'git branch --show-current failed' }
+    $branch = ($branchLines -join "`n").Trim()
+    if ([string]::IsNullOrWhiteSpace($branch)) { $branch = '(detached HEAD)' }
     $dirty = @(& git status --porcelain=v1)
     if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
     if ($dirty.Count -ne 0) { throw 'lifecycle evidence requires a clean source checkout' }
