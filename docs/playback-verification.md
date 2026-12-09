@@ -30,10 +30,10 @@ in [playback-engine.md](playback-engine.md).
 
 ## PR #714 source closeout
 
-The [WP3 closeout record](evidence/lean-native-playback/pr714-wp3.md) contains
-the source audit, reproduced mock and planner evidence, and a plan-only native
-dossier. It reports no native SendInput, ReceiveOnly, or gameplay run; G3
-remains **OPEN**. It does not replace this runbook or authorize execution.
+The completed PR #714 source audit, mock and planner evidence, and plan-only
+native dossier are archived in [HISTORY.md](HISTORY.md#pr-714-workload-driven-playback-closeout).
+Native SendInput, ReceiveOnly, and gameplay remain **NOT RUN**; G3 remains
+**OPEN**. The archive does not replace this runbook or authorize execution.
 
 In `rt-native-acceptance`, isolated safety/cleanup fixtures (`Hold`,
 `CleanupFullRelease`, `StopCleanup`, `SkipCleanup`,
