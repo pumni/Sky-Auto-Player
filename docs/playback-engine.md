@@ -164,9 +164,12 @@ each activated key slot becomes eligible for release at
 rounding to QPC ticks). There is no separate authored Up floor and no
 additional musical release gap `G`. When the next onset chord overlaps any
 currently held slot, it is blocked until every overlapping slot's release has
-committed (bounded wait deadline `max(authored_onset, latest_blocking_release)`).
-After a successful Up commits, the next same-key Down can be sent at its
-authored onset time after a fresh scheduler evaluation.
+committed. Its lower bound is the later of its authored onset and the latest
+overlapping release, but that bound does not set the next wait by itself. With
+no due send, the scheduler wakes at the earliest future active-slot Up; an
+authored Down onset competes for the wake only while the entire current chord
+is idle. After a successful Up commits, the next same-key Down can be sent at
+its authored onset time after a fresh scheduler evaluation.
 
 When the worker evaluates the scheduler at the current QPC and receives
 `Wait { deadline_qpc }`, it performs pre-wait target, focus, and control

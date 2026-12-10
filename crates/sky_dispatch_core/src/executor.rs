@@ -809,8 +809,10 @@ impl DispatchExecutor {
     }
 
     /// Pure eligibility selection step: evaluates active/due masks, next chord
-    /// eligibility, earliest wake deadline, and completion without performing
-    /// diagnostic timing attribution.
+    /// eligibility, the earliest independent wake deadline, and completion
+    /// without performing diagnostic timing attribution. A blocked chord does
+    /// not add a wake candidate; with no due send, the next active-slot Up is
+    /// the wake that can make progress.
     fn select_at(
         &self,
         now_qpc: QpcTicks,
@@ -837,33 +839,24 @@ impl DispatchExecutor {
         }
 
         let chord_opt = self.current_chord();
-        let mut chord_eligible = false;
-        let mut chord_earliest_due_qpc = QpcTicks::ZERO;
-        let mut chord_authored_target_qpc = None;
+        let mut down_chord = None;
+        let mut down_authored_qpc = None;
+        let mut idle_down_wake_qpc = None;
 
         if let Some(chord) = chord_opt {
             let authored_down_qpc = epoch_qpc
                 .checked_add_duration(DurationTicks::from_raw(chord.onset_ticks.as_u64()))?;
-            chord_authored_target_qpc = Some(authored_down_qpc);
-            let mut blocking = chord.key_mask & self.active_mask;
-            if blocking == 0 {
-                chord_eligible = now_qpc >= authored_down_qpc;
-                chord_earliest_due_qpc = authored_down_qpc;
-            } else {
-                chord_eligible = false;
-                let mut bound = authored_down_qpc;
-                while blocking != 0 {
-                    let slot_idx = blocking.trailing_zeros() as usize;
-                    blocking &= blocking - 1;
-                    bound = bound.max(self.release_not_before_qpc[slot_idx]);
+            if (chord.key_mask & self.active_mask) == 0 {
+                if now_qpc >= authored_down_qpc {
+                    down_chord = Some(chord);
+                    down_authored_qpc = Some(authored_down_qpc);
+                } else {
+                    idle_down_wake_qpc = Some(authored_down_qpc);
                 }
-                chord_earliest_due_qpc = bound;
             }
         }
 
-        if up_ready_mask != 0 || chord_eligible {
-            let down_chord = chord_eligible.then_some(chord_opt).flatten();
-            let down_authored_qpc = chord_authored_target_qpc.filter(|_| chord_eligible);
+        if up_ready_mask != 0 || down_chord.is_some() {
             debug_assert_eq!(down_chord.is_some(), down_authored_qpc.is_some());
             debug_assert_eq!(up_ready_mask != 0, up_not_before_qpc.is_some());
             return Ok(DispatchDecision::Send(DispatchSendIntent {
@@ -875,10 +868,10 @@ impl DispatchExecutor {
         }
 
         let mut earliest_wake = earliest_future_up_due_qpc;
-        if chord_opt.is_some() {
-            earliest_wake = Some(earliest_wake.map_or(chord_earliest_due_qpc, |earliest| {
-                earliest.min(chord_earliest_due_qpc)
-            }));
+        if let Some(down_wake) = idle_down_wake_qpc
+            && earliest_wake.is_none_or(|earliest| down_wake < earliest)
+        {
+            earliest_wake = Some(down_wake);
         }
 
         if let Some(wake) = earliest_wake {
@@ -959,9 +952,11 @@ impl DispatchExecutor {
     /// - Active Ups are independently eligible at `release_not_before_qpc[slot]`
     ///   (`Down completion QPC + hold_ticks`), with no authored Up floor.
     /// - Disjoint due Ups and next Down combine into one packet (Up before Down).
-    /// - If the next chord is blocked by active slot(s), its lower-bound wake is
-    ///   `max(authored_down_qpc, latest blocking release)` to avoid spinning on
-    ///   an already-due blocked Down.
+    /// - If the current chord is blocked by active slots, its own lower bound
+    ///   is `max(authored_down_qpc, latest blocking release)`, but it does not
+    ///   determine the next wake. With no due send, Wait uses the earliest
+    ///   future active-slot Up; only an entirely idle chord contributes its
+    ///   authored deadline as a wake candidate.
     pub fn evaluate_at(
         &self,
         now_qpc: QpcTicks,

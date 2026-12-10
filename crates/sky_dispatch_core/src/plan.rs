@@ -146,7 +146,7 @@ pub fn build_onset_plan_with_memory_metrics(
         ));
     }
 
-    let key_registry = KeyRegistry::new(allowed_scan_codes);
+    let key_registry = KeyRegistry::from_validated_scan_codes(allowed_scan_codes);
     let mut scan_code_input_bytes = 0usize;
     for (index, chord) in input_chords.iter().enumerate() {
         if index.is_multiple_of(BUILD_CHECKPOINT_INTERVAL) && cancelled() {
@@ -397,6 +397,47 @@ mod tests {
                 10,
             ),
             Err(PlanError::TimestampOverflow)
+        );
+    }
+
+    #[test]
+    fn validates_allowed_scan_code_count_and_uniqueness_before_planning() {
+        assert_eq!(
+            build_onset_plan(&[], &[], 0),
+            Err(PlanError::InvalidAllowedScanCodeCount)
+        );
+
+        let too_many: Vec<u16> = (0..=MAX_KEYS).map(|index| index as u16).collect();
+        assert_eq!(
+            build_onset_plan(&[], &too_many, 0),
+            Err(PlanError::InvalidAllowedScanCodeCount)
+        );
+
+        assert_eq!(
+            build_onset_plan(&[], &[0x15, 0x16, 0x15], 0),
+            Err(PlanError::DuplicateAllowedScanCode(0x15))
+        );
+    }
+
+    #[test]
+    fn planner_preserves_unsorted_allowed_scan_codes_as_exact_slot_order() {
+        let allowed = [
+            0x30, 0x15, 0x2a, 0x16, 0x24, 0x19, 0x2c, 0x18, 0x28, 0x1d, 0x22, 0x17, 0x2e, 0x1a,
+            0x26,
+        ];
+        let plan = build_onset_plan(&[chord(0, 0, &allowed)], &allowed, 0)
+            .expect("15 distinct allowed scan codes form a chord");
+
+        assert_eq!(plan.key_registry().scan_codes(), &allowed);
+        assert_eq!(plan.chords[0].key_mask, crate::model::ALL_KEYS_MASK);
+        for (index, &scan_code) in allowed.iter().enumerate() {
+            let slot = index as u8;
+            assert_eq!(plan.key_registry().slot_for(scan_code), Some(slot));
+            assert_eq!(plan.key_registry().scan_code_for(slot), Some(scan_code));
+        }
+        assert_eq!(
+            plan.key_registry().slot_for(allowed[MAX_KEYS - 1]),
+            Some(14)
         );
     }
 

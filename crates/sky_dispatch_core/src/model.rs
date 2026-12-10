@@ -19,8 +19,8 @@ pub fn generation_id_for(chord_index: usize, slot: KeySlot) -> Option<Generation
     if usize::from(slot) >= MAX_KEYS {
         return None;
     }
-    let shifted = u64::try_from(chord_index).ok()?.checked_shl(4)?;
-    Some(shifted | u64::from(slot))
+    let packed_chord_index = u64::try_from(chord_index).ok()?.checked_mul(16)?;
+    Some(packed_chord_index | u64::from(slot))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,14 +29,19 @@ pub struct KeyRegistry {
 }
 
 impl KeyRegistry {
-    pub fn new(scan_codes: &[u16]) -> Self {
-        let mut vec = SmallVec::new();
-        for &code in scan_codes {
-            if !vec.contains(&code) {
-                vec.push(code);
-            }
+    /// Store an allowlist whose nonempty, unique, at-most-15 scan codes were
+    /// validated by the planner. Their input order defines the stable slots.
+    pub(crate) fn from_validated_scan_codes(scan_codes: &[u16]) -> Self {
+        debug_assert!(!scan_codes.is_empty() && scan_codes.len() <= MAX_KEYS);
+        debug_assert!(
+            scan_codes
+                .iter()
+                .enumerate()
+                .all(|(index, code)| !scan_codes[..index].contains(code))
+        );
+        Self {
+            scan_codes: SmallVec::from_slice(scan_codes),
         }
-        Self { scan_codes: vec }
     }
 
     pub fn slot_for(&self, scan_code: u16) -> Option<KeySlot> {
@@ -60,6 +65,81 @@ impl KeyRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.scan_codes.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generation_ids_preserve_valid_packing_and_reject_invalid_slots() {
+        assert_eq!(generation_id_for(0, 0), Some(0));
+        assert_eq!(generation_id_for(0, 14), Some(14));
+        assert_eq!(generation_id_for(1, 0), Some(16));
+        assert_eq!(generation_id_for(1, 14), Some(30));
+        assert_eq!(generation_id_for(17, 3), Some(275));
+        assert_eq!(generation_id_for(0, 15), None);
+        assert_eq!(generation_id_for(0, u8::MAX), None);
+
+        let adjacent_chord_ids = [
+            generation_id_for(9, 14).expect("valid final slot"),
+            generation_id_for(10, 0).expect("valid first slot of next chord"),
+        ];
+        assert_ne!(adjacent_chord_ids[0], adjacent_chord_ids[1]);
+    }
+
+    #[test]
+    fn generation_ids_reject_the_first_unrepresentable_packed_index() {
+        let production_last_index = crate::plan::MAX_CHORDS - 1;
+        assert!(generation_id_for(production_last_index, 0).is_some());
+        assert!(generation_id_for(production_last_index, 14).is_some());
+
+        if let Ok(max_packable_index) = usize::try_from(u64::MAX >> 4) {
+            assert_eq!(
+                generation_id_for(max_packable_index, 14),
+                Some(u64::MAX - 1)
+            );
+
+            let first_unrepresentable_u64 = (u64::MAX >> 4) + 1;
+            if let Ok(first_unrepresentable_index) = usize::try_from(first_unrepresentable_u64) {
+                assert_eq!(generation_id_for(first_unrepresentable_index, 0), None);
+            }
+        } else {
+            let largest_usize_index = usize::MAX;
+            let packed = u64::try_from(largest_usize_index)
+                .expect("32-bit usize fits in u64")
+                .checked_mul(16)
+                .expect("32-bit usize fits packed range");
+            assert_eq!(
+                generation_id_for(largest_usize_index, 14),
+                Some(packed | 14)
+            );
+        }
+
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert_eq!(generation_id_for(1usize << 60, 0), None);
+            assert_eq!(generation_id_for(0, 0), Some(0));
+        }
+    }
+
+    #[test]
+    fn validated_registry_preserves_all_fifteen_slots_without_spilling() {
+        let allowed = [
+            0x30, 0x15, 0x2a, 0x16, 0x24, 0x19, 0x2c, 0x18, 0x28, 0x1d, 0x22, 0x17, 0x2e, 0x1a,
+            0x26,
+        ];
+        let registry = KeyRegistry::from_validated_scan_codes(&allowed);
+
+        assert_eq!(registry.scan_codes.as_slice(), &allowed);
+        assert!(!registry.scan_codes.spilled());
+        for (index, &scan_code) in allowed.iter().enumerate() {
+            let slot = index as KeySlot;
+            assert_eq!(registry.slot_for(scan_code), Some(slot));
+            assert_eq!(registry.scan_code_for(slot), Some(scan_code));
+        }
+        assert_eq!(registry.slot_for(allowed[MAX_KEYS - 1]), Some(14));
     }
 }
 

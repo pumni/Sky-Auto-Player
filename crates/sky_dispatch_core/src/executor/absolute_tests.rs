@@ -171,6 +171,222 @@ fn disjoint_due_up_and_next_down_combine_in_one_packet() {
 }
 
 #[test]
+fn blocked_cursor_waits_for_earliest_independent_up_and_keeps_chords_ordered() {
+    let mut exec = build_executor(
+        &[
+            (0, 0, &[0x17]),
+            (1, 100, &[0x15]),
+            (2, 200, &[0x16]),
+            (3, 430, &[0x15, 0x16]),
+            (4, 440, &[0x18]),
+        ],
+        &[0x15, 0x16, 0x17, 0x18],
+        100,
+    );
+    let epoch = QpcTicks::ZERO;
+
+    // Slot 2 is unrelated and releases at 450. Slots 0 and 1 block the
+    // current A+B chord and release later at 470 and 500.
+    exec.on_send_completed_at(0, 0b0100, QpcTicks::from_raw(350))
+        .expect("complete unrelated C Down");
+    exec.on_send_completed_at(0, 0b0001, QpcTicks::from_raw(370))
+        .expect("complete A Down");
+    exec.on_send_completed_at(0, 0b0010, QpcTicks::from_raw(400))
+        .expect("complete B Down");
+    assert_eq!(exec.chord_cursor(), 3);
+    assert_eq!(exec.active_mask(), 0b0111);
+
+    // The blocked A+B onset (430) is in the future, but it is not a wake
+    // candidate. The earliest independent Up at 450 is the next wake.
+    assert_eq!(
+        exec.evaluate_at(QpcTicks::from_raw(400), epoch)
+            .expect("evaluate blocked future chord"),
+        DispatchDecision::Wait {
+            deadline_qpc: QpcTicks::from_raw(450),
+        }
+    );
+
+    let DispatchDecision::Send(unrelated_up) = exec
+        .evaluate_at(QpcTicks::from_raw(450), epoch)
+        .expect("evaluate due unrelated Up")
+    else {
+        panic!("due independent Up must send while the current chord is blocked");
+    };
+    assert_eq!(unrelated_up.up_mask(), 0b0100);
+    assert_eq!(
+        unrelated_up.up_not_before_qpc(),
+        Some(QpcTicks::from_raw(450))
+    );
+    assert_eq!(unrelated_up.down_chord(), None);
+    assert_eq!(unrelated_up.down_authored_qpc(), None);
+    assert_eq!(
+        unrelated_up.packet_not_before_qpc(),
+        QpcTicks::from_raw(450)
+    );
+    let unrelated_capture = exec
+        .capture_send_diagnostics(unrelated_up, epoch)
+        .expect("checked source identity for unrelated Up");
+    assert_eq!(
+        unrelated_capture
+            .send
+            .up_summary
+            .map(|summary| summary.first_source_action_index),
+        Some(0)
+    );
+    assert_eq!(unrelated_capture.up_slot_timings[0].slot, 2);
+    exec.on_send_completed_at(0b0100, 0, QpcTicks::from_raw(451))
+        .expect("commit unrelated C Up");
+
+    // The A+B onset is now past. The later D chord is also due, but cursor
+    // order prevents skipping A+B. Wake for A at 470, not B at 500.
+    assert_eq!(
+        exec.evaluate_at(QpcTicks::from_raw(451), epoch)
+            .expect("evaluate blocked past chord"),
+        DispatchDecision::Wait {
+            deadline_qpc: QpcTicks::from_raw(470),
+        }
+    );
+
+    let DispatchDecision::Send(a_up) = exec
+        .evaluate_at(QpcTicks::from_raw(470), epoch)
+        .expect("evaluate earlier blocking Up")
+    else {
+        panic!("earlier blocking Up must be eligible independently");
+    };
+    assert_eq!(a_up.up_mask(), 0b0001);
+    assert_eq!(a_up.up_not_before_qpc(), Some(QpcTicks::from_raw(470)));
+    assert_eq!(a_up.down_chord(), None);
+    assert_eq!(a_up.down_authored_qpc(), None);
+    assert_eq!(a_up.packet_not_before_qpc(), QpcTicks::from_raw(470));
+    assert_eq!(
+        exec.capture_send_diagnostics(a_up, epoch)
+            .expect("checked source identity for A Up")
+            .send
+            .up_summary
+            .map(|summary| summary.first_source_action_index),
+        Some(1)
+    );
+    exec.on_send_completed_at(0b0001, 0, QpcTicks::from_raw(471))
+        .expect("commit A Up");
+    assert_eq!(
+        exec.evaluate_at(QpcTicks::from_raw(471), epoch)
+            .expect("wait for last blocking Up"),
+        DispatchDecision::Wait {
+            deadline_qpc: QpcTicks::from_raw(500),
+        }
+    );
+
+    let DispatchDecision::Send(b_up) = exec
+        .evaluate_at(QpcTicks::from_raw(500), epoch)
+        .expect("evaluate final blocking Up")
+    else {
+        panic!("last blocking Up must be eligible");
+    };
+    assert_eq!(b_up.up_mask(), 0b0010);
+    assert_eq!(b_up.up_not_before_qpc(), Some(QpcTicks::from_raw(500)));
+    assert_eq!(b_up.down_chord(), None);
+    assert_eq!(b_up.down_authored_qpc(), None);
+    assert_eq!(b_up.packet_not_before_qpc(), QpcTicks::from_raw(500));
+    assert_eq!(
+        exec.capture_send_diagnostics(b_up, epoch)
+            .expect("checked source identity for B Up")
+            .send
+            .up_summary
+            .map(|summary| summary.first_source_action_index),
+        Some(2)
+    );
+    exec.on_send_completed_at(0b0010, 0, QpcTicks::from_raw(501))
+        .expect("commit B Up");
+    assert_eq!(exec.active_mask(), 0);
+    assert_eq!(exec.accounting().released, 3);
+    assert_eq!(exec.chord_cursor(), 3);
+
+    let DispatchDecision::Send(ab_down) = exec
+        .evaluate_at(QpcTicks::from_raw(501), epoch)
+        .expect("fresh evaluation after overlapping Ups commit")
+    else {
+        panic!("the current A+B chord should now be eligible");
+    };
+    assert_eq!(ab_down.up_mask(), 0);
+    assert_eq!(ab_down.up_not_before_qpc(), None);
+    assert_eq!(
+        ab_down.down_chord().map(|chord| (
+            chord.chord_index,
+            chord.source_action_index,
+            chord.key_mask
+        )),
+        Some((3, 3, 3))
+    );
+    assert_eq!(ab_down.down_authored_qpc(), Some(QpcTicks::from_raw(430)));
+    assert_eq!(ab_down.packet_not_before_qpc(), QpcTicks::from_raw(430));
+    exec.on_send_completed_at(0, 0b0011, QpcTicks::from_raw(502))
+        .expect("commit intact A+B chord");
+    assert_eq!(exec.chord_cursor(), 4);
+
+    let DispatchDecision::Send(d_down) = exec
+        .evaluate_at(QpcTicks::from_raw(502), epoch)
+        .expect("evaluate following D chord")
+    else {
+        panic!("the later D chord should follow A+B in cursor order");
+    };
+    assert_eq!(d_down.up_mask(), 0);
+    assert_eq!(
+        d_down.down_chord().map(|chord| (
+            chord.chord_index,
+            chord.source_action_index,
+            chord.key_mask
+        )),
+        Some((4, 4, 8))
+    );
+    exec.check_invariants().expect("scheduler invariants");
+}
+
+#[test]
+fn earliest_wake_compares_idle_down_with_independent_future_up() {
+    let mut down_first = build_executor(&[(0, 0, &[0x17]), (1, 300, &[0x15])], &[0x15, 0x17], 100);
+    down_first
+        .on_send_completed_at(0, 0b10, QpcTicks::from_raw(400))
+        .expect("complete C Down");
+    assert_eq!(
+        down_first
+            .evaluate_at(QpcTicks::from_raw(200), QpcTicks::ZERO)
+            .expect("future Down is earlier"),
+        DispatchDecision::Wait {
+            deadline_qpc: QpcTicks::from_raw(300),
+        }
+    );
+    let DispatchDecision::Send(down) = down_first
+        .evaluate_at(QpcTicks::from_raw(300), QpcTicks::ZERO)
+        .expect("send authored Down before unrelated Up")
+    else {
+        panic!("authored idle Down should be eligible first");
+    };
+    assert_eq!(down.up_mask(), 0);
+    assert_eq!(down.down_chord().map(|chord| chord.chord_index), Some(1));
+
+    let mut up_first = build_executor(&[(0, 0, &[0x17]), (1, 600, &[0x15])], &[0x15, 0x17], 100);
+    up_first
+        .on_send_completed_at(0, 0b10, QpcTicks::from_raw(400))
+        .expect("complete C Down");
+    assert_eq!(
+        up_first
+            .evaluate_at(QpcTicks::from_raw(200), QpcTicks::ZERO)
+            .expect("independent Up is earlier"),
+        DispatchDecision::Wait {
+            deadline_qpc: QpcTicks::from_raw(500),
+        }
+    );
+    let DispatchDecision::Send(up) = up_first
+        .evaluate_at(QpcTicks::from_raw(500), QpcTicks::ZERO)
+        .expect("send due Up before future Down")
+    else {
+        panic!("earliest independent Up should be eligible first");
+    };
+    assert_eq!(up.up_mask(), 0b10);
+    assert_eq!(up.down_chord(), None);
+}
+
+#[test]
 fn arithmetic_overflow_fails_closed_before_mutation() {
     let mut exec = build_executor(&[(0, 100, &[0x15])], &[0x15], 16_667);
     assert!(
@@ -186,4 +402,48 @@ fn arithmetic_overflow_fails_closed_before_mutation() {
     assert_eq!(exec.chord_cursor(), 0);
     assert_eq!(exec.active_mask(), 0);
     assert_eq!(exec.accounting().activated, 0);
+}
+
+#[test]
+fn blocked_authored_overflow_is_checked_even_when_up_is_due() {
+    let mut exec = build_executor(&[(0, 0, &[0x15]), (1, 200, &[0x15])], &[0x15], 100);
+    exec.on_send_completed_at(0, 1, QpcTicks::ZERO)
+        .expect("activate blocking slot");
+    assert_eq!(exec.active_mask(), 1);
+    assert_eq!(
+        exec.slot_release_not_before_qpc(0),
+        Some(QpcTicks::from_raw(100))
+    );
+    assert_eq!(exec.chord_cursor(), 1);
+    let before = exec.accounting();
+
+    let result = exec.evaluate_at(QpcTicks::from_raw(100), QpcTicks::from_raw(u64::MAX - 100));
+    assert!(
+        result.is_err(),
+        "blocked authored QPC overflow must remain an error"
+    );
+    assert_eq!(exec.active_mask(), 1);
+    assert_eq!(exec.chord_cursor(), 1);
+    assert_eq!(exec.accounting(), before);
+}
+
+#[test]
+fn schedule_end_qpc_overflow_is_checked_after_physical_work_finishes() {
+    let mut exec = build_executor(&[(0, 0, &[0x15])], &[0x15], 100);
+    exec.on_send_completed_at(0, 1, QpcTicks::ZERO)
+        .expect("commit final Down");
+    exec.on_send_completed_at(1, 0, QpcTicks::from_raw(100))
+        .expect("commit final Up");
+    assert_eq!(exec.active_mask(), 0);
+    assert_eq!(exec.chord_cursor(), 1);
+
+    assert!(
+        exec.evaluate_at(
+            QpcTicks::from_raw(u64::MAX),
+            QpcTicks::from_raw(u64::MAX - 50),
+        )
+        .is_err()
+    );
+    assert_eq!(exec.active_mask(), 0);
+    assert_eq!(exec.chord_cursor(), 1);
 }
