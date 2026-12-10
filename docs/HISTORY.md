@@ -1,5 +1,50 @@
 # Historical source snapshots
 
+## Lean release architecture source closeout
+
+WP1–WP4 source implementation was accepted at
+[`3a8b04e103e3e76277cb6923afad97ccc519f2b7`](https://github.com/pumni/Sky-Auto-Player/tree/3a8b04e103e3e76277cb6923afad97ccc519f2b7)
+against baseline [`ad7adfc`](https://github.com/pumni/Sky-Auto-Player/tree/ad7adfc288a6ea364a8d46fe1df51f14c4b0a760).
+The review surface is [PR #716](https://github.com/pumni/Sky-Auto-Player/pull/716), with
+[WP1 acceptance](https://github.com/pumni/Sky-Auto-Player/pull/716#issuecomment-7591694620),
+[WP2 acceptance / D-WP2-01](https://github.com/pumni/Sky-Auto-Player/pull/716#issuecomment-7592241144),
+[WP3 acceptance](https://github.com/pumni/Sky-Auto-Player/pull/716#issuecomment-7592686568),
+and the [WP4 evidence report](https://github.com/pumni/Sky-Auto-Player/pull/716#issuecomment-7593447934).
+The accepted architecture keeps one release path, ten release jobs, thirteen
+CI selectors, historical eight-job recovery and source-bound current ten-job
+recovery. Shared identity and metadata operations replace duplicate validation
+and write mechanisms; independent evidence and mutation authorization remain.
+Guarded curl publication, Windows Authenticode policy seams, and independent
+secret-free qualification/cleanup remain intentional. The attempted signing-job
+executable-reuse optimization was rejected; no release speedup is claimed.
+
+The temporary work orders are archived at the immutable reviewed source:
+
+| Archived file at `3a8b04e1` | Bytes (reported) | SHA-256 (reported) |
+| --- | ---: | --- |
+| [Lean release specification](https://github.com/pumni/Sky-Auto-Player/blob/3a8b04e103e3e76277cb6923afad97ccc519f2b7/docs/work-orders/lean-release-spec.md) | 16,553 | `fcf850388c0a8b41db99902a725aca71edfff7efea1e4605e5dc44a058c37a7e` |
+| [Lean release implementation plan](https://github.com/pumni/Sky-Auto-Player/blob/3a8b04e103e3e76277cb6923afad97ccc519f2b7/docs/work-orders/lean-release-implementation-plan.md) | 15,690 | `da65a293b702890c6acef82ea537e29af75a04d10e81223d4367280d249b3947` |
+
+The earlier [hosted run 48591786788](https://github.com/pumni/Sky-Auto-Player/actions/runs/48591786788)
+at `e59ff515` passed Linux subprocess, disposable-key signing, packaged NSIS,
+updater fixture, release contract, static/actionlint, Rust and desktop security
+jobs. Its Windows format failure was addressed in `3a8b04e1`.
+[Run 48597190159](https://github.com/pumni/Sky-Auto-Player/actions/runs/48597190159)
+at the reviewed source had a confirmed website OSV failure on css-what 7.0.0
+(three advisories, fixed version reported as 8.1.0), also present in
+[baseline CI](https://github.com/pumni/Sky-Auto-Player/actions/runs/48569288136).
+Local full check all remains incomplete (missing cargo-audit and local
+desktop CRLF formatting); the local Rust and release self-test checks passed
+within their reported revision scope. Final exact-head CI, local full check
+and explicit owner approval remain required. No production release, recovery
+dispatch or metadata write was performed. This archive is source closeout,
+not qualification, merge or release authorization.
+
+Current policy lives in [Release authority](v4-release-authority.md),
+[Release execution topology](v4-release-execution-topology.md),
+[Updater key custody](v4-updater-key-custody.md), and
+[CI validation topology](ci-validation-topology.md).
+
 ## Lean native input engine final source closeout
 
 Leader Review 05 accepted WP1–WP5/WP5-R within their evidence scope, froze
