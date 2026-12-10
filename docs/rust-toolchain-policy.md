@@ -8,6 +8,9 @@ not define the current build contract.
 
 - Production compiler: the exact stable patch in `rust-toolchain.toml`.
 - Workspace MSRV: Rust `1.99`, declared independently by `Cargo.toml`.
+- `sky_windows_security` has a package MSRV of Rust `1.100` because its Windows process
+  ownership path uses the stable `ChildExt::main_thread_handle` API, available since 1.100.0.
+  This package-local API floor does not change the workspace MSRV or toolchain pin.
 - Edition: Rust `2024`.
 - Target: `x86_64-pc-windows-msvc`.
 - Dependency resolution: `Cargo.lock` is committed and native product builds use

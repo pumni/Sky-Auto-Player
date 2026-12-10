@@ -269,6 +269,9 @@ their own process group and timeout cleanup kills that group. File downloads use
 destination and remove partial output after a failed or timed-out command; an existing file is
 never overwritten. A descendant that deliberately creates a new session can escape the Linux
 process group, so release commands must not daemonize.
+On Windows, each owned root process starts with its primary thread suspended, joins a kill-on-close
+Job Object, and resumes only after the job confirms exactly the root member. Failed assignment or
+resume triggers bounded cleanup checks and fails the launch.
 
 The `Linux production subprocess runtime` CI job runs the xtask Rust tests on Ubuntu, builds the
 non-test release binary, then invokes `ci linux-process-smoke`. That smoke starts the same release

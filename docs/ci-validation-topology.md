@@ -252,6 +252,10 @@ authorization.
   Root failure, unconfirmed cleanup and stream errors fail the command. Bun,
   supply-chain tools, and release, signing and updater process paths keep their
   existing completion rules.
+- Every owned Windows child is created with its primary thread suspended,
+  assigned to its kill-on-close Job Object, and resumed only after the new job
+  reports exactly the root member. Assignment, resume, or bounded startup
+  cleanup failure prevents the command from starting successfully.
 - Run desktop Bun commands from `apps/desktop/`. `bun run dev` starts Vite;
   on Windows, `bun run tauri:dev` starts the native shell around Vite.
 - Run website Bun commands from `apps/website/` with its own frozen lockfile.

@@ -33,6 +33,7 @@ use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteTreeW, RegDeleteValueW, RegEnumKeyExW,
     RegEnumValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegSetValueExW,
 };
+use windows_sys::Win32::System::Threading::ResumeThread;
 use zeroize::Zeroizing;
 
 const ERROR_NOT_FOUND: u32 = 1168;
@@ -449,7 +450,7 @@ pub(crate) fn registry_restore_tree(
 pub(crate) struct JobHandle(HANDLE);
 
 impl JobHandle {
-    pub(crate) fn for_child(child: &Child) -> Result<Self, NativeBoundaryError> {
+    pub(crate) fn for_suspended_child(child: &Child) -> Result<Self, NativeBoundaryError> {
         // SAFETY: CreateJobObjectW accepts null attributes/name and returns an
         // owned handle or null. The handle is immediately wrapped for RAII.
         let handle = unsafe { CreateJobObjectW(null(), null()) };
@@ -473,12 +474,30 @@ impl JobHandle {
             return Err(last_error("SetInformationJobObject failed"));
         }
         let process: HANDLE = child.as_raw_handle();
-        // SAFETY: Child owns a live process handle and `owner` owns a valid job.
+        // SAFETY: Child owns a live suspended process handle and `owner` owns a valid job.
         let assigned = unsafe { AssignProcessToJobObject(owner.0, process) };
         if assigned == 0 {
             return Err(last_error("AssignProcessToJobObject failed"));
         }
         Ok(owner)
+    }
+
+    pub(crate) fn resume_primary_thread(child: &Child) -> Result<(), NativeBoundaryError> {
+        use std::os::windows::process::ChildExt;
+
+        let thread = child.main_thread_handle();
+        // SAFETY: `Child` owns the suspended process and its borrowed primary
+        // thread handle. The handle remains live for this synchronous call.
+        let previous_suspend_count = unsafe { ResumeThread(thread.as_raw_handle()) };
+        if previous_suspend_count == u32::MAX {
+            return Err(last_error("ResumeThread failed"));
+        }
+        if previous_suspend_count != 1 {
+            return Err(NativeBoundaryError::new(format!(
+                "ResumeThread returned unexpected previous suspend count {previous_suspend_count}; expected 1"
+            )));
+        }
+        Ok(())
     }
 
     pub(crate) fn terminate(&self) -> Result<(), NativeBoundaryError> {
