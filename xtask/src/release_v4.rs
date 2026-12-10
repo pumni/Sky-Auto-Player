@@ -1162,7 +1162,9 @@ fn validate_context(root: &Path, options: &Options, context: &Context) -> Result
         return Err("release context has an unsupported schema".into());
     }
     let (source_sha, workflow_sha) = context.run_identity().validate()?;
-    if context.tag != format!("v{}", context.version)
+    if context.source_sha != source_sha
+        || context.workflow_sha != workflow_sha
+        || context.tag != format!("v{}", context.version)
         || context.release_notes_path != format!("docs/releases/{}.md", context.tag)
         || source_sha != git_text(root, &["rev-parse", "HEAD"])?.to_ascii_lowercase()
     {

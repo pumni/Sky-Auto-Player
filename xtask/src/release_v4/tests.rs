@@ -1488,3 +1488,67 @@ fn main() {{
     assert_eq!(logged.lines().count(), 3);
     assert!(logged.contains("--predicate-type https://spdx.dev/Document/v2.3"));
 }
+
+#[test]
+fn persisted_release_identity_rejects_field_drift_and_unknown_fields() {
+    let (root, options, context, manifest) = fixture().unwrap();
+    let _cleanup = TestDirectory(options.state_root.clone());
+    validate_context(&root, &options, &context).unwrap();
+    let state = selftest::fixture_state(&context);
+    validate_state(&state, &context).unwrap();
+    assert_eq!(manifest.release_identity(), context.release_identity());
+
+    for (field, value) in [
+        ("repository", json!("other/repository")),
+        ("source_sha", json!("0".repeat(40))),
+        ("workflow_sha", json!("0".repeat(40))),
+        ("run_id", json!("99999999999999999999")),
+        ("run_attempt", json!(101)),
+        ("version", json!("4.0.0")),
+        ("channel", json!("invalid-channel")),
+        ("tag", json!("v0.0.0")),
+    ] {
+        let mut state_json = serde_json::to_value(&state).unwrap();
+        state_json[field] = value.clone();
+        let altered_state: ReleaseState = serde_json::from_value(state_json).unwrap();
+        assert!(validate_state(&altered_state, &context).is_err(), "{field}");
+
+        let mut manifest_json = serde_json::to_value(&manifest).unwrap();
+        manifest_json[field] = value;
+        let altered_manifest: CandidateManifest = serde_json::from_value(manifest_json).unwrap();
+        write_json_atomic(
+            &options.state_root.join("candidate-manifest.json"),
+            &altered_manifest,
+        )
+        .unwrap();
+        let error = read_manifest_with_updater_key_id(
+            &root,
+            &options,
+            &context,
+            "19AABD2E7838818C",
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("candidate manifest release identity"),
+            "{field}: {error}"
+        );
+    }
+
+    let mut altered_context = context.clone();
+    altered_context.source_sha = context.source_sha.to_ascii_uppercase();
+    assert_ne!(altered_context.source_sha, context.source_sha);
+    assert!(validate_context(&root, &options, &altered_context).is_err());
+    altered_context = context.clone();
+    altered_context.workflow_sha = context.workflow_sha.to_ascii_uppercase();
+    assert!(validate_context(&root, &options, &altered_context).is_err());
+
+    let mut context_json = serde_json::to_value(&context).unwrap();
+    context_json["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<Context>(context_json).is_err());
+    let mut manifest_json = serde_json::to_value(&manifest).unwrap();
+    manifest_json["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<CandidateManifest>(manifest_json).is_err());
+    let mut state_json = serde_json::to_value(&state).unwrap();
+    state_json["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<ReleaseState>(state_json).is_err());
+}
