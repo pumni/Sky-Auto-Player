@@ -529,6 +529,10 @@ fn matches_positive_and_union_classifier_matrix() {
             ],
         );
     }
+    assert_lanes(
+        &classify_paths(["xtask/src/release_metadata.rs".to_owned()]),
+        &["rust_required", "updater_required", "release_required"],
+    );
     let updater_owner = classify_paths(["xtask/src/updater_fixture.rs".to_owned()]);
     assert_lanes(
         &updater_owner,

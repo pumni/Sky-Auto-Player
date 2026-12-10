@@ -255,7 +255,11 @@ GitHub state and requires the reviewed hash to match. It checks GitHub Latest, s
 again at the write boundary, and issues at most one Contents API `PUT` for
 `channels/stable/latest.json`. It then verifies exact readback, unchanged beta state and GitHub
 Latest, and raw stable endpoint convergence. Unknown outcomes are reconciled by read-only GETs and
-never retried as a second mutation. No updater private key or passphrase is used.
+never retried as a second mutation. Normal release promotion and recovery share the bounded
+Contents read, channel metadata validation, one-shot CAS payload, ambiguous-outcome reconciliation
+and exact-byte readback implementation. Eligibility, authorization, recovery plan approval,
+Latest/snapshot checks and state transitions remain separate. No updater private key or passphrase
+is used in recovery.
 
 GitHub Latest advances at immutable release publication; stable metadata is a separate later
 write, so a temporary Latest-to-stable mismatch is inherent. The normal release workflow and the

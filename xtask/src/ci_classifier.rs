@@ -497,7 +497,7 @@ fn classify_path(
         {
             classification.add_many(&["rust_required", "package_required"]);
         } else if path == "xtask/src/release_metadata.rs" {
-            classification.add_many(&["updater_required", "release_required"]);
+            classification.add_many(&["rust_required", "updater_required", "release_required"]);
         } else if path == "xtask/src/supply_chain.rs" {
             classification.add("rust_security_required");
         } else {
