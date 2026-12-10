@@ -401,14 +401,11 @@ fn classify_path(
         ]);
         return;
     }
-    if path == "rust-toolchain.toml" || path.starts_with(".cargo/") {
-        if path == "rust-toolchain.toml" {
-            classification.add_many(&[
-                "rust_security_required",
-                "desktop_security_required",
-                "site_security_required",
-            ]);
-        }
+    if path == "rust-toolchain.toml" {
+        classification.add_many(&LANES);
+        return;
+    }
+    if path.starts_with(".cargo/") {
         classification.add_many(&[
             "rust_required",
             "desktop_required",

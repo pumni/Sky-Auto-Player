@@ -787,6 +787,75 @@ fn ci_hardening_contract_rejects_condition_and_scope_regressions() {
 }
 
 #[test]
+fn reusable_security_workflow_contracts_accept_lf_and_crlf() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let rust = super::super::normalize_source_line_endings(
+        &fs::read_to_string(root.join(".github/workflows/rust-security.yml"))
+            .expect("Rust security workflow fixture must exist"),
+    );
+    let javascript = super::super::normalize_source_line_endings(
+        &fs::read_to_string(root.join(".github/workflows/javascript-security.yml"))
+            .expect("JavaScript security workflow fixture must exist"),
+    );
+    let rust_crlf = rust.replace('\n', "\r\n");
+    let javascript_crlf = javascript.replace('\n', "\r\n");
+
+    for (line_endings, rust_source, javascript_source) in [
+        ("LF", rust.as_str(), javascript.as_str()),
+        ("CRLF", rust_crlf.as_str(), javascript_crlf.as_str()),
+    ] {
+        rust_security_workflow_contract(rust_source)
+            .unwrap_or_else(|error| panic!("{line_endings} Rust workflow contract: {error}"));
+        javascript_security_workflow_contract(javascript_source)
+            .unwrap_or_else(|error| panic!("{line_endings} JavaScript workflow contract: {error}"));
+    }
+}
+
+#[test]
+fn reusable_security_workflow_contracts_reject_regressions_under_lf_and_crlf() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let rust = super::super::normalize_source_line_endings(
+        &fs::read_to_string(root.join(".github/workflows/rust-security.yml"))
+            .expect("Rust security workflow fixture must exist"),
+    );
+    let javascript = super::super::normalize_source_line_endings(
+        &fs::read_to_string(root.join(".github/workflows/javascript-security.yml"))
+            .expect("JavaScript security workflow fixture must exist"),
+    );
+    let invalid_rust = rust.replace(
+        "git rev-parse --verify 'HEAD^{commit}'",
+        "git rev-parse HEAD",
+    );
+    let invalid_javascript = javascript.replace(
+        "site) lockfile=\"apps/website/bun.lock\"",
+        "site) lockfile=\"apps/desktop/bun.lock\"",
+    );
+    assert_ne!(
+        invalid_rust, rust,
+        "Rust source-identity mutation must apply"
+    );
+    assert_ne!(
+        invalid_javascript, javascript,
+        "JavaScript lockfile-owner mutation must apply"
+    );
+    let to_crlf = |source: &str| source.replace('\n', "\r\n");
+
+    for (line_endings, rust_source, javascript_source) in [
+        ("LF", invalid_rust.clone(), invalid_javascript.clone()),
+        ("CRLF", to_crlf(&invalid_rust), to_crlf(&invalid_javascript)),
+    ] {
+        assert!(
+            rust_security_workflow_contract(&rust_source).is_err(),
+            "{line_endings} Rust workflow accepted a broken exact-source script"
+        );
+        assert!(
+            javascript_security_workflow_contract(&javascript_source).is_err(),
+            "{line_endings} JavaScript workflow accepted a wrong lockfile owner"
+        );
+    }
+}
+
+#[test]
 fn classifier_bash_guard_rejects_missing_empty_uppercase_and_malformed_raw_selectors() {
     if bash_executable().is_none() {
         eprintln!("SKIP: classifier Bash behavior fixture requires an available Bash executable");

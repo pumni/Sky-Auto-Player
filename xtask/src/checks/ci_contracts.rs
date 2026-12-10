@@ -185,6 +185,8 @@ fn classifier_selector_contract(changes: &str) -> Result<()> {
 }
 
 fn rust_security_workflow_contract(source: &str) -> Result<()> {
+    let normalized = super::normalize_source_line_endings(source);
+    let source = normalized.as_str();
     if !source.contains("workflow_call:")
         || !source.contains("timeout-minutes: 15")
         || source.contains("continue-on-error")
@@ -325,6 +327,8 @@ fn rust_security_workflow_contract(source: &str) -> Result<()> {
 }
 
 fn javascript_security_workflow_contract(source: &str) -> Result<()> {
+    let normalized = super::normalize_source_line_endings(source);
+    let source = normalized.as_str();
     if !source.contains("workflow_call:") || !source.contains("timeout-minutes: 15") {
         return Err("JavaScript security workflow must be reusable and bounded".into());
     }
@@ -416,13 +420,12 @@ fn ci_security_job_contract(ci: &str) -> Result<()> {
             )
             .into());
         }
-        if let Some(ecosystem) = ecosystem {
-            if !block.contains(&format!("ecosystem: {ecosystem}")) {
-                return Err(format!(
-                    "CI security job {job} selected the wrong JavaScript ecosystem"
-                )
-                .into());
-            }
+        if let Some(ecosystem) = ecosystem
+            && !block.contains(&format!("ecosystem: {ecosystem}"))
+        {
+            return Err(
+                format!("CI security job {job} selected the wrong JavaScript ecosystem").into(),
+            );
         }
         if !block.contains("source_sha: ${{ needs.changes.outputs.source_sha }}")
             || !block.contains("contents: read")

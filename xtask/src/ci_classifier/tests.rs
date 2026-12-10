@@ -776,24 +776,10 @@ fn rust_toolchain_resolver_and_setup_action_select_all_validation_lanes() {
     ] {
         assert_lanes(&classify_paths([path.to_owned()]), &LANES);
     }
-    assert_lanes(
-        &classify_paths(["rust-toolchain.toml".to_owned()]),
-        &[
-            "rust_required",
-            "desktop_required",
-            "desktop_native_required",
-            "package_required",
-            "updater_required",
-            "release_required",
-            "site_security_required",
-        ],
-    );
-    assert_security_scopes(
-        &classify_paths(["rust-toolchain.toml".to_owned()]),
-        true,
-        true,
-        true,
-    );
+    let rust_toolchain = classify_paths(["rust-toolchain.toml".to_owned()]);
+    assert_lanes(&rust_toolchain, &LANES);
+    assert_security_scopes(&rust_toolchain, true, true, true);
+    assert_static(&rust_toolchain, true);
     let pages_workflow = classify_paths([".github/workflows/pages.yml".to_owned()]);
     assert_security_scopes(&pages_workflow, true, true, true);
     assert_static(&pages_workflow, true);

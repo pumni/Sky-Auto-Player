@@ -93,9 +93,8 @@ select website security. Rust tooling-only changes select Rust security.
 Mixed paths select the union of their scopes. Shared toolchain changes and
 CI/security control-plane workflow changes select all three security scopes;
 unknown, malformed, unavailable, ambiguous, or empty diffs, manual full
-validation, and the weekly run keep full coverage. This PR's shared Bun and CI
-changes therefore continue selecting every security scope without an
-exemption.
+validation, and the weekly run keep full coverage. These rules apply uniformly;
+there are no PR-specific exemptions.
 
 `static_required` is a typed classifier output. It retains the existing static
 lane selection rule and does not depend on parsing the human-readable
@@ -137,7 +136,7 @@ unselected proof job to report `skipped`.
 | Workspace manifests, `Cargo.lock`, `crates/**`, or `.cargo/**` | Existing Rust, native, package, updater, and release lanes remain selected by path | Rust workspace; desktop JavaScript also runs when the changed path selects desktop product validation |
 | Rust tooling-only change such as `xtask/Cargo.toml` | Rust validation | Rust workspace only |
 | `.config/security_audit_baseline.json` | Rust security policy validation | Rust workspace only |
-| `.bun-version`, Rust setup action, or shared toolchain resolver | Full existing validation coverage | Rust workspace, desktop JavaScript, and website |
+| `.bun-version`, `rust-toolchain.toml`, Rust setup action, or shared toolchain resolver | Full existing validation coverage | Rust workspace, desktop JavaScript, and website |
 | `.github/workflows/ci.yml`, security workflows, `pages.yml`, or `release-v4.yml` | CI control-plane or owned release/site validation; existing product gates remain | Rust workspace, desktop JavaScript, and website |
 | Mixed desktop and website changes | Union of desktop and website validation | Rust workspace, desktop JavaScript, and website |
 | Unknown, ambiguous, malformed, or empty diffs; manual full validation; weekly validation | Full fail-closed validation | Rust workspace, desktop JavaScript, and website |
