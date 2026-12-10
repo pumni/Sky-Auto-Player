@@ -1661,7 +1661,10 @@ impl Transport for FakeTransport {
                         }));
                     }
                     let payload = body.ok_or("fake metadata PUT body missing")?;
-                    if endpoint != format!("repos/pumni/Sky-Auto-Player/contents/channels/{channel}/latest.json")
+                    if endpoint
+                        != format!(
+                            "repos/pumni/Sky-Auto-Player/contents/channels/{channel}/latest.json"
+                        )
                         || payload["branch"] != "release-metadata"
                     {
                         return Err("fake metadata PUT target is not canonical".into());

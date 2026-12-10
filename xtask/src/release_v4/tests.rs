@@ -1614,7 +1614,10 @@ fn promote_metadata_rejects_uncommitted_timeout_same_version_regression_and_pres
         .filter(|event| event.starts_with("PUT "))
         .count();
     let error = promote_metadata(&root, &options, &mut github).unwrap_err();
-    assert!(error.to_string().contains("must strictly increase SemVer"), "{error}");
+    assert!(
+        error.to_string().contains("must strictly increase SemVer"),
+        "{error}"
+    );
     assert_eq!(
         github
             .events
@@ -1669,8 +1672,7 @@ fn shared_metadata_put_enforces_cas_and_channel_before_mutation() {
         .count();
     assert_eq!(put_count, 1);
     assert!(
-        put_metadata_with_reconciliation(&mut github, "beta", &candidate, None, "fixture")
-            .is_err()
+        put_metadata_with_reconciliation(&mut github, "beta", &candidate, None, "fixture").is_err()
     );
     assert_eq!(
         github
