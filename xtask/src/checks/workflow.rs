@@ -1,4 +1,4 @@
-pub(super) fn workflow_job_blocks(source: &str) -> Vec<(String, String)> {
+pub(crate) fn workflow_job_blocks(source: &str) -> Vec<(String, String)> {
     let mut jobs = Vec::new();
     let mut in_jobs = false;
     let mut current_id = None;

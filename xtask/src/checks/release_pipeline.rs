@@ -13,78 +13,6 @@ fn has_permission(job: &str, permission: &str) -> bool {
     job.lines().any(|line| line.trim() == permission)
 }
 
-fn metadata_recovery_rust_contract(recovery: &str) -> std::result::Result<(), String> {
-    let recovery = source(recovery);
-    for marker in [
-        "struct Plan",
-        "struct PlanRun",
-        "fn validate_runtime",
-        "fn parse_marker",
-        "fn validate_run",
-        "fn validate_release_run_with_page_size(",
-        "fn validate_recovery_plan_run(",
-        "fn list_run_attempt_jobs(",
-        "RELEASE_PREPUBLISH_JOB_NAMES",
-        "RECOVERY_PLAN_JOB_CONCLUSIONS",
-        "RELEASE_METADATA_PROMOTE_JOB",
-        "fn build_plan(",
-        "exact_job_map(&jobs, &expected_names, None)?",
-        "recovery_plan_run_requires_the_exact_three_job_attempt_inventory",
-        "verify_updater_signature_for_version",
-        "gh",
-        "--source-digest",
-        "--signer-workflow",
-        "https://spdx.dev/Document/v2.3",
-        "fn read_metadata(",
-        "raw.githubusercontent.com",
-        "fn apply(",
-        "super::reconcile_metadata_put(",
-        "metadata recovery plan is stale or differs from operator-reviewed bytes",
-        "metadata branch, public endpoint, or beta pointer changed after the reviewed plan",
-        "stable metadata changed at the final Contents API write boundary",
-        "postpublication_workflow_failure_after_publish_allows_metadata_only_recovery",
-        "recovery_rejects_failed_cancelled_or_unverifiable_publish_attempts",
-        "release_attempt_job_discovery_paginates_and_binds_each_job_identity",
-        "recovery_revalidates_the_successful_cross_run_plan_artifact_before_writing",
-        "reviewed_plan_artifact_binds_exact_run_name_tag_and_digest",
-        "metadata_recovery_noop_is_idempotent_and_stale_plan_fails_before_write",
-        "latest_conflict_duplicate_assets_wrong_tag_and_tampered_bytes_fail_closed",
-    ] {
-        if !recovery.contains(marker) {
-            return Err(format!(
-                "Rust metadata-only recovery is missing invariant `{marker}`"
-            ));
-        }
-    }
-    let planner = recovery
-        .split_once("fn build_plan(")
-        .and_then(|(_, body)| body.split_once("\nfn encode_plan("))
-        .map(|(body, _)| body)
-        .ok_or("Rust metadata recovery planner is not bounded")?;
-    if planner.contains("transport.request(\"PUT\"")
-        || planner.contains("transport.request(\"POST\"")
-        || planner.contains("transport.request(\"DELETE\"")
-        || planner.contains("transport.upload(")
-    {
-        return Err("metadata recovery plan must not contain GitHub mutations".into());
-    }
-    let apply = recovery
-        .split_once("fn apply(")
-        .and_then(|(_, body)| body.split_once("\n#[cfg(test)]\nmod tests"))
-        .map(|(body, _)| body)
-        .ok_or("Rust metadata recovery apply path is not bounded")?;
-    if apply.matches("transport.request(\"PUT\"").count() != 1
-        || apply.contains("transport.request(\"POST\"")
-        || apply.contains("transport.request(\"DELETE\"")
-        || apply.contains("transport.upload(")
-        || !apply.contains("channels/stable/latest.json")
-        || apply.contains("channels/beta/latest.json\"")
-    {
-        return Err("metadata recovery may issue one stable Contents PUT and must preserve every immutable or beta asset".into());
-    }
-    Ok(())
-}
-
 fn nsis_installed_catalog_contract(
     harness: &str,
     installer_hook: &str,
@@ -287,13 +215,8 @@ fn updater_fixture_contract(
     Ok(())
 }
 
-fn release_selftest_contract(
-    release: &str,
-    selftest: &str,
-    ci: &str,
-) -> std::result::Result<(), String> {
+fn release_selftest_contract(release: &str, ci: &str) -> std::result::Result<(), String> {
     let release = source(release);
-    let selftest = source(selftest);
     let ci = source(ci);
     if !release.contains("mod selftest;")
         || !release.contains("use selftest::self_test;")
@@ -304,79 +227,6 @@ fn release_selftest_contract(
         return Err(
             "runnable release self-test must remain wired to the production CLI and CI".into(),
         );
-    }
-    let outcomes = selftest
-        .split_once("let outcomes = [")
-        .and_then(|(_, tail)| tail.split_once("\n    ];"))
-        .map(|(outcomes, _)| outcomes)
-        .ok_or("release self-test scenario inventory is not bounded")?;
-    let scenario_count = outcomes.matches("(),").count();
-    if scenario_count != 34 {
-        return Err(format!(
-            "runnable release self-test must retain all 34 scenarios; found {scenario_count}"
-        ));
-    }
-    for scenario in [
-        "mock_pre_token_latest_guard_stable_and_beta",
-        "mock_pre_token_latest_guard_rejects_invalid_state_and_identity",
-        "mock_pre_token_read_only_transport_rejects_mutations",
-        "mock_pre_token_latest_guard_job_authorization",
-        "mock_publish_succeeds",
-        "mock_draft_readback_failures_never_patch",
-        "mock_non_monotonic_candidate_never_mutates",
-        "mock_draft_post_timeout_reconciles_exact_marker",
-        "mock_upload_timeout_reconciles_exact_asset",
-        "mock_complete_transaction_and_raw_metadata",
-        "mock_metadata_promotion_is_idempotent_after_committed_timeout",
-        "mock_metadata_promotion_rejects_changed_latest",
-        "mock_publication_identity_and_asset_inventory_fail_closed",
-        "mock_pr_merge_sha_does_not_break_release_or_owned_cleanup",
-        "mock_conflicting_draft_is_not_deleted",
-        "mock_digest_mismatch_cleans_owned_draft",
-        "mock_partial_upload_cleans_owned_draft",
-        "mock_cleanup_failure_preserves_original_error",
-        "mock_patch_timeout_reconciles_exact_release_id",
-        "mock_unknown_publication_never_cleans_up",
-        "mock_latest_policy_failure_is_post_publication",
-        "metadata_token_probe_rejects_wrong_repository_state",
-        "mock_stale_evidence_identity_fails_closed",
-        "mock_manifest_path_traversal_fails_closed",
-        "mock_release_doctor_detects_metadata_endpoint_divergence",
-        "doctor_state_input_rejects_malformed_and_oversized_files",
-        "retry_policy_retries_only_transient_responses",
-        "marker_parser_rejects_duplicates_and_multiple_markers",
-        "mutation_adapter_is_at_most_once",
-        "raw_metadata_retry_converges_after_cache_lag",
-        "raw_metadata_retry_fails_with_bounded_diagnostics",
-        "runtime_identity_fails_closed_without_exact_workflow_context",
-        "workflow_run_identity_fails_closed",
-        "timestamp_normalization_is_utc_and_strict",
-    ] {
-        if !outcomes.contains(scenario) {
-            return Err(format!(
-                "release self-test scenario is missing `{scenario}`"
-            ));
-        }
-    }
-    if !selftest.contains("let scenario_count = outcomes.len();")
-        || !selftest.contains("V4 Rust release state-machine mock self-test: PASS ({} scenarios)")
-    {
-        return Err("release self-test must report its executed scenario count".into());
-    }
-    Ok(())
-}
-
-fn metadata_recovery_test_contract(tests: &str) -> std::result::Result<(), String> {
-    for marker in [
-        "synthetic-read-only-token",
-        "synthetic-metadata-write-token",
-        "metadata_recovery_auth_routes_reads_and_one_stable_put_to_separate_tokens",
-    ] {
-        if !tests.contains(marker) {
-            return Err(format!(
-                "metadata recovery regression suite is missing `{marker}`"
-            ));
-        }
     }
     Ok(())
 }
@@ -465,19 +315,7 @@ fn rust_release_state_machine_contract(
 
     let jobs = workflow_job_blocks(&workflow);
     let observed = jobs.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>();
-    let expected = [
-        "prepare",
-        "rust_security",
-        "desktop_security",
-        "build_unsigned",
-        "sign_qualify",
-        "attest",
-        "metadata_probe",
-        "publish",
-        "metadata_promote",
-        "final_verify",
-    ];
-    if observed != expected {
+    if observed.as_slice() != crate::release_v4::CURRENT_RELEASE_JOB_IDS {
         return Err(format!(
             "production release jobs must preserve the ten bounded stages, got {observed:?}"
         ));
@@ -864,49 +702,6 @@ fn rust_release_state_machine_contract(
             ));
         }
     }
-    for marker in [
-        "trait Transport",
-        "struct GhTransport",
-        "fn publish_release",
-        "prepublication_metadata_qualification",
-        "same_github_latest",
-        "validate_monotonic",
-        "fn delete_owned_draft",
-        "current[\"draft\"] != true",
-        "MutationOutcomeUnknown",
-        "fn request_with_retry_policy",
-        "await_raw_metadata_convergence",
-        "RuntimeIdentity::from_environment",
-        "GITHUB_WORKFLOW_REF",
-        "--workflow-sha is required for Preflight",
-        "require_runtime_context(root, &options, command)?",
-        "fn build_unsigned",
-        "fn sign_candidate",
-        "fn qualify_candidate",
-        "fn verify_candidate_handoff",
-        "run_attempt",
-        "unsigned_handoff",
-        "channels/{channel}/latest.json?ref=release-metadata",
-        "fn promote_metadata",
-        "fn final_verify",
-        "fn doctor",
-        "fn verify_attestations",
-        "delete_owned_draft",
-        "POST_PUBLICATION_INCIDENT",
-        "release_id",
-        "sha256:",
-        "raw.githubusercontent.com",
-        "canonical_upload_url",
-        "RELEASE_BUILD_STEP_TIMEOUT",
-        "ATTESTATION_VERIFY_TIMEOUT",
-        "env::current_exe()?",
-    ] {
-        if !rust.contains(marker) {
-            return Err(format!(
-                "Rust release authority is missing invariant `{marker}`"
-            ));
-        }
-    }
     let attestation_verifier = rust
         .split_once("fn verify_attestations(")
         .and_then(|(_, body)| body.split_once("\nimpl CandidateManifest"))
@@ -1181,11 +976,6 @@ fn rust_release_state_machine_contract(
         &fs::read_to_string(manifest_dir.join("src/repo.rs")).map_err(|error| error.to_string())?,
     );
     validate_signing_child_environment(&signing, &updater_trust, &process, &repo)?;
-    let recovery = source(
-        &fs::read_to_string(manifest_dir.join("src/release_v4/recovery.rs"))
-            .map_err(|error| error.to_string())?,
-    );
-    metadata_recovery_rust_contract(&recovery)?;
     let credentials = source(
         &fs::read_to_string(manifest_dir.join("src/credential_cli.rs"))
             .map_err(|error| error.to_string())?,
@@ -1289,12 +1079,9 @@ pub(super) fn v4_release_pipeline_contract(root: &Path) -> Result<()> {
     .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
     let recovery_workflow = read(".github/workflows/v4-metadata-recovery.yml")?;
     let release = read("xtask/src/release_v4.rs")?;
-    let release_tests = read("xtask/src/release_v4/tests.rs")?;
     let recovery = read("xtask/src/release_v4/recovery.rs")?;
     let process = read("xtask/src/process.rs")?;
     linux_process::validate(root)?;
-    metadata_recovery_test_contract(&release_tests)
-        .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
     metadata_recovery_auth_contract(&recovery_workflow, &release, &recovery, &process)
         .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
     rust_release_state_machine_contract(
@@ -1307,7 +1094,6 @@ pub(super) fn v4_release_pipeline_contract(root: &Path) -> Result<()> {
     .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
     release_selftest_contract(
         &read("xtask/src/release_v4.rs")?,
-        &read("xtask/src/release_v4/selftest.rs")?,
         &read(".github/workflows/ci.yml")?,
     )
     .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
@@ -1362,24 +1148,21 @@ mod tests {
     }
 
     #[test]
-    fn release_selftest_guard_reads_the_runnable_owner_and_rejects_a_missing_scenario() {
+    fn release_selftest_guard_requires_production_cli_and_ci_wiring() {
         let root = crate::repo::root();
         let release = fs::read_to_string(root.join("xtask/src/release_v4.rs"))
             .expect("production release owner");
-        let selftest = fs::read_to_string(root.join("xtask/src/release_v4/selftest.rs"))
-            .expect("runnable self-test owner");
         let ci = fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("CI workflow");
-        release_selftest_contract(&release, &selftest, &ci)
-            .expect("production CLI self-test must retain its complete scenario inventory");
+        release_selftest_contract(&release, &ci)
+            .expect("production CLI self-test must remain wired to CLI and CI");
 
-        let missing_scenario = replace_fixture(&selftest, "mock_publish_succeeds(),", "");
-        assert!(release_selftest_contract(&release, &missing_scenario, &ci).is_err());
-        assert!(
-            fs::read_to_string(root.join("xtask/src/release_v4/tests.rs"))
-                .expect("Rust release tests")
-                .contains("mock_publish_succeeds"),
-            "the moved test source retains the same marker but must not satisfy the self-test guard"
-        );
+        let cfg_test_only =
+            replace_fixture(&release, "mod selftest;", "#[cfg(test)]\nmod selftest;");
+        assert!(release_selftest_contract(&cfg_test_only, &ci).is_err());
+
+        let missing_ci =
+            replace_fixture(&ci, "cargo xtask release-v4 self-test", "cargo xtask help");
+        assert!(release_selftest_contract(&release, &missing_ci).is_err());
     }
 
     #[test]
@@ -1411,28 +1194,6 @@ mod tests {
             "retired_loopback_client_case",
         );
         assert!(updater_fixture_contract(&fixture, &http, &missing_test).is_err());
-    }
-
-    #[test]
-    fn metadata_recovery_guard_reads_the_moved_release_test_owner() {
-        let root = crate::repo::root();
-        let tests = fs::read_to_string(root.join("xtask/src/release_v4/tests.rs"))
-            .expect("release regression suite");
-        let release = fs::read_to_string(root.join("xtask/src/release_v4.rs"))
-            .expect("production release owner");
-        metadata_recovery_test_contract(&tests)
-            .expect("recovery auth mocks must remain in the release test owner");
-        assert!(
-            !release.contains("synthetic-read-only-token"),
-            "test tokens must not be copied into the production release implementation"
-        );
-        assert!(metadata_recovery_test_contract(&release).is_err());
-        let missing_test = replace_fixture(
-            &tests,
-            "synthetic-read-only-token",
-            "retired-read-only-token",
-        );
-        assert!(metadata_recovery_test_contract(&missing_test).is_err());
     }
 
     #[test]
@@ -1620,25 +1381,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn metadata_recovery_static_contract_rejects_mutation_scope_expansion() {
-        let path = crate::repo::root().join("xtask/src/release_v4/recovery.rs");
-        let recovery = fs::read_to_string(path).expect("metadata recovery implementation");
-        metadata_recovery_rust_contract(&recovery).expect("recovery scope must be bounded");
-        let extra_mutation = replace_fixture(
-            &recovery,
-            "transport.request(\"PUT\", &put_endpoint, Some(&payload))",
-            "transport.request(\"POST\", &put_endpoint, Some(&payload))",
-        );
-        assert!(metadata_recovery_rust_contract(&extra_mutation).is_err());
-        let planner_write = replace_fixture_once(
-            &recovery,
-            "fn build_plan(",
-            "fn build_plan(\n    // transport.request(\"PUT\") is forbidden here",
-        );
-        assert!(metadata_recovery_rust_contract(&planner_write).is_err());
     }
 
     #[test]

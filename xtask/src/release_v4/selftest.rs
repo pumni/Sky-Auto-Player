@@ -1449,6 +1449,7 @@ pub(super) struct FakeTransport {
     pub(super) raw_metadata_files: std::collections::BTreeMap<String, Vec<u8>>,
     pub(super) workflow_runs: std::collections::BTreeMap<String, Value>,
     pub(super) workflow_jobs: std::collections::BTreeMap<(String, u32), Vec<Value>>,
+    pub(super) release_workflows: std::collections::BTreeMap<String, String>,
 }
 
 impl FakeTransport {
@@ -1502,6 +1503,25 @@ impl Transport for FakeTransport {
             }
             let id = path.split('?').next().unwrap_or_default();
             return Ok(self.workflow_runs.get(id).cloned());
+        }
+        if method == "GET"
+            && endpoint.starts_with(
+                "repos/pumni/Sky-Auto-Player/contents/.github/workflows/release-v4.yml?ref=",
+            )
+        {
+            let reference = endpoint
+                .strip_prefix(
+                    "repos/pumni/Sky-Auto-Player/contents/.github/workflows/release-v4.yml?ref=",
+                )
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            return Ok(self.release_workflows.get(&reference).map(|workflow| {
+                json!({
+                    "encoding": "base64",
+                    "content": base64::engine::general_purpose::STANDARD.encode(workflow),
+                    "sha": "e".repeat(40),
+                })
+            }));
         }
         if method == "GET" && endpoint == "repos/pumni/Sky-Auto-Player" {
             let target = if self.bad_metadata_target {

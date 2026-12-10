@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod recovery;
+pub(crate) use recovery::CURRENT_RELEASE_JOB_IDS;
 
 pub const REPOSITORY: &str = "pumni/Sky-Auto-Player";
 const RELEASE_WORKFLOW_REF: &str =

@@ -231,8 +231,13 @@ artifact and SHA-256; the artifact contains the proposed metadata bytes for oper
 The plan run's complete job inventory is exactly `Validate operator dispatch=success`, `Verify
 immutable release and publish read-only plan=success`, and `Protected metadata-only apply=skipped`;
 all are completed records bound to that run ID, head SHA, and attempt. Duplicate, extra, missing,
-or changed records are rejected. Every job in the original release attempt through `publish` must
-have completed successfully. A failed overall
+or changed records are rejected. Rust derives the expected release job inventory strictly from
+`.github/workflows/release-v4.yml` at the release's exact verified `source_sha`: current ten-job
+releases require all eight prepublish jobs (including `Fresh Rust workspace security proof / Rust
+workspace security` and `Fresh Tauri desktop dependency security proof / OSV security scan`) to
+complete successfully, while historical eight-job releases retain their exact six-prepublish-job
+contract. Missing new security scans on a ten-job release commit never downgrade to the historical
+inventory, and unknown or partial workflow topologies fail closed. A failed overall
 release workflow is eligible only when `metadata_promote` failed or timed out after successful
 publication and `final_verify` was skipped. Failed or cancelled publication, other failed jobs,
 missing jobs, and ambiguous attempts are rejected. Apply downloads the artifact from the selected

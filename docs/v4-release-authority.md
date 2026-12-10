@@ -337,8 +337,14 @@ checks the actual Linux production subprocess path without production credential
 Rust revalidates the exact release ID, tag, transaction source SHA and run attempt, Latest identity,
 exact public asset inventory and digests, production signature and version-bound trusted comment,
 installer/signature provenance, SPDX SBOM provenance, stable/beta metadata, and public stable
-endpoint. Every prepublication job through the exact immutable `publish` job must have completed
-successfully. The original workflow may conclude `failure` only when `metadata_promote` failed or
+endpoint. Rust derives the expected original-run job inventory strictly from
+`.github/workflows/release-v4.yml` at the release's exact verified `source_sha`: current ten-job
+releases require every prepublish job through `publish`—including `Fresh Rust workspace security
+proof / Rust workspace security` and `Fresh Tauri desktop dependency security proof / OSV security
+scan`—to have completed successfully, while historical eight-job releases retain their exact
+eight-job data contract. A missing new security scan on a ten-job commit never downgrades to the
+historical inventory, and unknown or partial workflow topologies fail closed. The original
+workflow may conclude `failure` only when `metadata_promote` failed or
 timed out and `final_verify` was skipped; cancelled runs, failed publication, other failed jobs,
 missing jobs, and ambiguous attempts fail closed. Apply binds the downloaded plan to the selected
 run ID, artifact name, source SHA, attempt, and operator-reviewed SHA-256, then recomputes the plan
