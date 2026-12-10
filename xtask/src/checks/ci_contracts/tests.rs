@@ -12,8 +12,11 @@ const CLASSIFIER_SELECTOR_ENV: &[&str] = &[
     "UPDATER_REQUIRED",
     "RELEASE_REQUIRED",
     "SIGNING_PROOF_REQUIRED",
-    "SUPPLY_CHAIN_REQUIRED",
+    "RUST_SECURITY_REQUIRED",
+    "DESKTOP_SECURITY_REQUIRED",
+    "SITE_SECURITY_REQUIRED",
     "SITE_REQUIRED",
+    "STATIC_REQUIRED",
 ];
 
 const AGGREGATE_SELECTOR_ENV: &[&str] = &[
@@ -24,7 +27,9 @@ const AGGREGATE_SELECTOR_ENV: &[&str] = &[
     "UPDATER_REQUIRED",
     "RELEASE_REQUIRED",
     "SIGNING_PROOF_REQUIRED",
-    "SUPPLY_CHAIN_REQUIRED",
+    "RUST_SECURITY_REQUIRED",
+    "DESKTOP_SECURITY_REQUIRED",
+    "SITE_SECURITY_REQUIRED",
     "SITE_REQUIRED",
     "STATIC_REQUIRED",
     "CANDIDATE_REQUIRED",
@@ -37,7 +42,9 @@ const AGGREGATE_RESULT_ENV: &[&str] = &[
     "STATIC_RESULT",
     "RELEASE_CONTRACT_RESULT",
     "LINUX_PROCESS_RESULT",
-    "SUPPLY_CHAIN_RESULT",
+    "RUST_SECURITY_RESULT",
+    "DESKTOP_SECURITY_RESULT",
+    "SITE_SECURITY_RESULT",
     "VALIDATE_RESULT",
     "CANDIDATE_RESULT",
     "UPDATER_BRIDGE_RESULT",
@@ -52,12 +59,20 @@ const AGGREGATE_RESULT_ENV: &[&str] = &[
 const SECURITY_SUMMARY_ENV: &[&str] = &[
     "JOB_STATUS",
     "CHECKOUT_OUTCOME",
+    "SOURCE_IDENTITY_OUTCOME",
     "RUST_SETUP_OUTCOME",
     "CARGO_AUDIT_PREPARE_OUTCOME",
     "CARGO_AUDIT_OUTCOME",
-    "OSV_OUTCOME",
     "CARGO_VET_PREPARE_OUTCOME",
     "CARGO_VET_OUTCOME",
+];
+
+const JAVASCRIPT_SECURITY_SUMMARY_ENV: &[&str] = &[
+    "JOB_STATUS",
+    "ECOSYSTEM",
+    "CHECKOUT_OUTCOME",
+    "SOURCE_IDENTITY_OUTCOME",
+    "OSV_OUTCOME",
 ];
 
 fn bash_executable() -> Option<PathBuf> {
@@ -114,6 +129,13 @@ fn workflow_shell(root: &Path, job: &str, next_job: &str, step_name: &str) -> St
     workflow_step_run(step, step_name).expect("workflow inline Bash guard")
 }
 
+fn workflow_file_shell(root: &Path, relative: &str, step_name: &str) -> String {
+    let workflow = fs::read_to_string(root.join(relative)).expect("workflow fixture must exist");
+    let workflow = workflow.replace("\r\n", "\n");
+    let step = workflow_named_step(&workflow, step_name).expect("workflow step");
+    workflow_step_run(step, step_name).expect("workflow inline Bash guard")
+}
+
 fn classifier_environment() -> BTreeMap<String, String> {
     CLASSIFIER_SELECTOR_ENV
         .iter()
@@ -137,12 +159,25 @@ fn security_summary_environment() -> BTreeMap<String, String> {
     [
         ("JOB_STATUS", "success"),
         ("CHECKOUT_OUTCOME", "success"),
+        ("SOURCE_IDENTITY_OUTCOME", "success"),
         ("RUST_SETUP_OUTCOME", "success"),
         ("CARGO_AUDIT_PREPARE_OUTCOME", "success"),
         ("CARGO_AUDIT_OUTCOME", "success"),
-        ("OSV_OUTCOME", "success"),
         ("CARGO_VET_PREPARE_OUTCOME", "success"),
         ("CARGO_VET_OUTCOME", "success"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    .collect()
+}
+
+fn javascript_security_summary_environment() -> BTreeMap<String, String> {
+    [
+        ("JOB_STATUS", "success"),
+        ("ECOSYSTEM", "site"),
+        ("CHECKOUT_OUTCOME", "success"),
+        ("SOURCE_IDENTITY_OUTCOME", "success"),
+        ("OSV_OUTCOME", "success"),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value.to_owned()))
@@ -677,37 +712,50 @@ fn ci_hardening_contract_rejects_condition_and_scope_regressions() {
     ci_hardening_workflow_contract(&source, &root)
         .expect("hardening workflow must retain its pinned prerequisites and guards");
 
-    let wrong_osv_prerequisite = source.replace(
-            "if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}\n        uses: google/osv-scanner-action",
-            "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' }}\n        uses: google/osv-scanner-action",
-        );
-    assert_ne!(wrong_osv_prerequisite, source);
-    assert!(ci_hardening_workflow_contract(&wrong_osv_prerequisite, &root).is_err());
-
-    let coupled_cargo_vet = source.replace(
-            "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' }}\n        run: |\n          set -euo pipefail\n          cargo vet",
-            "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' && steps.cargo_audit_check.outcome == 'success' }}\n        run: |\n          set -euo pipefail\n          cargo vet",
-        );
-    assert_ne!(coupled_cargo_vet, source);
-    assert!(ci_hardening_workflow_contract(&coupled_cargo_vet, &root).is_err());
-
-    let cache_restore_as_prerequisite = source.replace(
-            "id: prepare_cargo_audit\n        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' }}",
-            "id: prepare_cargo_audit\n        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.cargo_audit_cache.outcome == 'success' }}",
-        );
-    assert_ne!(cache_restore_as_prerequisite, source);
-    assert!(ci_hardening_workflow_contract(&cache_restore_as_prerequisite, &root).is_err());
-
-    let cache_restore_as_vet_prerequisite = source.replace(
-        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' }}\n        run: |\n          set -euo pipefail\n          cargo vet",
-        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' && steps.cargo_vet_cache.outcome == 'success' }}\n        run: |\n          set -euo pipefail\n          cargo vet",
+    let javascript = fs::read_to_string(root.join(".github/workflows/javascript-security.yml"))
+        .expect("JavaScript security workflow fixture must exist")
+        .replace("\r\n", "\n");
+    let wrong_osv_prerequisite = javascript.replace(
+        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' }}\n        uses: google/osv-scanner-action",
+        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' }}\n        uses: google/osv-scanner-action",
     );
-    assert_ne!(cache_restore_as_vet_prerequisite, source);
-    assert!(ci_hardening_workflow_contract(&cache_restore_as_vet_prerequisite, &root).is_err());
+    assert_ne!(wrong_osv_prerequisite, javascript);
+    assert!(javascript_security_workflow_contract(&wrong_osv_prerequisite).is_err());
 
-    let pull_request_cache_save = source.replace("github.event_name != 'pull_request' && ", "");
-    assert_ne!(pull_request_cache_save, source);
-    assert!(ci_hardening_workflow_contract(&pull_request_cache_save, &root).is_err());
+    let rust = fs::read_to_string(root.join(".github/workflows/rust-security.yml"))
+        .expect("Rust security workflow fixture must exist")
+        .replace("\r\n", "\n");
+    let coupled_cargo_vet = rust.replace(
+        "steps.prepare_cargo_vet.outcome == 'success' }}\n        run: |\n          set -euo pipefail\n          cargo vet",
+        "steps.prepare_cargo_vet.outcome == 'success' && steps.cargo_audit_check.outcome == 'success' }}\n        run: |\n          set -euo pipefail\n          cargo vet",
+    );
+    assert_ne!(coupled_cargo_vet, rust);
+    assert!(rust_security_workflow_contract(&coupled_cargo_vet).is_err());
+
+    let cache_restore_as_prerequisite = rust.replace(
+        "id: prepare_cargo_audit\n        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' }}",
+        "id: prepare_cargo_audit\n        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.cargo_audit_cache.outcome == 'success' }}",
+    );
+    assert_ne!(cache_restore_as_prerequisite, rust);
+    assert!(rust_security_workflow_contract(&cache_restore_as_prerequisite).is_err());
+
+    let cache_restore_as_vet_prerequisite = rust.replace(
+        "steps.prepare_cargo_vet.outcome == 'success' }}\n        run: |\n          set -euo pipefail\n          cargo vet",
+        "steps.prepare_cargo_vet.outcome == 'success' && steps.cargo_vet_cache.outcome == 'success' }}\n        run: |\n          set -euo pipefail\n          cargo vet",
+    );
+    assert_ne!(cache_restore_as_vet_prerequisite, rust);
+    assert!(rust_security_workflow_contract(&cache_restore_as_vet_prerequisite).is_err());
+
+    let pull_request_cache_save = rust.replace("github.event_name != 'pull_request' && ", "");
+    assert_ne!(pull_request_cache_save, rust);
+    assert!(rust_security_workflow_contract(&pull_request_cache_save).is_err());
+
+    let desktop_scope_to_site = source.replace(
+        "needs.changes.outputs.desktop_security_required == 'true'",
+        "needs.changes.outputs.site_security_required == 'true'",
+    );
+    assert_ne!(desktop_scope_to_site, source);
+    assert!(ci_hardening_workflow_contract(&desktop_scope_to_site, &root).is_err());
 
     let missing_derived_selector_check = source.replace(
         "          validate_selector validate_required \"$validate_required\"\n",
@@ -847,7 +895,9 @@ fn aggregate_bash_guard_requires_exact_selectors_and_job_results() {
         ("DESKTOP_REQUIRED", "DESKTOP_WEB_RESULT"),
         ("RELEASE_REQUIRED", "RELEASE_CONTRACT_RESULT"),
         ("RELEASE_REQUIRED", "LINUX_PROCESS_RESULT"),
-        ("SUPPLY_CHAIN_REQUIRED", "SUPPLY_CHAIN_RESULT"),
+        ("RUST_SECURITY_REQUIRED", "RUST_SECURITY_RESULT"),
+        ("DESKTOP_SECURITY_REQUIRED", "DESKTOP_SECURITY_RESULT"),
+        ("SITE_SECURITY_REQUIRED", "SITE_SECURITY_RESULT"),
         ("SITE_REQUIRED", "SITE_RESULT"),
         ("SIGNING_PROOF_REQUIRED", "SIGNING_PROOF_RESULT"),
     ] {
@@ -955,7 +1005,9 @@ fn aggregate_bash_guard_requires_exact_selectors_and_job_results() {
         ("STATIC_RESULT", "STATIC_REQUIRED"),
         ("RELEASE_CONTRACT_RESULT", "RELEASE_REQUIRED"),
         ("LINUX_PROCESS_RESULT", "RELEASE_REQUIRED"),
-        ("SUPPLY_CHAIN_RESULT", "SUPPLY_CHAIN_REQUIRED"),
+        ("RUST_SECURITY_RESULT", "RUST_SECURITY_REQUIRED"),
+        ("DESKTOP_SECURITY_RESULT", "DESKTOP_SECURITY_REQUIRED"),
+        ("SITE_SECURITY_RESULT", "SITE_SECURITY_REQUIRED"),
         ("VALIDATE_RESULT", "RUST_REQUIRED"),
         ("CANDIDATE_RESULT", "CANDIDATE_REQUIRED"),
         ("UPDATER_BRIDGE_RESULT", "UPDATER_BRIDGE_REQUIRED"),
@@ -1015,19 +1067,20 @@ fn aggregate_bash_guard_requires_exact_selectors_and_job_results() {
 }
 
 #[test]
-fn supply_chain_summary_preserves_independent_failures_and_rejects_missing_proofs() {
+fn rust_security_summary_preserves_independent_audit_and_vet_failures() {
     if bash_executable().is_none() {
-        eprintln!("SKIP: supply-chain Bash behavior fixture requires an available Bash executable");
+        eprintln!(
+            "SKIP: Rust security Bash behavior fixture requires an available Bash executable"
+        );
         return;
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let script = workflow_shell(
+    let script = workflow_file_shell(
         &root,
-        "supply_chain",
-        "validate",
-        "Summarize security check outcomes",
+        ".github/workflows/rust-security.yml",
+        "Summarize Rust security check outcomes",
     );
-    for failed_tool in ["CARGO_AUDIT_OUTCOME", "OSV_OUTCOME", "CARGO_VET_OUTCOME"] {
+    for failed_tool in ["CARGO_AUDIT_OUTCOME", "CARGO_VET_OUTCOME"] {
         let mut environment = security_summary_environment();
         environment.insert("JOB_STATUS".to_owned(), "failure".to_owned());
         environment.insert(failed_tool.to_owned(), "failure".to_owned());
@@ -1040,25 +1093,20 @@ fn supply_chain_summary_preserves_independent_failures_and_rejects_missing_proof
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             stdout.contains("failure"),
-            "missing failure outcome for {failed_tool}: {stdout}"
+            "missing {failed_tool} failure: {stdout}"
         );
-        for other in [
-            "Cargo Audit 0.22.2",
-            "OSV Scanner v2.7.0",
-            "Cargo-vet 0.10.2",
-        ] {
-            assert!(stdout.contains(other), "summary omitted {other}: {stdout}");
-        }
+        assert!(stdout.contains("Cargo Audit 0.22.2"));
+        assert!(stdout.contains("Cargo-vet 0.10.2"));
     }
 
     let mut checkout_failure = security_summary_environment();
     checkout_failure.insert("JOB_STATUS".to_owned(), "failure".to_owned());
     checkout_failure.insert("CHECKOUT_OUTCOME".to_owned(), "failure".to_owned());
     for key in [
+        "SOURCE_IDENTITY_OUTCOME",
         "RUST_SETUP_OUTCOME",
         "CARGO_AUDIT_PREPARE_OUTCOME",
         "CARGO_AUDIT_OUTCOME",
-        "OSV_OUTCOME",
         "CARGO_VET_PREPARE_OUTCOME",
         "CARGO_VET_OUTCOME",
     ] {
@@ -1070,10 +1118,27 @@ fn supply_chain_summary_preserves_independent_failures_and_rejects_missing_proof
             .success()
     );
 
+    let mut identity_failure = security_summary_environment();
+    identity_failure.insert("JOB_STATUS".to_owned(), "failure".to_owned());
+    identity_failure.insert("SOURCE_IDENTITY_OUTCOME".to_owned(), "failure".to_owned());
+    for key in [
+        "RUST_SETUP_OUTCOME",
+        "CARGO_AUDIT_PREPARE_OUTCOME",
+        "CARGO_AUDIT_OUTCOME",
+        "CARGO_VET_PREPARE_OUTCOME",
+        "CARGO_VET_OUTCOME",
+    ] {
+        identity_failure.insert(key.to_owned(), "skipped".to_owned());
+    }
+    assert!(
+        run_bash(&script, &identity_failure, SECURITY_SUMMARY_ENV)
+            .status
+            .success()
+    );
+
     let mut rust_setup_failure = security_summary_environment();
     rust_setup_failure.insert("JOB_STATUS".to_owned(), "failure".to_owned());
     rust_setup_failure.insert("RUST_SETUP_OUTCOME".to_owned(), "failure".to_owned());
-    rust_setup_failure.insert("OSV_OUTCOME".to_owned(), "success".to_owned());
     for key in [
         "CARGO_AUDIT_PREPARE_OUTCOME",
         "CARGO_AUDIT_OUTCOME",
@@ -1088,7 +1153,7 @@ fn supply_chain_summary_preserves_independent_failures_and_rejects_missing_proof
         "{}",
         String::from_utf8_lossy(&rust_output.stderr)
     );
-    assert!(String::from_utf8_lossy(&rust_output.stdout).contains("OSV Scanner v2.7.0: success"));
+    assert!(String::from_utf8_lossy(&rust_output.stdout).contains("Rust setup=failure"));
 
     let mut audit_preparation_failure = security_summary_environment();
     audit_preparation_failure.insert("JOB_STATUS".to_owned(), "failure".to_owned());
@@ -1105,58 +1170,91 @@ fn supply_chain_summary_preserves_independent_failures_and_rejects_missing_proof
     );
     assert!(String::from_utf8_lossy(&prep_output.stdout).contains("preparation=failure"));
 
-    let mut vet_preparation_failure = security_summary_environment();
-    vet_preparation_failure.insert("JOB_STATUS".to_owned(), "failure".to_owned());
-    vet_preparation_failure.insert("CARGO_VET_PREPARE_OUTCOME".to_owned(), "failure".to_owned());
-    vet_preparation_failure.insert("CARGO_VET_OUTCOME".to_owned(), "skipped".to_owned());
-    let vet_prep_output = run_bash(&script, &vet_preparation_failure, SECURITY_SUMMARY_ENV);
-    assert!(
-        vet_prep_output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&vet_prep_output.stderr)
-    );
-    let vet_prep_summary = String::from_utf8_lossy(&vet_prep_output.stdout);
-    assert!(vet_prep_summary.contains("preparation=failure"));
-    assert!(vet_prep_summary.contains("Cargo Audit 0.22.2: success"));
-    assert!(vet_prep_summary.contains("OSV Scanner v2.7.0: success"));
+    let mut audit_skip = security_summary_environment();
+    audit_skip.insert("CARGO_AUDIT_OUTCOME".to_owned(), "skipped".to_owned());
+    let output = run_bash(&script, &audit_skip, SECURITY_SUMMARY_ENV);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("did not run"));
 
-    let mut cancelled = security_summary_environment();
-    cancelled.insert("JOB_STATUS".to_owned(), "cancelled".to_owned());
-    cancelled.insert("CARGO_AUDIT_OUTCOME".to_owned(), "skipped".to_owned());
-    cancelled.insert("OSV_OUTCOME".to_owned(), "skipped".to_owned());
-    cancelled.insert("CARGO_VET_OUTCOME".to_owned(), "skipped".to_owned());
-    let cancelled_output = run_bash(&script, &cancelled, SECURITY_SUMMARY_ENV);
-    assert!(
-        cancelled_output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cancelled_output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&cancelled_output.stdout).contains("cancelled"));
+    let mut vet_missing = security_summary_environment();
+    vet_missing.remove("CARGO_VET_OUTCOME");
+    let output = run_bash(&script, &vet_missing, SECURITY_SUMMARY_ENV);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("did not run"));
+}
 
-    for (missing, fixture) in [
-        ("OSV_OUTCOME", "osv-skipped"),
-        ("CARGO_AUDIT_OUTCOME", "audit-skipped"),
-        ("CARGO_VET_OUTCOME", "vet-missing"),
-    ] {
-        let mut environment = security_summary_environment();
-        match fixture {
-            "osv-skipped" => {
-                environment.insert(missing.to_owned(), "skipped".to_owned());
+#[test]
+fn javascript_security_summary_rejects_missing_or_unexpectedly_skipped_scan() {
+    if bash_executable().is_none() {
+        eprintln!(
+            "SKIP: JavaScript security Bash behavior fixture requires an available Bash executable"
+        );
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let script = workflow_file_shell(
+        &root,
+        ".github/workflows/javascript-security.yml",
+        "Summarize JavaScript security outcome",
+    );
+    for ecosystem in ["desktop", "site"] {
+        let mut failed = javascript_security_summary_environment();
+        failed.insert("ECOSYSTEM".to_owned(), ecosystem.to_owned());
+        failed.insert("JOB_STATUS".to_owned(), "failure".to_owned());
+        failed.insert("OSV_OUTCOME".to_owned(), "failure".to_owned());
+        let output = run_bash(&script, &failed, JAVASCRIPT_SECURITY_SUMMARY_ENV);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains(ecosystem));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("failure"));
+    }
+
+    for outcome in [None, Some("skipped"), Some("cancelled"), Some("")] {
+        let mut environment = javascript_security_summary_environment();
+        match outcome {
+            Some(value) => {
+                environment.insert("OSV_OUTCOME".to_owned(), value.to_owned());
             }
-            "audit-skipped" => {
-                environment.insert(missing.to_owned(), "skipped".to_owned());
-            }
-            _ => {
-                environment.remove(missing);
+            None => {
+                environment.remove("OSV_OUTCOME");
             }
         }
-        let output = run_bash(&script, &environment, SECURITY_SUMMARY_ENV);
+        let output = run_bash(&script, &environment, JAVASCRIPT_SECURITY_SUMMARY_ENV);
         assert!(
             !output.status.success(),
-            "unexpected {fixture} proof was accepted"
+            "unexpected OSV outcome {outcome:?} passed"
         );
-        assert!(String::from_utf8_lossy(&output.stderr).contains("did not run"));
     }
+
+    let mut identity_failure = javascript_security_summary_environment();
+    identity_failure.insert("JOB_STATUS".to_owned(), "failure".to_owned());
+    identity_failure.insert("SOURCE_IDENTITY_OUTCOME".to_owned(), "failure".to_owned());
+    identity_failure.insert("OSV_OUTCOME".to_owned(), "skipped".to_owned());
+    assert!(
+        run_bash(&script, &identity_failure, JAVASCRIPT_SECURITY_SUMMARY_ENV)
+            .status
+            .success()
+    );
+
+    let mut unexpected_scan = identity_failure.clone();
+    unexpected_scan.insert("OSV_OUTCOME".to_owned(), "success".to_owned());
+    assert!(
+        !run_bash(&script, &unexpected_scan, JAVASCRIPT_SECURITY_SUMMARY_ENV)
+            .status
+            .success()
+    );
+
+    let mut cancelled = javascript_security_summary_environment();
+    cancelled.insert("JOB_STATUS".to_owned(), "cancelled".to_owned());
+    cancelled.insert("OSV_OUTCOME".to_owned(), "skipped".to_owned());
+    assert!(
+        run_bash(&script, &cancelled, JAVASCRIPT_SECURITY_SUMMARY_ENV)
+            .status
+            .success()
+    );
 }
 
 #[test]

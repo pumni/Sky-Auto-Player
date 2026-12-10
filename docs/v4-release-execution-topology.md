@@ -23,6 +23,7 @@ human-controlled `workflow_dispatch` on canonical `main`:
 
 ```text
 prepare (main + exact-head CI + Rust preflight)
+    -> rust_security / desktop_security (fresh proofs for exact dispatched SHA)
     -> build_unsigned (one unsigned NSIS installer, no updater sidecar)
     -> sign_qualify / sign-candidate (protected environment, key secrets on this step only)
     -> sign_qualify / qualify-candidate (no key secrets; qualify those same bytes)
@@ -177,13 +178,21 @@ The enforced production workflow list contains exactly:
 A separate manual, protected metadata-only operator workflow cannot build, sign, create or edit a
 release, upload assets, or change a tag. It does not add a production installer build path.
 
-The workflow jobs are `prepare`, `build_unsigned`, `sign_qualify`, `attest`, `metadata_probe`,
-`publish`, `metadata_promote`, and `final_verify`. Only `sign_qualify` may reference the updater
-signing secrets. Only `attest` receives `id-token: write` and `attestations: write`; only `publish`
-receives repository `contents: write` and `attestations: read`. Both metadata App tokens request
-`contents: write`: the pre-publication token is used only by the GET-only capability probe, and a
-fresh post-publication token is used by Rust metadata promotion. The probe job's Actions token stays
-read-only and publication depends on probe success.
+The workflow jobs are `prepare`, `rust_security`, `desktop_security`, `build_unsigned`,
+`sign_qualify`, `attest`, `metadata_probe`, `publish`, `metadata_promote`, and `final_verify`.
+The two security jobs scan the exact dispatched `github.sha` after `prepare` succeeds. The Rust
+job runs Cargo Audit and Cargo-vet; the desktop job runs pinned OSV Scanner against only
+`apps/desktop/bun.lock`. Each release build and protected downstream operation depends on both
+fresh job results, so an older successful CI run cannot replace either current proof. Website
+dependency security is not part of this desktop-specific release proof. The existing exact-main,
+exact-head CI readiness check in `prepare` remains required.
+
+Only `sign_qualify` may reference the updater signing secrets. Only `attest` receives `id-token:
+write` and `attestations: write`; only `publish` receives repository `contents: write` and
+`attestations: read`. Both metadata App tokens request `contents: write`: the pre-publication token
+is used only by the GET-only capability probe, and a fresh post-publication token is used by Rust
+metadata promotion. The probe job's Actions token stays read-only and publication depends on probe
+success.
 
 Workflow YAML and Rust guards cannot establish that GitHub environment protection is configured.
 Before any production cutover, a maintainer must inspect Settings > Environments >
@@ -302,7 +311,8 @@ fail-closed cleanup.
 The authoritative sequence is:
 
 ```text
-Preflight -> BuildUnsigned -> SignCandidate -> QualifyCandidate
+Preflight -> FreshRustSecurity + FreshDesktopSecurity
+          -> BuildUnsigned -> SignCandidate -> QualifyCandidate
           -> VerifyCandidate(attest) -> VerifyCandidate(metadata_probe)
           -> VerifyAttestations -> PublishRelease
           -> PromoteMetadata -> FinalVerify
@@ -350,6 +360,8 @@ does not match its ownership boundary. Candidate files are never written into th
 - **Preflight** is read only against GitHub. It verifies the exact latest successful main CI run,
   current release and tag state, stable GitHub Latest, metadata bootstrap and both channels, version
   monotonicity, and collision identity. It does not mutate a release or tag.
+- **Fresh dependency security** runs in separate same-source Rust and desktop jobs after preflight;
+  release construction cannot start until both pass.
 - **BuildUnsigned** strips ambient signing overrides, installs locked Bun dependencies, disables
   Tauri updater sidecar generation, invokes the pinned NSIS build exactly once, and exports the
   canonical installer with its typed run-bound digest manifest. No calibration executable is built

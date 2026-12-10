@@ -116,7 +116,7 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
             ));
         }
     }
-    let marker = "needs: [changes, static, release_contract, supply_chain, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]";
+    let marker = "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]";
     if !status.contains(marker) {
         return Err(format!(
             "status gate is missing independent assertion: {marker}"
@@ -300,8 +300,9 @@ pub(super) fn validate_metadata_app_token_scope(workflow: &str) -> Result<()> {
         .find(|(id, _)| id == "publish")
         .map(|(_, block)| block)
         .ok_or("immutable release publication job is missing")?;
-    if !probe_job.contains("needs: [prepare, attest]")
-        || !publish_job.contains("needs: [prepare, attest, metadata_probe]")
+    if !probe_job.contains("needs: [prepare, rust_security, desktop_security, attest]")
+        || !publish_job
+            .contains("needs: [prepare, rust_security, desktop_security, attest, metadata_probe]")
         || !probe_job
             .lines()
             .any(|line| line.trim() == "contents: read")
@@ -568,41 +569,51 @@ fn validate_metadata_recovery_workflow(source: &str) -> Result<()> {
 }
 
 fn validate_recovery_release_job_contract(source: &str) -> Result<()> {
-    const EXPECTED: [(&str, &str, &str); 8] = [
+    const EXPECTED: [(&str, &str, &str); 10] = [
         (
             "prepare",
             "Validate exact main source and release readiness",
             "",
         ),
         (
+            "rust_security",
+            "Fresh Rust workspace security proof",
+            "needs: prepare",
+        ),
+        (
+            "desktop_security",
+            "Fresh Tauri desktop dependency security proof",
+            "needs: prepare",
+        ),
+        (
             "build_unsigned",
             "Build one unsigned Windows NSIS installer",
-            "needs: prepare",
+            "needs: [prepare, rust_security, desktop_security]",
         ),
         (
             "sign_qualify",
             "Protected production signing and exact-byte qualification",
-            "needs: [prepare, build_unsigned]",
+            "needs: [prepare, rust_security, desktop_security, build_unsigned]",
         ),
         (
             "attest",
             "Verify qualified handoff and publish OIDC attestations",
-            "needs: [prepare, sign_qualify]",
+            "needs: [prepare, rust_security, desktop_security, sign_qualify]",
         ),
         (
             "metadata_probe",
             "Verify metadata App access before publication",
-            "needs: [prepare, attest]",
+            "needs: [prepare, rust_security, desktop_security, attest]",
         ),
         (
             "publish",
             "Verify attestations and publish immutable release assets",
-            "needs: [prepare, attest, metadata_probe]",
+            "needs: [prepare, rust_security, desktop_security, attest, metadata_probe]",
         ),
         (
             "metadata_promote",
             "Promote only the qualified release channel metadata",
-            "needs: [prepare, publish]",
+            "needs: [prepare, rust_security, desktop_security, publish]",
         ),
         (
             "final_verify",
@@ -629,6 +640,67 @@ fn validate_recovery_release_job_contract(source: &str) -> Result<()> {
         {
             return Err(format!(
                 "release workflow job {id} differs from recovery's exact name/dependency contract"
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_fresh_release_security_contract(source: &str) -> Result<()> {
+    let jobs = workflow_job_blocks(source);
+    let job = |id: &str| {
+        jobs.iter()
+            .find(|(job_id, _)| job_id == id)
+            .map(|(_, body)| body.as_str())
+            .ok_or_else(|| format!("release workflow is missing fresh security job {id}"))
+    };
+    let rust = job("rust_security")?;
+    let desktop = job("desktop_security")?;
+    for (label, body, markers) in [
+        (
+            "Rust",
+            rust,
+            &[
+                "needs: prepare",
+                "uses: ./.github/workflows/rust-security.yml",
+                "source_sha: ${{ github.sha }}",
+            ][..],
+        ),
+        (
+            "desktop",
+            desktop,
+            &[
+                "needs: prepare",
+                "uses: ./.github/workflows/javascript-security.yml",
+                "ecosystem: desktop",
+                "source_sha: ${{ github.sha }}",
+                "require_main: true",
+            ][..],
+        ),
+    ] {
+        for marker in markers {
+            if !body.contains(marker) {
+                return Err(format!("release {label} security job is missing {marker}").into());
+            }
+        }
+    }
+    if source.contains("site_security") || source.contains("ecosystem: site") {
+        return Err(
+            "desktop release security proof must not require website dependency security".into(),
+        );
+    }
+    let prepare = job("prepare")?;
+    for marker in [
+        "Require latest exact-head CI run to be successful",
+        "head_sha=$GITHUB_SHA",
+        "status=\"$(jq -r '.status // empty' <<<\"$ci_run\")\"",
+        "conclusion=\"$(jq -r '.conclusion // empty' <<<\"$ci_run\")\"",
+        "status\" != \"completed\" || \"$conclusion\" != \"success\"",
+    ] {
+        if !prepare.contains(marker) {
+            return Err(format!(
+                "release prepare must preserve exact-main CI readiness check: {marker}"
             )
             .into());
         }
@@ -688,6 +760,7 @@ pub(super) fn release_runner_contract(root: &Path) -> Result<()> {
     let release = fs::read_to_string(root.join(".github/workflows/release-v4.yml"))?;
     validate_metadata_app_token_scope(&release)?;
     validate_recovery_release_job_contract(&release)?;
+    validate_fresh_release_security_contract(&release)?;
     let recovery = fs::read_to_string(root.join(APPROVED_RECOVERY_WORKFLOW))?;
     validate_metadata_recovery_workflow(&recovery)?;
 
@@ -1021,6 +1094,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let source = fs::read_to_string(root.join(APPROVED_RELEASE_WORKFLOW)).unwrap();
         validate_recovery_release_job_contract(&source).unwrap();
+        validate_fresh_release_security_contract(&source).unwrap();
         let wrong_publish_name = replace_all_fixture(
             &source,
             "name: Verify attestations and publish immutable release assets",
@@ -1029,10 +1103,28 @@ mod tests {
         assert!(validate_recovery_release_job_contract(&wrong_publish_name).is_err());
         let wrong_publish_boundary = replace_all_fixture(
             &source,
-            "needs: [prepare, attest, metadata_probe]",
+            "needs: [prepare, rust_security, desktop_security, attest, metadata_probe]",
             "needs: [prepare, sign_qualify]",
         );
         assert!(validate_recovery_release_job_contract(&wrong_publish_boundary).is_err());
+
+        let stale_security_source = replace_all_fixture(
+            &source,
+            "source_sha: ${{ github.sha }}",
+            "source_sha: ${{ github.event.before }}",
+        );
+        assert!(validate_fresh_release_security_contract(&stale_security_source).is_err());
+
+        let website_in_desktop_release =
+            replace_all_fixture(&source, "ecosystem: desktop", "ecosystem: site");
+        assert!(validate_fresh_release_security_contract(&website_in_desktop_release).is_err());
+
+        let release_without_latest_ci = replace_all_fixture(
+            &source,
+            "Require latest exact-head CI run to be successful",
+            "Skip exact-head CI readiness",
+        );
+        assert!(validate_fresh_release_security_contract(&release_without_latest_ci).is_err());
     }
 
     #[test]
@@ -1154,7 +1246,7 @@ jobs:
           }
   status:
     if: always()
-    needs: [changes, static, release_contract, supply_chain, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]
+    needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]
     env:
       STATIC_RESULT: ${{ needs.static.result }}
       RELEASE_CONTRACT_RESULT: ${{ needs.release_contract.result }}

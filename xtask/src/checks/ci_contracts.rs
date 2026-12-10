@@ -152,8 +152,11 @@ fn classifier_selector_contract(changes: &str) -> Result<()> {
         ("updater_required", "UPDATER_REQUIRED"),
         ("release_required", "RELEASE_REQUIRED"),
         ("signing_proof_required", "SIGNING_PROOF_REQUIRED"),
-        ("supply_chain_required", "SUPPLY_CHAIN_REQUIRED"),
+        ("rust_security_required", "RUST_SECURITY_REQUIRED"),
+        ("desktop_security_required", "DESKTOP_SECURITY_REQUIRED"),
+        ("site_security_required", "SITE_SECURITY_REQUIRED"),
         ("site_required", "SITE_REQUIRED"),
+        ("static_required", "STATIC_REQUIRED"),
     ];
     let script = workflow_step_run(step, "Validate classifier selector outputs")?;
     for (selector, variable) in SELECTORS {
@@ -181,23 +184,40 @@ fn classifier_selector_contract(changes: &str) -> Result<()> {
     Ok(())
 }
 
-fn supply_chain_independence_contract(supply_chain: &str) -> Result<()> {
-    if !supply_chain.contains("timeout-minutes: 15") || supply_chain.contains("continue-on-error") {
-        return Err("supply-chain checks must retain the 15-minute bound and fail normally".into());
+fn rust_security_workflow_contract(source: &str) -> Result<()> {
+    if !source.contains("workflow_call:")
+        || !source.contains("timeout-minutes: 15")
+        || source.contains("continue-on-error")
+    {
+        return Err("Rust security workflow must be reusable, bounded, and fail normally".into());
     }
-    let checkout = workflow_named_step(supply_chain, "Checkout")?;
-    require_step_line(checkout, "id: checkout", "supply-chain checkout")?;
-    let setup = workflow_named_step(supply_chain, "Set up canonical Rust toolchain")?;
-    require_step_line(setup, "id: setup_rust", "supply-chain Rust setup")?;
+    let checkout = workflow_named_step(source, "Checkout exact source")?;
+    require_step_line(checkout, "id: checkout", "Rust security checkout")?;
+    if !checkout.contains("ref: ${{ inputs.source_sha }}") {
+        return Err("Rust security checkout must use the caller's exact source SHA".into());
+    }
+    let identity = workflow_named_step(source, "Verify exact source identity")?;
+    let identity_script = workflow_step_run(identity, "Verify exact source identity")?;
+    for marker in [
+        "git rev-parse --verify 'HEAD^{commit}'",
+        "EXPECTED_SOURCE_SHA",
+        "40}",
+    ] {
+        if !identity_script.contains(marker) {
+            return Err(format!("Rust security source identity check is missing {marker}").into());
+        }
+    }
+    let setup = workflow_named_step(source, "Set up canonical Rust toolchain")?;
+    require_step_line(setup, "id: setup_rust", "Rust security setup")?;
     require_step_line(
         setup,
-        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}",
-        "supply-chain Rust setup",
+        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' }}",
+        "Rust security setup",
     )?;
 
-    let audit_cache = workflow_named_step(supply_chain, "Restore pinned cargo-audit tool")?;
-    let vet_cache = workflow_named_step(supply_chain, "Restore pinned cargo-vet tool")?;
-    let rust_prerequisite = "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' }}";
+    let rust_prerequisite = "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' }}";
+    let audit_cache = workflow_named_step(source, "Restore pinned cargo-audit tool")?;
+    let vet_cache = workflow_named_step(source, "Restore pinned cargo-vet tool")?;
     require_step_line(
         audit_cache,
         "id: cargo_audit_cache",
@@ -207,9 +227,9 @@ fn supply_chain_independence_contract(supply_chain: &str) -> Result<()> {
     require_step_line(vet_cache, "id: cargo_vet_cache", "Cargo-vet cache restore")?;
     require_step_line(vet_cache, rust_prerequisite, "Cargo-vet cache restore")?;
 
-    let audit_prepare = workflow_named_step(supply_chain, "Prepare pinned Cargo Audit")?;
-    let audit_check = workflow_named_step(supply_chain, "RustSec dependency audit")?;
-    let audit_save = workflow_named_step(supply_chain, "Save pinned cargo-audit tool")?;
+    let audit_prepare = workflow_named_step(source, "Prepare pinned Cargo Audit")?;
+    let audit_check = workflow_named_step(source, "RustSec dependency audit")?;
+    let audit_save = workflow_named_step(source, "Save pinned cargo-audit tool")?;
     require_step_line(
         audit_prepare,
         "id: prepare_cargo_audit",
@@ -219,12 +239,12 @@ fn supply_chain_independence_contract(supply_chain: &str) -> Result<()> {
     require_step_line(audit_check, "id: cargo_audit_check", "Cargo Audit check")?;
     require_step_line(
         audit_check,
-        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_audit.outcome == 'success' }}",
+        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_audit.outcome == 'success' }}",
         "Cargo Audit check",
     )?;
     require_step_line(
         audit_save,
-        "if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_audit.outcome == 'success' && steps.cargo_audit_check.outcome == 'success' && steps.cargo_audit_cache.outputs.cache-hit != 'true' }}",
+        "if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_audit.outcome == 'success' && steps.cargo_audit_check.outcome == 'success' && steps.cargo_audit_cache.outputs.cache-hit != 'true' }}",
         "Cargo Audit cache save",
     )?;
     let audit_prepare_script = workflow_step_run(audit_prepare, "Prepare pinned Cargo Audit")?;
@@ -235,29 +255,12 @@ fn supply_chain_independence_contract(supply_chain: &str) -> Result<()> {
         || !audit_check_script.contains("test -f .cargo/audit.toml")
         || !audit_check_script.contains("cargo audit --file Cargo.lock")
     {
-        return Err("Cargo Audit must keep its pinned preparation, verification, policy, and scan command".into());
+        return Err("Cargo Audit must keep its pinned preparation, policy, and scan command".into());
     }
 
-    let osv = workflow_named_step(supply_chain, "JavaScript dependency advisory scan")?;
-    require_step_line(osv, "id: osv_check", "OSV Scanner")?;
-    require_step_line(
-        osv,
-        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}",
-        "OSV Scanner",
-    )?;
-    if !osv.contains("google/osv-scanner-action/osv-scanner-action@9a96bc4d2b09685b6142bcfe25a3dc17cb2d7347 # v2.7.0")
-        || !osv.contains("--lockfile=./apps/desktop/bun.lock")
-        || !osv.contains("--lockfile=./apps/website/bun.lock")
-        || osv.contains("steps.setup_rust")
-        || osv.contains("steps.cargo_audit")
-        || osv.contains("steps.cargo_vet")
-    {
-        return Err("OSV Scanner must retain both lockfiles and depend only on checkout".into());
-    }
-
-    let vet_prepare = workflow_named_step(supply_chain, "Prepare pinned Cargo-vet")?;
-    let vet_check = workflow_named_step(supply_chain, "Cargo-vet dependency policy")?;
-    let vet_save = workflow_named_step(supply_chain, "Save pinned cargo-vet tool")?;
+    let vet_prepare = workflow_named_step(source, "Prepare pinned Cargo-vet")?;
+    let vet_check = workflow_named_step(source, "Cargo-vet dependency policy")?;
+    let vet_save = workflow_named_step(source, "Save pinned cargo-vet tool")?;
     require_step_line(
         vet_prepare,
         "id: prepare_cargo_vet",
@@ -267,12 +270,12 @@ fn supply_chain_independence_contract(supply_chain: &str) -> Result<()> {
     require_step_line(vet_check, "id: cargo_vet_check", "Cargo-vet check")?;
     require_step_line(
         vet_check,
-        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' }}",
+        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' }}",
         "Cargo-vet check",
     )?;
     require_step_line(
         vet_save,
-        "if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' && steps.cargo_vet_check.outcome == 'success' && steps.cargo_vet_cache.outputs.cache-hit != 'true' }}",
+        "if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' && steps.cargo_vet_check.outcome == 'success' && steps.cargo_vet_cache.outputs.cache-hit != 'true' }}",
         "Cargo-vet cache save",
     )?;
     let vet_prepare_script = workflow_step_run(vet_prepare, "Prepare pinned Cargo-vet")?;
@@ -282,9 +285,8 @@ fn supply_chain_independence_contract(supply_chain: &str) -> Result<()> {
         || !vet_prepare_script.contains("[[ \"$version\" == \"cargo-vet $CARGO_VET_VERSION\" ]]")
         || !vet_check_script.contains("cargo vet --manifest-path Cargo.toml --locked")
     {
-        return Err("Cargo-vet must keep its pinned preparation, verification, and policy command".into());
+        return Err("Cargo-vet must keep its pinned preparation, policy, and scan command".into());
     }
-
     for (key, count) in [
         (
             "cargo-audit-${{ runner.os }}-${{ runner.arch }}-0.22.2-${{ hashFiles('rust-toolchain.toml') }}",
@@ -295,24 +297,140 @@ fn supply_chain_independence_contract(supply_chain: &str) -> Result<()> {
             2,
         ),
     ] {
-        if supply_chain.matches(key).count() != count {
-            return Err(format!("supply-chain cache key changed or is incomplete: {key}").into());
+        if source.matches(key).count() != count {
+            return Err(format!("Rust security cache key changed or is incomplete: {key}").into());
         }
     }
-
-    let summary = workflow_named_step(supply_chain, "Summarize security check outcomes")?;
-    require_step_line(summary, "if: ${{ always() }}", "security outcome summary")?;
-    let summary_script = workflow_step_run(summary, "Summarize security check outcomes")?;
+    if source.contains("osv-scanner-action") {
+        return Err("Rust security workflow must not scan JavaScript lockfiles".into());
+    }
+    let summary = workflow_named_step(source, "Summarize Rust security check outcomes")?;
+    require_step_line(
+        summary,
+        "if: ${{ always() }}",
+        "Rust security outcome summary",
+    )?;
+    let summary_script = workflow_step_run(summary, "Summarize Rust security check outcomes")?;
     for marker in [
         "Cargo Audit 0.22.2",
-        "OSV Scanner v2.7.0",
         "Cargo-vet 0.10.2",
         "GITHUB_STEP_SUMMARY",
         "Required security proof",
-        "if [[ \"$JOB_STATUS\" != \"cancelled\" ]]",
     ] {
-        if !summary.contains(marker) && !summary_script.contains(marker) {
-            return Err(format!("security outcome summary is missing {marker}").into());
+        if !summary_script.contains(marker) {
+            return Err(format!("Rust security summary is missing {marker}").into());
+        }
+    }
+    Ok(())
+}
+
+fn javascript_security_workflow_contract(source: &str) -> Result<()> {
+    if !source.contains("workflow_call:") || !source.contains("timeout-minutes: 15") {
+        return Err("JavaScript security workflow must be reusable and bounded".into());
+    }
+    let checkout = workflow_named_step(source, "Checkout exact source")?;
+    if !checkout.contains("ref: ${{ inputs.source_sha }}") {
+        return Err("JavaScript security checkout must use the caller's exact source SHA".into());
+    }
+    let identity = workflow_named_step(source, "Verify exact source and select owning lockfile")?;
+    let identity_script =
+        workflow_step_run(identity, "Verify exact source and select owning lockfile")?;
+    for marker in [
+        "git rev-parse --verify 'HEAD^{commit}'",
+        "desktop) lockfile=\"apps/desktop/bun.lock\"",
+        "site) lockfile=\"apps/website/bun.lock\"",
+        "test -f \"$lockfile\"",
+        "GITHUB_REF",
+        "refs/heads/main",
+    ] {
+        if !identity_script.contains(marker) {
+            return Err(
+                format!("JavaScript security source/ownership guard is missing {marker}").into(),
+            );
+        }
+    }
+    let scan = workflow_named_step(source, "Scan selected lockfile with pinned OSV Scanner")?;
+    require_step_line(
+        scan,
+        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' }}",
+        "OSV Scanner",
+    )?;
+    if source.matches("google/osv-scanner-action/osv-scanner-action@9a96bc4d2b09685b6142bcfe25a3dc17cb2d7347 # v2.7.0").count() != 1
+        || !scan.contains("--lockfile=./${{ steps.source_identity.outputs.lockfile }}")
+        || source.contains("setup-rust-pinned")
+        || source.contains("cargo install")
+        || source.contains("bun install")
+    {
+        return Err("JavaScript security must run one pinned OSV scan against only its selected lockfile, without Rust or Bun installation".into());
+    }
+    let summary = workflow_named_step(source, "Summarize JavaScript security outcome")?;
+    require_step_line(
+        summary,
+        "if: ${{ always() }}",
+        "JavaScript security outcome summary",
+    )?;
+    let summary_script = workflow_step_run(summary, "Summarize JavaScript security outcome")?;
+    for marker in [
+        "Required security proof",
+        "did not run",
+        "GITHUB_STEP_SUMMARY",
+        "OSV Scanner v2.7.0",
+    ] {
+        if !summary_script.contains(marker) {
+            return Err(format!("JavaScript security summary is missing {marker}").into());
+        }
+    }
+    Ok(())
+}
+
+fn ci_security_job_contract(ci: &str) -> Result<()> {
+    for (job, next, selector, use_path, ecosystem) in [
+        (
+            "rust_security",
+            "desktop_security",
+            "rust_security_required",
+            "./.github/workflows/rust-security.yml",
+            None,
+        ),
+        (
+            "desktop_security",
+            "site_security",
+            "desktop_security_required",
+            "./.github/workflows/javascript-security.yml",
+            Some("desktop"),
+        ),
+        (
+            "site_security",
+            "validate",
+            "site_security_required",
+            "./.github/workflows/javascript-security.yml",
+            Some("site"),
+        ),
+    ] {
+        let block = workflow_job_between(ci, job, next)?;
+        if !block.contains(use_path)
+            || !block.contains(&format!("needs.changes.outputs.{selector} == 'true'"))
+        {
+            return Err(format!(
+                "CI security job {job} must use its explicit selector and reusable workflow"
+            )
+            .into());
+        }
+        if let Some(ecosystem) = ecosystem {
+            if !block.contains(&format!("ecosystem: {ecosystem}")) {
+                return Err(format!(
+                    "CI security job {job} selected the wrong JavaScript ecosystem"
+                )
+                .into());
+            }
+        }
+        if !block.contains("source_sha: ${{ needs.changes.outputs.source_sha }}")
+            || !block.contains("contents: read")
+        {
+            return Err(format!(
+                "CI security job {job} must bind exact source and read-only permissions"
+            )
+            .into());
         }
     }
     Ok(())
@@ -336,11 +454,13 @@ fn aggregate_gate_contract(status: &str) -> Result<()> {
         ("updater_required", "UPDATER_REQUIRED"),
         ("release_required", "RELEASE_REQUIRED"),
         ("signing_proof_required", "SIGNING_PROOF_REQUIRED"),
-        ("supply_chain_required", "SUPPLY_CHAIN_REQUIRED"),
+        ("rust_security_required", "RUST_SECURITY_REQUIRED"),
+        ("desktop_security_required", "DESKTOP_SECURITY_REQUIRED"),
+        ("site_security_required", "SITE_SECURITY_REQUIRED"),
         ("site_required", "SITE_REQUIRED"),
+        ("static_required", "STATIC_REQUIRED"),
     ];
     const DERIVED: &[(&str, &str)] = &[
-        ("static_required", "STATIC_REQUIRED"),
         ("candidate_required", "CANDIDATE_REQUIRED"),
         ("updater_bridge_required", "UPDATER_BRIDGE_REQUIRED"),
         ("updater_contract_required", "UPDATER_CONTRACT_REQUIRED"),
@@ -356,11 +476,6 @@ fn aggregate_gate_contract(status: &str) -> Result<()> {
         }
     }
     for (selector, variable, expression) in [
-        (
-            "static_required",
-            "STATIC_REQUIRED",
-            "needs.changes.outputs.static_required",
-        ),
         (
             "candidate_required",
             "CANDIDATE_REQUIRED",
@@ -411,7 +526,9 @@ fn aggregate_gate_contract(status: &str) -> Result<()> {
         ("STATIC_RESULT", "static"),
         ("RELEASE_CONTRACT_RESULT", "release_contract"),
         ("LINUX_PROCESS_RESULT", "linux_process_runtime"),
-        ("SUPPLY_CHAIN_RESULT", "supply_chain"),
+        ("RUST_SECURITY_RESULT", "rust_security"),
+        ("DESKTOP_SECURITY_RESULT", "desktop_security"),
+        ("SITE_SECURITY_RESULT", "site_security"),
         ("VALIDATE_RESULT", "validate"),
         ("CANDIDATE_RESULT", "candidate"),
         ("UPDATER_BRIDGE_RESULT", "updater_bridge"),
@@ -433,7 +550,9 @@ fn aggregate_gate_contract(status: &str) -> Result<()> {
         "require_job_result static \"$STATIC_REQUIRED\" \"${STATIC_RESULT-}\"",
         "require_job_result release_contract \"$RELEASE_REQUIRED\" \"${RELEASE_CONTRACT_RESULT-}\"",
         "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
-        "require_job_result supply_chain \"$SUPPLY_CHAIN_REQUIRED\" \"${SUPPLY_CHAIN_RESULT-}\"",
+        "require_job_result rust_security \"$RUST_SECURITY_REQUIRED\" \"${RUST_SECURITY_RESULT-}\"",
+        "require_job_result desktop_security \"$DESKTOP_SECURITY_REQUIRED\" \"${DESKTOP_SECURITY_RESULT-}\"",
+        "require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"",
         "if [[ \"$RUST_REQUIRED\" == \"true\" || \"$DESKTOP_NATIVE_REQUIRED\" == \"true\" ]]",
         "require_job_result validate \"$validate_required\" \"${VALIDATE_RESULT-}\"",
         "require_job_result desktop_web \"$DESKTOP_WEB_REQUIRED\" \"${DESKTOP_WEB_RESULT-}\"",
@@ -522,8 +641,12 @@ fn desktop_browser_artifact_contract(desktop_web: &str, playwright: &str) -> Res
 fn ci_hardening_workflow_contract(ci: &str, root: &Path) -> Result<()> {
     let changes = workflow_job_between(ci, "changes", "updater_bridge")?;
     classifier_selector_contract(changes)?;
-    let supply_chain = workflow_job_between(ci, "supply_chain", "validate")?;
-    supply_chain_independence_contract(supply_chain)?;
+    ci_security_job_contract(ci)?;
+    let rust_security = fs::read_to_string(root.join(".github/workflows/rust-security.yml"))?;
+    rust_security_workflow_contract(&rust_security)?;
+    let javascript_security =
+        fs::read_to_string(root.join(".github/workflows/javascript-security.yml"))?;
+    javascript_security_workflow_contract(&javascript_security)?;
     let desktop_web = workflow_job_between(ci, "desktop_web", "candidate")?;
     let status = workflow_job_between(ci, "status", "deploy_pages")?;
     aggregate_gate_contract(status)?;
@@ -855,7 +978,7 @@ fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
         "scripts/setup_v4_test_signing.ps1",
         "scripts/cleanup_v4_test_signing.ps1",
         "linux_process_runtime:",
-        "needs: [changes, static, release_contract, supply_chain, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]",
+        "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]",
         "LINUX_PROCESS_RESULT: ${{ needs.linux_process_runtime.result }}",
         "require_job_result release_contract \"$RELEASE_REQUIRED\" \"${RELEASE_CONTRACT_RESULT-}\"",
         "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
@@ -1089,7 +1212,31 @@ fn website_artifact_upload_contract(source: &str, owner: &str) -> Result<()> {
 }
 
 fn website_recovery_workflow_contract(pages: &str) -> Result<()> {
+    let normalized_pages = super::normalize_source_line_endings(pages);
+    let pages = normalized_pages.as_str();
     website_artifact_upload_contract(pages, "manual Pages recovery")?;
+    let security_job = workflow_job_between(pages, "website_security", "build")?;
+    for marker in [
+        "./.github/workflows/javascript-security.yml",
+        "ecosystem: site",
+        "source_sha: ${{ github.sha }}",
+        "require_main: true",
+    ] {
+        if !security_job.contains(marker) {
+            return Err(format!(
+                "manual Pages recovery is missing its exact-source website security gate: {marker}"
+            )
+            .into());
+        }
+    }
+    let build_job = workflow_job_between(pages, "build", "deploy")?;
+    if !build_job.contains("needs: website_security")
+        || !build_job.contains("ref: ${{ github.sha }}")
+        || !build_job.contains("test \"$GITHUB_REF\" = \"refs/heads/main\"")
+        || !build_job.contains("git rev-parse --verify 'HEAD^{commit}'")
+    {
+        return Err("manual Pages build must depend on the exact-source website scan and require canonical main".into());
+    }
     let build = pages
         .find("run: bun run build")
         .ok_or("manual Pages recovery must build the website")?;
@@ -1138,7 +1285,9 @@ fn website_recovery_workflow_contract(pages: &str) -> Result<()> {
 fn website_required_status_contract(status: &str) -> Result<()> {
     for marker in [
         "SITE_REQUIRED: ${{ needs.changes.outputs.site_required }}",
+        "SITE_SECURITY_REQUIRED: ${{ needs.changes.outputs.site_security_required }}",
         "SITE_RESULT: ${{ needs.site.result }}",
+        "SITE_SECURITY_RESULT: ${{ needs.site_security.result }}",
     ] {
         if !status.lines().any(|line| line.trim() == marker) {
             return Err(format!(
@@ -1156,7 +1305,12 @@ fn website_required_status_contract(status: &str) -> Result<()> {
         .map_or(status.len(), |offset| start + step_marker.len() + offset);
     let gate = &status[start..end];
     let website_result_check = "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"";
+    let website_security_check =
+        "require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"";
     if !gate.lines().any(|line| line.trim() == website_result_check)
+        || !gate
+            .lines()
+            .any(|line| line.trim() == website_security_check)
         || gate.contains("continue-on-error: true")
         || gate.contains("if: false")
         || gate.contains("|| true")
@@ -1165,6 +1319,48 @@ fn website_required_status_contract(status: &str) -> Result<()> {
             "required CI aggregate must execute the website success-or-skipped gate without bypasses"
                 .into(),
         );
+    }
+    Ok(())
+}
+
+fn website_pages_deploy_contract(ci: &str) -> Result<()> {
+    let site = workflow_job_between(ci, "site", "status")?;
+    if !site.contains("ref: ${{ github.event.pull_request.head.sha || github.sha }}") {
+        return Err("website validation must build from the exact event source".into());
+    }
+    let source_identity = workflow_named_step(site, "Verify exact source for Pages artifact")?;
+    if !source_identity
+        .contains("EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}")
+        || !source_identity.contains("git rev-parse --verify 'HEAD^{commit}'")
+    {
+        return Err(
+            "Pages artifact must be bound to the exact source SHA that was validated".into(),
+        );
+    }
+    let deploy_start = ci
+        .find("\n  deploy_pages:\n")
+        .ok_or("CI is missing automatic Pages deployment job")?;
+    let deploy = &ci[deploy_start..];
+    for marker in [
+        "needs: [changes, site_security, site, status]",
+        "needs.changes.outputs.site_required == 'true'",
+        "needs.changes.outputs.site_security_required == 'true'",
+        "needs.site_security.result == 'success'",
+        "needs.site.result == 'success'",
+        "needs.status.result == 'success'",
+        "github.event_name == 'push'",
+        "github.ref == 'refs/heads/main'",
+        "actions/deploy-pages@",
+    ] {
+        if !deploy.contains(marker) {
+            return Err(format!("automatic Pages deployment is missing its exact-source security or validation gate: {marker}").into());
+        }
+    }
+    if deploy.contains("actions/checkout@")
+        || deploy.contains("actions/upload-pages-artifact@")
+        || deploy.contains("bun run build")
+    {
+        return Err("automatic Pages deployment must consume the artifact uploaded by the exact-source validated site job".into());
     }
     Ok(())
 }
@@ -1305,8 +1501,10 @@ fn process_tree_boundary_contract(source: &str) -> Result<()> {
 
 const ACTIVE_CI_WORKFLOW_FILES: &[&str] = &[
     ".github/workflows/ci.yml",
+    ".github/workflows/javascript-security.yml",
     ".github/workflows/pages.yml",
     ".github/workflows/release-v4.yml",
+    ".github/workflows/rust-security.yml",
     ".github/workflows/v4-metadata-recovery.yml",
 ];
 
@@ -1376,8 +1574,11 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
         "updater_required",
         "release_required",
         "signing_proof_required",
-        "supply_chain_required",
+        "rust_security_required",
+        "desktop_security_required",
+        "site_security_required",
         "site_required",
+        "static_required",
         "classification_reason",
     ] {
         let marker = format!("{output}: ${{{{ steps.classify.outputs.{output} }}}}");
@@ -1401,13 +1602,15 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
         "17 3 * * 0",
         "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
         "static_required:",
-        "contains(steps.classify.outputs.classification_reason, 'static-only')",
         "desktop_e2e_required == 'true'",
         "name: Website validation",
         "if: needs.changes.outputs.site_required == 'true'",
+        "if: needs.changes.outputs.rust_security_required == 'true'",
+        "if: needs.changes.outputs.desktop_security_required == 'true'",
+        "if: needs.changes.outputs.site_security_required == 'true'",
         "if: needs.changes.outputs.signing_proof_required == 'true'",
         "name: Sky Auto Player — required CI gate",
-        "needs: [changes, static, release_contract, supply_chain, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]",
+        "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]",
     ] {
         if !ci.contains(marker) {
             return Err(
@@ -1417,7 +1620,7 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
     }
     for forbidden in [
         "cargo run --manifest-path rust/tools",
-        "static_required: ${{ steps.classify.outputs.static_required }}",
+        "contains(steps.classify.outputs.classification_reason",
     ] {
         if ci.contains(forbidden) {
             return Err(format!(
@@ -1428,6 +1631,8 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
     }
     ci_hardening_workflow_contract(&ci, root)
         .map_err(|error| format!("CI hardening contract: {error}"))?;
+    website_pages_deploy_contract(&ci)
+        .map_err(|error| format!("Pages deployment contract: {error}"))?;
 
     let bridge_start = ci
         .find("\n  updater_bridge:\n")
@@ -1760,11 +1965,13 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
     let deploy = &ci[deploy_start..];
     for marker in [
         "name: Deploy validated website",
-        "needs: [changes, site, status]",
+        "needs: [changes, site_security, site, status]",
         "always() &&",
         "github.event_name == 'push'",
         "github.ref == 'refs/heads/main'",
         "needs.changes.outputs.site_required == 'true'",
+        "needs.changes.outputs.site_security_required == 'true'",
+        "needs.site_security.result == 'success'",
         "needs.site.result == 'success'",
         "needs.status.result == 'success'",
         "contents: read",

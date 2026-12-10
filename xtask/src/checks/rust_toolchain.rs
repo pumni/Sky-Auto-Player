@@ -12,6 +12,7 @@ const LOCAL_SETUP: &str = "uses: ./.github/actions/setup-rust-pinned";
 const WORKFLOWS: &[&str] = &[
     ".github/workflows/ci.yml",
     ".github/workflows/release-v4.yml",
+    ".github/workflows/rust-security.yml",
     ".github/workflows/v4-metadata-recovery.yml",
 ];
 
@@ -295,20 +296,19 @@ fn validate_setup_use(job: &str, path: &Path) -> Result<()> {
         .find(|index| lines[*index].starts_with("      - name:"))
         .unwrap_or(lines.len());
     let setup_fields = step_fields(&lines, step_start, step_end)?;
-    let is_supply_chain_job = job.lines().any(|line| line.trim() == "supply_chain:");
+    let is_rust_security_job = job.lines().any(|line| line.trim() == "rust_security:");
     let setup_id = lines[step_start..step_end]
         .iter()
         .find_map(|line| line.trim().strip_prefix("id:").map(str::trim));
     let setup_condition = lines[step_start..step_end]
         .iter()
         .find_map(|line| line.trim().strip_prefix("if:").map(str::trim));
-    const SUPPLY_CHAIN_RUST_SETUP_IF: &str =
-        "${{ !cancelled() && steps.checkout.outcome == 'success' }}";
-    if (is_supply_chain_job && setup_id != Some("setup_rust"))
-        || (!is_supply_chain_job && setup_id.is_some())
-        || (is_supply_chain_job && setup_condition != Some(SUPPLY_CHAIN_RUST_SETUP_IF))
-        || (!is_supply_chain_job && setup_condition.is_some())
-        || (setup_fields.contains("if") != is_supply_chain_job)
+    const RUST_SECURITY_SETUP_IF: &str = "${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' }}";
+    if (is_rust_security_job && setup_id != Some("setup_rust"))
+        || (!is_rust_security_job && setup_id.is_some())
+        || (is_rust_security_job && setup_condition != Some(RUST_SECURITY_SETUP_IF))
+        || (!is_rust_security_job && setup_condition.is_some())
+        || (setup_fields.contains("if") != is_rust_security_job)
     {
         return contract_error(format!(
             "{} Rust setup step has an unexpected id or prerequisite condition",
@@ -369,8 +369,8 @@ fn exact_checkout_position(job: &str, path: &Path, id: &str) -> Result<usize> {
     let checkout_id = lines[step_start..step_end]
         .iter()
         .find_map(|line| line.trim().strip_prefix("id:").map(str::trim));
-    if (id == "supply_chain" && checkout_id != Some("checkout"))
-        || (id != "supply_chain" && checkout_id.is_some())
+    if (id == "rust_security" && checkout_id != Some("checkout"))
+        || (id != "rust_security" && checkout_id.is_some())
     {
         return contract_error(format!(
             "{} job {id} has an unexpected checkout step id",
@@ -385,7 +385,9 @@ fn exact_checkout_position(job: &str, path: &Path, id: &str) -> Result<usize> {
     if refs.len() != 1
         || !matches!(
             refs[0],
-            "${{ github.sha }}" | "${{ github.event.pull_request.head.sha || github.sha }}"
+            "${{ github.sha }}"
+                | "${{ github.event.pull_request.head.sha || github.sha }}"
+                | "${{ inputs.source_sha }}"
         )
     {
         return contract_error(format!(
@@ -421,8 +423,18 @@ fn validate_workflow_source(source: &str, path: &Path) -> Result<usize> {
         let has_action = job.matches(LOCAL_SETUP).count();
         let rust_consumer = is_rust_consumer(&job);
         let expected_non_rust = match path.to_string_lossy().replace('\\', "/").as_str() {
-            ".github/workflows/ci.yml" => {
-                ["desktop_web", "site", "status", "deploy_pages"].contains(&id.as_str())
+            ".github/workflows/ci.yml" => [
+                "rust_security",
+                "desktop_security",
+                "site_security",
+                "desktop_web",
+                "site",
+                "status",
+                "deploy_pages",
+            ]
+            .contains(&id.as_str()),
+            ".github/workflows/release-v4.yml" => {
+                ["rust_security", "desktop_security"].contains(&id.as_str())
             }
             ".github/workflows/v4-metadata-recovery.yml" => id == "validate",
             _ => false,
@@ -558,7 +570,7 @@ fn validate_repository(root: &Path) -> Result<usize> {
             Path::new(relative),
         )?;
     }
-    validate_cache_keys(&fs::read_to_string(root.join(WORKFLOWS[0]))?)?;
+    validate_cache_keys(&fs::read_to_string(root.join(WORKFLOWS[2]))?)?;
     validate_resolver_test_wiring(root, &fs::read_to_string(root.join(WORKFLOWS[0]))?)?;
 
     for entry in WalkDir::new(root.join(".github/workflows")).follow_links(false) {

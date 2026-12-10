@@ -133,19 +133,20 @@ fn rejects_missing_or_ambiguous_setup_and_stale_selection() {
 }
 
 #[test]
-fn accepts_only_the_checkout_guarded_supply_chain_rust_setup() {
+fn accepts_only_the_checkout_guarded_rust_security_setup() {
     let valid = VALID_WORKFLOW
-        .replace("jobs:\n  check:", "jobs:\n  supply_chain:")
+        .replace("jobs:\n  check:", "jobs:\n  rust_security:")
         .replace(
             "      - name: Checkout\n",
             "      - name: Checkout\n        id: checkout\n",
         )
         .replace(
             "      - name: Rust setup\n",
-            "      - name: Rust setup\n        id: setup_rust\n        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}\n",
+            "      - name: Rust setup\n        id: setup_rust\n        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' }}\n",
         );
-    validate_workflow_source(&valid, Path::new(".github/workflows/ci.yml"))
-        .expect("the supply-chain Rust setup is guarded by successful checkout and cancellation");
+    validate_workflow_source(&valid, Path::new(".github/workflows/ci.yml")).expect(
+        "the reusable Rust security setup is guarded by successful checkout and cancellation",
+    );
 
     let wrong_condition = valid.replace(
         "!cancelled() && steps.checkout.outcome == 'success'",
@@ -153,13 +154,13 @@ fn accepts_only_the_checkout_guarded_supply_chain_rust_setup() {
     );
     assert_rejected(
         validate_workflow_source(&wrong_condition, Path::new(".github/workflows/ci.yml")),
-        "supply-chain Rust setup must check its explicit checkout prerequisite",
+        "Rust security setup must check its explicit checkout prerequisite",
     );
 
     let missing_checkout_id = valid.replace("        id: checkout\n", "");
     assert_rejected(
         validate_workflow_source(&missing_checkout_id, Path::new(".github/workflows/ci.yml")),
-        "supply-chain checkout must expose its stable outcome id",
+        "Rust security checkout must expose its stable outcome id",
     );
 }
 

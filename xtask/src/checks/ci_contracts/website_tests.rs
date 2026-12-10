@@ -108,12 +108,28 @@ fn website_artifact_and_required_status_contracts_fail_closed() {
         let status = &ci[status_start..status_end];
         website_required_status_contract(status)
             .unwrap_or_else(|error| panic!("{line_endings} required status contract: {error}"));
+        website_pages_deploy_contract(&ci)
+            .unwrap_or_else(|error| panic!("{line_endings} Pages deployment contract: {error}"));
         let disabled_gate = status.replace(
             "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
             "echo skipped",
         );
         assert_ne!(disabled_gate, status, "{line_endings}");
         assert!(website_required_status_contract(&disabled_gate).is_err());
+
+        let missing_site_security = ci.replace(
+            "needs.site_security.result == 'success' &&\n      needs.site.result == 'success'",
+            "needs.site.result == 'success'",
+        );
+        assert_ne!(missing_site_security, ci, "{line_endings}");
+        assert!(website_pages_deploy_contract(&missing_site_security).is_err());
+
+        let unbound_artifact_source = ci.replace(
+            "EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}",
+            "EXPECTED_SOURCE_SHA: ${{ github.sha }}",
+        );
+        assert_ne!(unbound_artifact_source, ci, "{line_endings}");
+        assert!(website_pages_deploy_contract(&unbound_artifact_source).is_err());
     }
 }
 
@@ -142,5 +158,16 @@ fn pages_recovery_contract_rejects_missing_seo_duplicate_build_and_bad_artifact(
         let missing_gate = pages.replace("needs: build", "needs: []");
         assert_ne!(missing_gate, pages, "{line_endings}");
         assert!(website_recovery_workflow_contract(&missing_gate).is_err());
+
+        let missing_security = pages.replace("needs: website_security", "needs: []");
+        assert_ne!(missing_security, pages, "{line_endings}");
+        assert!(website_recovery_workflow_contract(&missing_security).is_err());
+
+        let missing_main_guard = pages.replace(
+            "test \"$GITHUB_REF\" = \"refs/heads/main\" || { echo \"Manual Pages recovery requires canonical main\" >&2; exit 1; }",
+            "true",
+        );
+        assert_ne!(missing_main_guard, pages, "{line_endings}");
+        assert!(website_recovery_workflow_contract(&missing_main_guard).is_err());
     }
 }

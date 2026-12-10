@@ -99,7 +99,9 @@ harness environment or forward commands.
   informational warnings remain visible under the existing severity policy.
 - Install the pinned Cargo Audit 0.22.2 and Cargo Vet 0.10.2 with locked installs
   for local `cargo xtask check all`; local Rust dependency validation runs both.
-  Hosted CI uses the same Rust tools and also scans both Bun lockfiles with OSV.
+  Hosted CI runs those tools in the Rust workspace security job. The pinned OSV
+  Scanner action runs separately against the desktop and website lockfiles in
+  their owning security jobs.
 - Retain Cargo Vet and existing exemptions until a replacement policy and its
   evidence are reviewed. Do not add exemptions merely to make CI green.
 - Review advisory reachability for Windows product and Linux tooling separately.

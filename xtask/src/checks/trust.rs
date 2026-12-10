@@ -269,18 +269,29 @@ pub(super) fn v4_trust_material_contract(root: &Path) -> Result<()> {
             "fixture updater must not use compile-time roots or port environment inputs".into(),
         );
     }
-    if ci.matches("cargo install cargo-vet").count() != 1 {
-        return Err("CI must install cargo-vet exactly once in the supply-chain job".into());
+    let rust_security =
+        fs::read_to_string(root.join(".github/workflows/rust-security.yml"))?.replace("\r\n", "\n");
+    if rust_security.matches("cargo install cargo-audit").count() != 1
+        || rust_security.matches("cargo install cargo-vet").count() != 1
+        || rust_security.contains("osv-scanner-action")
+    {
+        return Err("Rust security workflow must keep one independent Audit and Vet installation and no JavaScript scanner".into());
     }
-    if ci
+    let javascript_security =
+        fs::read_to_string(root.join(".github/workflows/javascript-security.yml"))?
+            .replace("\r\n", "\n");
+    if javascript_security
         .matches("google/osv-scanner-action/osv-scanner-action@")
         .count()
         != 1
+        || !javascript_security.contains("desktop) lockfile=\"apps/desktop/bun.lock\"")
+        || !javascript_security.contains("site) lockfile=\"apps/website/bun.lock\"")
+        || !javascript_security
+            .contains("--lockfile=./${{ steps.source_identity.outputs.lockfile }}")
+        || javascript_security.contains("setup-rust-pinned")
+        || javascript_security.contains("cargo install")
     {
-        return Err("CI must run exactly one pinned OSV-Scanner action".into());
-    }
-    if !ci.contains("--lockfile=./apps/desktop/bun.lock") {
-        return Err("CI OSV-Scanner must audit the desktop Bun lockfile".into());
+        return Err("JavaScript security workflow must run one pinned OSV scan against exactly its selected owning lockfile, without Rust setup".into());
     }
 
     let verifier = fs::read_to_string(root.join("scripts/verify_v4_authenticode.ps1"))?;

@@ -99,7 +99,7 @@ fn linux_process_runtime_contract(
 
     let job = ci
         .split_once("  linux_process_runtime:")
-        .and_then(|(_, body)| body.split_once("\n  supply_chain:"))
+        .and_then(|(_, body)| body.split_once("\n  rust_security:"))
         .map(|(job, _)| job)
         .ok_or("CI is missing the hosted Linux production subprocess job")?;
     for marker in [
