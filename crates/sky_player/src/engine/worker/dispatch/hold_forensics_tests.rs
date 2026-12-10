@@ -16,7 +16,7 @@ fn observe(
 ) {
     forensics.observe_packet_result(
         packet,
-        17,
+        Some(17),
         QpcTicks::from_raw(target_qpc),
         QpcTicks::from_raw(pre_call_qpc),
         QpcTicks::from_raw(completion_qpc),
@@ -217,7 +217,7 @@ fn up_start_below_down_completion_hold_floor_is_a_forensics_anomaly() {
     let anomaly = forensics.latest_anomaly_for_test().expect("hold anomaly");
     assert_eq!(anomaly.kind, 9);
     assert_eq!(anomaly.slot, 0);
-    assert_eq!(anomaly.source_action_index, 17);
+    assert_eq!(anomaly.source_action_index, Some(17));
     assert_eq!(anomaly.mask, 1);
     assert_eq!(anomaly.target_ticks, 120);
     assert_eq!(anomaly.observed_ticks, 124);
@@ -248,7 +248,7 @@ fn anomaly_ring_overwrite_scalar_counts_test_only_detail_eviction() {
     assert_eq!(metrics.production_anomaly_ring_overwrite_count, 1);
     let anomaly = forensics.latest_anomaly_for_test().expect("latest anomaly");
     assert_eq!(anomaly.kind, 4);
-    assert_eq!(anomaly.source_action_index, 17);
+    assert_eq!(anomaly.source_action_index, Some(17));
 }
 
 #[test]

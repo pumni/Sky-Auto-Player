@@ -125,8 +125,6 @@ pub mod observer_test_hooks {
 
 use parking_lot::Mutex;
 use sky_dispatch_core::clock::PlaybackClockState;
-#[cfg(any(test, feature = "test-support"))]
-pub use sky_dispatch_core::executor::{DispatchExecutor, DispatchTimingWindow};
 use sky_dispatch_core::time::{DurationTicks, TimelineTicks};
 use sky_dispatch_win32::clock::{QpcClock, QpcTicks, qpc_frequency_checked};
 use sky_dispatch_win32::cpu::{current_process_cpu_time_us, current_thread_cpu_time_us};

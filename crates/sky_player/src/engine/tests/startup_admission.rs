@@ -2654,12 +2654,17 @@ fn actual_b_worker_timestamp_hook_records_up_only_sender_provenance() {
     assert_eq!(session.snapshot().outcome.as_deref(), Some("finished"));
     assert_eq!(hook.down_sender_attempt_count(), 1);
 
-    let (sender_start, authored_target, packet_not_before) = hook
+    let evidence = hook
         .up_only_sender_attempt_evidence()
         .expect("Up-only sender timing evidence");
-    let sender_start = sender_start.expect("sender measured pre-call QPC");
-    assert!(packet_not_before >= authored_target);
-    assert!(sender_start >= packet_not_before);
+    let sender_start = evidence
+        .sender_start_qpc_ticks
+        .expect("sender measured pre-call QPC");
+    let authored_target = evidence
+        .authored_target_qpc_ticks
+        .expect("nominal Up target projected for this run");
+    assert!(evidence.packet_not_before_qpc_ticks >= authored_target);
+    assert!(sender_start >= evidence.packet_not_before_qpc_ticks);
 }
 
 #[test]

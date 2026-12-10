@@ -296,6 +296,15 @@ fn large_recommendation_input(generation: u64, settings_fingerprint: &str) -> Na
     prepared.schedule.playback_duration_us = duration_us;
     prepared.schedule.source_duration_us = duration_us;
     prepared.schedule.chords = chords;
+    prepared.schedule.note_count = PAIR_COUNT as usize;
+    prepared.schedule.deduplicated_note_count = PAIR_COUNT as usize;
+    prepared.schedule.duplicate_note_count = 0;
+    prepared.schedule.impossible_same_key_repeats = 0;
+    prepared.schedule.max_polyphony = 1;
+    prepared.schedule.shortest_same_key_interval_us = Some(40_000);
+    prepared.schedule.min_same_key_slack_us = Some(40_000 - prepared.schedule.hold_us);
+    prepared.schedule.same_key_repeat_count = (PAIR_COUNT - 1) as usize;
+    prepared.schedule.zero_slack_repeat_count = 0;
     prepared
 }
 
@@ -622,8 +631,8 @@ fn recommendation_capacity_failure_keeps_only_runnable_proceed_and_dry_run() {
 
 #[cfg(feature = "tauri-test")]
 #[test]
-fn recommended_advisory_uses_canonical_generation_data_for_each_variant() {
-    use crate::commands::{PlaybackDecision, TimingAdvisoryStatus};
+fn recommended_nominal_summary_uses_canonical_generation_data_for_each_variant() {
+    use crate::commands::{NominalTimingStatus, PlaybackDecision};
 
     let settings = sky_app_core::settings::ApplicationSettings::default();
     let fingerprint = super::settings_fingerprint(&settings).expect("settings fingerprint");
@@ -644,23 +653,21 @@ fn recommended_advisory_uses_canonical_generation_data_for_each_variant() {
         .iter()
         .find(|variant| variant.decision == PlaybackDecision::Proceed)
         .expect("Proceed DTO");
-    let proceed_advisory = proceed.timing_advisory.as_ref().expect("Proceed advisory");
-    assert_eq!(proceed_advisory.status, TimingAdvisoryStatus::Analyzed);
+    let proceed_timing = &proceed.nominal_timing;
+    assert_eq!(proceed_timing.status, NominalTimingStatus::Analyzed);
+    assert_eq!(proceed_timing.generation_count, Some(25_001));
+    assert_eq!(proceed_timing.same_key_repeat_count, 25_000);
+    assert!(!proceed_timing.dry_run_is_hypothetical);
 
     let recommended = result
         .variants
         .iter()
         .find(|variant| variant.decision == PlaybackDecision::UseRecommended)
         .expect("recommended DTO remains publishable");
-    let recommended_advisory = recommended
-        .timing_advisory
-        .as_ref()
-        .expect("recommended advisory");
-    assert_eq!(recommended_advisory.status, TimingAdvisoryStatus::Analyzed);
-    assert_eq!(
-        recommended_advisory.plan_fingerprint,
-        recommended.plan_fingerprint
-    );
+    let recommended_timing = &recommended.nominal_timing;
+    assert_eq!(recommended_timing.status, NominalTimingStatus::Analyzed);
+    assert_eq!(recommended_timing.generation_count, Some(1));
+    assert_eq!(recommended_timing.hold_us, recommended_policy.min_hold_us);
     assert_eq!(recommended.config.hold_frames, 1.25);
     assert_eq!(recommended.config.tempo_scale, 0.9);
 }
@@ -782,12 +789,12 @@ fn prepare_publishes_a_plan_that_moves_into_fresh_runtime_state() {
 }
 
 #[test]
-fn generation_advisory_does_not_block_large_physical_preparation() {
+fn nominal_summary_does_not_block_large_physical_preparation() {
     use sky_app_core::song::OnsetChord;
 
     const PAIR_COUNT: u64 = 25_001;
     let service = NativePlaybackService::new(ActivityCoordinator::default());
-    let mut prepared = input(1, "advisory-over-limit");
+    let mut prepared = input(1, "nominal-summary-large-plan");
     let chords = (0..PAIR_COUNT)
         .map(|index| OnsetChord {
             at_us: index * 40_000,
@@ -799,10 +806,19 @@ fn generation_advisory_does_not_block_large_physical_preparation() {
     prepared.schedule.playback_duration_us = duration_us;
     prepared.schedule.source_duration_us = duration_us;
     prepared.schedule.chords = chords;
+    prepared.schedule.note_count = PAIR_COUNT as usize;
+    prepared.schedule.deduplicated_note_count = PAIR_COUNT as usize;
+    prepared.schedule.duplicate_note_count = 0;
+    prepared.schedule.impossible_same_key_repeats = 0;
+    prepared.schedule.max_polyphony = 1;
+    prepared.schedule.shortest_same_key_interval_us = Some(40_000);
+    prepared.schedule.min_same_key_slack_us = Some(40_000 - prepared.schedule.hold_us);
+    prepared.schedule.same_key_repeat_count = (PAIR_COUNT - 1) as usize;
+    prepared.schedule.zero_slack_repeat_count = 0;
 
     let result = service
         .prepare(prepared)
-        .expect("advisory limit does not reject a valid physical plan");
+        .expect("large valid physical plan remains preparable");
     let prepared_id = result.prepared_id.expect("prepared identity");
     let variant_dto = result
         .variants
@@ -810,12 +826,12 @@ fn generation_advisory_does_not_block_large_physical_preparation() {
         .find(|variant| variant.decision == crate::commands::PlaybackDecision::Proceed)
         .expect("physical Proceed variant");
     assert_eq!(
-        variant_dto
-            .timing_advisory
-            .as_ref()
-            .expect("advisory result")
-            .status,
-        crate::commands::TimingAdvisoryStatus::Analyzed
+        variant_dto.nominal_timing.status,
+        crate::commands::NominalTimingStatus::Analyzed
+    );
+    assert_eq!(
+        variant_dto.nominal_timing.generation_count,
+        Some(PAIR_COUNT)
     );
     let cache = service.prepared.lock().expect("prepared cache");
     let record = cache
@@ -946,7 +962,7 @@ fn shutdown_after_prepare_materialization_before_publication_discards_plan() {
 }
 
 #[test]
-fn newer_prepare_cancels_old_analysis_without_clearing_new_owner() {
+fn newer_prepare_cancels_old_before_publication_without_clearing_new_owner() {
     let service = Arc::new(NativePlaybackService::new(ActivityCoordinator::default()));
     let (started, started_rx) = mpsc::channel();
     let (continue_old, continue_old_rx) = mpsc::channel();
@@ -1014,8 +1030,8 @@ fn superseding_request_before_cache_commit_cannot_publish_or_return_old_plan() {
     let old = thread::spawn(move || old_service.prepare(input(1, "settings-a")));
     entered.wait();
 
-    // The old request has completed model work and is paused immediately
-    // before the atomic final check plus cache insertion.
+    // The old request has completed plan and summary preparation and is paused
+    // immediately before the atomic source check plus cache insertion.
     let latest = service
         .prepare(input(1, "settings-a"))
         .expect("newer request publishes");
@@ -1034,16 +1050,16 @@ fn superseding_request_before_cache_commit_cannot_publish_or_return_old_plan() {
 }
 
 #[test]
-fn settings_invalidation_while_model_is_queued_cancels_stale_publication() {
+fn settings_invalidation_while_publication_is_queued_cancels_stale_prepare() {
     let service = Arc::new(NativePlaybackService::new(ActivityCoordinator::default()));
     let entered = Arc::new(Barrier::new(2));
     let release = Arc::new(Barrier::new(2));
     let entered_hook = Arc::clone(&entered);
     let release_hook = Arc::clone(&release);
     *service
-        .prepare_before_model_test_hook
+        .prepare_before_publication_test_hook
         .lock()
-        .expect("model hook") = Some(Arc::new(move || {
+        .expect("publication hook") = Some(Arc::new(move || {
         entered_hook.wait();
         release_hook.wait();
     }));
@@ -1071,16 +1087,16 @@ fn settings_invalidation_while_model_is_queued_cancels_stale_publication() {
 }
 
 #[test]
-fn catalog_generation_invalidation_cancels_outstanding_prepare_and_keeps_new_generation() {
+fn catalog_generation_invalidation_before_publication_keeps_new_generation() {
     let service = Arc::new(NativePlaybackService::new(ActivityCoordinator::default()));
     let entered = Arc::new(Barrier::new(2));
     let release = Arc::new(Barrier::new(2));
     let entered_hook = Arc::clone(&entered);
     let release_hook = Arc::clone(&release);
     *service
-        .prepare_before_model_test_hook
+        .prepare_before_publication_test_hook
         .lock()
-        .expect("model hook") = Some(Arc::new(move || {
+        .expect("publication hook") = Some(Arc::new(move || {
         entered_hook.wait();
         release_hook.wait();
     }));

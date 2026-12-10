@@ -22,7 +22,11 @@ fn make_executor(chords: &[(u32, u64, &[u16])], allowed: &[u16], hold_us: u64) -
 fn empty_plan_finishes_immediately_with_zero_work() {
     let exec = make_executor(&[], &[0x15], 16_667);
     assert!(!exec.has_physical_work());
-    assert_eq!(exec.evaluate(TimelineTicks::ZERO), DispatchAction::Finished);
+    assert_eq!(
+        exec.evaluate_at(QpcTicks::ZERO, QpcTicks::ZERO)
+            .expect("empty plan evaluation"),
+        DispatchDecision::Finished
+    );
     assert!(exec.is_finished(TimelineTicks::ZERO));
     exec.check_invariants().unwrap();
 }
@@ -32,18 +36,20 @@ fn fifteen_key_chord_activates_and_releases_all_slots() {
     let allowed: Vec<u16> = (0..MAX_KEYS).map(|i| 0x15 + i as u16).collect();
     let mut exec = make_executor(&[(0, 500, &allowed)], &allowed, 16_667);
     assert_eq!(
-        exec.evaluate(TimelineTicks::from_raw(0)),
-        DispatchAction::Wait {
-            deadline_ticks: TimelineTicks::from_raw(500),
+        exec.evaluate_at(QpcTicks::ZERO, QpcTicks::ZERO)
+            .expect("before-onset evaluation"),
+        DispatchDecision::Wait {
+            deadline_qpc: QpcTicks::from_raw(500),
         }
     );
-    let DispatchAction::Send {
-        up_mask: 0,
-        down_chord: Some(chord),
-    } = exec.evaluate(TimelineTicks::from_raw(500))
+    let DispatchDecision::Send(intent) = exec
+        .evaluate_at(QpcTicks::from_raw(500), QpcTicks::ZERO)
+        .expect("onset evaluation")
     else {
         panic!("expected 15-key Down");
     };
+    assert_eq!(intent.up_mask(), 0);
+    let chord = intent.down_chord().expect("selected Down chord");
     assert_eq!(chord.key_mask, ALL_KEYS_MASK);
     exec.on_send_completed(0, ALL_KEYS_MASK, TimelineTicks::from_raw(520))
         .unwrap();
@@ -52,21 +58,27 @@ fn fifteen_key_chord_activates_and_releases_all_slots() {
 
     let release_at = TimelineTicks::from_raw(520 + 16_667);
     assert_eq!(
-        exec.evaluate(TimelineTicks::from_raw(520 + 16_666)),
-        DispatchAction::Wait {
-            deadline_ticks: release_at,
+        exec.evaluate_at(QpcTicks::from_raw(520 + 16_666), QpcTicks::ZERO)
+            .expect("before-release evaluation"),
+        DispatchDecision::Wait {
+            deadline_qpc: QpcTicks::from_raw(release_at.as_u64()),
         }
     );
-    assert_eq!(
-        exec.evaluate(release_at),
-        DispatchAction::Send {
-            up_mask: ALL_KEYS_MASK,
-            down_chord: None,
-        }
-    );
+    let DispatchDecision::Send(intent) = exec
+        .evaluate_at(QpcTicks::from_raw(release_at.as_u64()), QpcTicks::ZERO)
+        .expect("release evaluation")
+    else {
+        panic!("expected 15-key Up");
+    };
+    assert_eq!(intent.up_mask(), ALL_KEYS_MASK);
+    assert_eq!(intent.down_chord(), None);
     exec.on_send_completed(ALL_KEYS_MASK, 0, release_at)
         .unwrap();
-    assert_eq!(exec.evaluate(release_at), DispatchAction::Finished);
+    assert_eq!(
+        exec.evaluate_at(QpcTicks::from_raw(release_at.as_u64()), QpcTicks::ZERO)
+            .expect("post-release evaluation"),
+        DispatchDecision::Finished
+    );
     assert_eq!(exec.accounting().released, 15);
     exec.check_invariants().unwrap();
 }
@@ -133,13 +145,14 @@ fn independent_up_is_never_delayed_to_batch_with_future_down() {
     exec.on_send_completed(0, 1, TimelineTicks::ZERO).unwrap();
     // At 16_667, key 0's Up is due while key 1's Down is not due until 17_000.
     // Must emit Up immediately (D5: never delay an eligible Up to batch with future Down).
-    assert_eq!(
-        exec.evaluate(TimelineTicks::from_raw(16_667)),
-        DispatchAction::Send {
-            up_mask: 1,
-            down_chord: None,
-        }
-    );
+    let DispatchDecision::Send(intent) = exec
+        .evaluate_at(QpcTicks::from_raw(16_667), QpcTicks::ZERO)
+        .expect("due Up evaluation")
+    else {
+        panic!("eligible Up must dispatch without waiting for future Down");
+    };
+    assert_eq!(intent.up_mask(), 1);
+    assert_eq!(intent.down_chord(), None);
 }
 
 #[test]
@@ -168,23 +181,26 @@ fn diagnostic_nominal_up_preserves_exact_ceil_rounding_at_nonintegral_qpc_and_la
     //    diagnostic nominal_up_offset_ticks = ceil((2 + 2) * 3.58) = 15.
     exec.on_send_completed_at(0, 1, QpcTicks::from_raw(1_008))
         .expect("timely Down commit");
-    let timings = exec.up_slot_timings(1);
+    let timings = exec.up_slot_timings(1).expect("strict Up timings");
     assert_eq!(timings.len(), 1);
     assert_eq!(
         timings[0].nominal_up_offset_ticks,
         TimelineTicks::from_raw(15)
     );
     assert_eq!(timings[0].release_not_before_qpc, QpcTicks::from_raw(1_016));
-    let DispatchDecision::Send {
-        up_mask: 1,
-        up_summary: Some(summary),
-        ..
-    } = exec
+    let DispatchDecision::Send(intent) = exec
         .evaluate_at(QpcTicks::from_raw(1_016), epoch)
         .expect("evaluate summary")
     else {
-        panic!("expected due Up send with summary");
+        panic!("expected due Up send");
     };
+    assert_eq!(intent.up_mask(), 1);
+    let summary = exec
+        .capture_send_diagnostics(intent, epoch)
+        .expect("diagnostics")
+        .send
+        .up_summary
+        .expect("Up summary");
     assert_eq!(summary.authored_target_qpc, QpcTicks::from_raw(1_015));
     assert_eq!(summary.musical_up_not_before_qpc, QpcTicks::from_raw(1_016));
     assert_eq!(summary.hold_floor_mask, 1);
@@ -197,7 +213,9 @@ fn diagnostic_nominal_up_preserves_exact_ceil_rounding_at_nonintegral_qpc_and_la
     exec_late
         .on_send_completed_at(0, 1, QpcTicks::from_raw(1_100))
         .expect("late Down commit");
-    let late_timings = exec_late.up_slot_timings(1);
+    let late_timings = exec_late
+        .up_slot_timings(1)
+        .expect("strict late Up timings");
     assert_eq!(
         late_timings[0].nominal_up_offset_ticks,
         TimelineTicks::from_raw(15)
@@ -206,6 +224,49 @@ fn diagnostic_nominal_up_preserves_exact_ceil_rounding_at_nonintegral_qpc_and_la
         late_timings[0].release_not_before_qpc,
         QpcTicks::from_raw(1_108)
     );
+}
+
+#[test]
+fn checked_send_diagnostic_capture_rejects_structural_slot_and_floor_mismatches() {
+    let mut exec = make_executor(&[(7, 0, &[0x15])], &[0x15], 16_667);
+    let epoch = QpcTicks::from_raw(1_000);
+    exec.on_send_completed_at(0, 1, epoch)
+        .expect("commit active Down");
+    let due = exec
+        .slot_release_not_before_qpc(0)
+        .expect("active slot floor");
+    let DispatchDecision::Send(intent) = exec.evaluate_at(due, epoch).expect("select Up intent")
+    else {
+        panic!("expected Up intent");
+    };
+
+    let mut invalid_mask = intent;
+    invalid_mask.up_mask = 1 << MAX_KEYS;
+    assert!(matches!(
+        exec.capture_send_diagnostics(invalid_mask, epoch),
+        Err(DispatchSendDiagnosticsError::Structural(error)) if error.contains("out-of-range")
+    ));
+
+    let mut stale_floor = intent;
+    stale_floor.up_not_before_qpc = Some(QpcTicks::from_raw(due.as_u64() + 1));
+    assert!(matches!(
+        exec.capture_send_diagnostics(stale_floor, epoch),
+        Err(DispatchSendDiagnosticsError::Structural(error)) if error.contains("release floors")
+    ));
+
+    let mut invalid_origin = exec.clone();
+    invalid_origin.active_slot_chord_index[0] = usize::MAX;
+    assert!(matches!(
+        invalid_origin.capture_send_diagnostics(intent, epoch),
+        Err(DispatchSendDiagnosticsError::Structural(error)) if error.contains("no source chord")
+    ));
+
+    exec.on_send_completed_at(1, 0, due)
+        .expect("release scheduler generation while keeping the copied intent stale");
+    assert!(matches!(
+        exec.capture_send_diagnostics(intent, epoch),
+        Err(DispatchSendDiagnosticsError::Structural(error)) if error.contains("inactive slot")
+    ));
 }
 
 #[test]
@@ -220,14 +281,10 @@ fn fifteen_slots_distinct_deadlines_release_in_order_without_starvation() {
     // Activate all 15 slots at staggered completion times (each 1_000 ticks apart).
     for i in 0..MAX_KEYS {
         let now = QpcTicks::from_raw(100_000 + (i as u64) * 1_000);
-        let DispatchDecision::Send {
-            up_mask: 0,
-            down_chord: Some(chord),
-            ..
-        } = exec.evaluate_at(now, epoch).expect("eval")
-        else {
+        let DispatchDecision::Send(intent) = exec.evaluate_at(now, epoch).expect("eval") else {
             panic!("expected Down for slot {i}");
         };
+        let chord = intent.down_chord().expect("Down chord");
         assert_eq!(chord.key_mask, 1u16 << i);
         exec.on_send_completed_at(0, chord.key_mask, now)
             .expect("commit Down");
@@ -244,14 +301,12 @@ fn fifteen_slots_distinct_deadlines_release_in_order_without_starvation() {
                 deadline_qpc: deadline,
             }
         );
-        let DispatchDecision::Send {
-            up_mask,
-            down_chord: None,
-            ..
-        } = exec.evaluate_at(deadline, epoch).expect("release")
+        let DispatchDecision::Send(intent) = exec.evaluate_at(deadline, epoch).expect("release")
         else {
             panic!("expected Up for slot {i}");
         };
+        let up_mask = intent.up_mask();
+        assert!(intent.down_chord().is_none());
         assert_eq!(up_mask, 1u16 << i);
         exec.on_send_completed_at(up_mask, 0, deadline)
             .expect("commit Up");
@@ -404,7 +459,7 @@ fn prepared_nominal_up_exact_rounding_at_10mhz_and_3579545hz_and_compact_layout(
 }
 
 #[test]
-fn epoch_overflow_during_send_timing_projection_fails_closed() {
+fn epoch_overflow_during_optional_up_projection_does_not_block_execution_intent() {
     let freq = NonZeroU64::new(1_000_000).expect("1 MHz");
     let plan = build_onset_plan(
         &[OnsetChordInput {
@@ -423,10 +478,25 @@ fn epoch_overflow_during_send_timing_projection_fails_closed() {
     // while epoch + nominal_up_offset_ticks (near_max_epoch + 10_000) overflows u64.
     exec.on_send_completed_at(0, 1, QpcTicks::from_raw(u64::MAX - 20_000))
         .expect("Down commit fits u64");
-    let err = exec
+    let intent = match exec
         .evaluate_at(QpcTicks::from_raw(u64::MAX - 5_000), near_max_epoch)
-        .expect_err("epoch + nominal_up_offset_ticks overflow must fail closed");
-    assert!(matches!(err, TimeArithmeticError::Overflow));
+        .expect("execution selection does not require nominal Up attribution")
+    {
+        DispatchDecision::Send(intent) => intent,
+        other => panic!("expected due Up execution intent, got {other:?}"),
+    };
+    assert_eq!(intent.up_mask(), 1);
+    assert_eq!(
+        intent.up_not_before_qpc(),
+        Some(QpcTicks::from_raw(u64::MAX - 10_000))
+    );
+    let err = exec
+        .capture_send_diagnostics(intent, near_max_epoch)
+        .expect_err("strict optional projection still reports nominal Up overflow");
+    assert!(matches!(
+        err,
+        DispatchSendDiagnosticsError::NominalTiming(TimeArithmeticError::Overflow)
+    ));
 }
 
 #[test]
@@ -439,13 +509,21 @@ fn compact_active_slot_origin_resets_cleanly_on_cleanup_and_terminal_shutdown() 
     let epoch = QpcTicks::from_raw(1_000);
     exec.on_send_completed_at(0, 0b11, epoch)
         .expect("commit Down");
-    assert_eq!(exec.up_source_action_index(0b11), Some(10));
+    assert_eq!(
+        exec.first_up_source_action_index(0b11)
+            .expect("checked source identity"),
+        Some(10)
+    );
     assert!(exec.active_generation_for_slot(0).is_some());
     assert!(exec.active_generation_for_slot(1).is_some());
 
     assert_eq!(exec.on_verified_cleanup().expect("cleanup"), 2);
     assert_eq!(exec.active_mask(), 0);
-    assert_eq!(exec.up_source_action_index(0b11), None);
+    assert!(
+        exec.first_up_source_action_index(0b11)
+            .expect_err("inactive Up attribution is structural")
+            .contains("inactive slot")
+    );
     assert_eq!(exec.active_generation_for_slot(0), None);
     exec.check_invariants().unwrap();
 

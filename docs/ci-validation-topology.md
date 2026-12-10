@@ -12,13 +12,12 @@ human-readable reason.
 - `.github/workflows/ci.yml` runs for pushes to `main`, pull requests, and
   explicit `workflow_dispatch` requests. It also runs full validation every
   Sunday at 03:17 UTC.
-- A website-affecting `main` push runs the `site` job, packages the validated
-  `apps/website/dist` directory as the Pages artifact, and then runs the automatic
-  Pages deployment after the required status gate succeeds. Website package
-  manifest and lockfile changes stay in the site lane.
+- A website-affecting `main` push runs the site security and validation jobs,
+  packages `apps/website/dist` from the exact validated source, and permits
+  automatic Pages deployment only after both jobs and the aggregate gate succeed.
 - `.github/workflows/pages.yml` is the manual Pages recovery workflow. It is
-  `workflow_dispatch`-only and retains its self-contained checkout, install,
-  build, verification, and deployment path.
+  `workflow_dispatch`-only, requires canonical `main`, and runs the pinned site
+  scan against the exact dispatched SHA before building and deploying.
 - Pull request runs share a workflow-and-PR concurrency group and may cancel an
   older run for the same PR. Manual runs have a unique run-ID group, and only
   PR runs are cancelable.
@@ -38,9 +37,15 @@ The `changes` job projects these classifier outputs:
 - `release_required`: the Windows release-contract lane is required.
 - `signing_proof_required`: the independent unsigned-before-sign test-key proof
   is required.
-- `supply_chain_required`: advisory and dependency-policy checks are required.
+- `rust_security_required`: Cargo Audit and Cargo-vet are required for the Rust
+  workspace.
+- `desktop_security_required`: OSV Scanner is required for the Tauri desktop
+  `apps/desktop/bun.lock` lockfile.
+- `site_security_required`: OSV Scanner is required for the Astro website
+  `apps/website/bun.lock` lockfile.
 - `site_required`: website validation and Pages artifact packaging are
   required.
+- `static_required`: typed classifier output selecting the static gate.
 - `classification_reason`: the human-readable classifier explanation.
 
 The `changes` job installs the pinned Rust toolchain, caches the xtask build,
@@ -59,12 +64,43 @@ validation with an explanation. `workflow_dispatch` and the weekly schedule
 request full validation. Edits to the Rust classifier, its CLI dispatcher, or
 CI control plane also select full validation.
 
-`static_required` is a derived CI projection, not a classifier output. It is
-true for Rust, Desktop, package, updater, or release work, and for the
-existing `static-only` classification. `desktop_required` is the final
-Desktop web/browser meaning; native validation uses the separate
-`desktop_native_required` output. `desktop_e2e_required` remains the
-development-server E2E selector.
+After classification, the `changes` job validates all thirteen Boolean
+selectors as exact lowercase `true` or `false` values. Missing or malformed
+output fails classification; it is never treated as a request to skip work.
+The aggregate gate validates its consumed selectors again after requiring
+`changes` to succeed. It requires each selected job to report exactly `success`
+and each unselected job to report exactly `skipped`.
+
+## Ecosystem security checks
+
+The reusable `rust-security.yml` workflow runs Cargo Audit 0.22.2 and
+Cargo-vet 0.10.2 in one Rust security job. Their setup, preparation, and scan
+steps keep independent prerequisite conditions; a cache miss or failure in one
+tool does not suppress the other. The pinned tool cache remains read-only on
+pull requests and saves only after its own successful scan.
+
+The reusable `javascript-security.yml` workflow runs the official pinned OSV
+Scanner v2.7.0 against exactly one lockfile chosen by its caller. The desktop
+job scans only `apps/desktop/bun.lock`; the site job scans only
+`apps/website/bun.lock`. These jobs do not install Rust or Bun. Every reusable
+security run checks out and verifies the exact source SHA supplied by its
+caller. A selected scan must succeed; an unselected job must report `skipped`.
+Missing, malformed, cancelled, failed, or unexpectedly skipped required proofs
+fail the aggregate gate.
+
+Desktop product changes select both Rust and desktop security. Website changes
+select website security. Rust tooling-only changes select Rust security.
+Mixed paths select the union of their scopes. Shared toolchain changes and
+CI/security control-plane workflow changes select all three security scopes;
+unknown, malformed, unavailable, ambiguous, or empty diffs, manual full
+validation, and the weekly run keep full coverage. These rules apply uniformly;
+there are no PR-specific exemptions.
+
+`static_required` is a typed classifier output. It retains the existing static
+lane selection rule and does not depend on parsing the human-readable
+`classification_reason`. `desktop_required` is the final Desktop web/browser
+meaning; native validation uses the separate `desktop_native_required` output.
+`desktop_e2e_required` remains the development-server E2E selector.
 
 The Linux `static` job installs Go 1.25.0 and actionlint v1.7.12 at pinned
 versions, then validates every `.github/workflows/*.yml` file before running
@@ -73,8 +109,8 @@ fixtures for the read-only CI metrics tool. The Rust release-runner contract
 checks that these pins and the actionlint invocation remain in CI.
 
 Unknown paths, classifier failures, and explicit full validation set every
-lane to true. The new proof lanes remain independent jobs and never consume the
-candidate artifact as a substitute for either proof.
+lane to true. Security jobs are independent and never consume the candidate
+artifact as a substitute for a dependency proof.
 
 The aggregate status remains exactly `Sky Auto Player — required CI gate`.
 It requires every selected validation lane to succeed and permits an unselected
@@ -85,28 +121,25 @@ unselected proof job to report `skipped`.
 
 ## Representative path matrix
 
-| Changed path | Intended major lanes |
-| --- | --- |
-| `README.md` or general `docs/**` | No specialized lane; aggregate status only |
-| `docs/releases/**` (`{tag}.md`) | Release assembly consumes the matching notes file; documentation-only CI classification |
-| `apps/website/**`, `.github/actions/site-validate/**`, `pages.yml` | Site validation and exact Pages artifact packaging, including website dependency changes |
-| `.bun-version`, Rust setup action, shared toolchain resolver | Full validation across all lanes |
-| `apps/desktop/src/**`, React styles/tests on a PR | Desktop web/browser and E2E; no Windows jobs by default, except the Windows integration paths below |
-| Windows integration paths:<br>`apps/desktop/src/bridge/tauriBridge.ts`<br>`apps/desktop/src/bridge/startupTelemetry.ts`<br>`apps/desktop/src/bridge/generated/**`<br>`apps/desktop/src/platform/runtime.ts`<br>`apps/desktop/src/platform/windowControls.ts`<br>`apps/desktop/src/platform/startupWindowReveal.ts`<br>`apps/desktop/src/platform/systemAppearance.ts`<br>`apps/desktop/src/platform/externalLinks.ts`<br>`apps/desktop/src/app/BootstrapGate.tsx`<br>`apps/desktop/src/app/usePackagedSmokeTest.ts`<br>`apps/desktop/src/main.tsx` | Desktop web/browser and E2E plus Windows native and NSIS package qualification |
-| Any `apps/desktop/**` change on a `main` push | Desktop web/browser and E2E plus Windows candidate/package qualification |
-| `apps/desktop/package.json`, `bun.lock` | Desktop web/browser, Windows candidate/package, updater and dependency checks |
-| `apps/desktop/src-tauri/**` production source/config/hooks/resources | Windows native and package qualification; updater lane for updater identity/behavior changes |
-| `supply-chain/**` policy or audit data, `rustfmt.toml`, and unknown root configuration | Full validation, including static/security and supply-chain policy checks |
-| `.cargo/**` configuration | Existing Rust, desktop, package, updater and release lanes plus supply-chain checks |
-| `apps/website/package.json`, `apps/website/bun.lock` | Site validation and supply-chain checks |
-| `xtask/Cargo.toml` | Rust validation and supply-chain checks |
-| NSIS hooks, installer format or packaged payload | Windows package qualification plus signing proof |
-| Shipping `crates/**` source | Rust/native and Windows package qualification; manifest changes also run dependency checks |
-| Signing adapter, updater trust, Authenticode scripts/contracts | Signing proof plus related Rust, updater, package, and release lanes |
-| `.github/workflows/release-v4.yml` | Release contract plus independent signing proof |
-| `ci.yml`, classifier, Rust toolchain pin, unknown path | Full validation across all lanes |
-| Retired root `desktop/**` or `site/**` | Unknown path; fail-closed full validation |
-| Release executable or policy script | Release contract and its selected Windows/security lanes |
+| Changed path or event | Product and validation selection | Security scopes |
+| --- | --- | --- |
+| `README.md` or general `docs/**` outside `docs/releases/**` | No specialized CI lane | None |
+| `docs/releases/**` or release notes | Static contract gate only; release assembly consumes the matching notes file when applicable | None |
+| Website source under `apps/website/**` | Website validation and validated Pages artifact | Website only |
+| `apps/website/package.json`, `apps/website/bun.lock` | Website validation and validated Pages artifact | Website only |
+| `.github/actions/site-validate/**` | Static contract plus website validation and Pages artifact | Website only |
+| `apps/desktop/src/**` on a PR | Desktop web/browser and E2E; Windows jobs remain path-selected | Rust workspace and desktop JavaScript |
+| Windows integration paths:<br>`apps/desktop/src/bridge/tauriBridge.ts`<br>`apps/desktop/src/bridge/startupTelemetry.ts`<br>`apps/desktop/src/bridge/generated/**`<br>`apps/desktop/src/platform/runtime.ts`<br>`apps/desktop/src/platform/windowControls.ts`<br>`apps/desktop/src/platform/startupWindowReveal.ts`<br>`apps/desktop/src/platform/systemAppearance.ts`<br>`apps/desktop/src/platform/externalLinks.ts`<br>`apps/desktop/src/app/BootstrapGate.tsx`<br>`apps/desktop/src/app/usePackagedSmokeTest.ts`<br>`apps/desktop/src/main.tsx` | Desktop web/browser and E2E plus Windows native and NSIS package qualification | Rust workspace and desktop JavaScript |
+| Any `apps/desktop/**` change on a `main` push | Desktop web/browser, E2E, and Windows candidate/package qualification | Rust workspace and desktop JavaScript |
+| `apps/desktop/package.json`, `apps/desktop/bun.lock` | Desktop web/browser, candidate/package, and updater validation | Rust workspace and desktop JavaScript |
+| `apps/desktop/src-tauri/**`, including `src-tauri/Cargo.toml` | Native and package lanes; updater/release lanes remain path-specific | Rust workspace and desktop JavaScript; no site validation |
+| Workspace manifests, `Cargo.lock`, `crates/**`, or `.cargo/**` | Existing Rust, native, package, updater, and release lanes remain selected by path | Rust workspace; desktop JavaScript also runs when the changed path selects desktop product validation |
+| Rust tooling-only change such as `xtask/Cargo.toml` | Rust validation | Rust workspace only |
+| `.config/security_audit_baseline.json` | Rust security policy validation | Rust workspace only |
+| `.bun-version`, `rust-toolchain.toml`, Rust setup action, or shared toolchain resolver | Full existing validation coverage | Rust workspace, desktop JavaScript, and website |
+| `.github/workflows/ci.yml`, security workflows, `pages.yml`, or `release-v4.yml` | CI control-plane or owned release/site validation; existing product gates remain | Rust workspace, desktop JavaScript, and website |
+| Mixed desktop and website changes | Union of desktop and website validation | Rust workspace, desktop JavaScript, and website |
+| Unknown, ambiguous, malformed, or empty diffs; manual full validation; weekly validation | Full fail-closed validation | Rust workspace, desktop JavaScript, and website |
 
 Multi-path changes use the union of their lane requirements. A release note
 does not suppress a lane required by another changed path.
@@ -130,6 +163,15 @@ runtime. New Tauri runtime adapters must be added to the explicit owner set.
 - The site `dist` is built and tested once in the CI `site` job, packaged
   directly from that directory, and deployed as the exact validated Pages
   artifact.
+
+Desktop development E2E and production-bundle smoke use separate Playwright
+result directories under `apps/desktop/test-results`. Playwright retains a
+trace only for failed tests. CI uploads only the failed lane's result directory
+with run, attempt, and lane attribution, for seven days. Uploads do not run on
+success or cancellation. The desktop Playwright config does not produce an
+HTML report, so CI does not claim or upload one. The retained traces and test
+results contain synthetic mock UI data; they exclude credentials, environment
+dumps, installers, signing material, and dependency directories.
 
 Site CI and local builds invoke Bun/Astro directly. The website embeds stable
 download and release history destinations without reading desktop version
@@ -210,6 +252,10 @@ authorization.
   Root failure, unconfirmed cleanup and stream errors fail the command. Bun,
   supply-chain tools, and release, signing and updater process paths keep their
   existing completion rules.
+- Every owned Windows child is created with its primary thread suspended,
+  assigned to its kill-on-close Job Object, and resumed only after the new job
+  reports exactly the root member. Assignment, resume, or bounded startup
+  cleanup failure prevents the command from starting successfully.
 - Run desktop Bun commands from `apps/desktop/`. `bun run dev` starts Vite;
   on Windows, `bun run tauri:dev` starts the native shell around Vite.
 - Run website Bun commands from `apps/website/` with its own frozen lockfile.

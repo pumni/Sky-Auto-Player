@@ -204,7 +204,11 @@ pub(crate) struct TraceTiming {
     pub(crate) target_crossing_qpc_ticks: Option<u64>,
     pub(crate) physical_target_qpc_ticks: Option<u64>,
     pub(crate) physical_not_before_qpc_ticks: Option<u64>,
+    /// Completion-anchored Up floor for packets that contain an Up direction;
+    /// absent on Down-only packets.
     pub(crate) hold_floor_qpc_ticks: Option<u64>,
+    /// Authored Down eligibility floor for packets that contain a Down
+    /// direction; absent on Up-only packets.
     pub(crate) down_not_before_qpc_ticks: Option<u64>,
     pub(crate) previous_sendinput_completion_qpc_ticks: Option<u64>,
     pub(crate) previous_sender_completion_known: bool,

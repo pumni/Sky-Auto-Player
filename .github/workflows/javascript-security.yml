@@ -1,0 +1,147 @@
+name: JavaScript dependency security
+
+on:
+  workflow_call:
+    inputs:
+      ecosystem:
+        description: Lockfile owner to scan
+        required: true
+        type: string
+      source_sha:
+        description: Exact checked-out source to scan
+        required: true
+        type: string
+      require_main:
+        description: Require canonical main for manual Pages recovery
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  javascript_security:
+    name: OSV security scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout exact source
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+          ref: ${{ inputs.source_sha }}
+
+      - name: Verify exact source and select owning lockfile
+        id: source_identity
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          ECOSYSTEM: ${{ inputs.ecosystem }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
+          REQUIRE_MAIN: ${{ inputs.require_main }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "JavaScript security source SHA is missing or malformed" >&2
+            exit 1
+          }
+          actual="$(git rev-parse --verify 'HEAD^{commit}')"
+          [[ "$actual" == "$EXPECTED_SOURCE_SHA" ]] || {
+            echo "JavaScript security checkout does not match its exact source SHA" >&2
+            exit 1
+          }
+          if [[ "$REQUIRE_MAIN" == "true" && "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Manual Pages recovery requires canonical refs/heads/main" >&2
+            exit 1
+          fi
+          case "$ECOSYSTEM" in
+            desktop) lockfile="apps/desktop/bun.lock" ;;
+            site) lockfile="apps/website/bun.lock" ;;
+            *)
+              echo "JavaScript security ecosystem must be desktop or site" >&2
+              exit 1
+              ;;
+          esac
+          test -f "$lockfile"
+          echo "lockfile=$lockfile" >> "$GITHUB_OUTPUT"
+
+      - name: Scan selected lockfile with pinned OSV Scanner
+        id: osv_check
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' }}
+        uses: google/osv-scanner-action/osv-scanner-action@9a96bc4d2b09685b6142bcfe25a3dc17cb2d7347 # v2.7.0
+        with:
+          scan-args: >-
+            --lockfile=./${{ steps.source_identity.outputs.lockfile }}
+
+      - name: Summarize JavaScript security outcome
+        if: ${{ always() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          ECOSYSTEM: ${{ inputs.ecosystem }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          SOURCE_IDENTITY_OUTCOME: ${{ steps.source_identity.outcome }}
+          OSV_OUTCOME: ${{ steps.osv_check.outcome }}
+        run: |
+          set -euo pipefail
+          format_outcome() {
+            case "${1-}" in
+              success|failure|cancelled|skipped) printf '%s' "$1" ;;
+              '') printf 'unavailable (no step outcome)' ;;
+              *) printf 'unavailable (outcome=%q)' "${1:0:80}" ;;
+            esac
+          }
+          printf '%s\n' "- $ECOSYSTEM JavaScript lockfile OSV Scanner v2.7.0: $(format_outcome "${OSV_OUTCOME-}") (checkout=$(format_outcome "${CHECKOUT_OUTCOME-}"); source identity=$(format_outcome "${SOURCE_IDENTITY_OUTCOME-}"))"
+          printf '%s\n' "- $ECOSYSTEM JavaScript lockfile OSV Scanner v2.7.0: $(format_outcome "${OSV_OUTCOME-}") (checkout=$(format_outcome "${CHECKOUT_OUTCOME-}"); source identity=$(format_outcome "${SOURCE_IDENTITY_OUTCOME-}"))" >> "$GITHUB_STEP_SUMMARY"
+
+          require_skipped() {
+            local label="$1"
+            local outcome="$2"
+            if [[ "$outcome" != "skipped" ]]; then
+              printf 'Security check %s ran without its required prerequisite: outcome=%q\n' \
+                "$label" "${outcome:0:80}" >&2
+              return 1
+            fi
+          }
+          if [[ "$JOB_STATUS" == "cancelled" ]]; then
+            exit 0
+          fi
+          case "${CHECKOUT_OUTCOME-}" in
+            failure)
+              require_skipped "source identity" "${SOURCE_IDENTITY_OUTCOME-}"
+              require_skipped "OSV Scanner v2.7.0" "${OSV_OUTCOME-}"
+              ;;
+            success)
+              case "${SOURCE_IDENTITY_OUTCOME-}" in
+                success)
+                  if [[ "${OSV_OUTCOME-}" != "success" && "${OSV_OUTCOME-}" != "failure" ]]; then
+                    printf 'Required security proof OSV Scanner v2.7.0 did not run: outcome=%q\n' \
+                      "${OSV_OUTCOME-}" >&2
+                    exit 1
+                  fi
+                  ;;
+                failure) require_skipped "OSV Scanner v2.7.0" "${OSV_OUTCOME-}" ;;
+                *)
+                  printf 'Exact source identity had an unexpected outcome: %q\n' \
+                    "${SOURCE_IDENTITY_OUTCOME-}" >&2
+                  exit 1
+                  ;;
+              esac
+              ;;
+            cancelled)
+              exit 0
+              ;;
+            *)
+              printf 'Checkout had an unexpected outcome before JavaScript security scan: %q\n' \
+                "${CHECKOUT_OUTCOME-}" >&2
+              exit 1
+              ;;
+          esac

@@ -92,6 +92,572 @@ fn workflow_named_step<'a>(workflow: &'a str, name: &str) -> Result<&'a str> {
     Ok(&tail[..end])
 }
 
+fn workflow_job_between<'a>(workflow: &'a str, job: &str, next_job: &str) -> Result<&'a str> {
+    let start_marker = format!("\n  {job}:\n");
+    let end_marker = format!("\n  {next_job}:\n");
+    let start = workflow
+        .find(&start_marker)
+        .ok_or_else(|| format!("workflow is missing job `{job}`"))?;
+    let end = workflow[start + start_marker.len()..]
+        .find(&end_marker)
+        .map(|offset| start + start_marker.len() + offset)
+        .ok_or_else(|| format!("workflow is missing job boundary `{next_job}` after `{job}`"))?;
+    Ok(&workflow[start..end])
+}
+
+fn workflow_step_run(step: &str, name: &str) -> Result<String> {
+    let marker = "        run: |\n";
+    let start = step
+        .find(marker)
+        .ok_or_else(|| format!("workflow step `{name}` is missing a block run script"))?
+        + marker.len();
+    let mut script = String::new();
+    for line in step[start..].lines() {
+        if line.trim().is_empty() {
+            script.push('\n');
+        } else if let Some(command) = line.strip_prefix("          ") {
+            script.push_str(command);
+            script.push('\n');
+        } else {
+            break;
+        }
+    }
+    if script.trim().is_empty() {
+        return Err(format!("workflow step `{name}` has an empty block run script").into());
+    }
+    Ok(script)
+}
+
+fn require_step_line(step: &str, marker: &str, label: &str) -> Result<()> {
+    if step.lines().any(|line| line.trim() == marker) {
+        Ok(())
+    } else {
+        Err(format!("CI {label} step is missing required line: {marker}").into())
+    }
+}
+
+fn classifier_selector_contract(changes: &str) -> Result<()> {
+    let step = workflow_named_step(changes, "Validate classifier selector outputs")?;
+    require_step_line(
+        step,
+        "if: ${{ !cancelled() && steps.classify.outcome == 'success' }}",
+        "classifier selector validation",
+    )?;
+    const SELECTORS: &[(&str, &str)] = &[
+        ("rust_required", "RUST_REQUIRED"),
+        ("desktop_required", "DESKTOP_REQUIRED"),
+        ("desktop_native_required", "DESKTOP_NATIVE_REQUIRED"),
+        ("desktop_e2e_required", "DESKTOP_E2E_REQUIRED"),
+        ("package_required", "PACKAGE_REQUIRED"),
+        ("updater_required", "UPDATER_REQUIRED"),
+        ("release_required", "RELEASE_REQUIRED"),
+        ("signing_proof_required", "SIGNING_PROOF_REQUIRED"),
+        ("rust_security_required", "RUST_SECURITY_REQUIRED"),
+        ("desktop_security_required", "DESKTOP_SECURITY_REQUIRED"),
+        ("site_security_required", "SITE_SECURITY_REQUIRED"),
+        ("site_required", "SITE_REQUIRED"),
+        ("static_required", "STATIC_REQUIRED"),
+    ];
+    let script = workflow_step_run(step, "Validate classifier selector outputs")?;
+    for (selector, variable) in SELECTORS {
+        let mapping = format!("{variable}: ${{{{ steps.classify.outputs.{selector} }}}}");
+        if !step.lines().any(|line| line.trim() == mapping) {
+            return Err(format!(
+                "classifier selector validation is missing environment mapping for {selector}"
+            )
+            .into());
+        }
+        let validation = format!("validate_selector {selector} \"${{{variable}-}}\"");
+        if !script.lines().any(|line| line.trim() == validation) {
+            return Err(format!(
+                "classifier selector validation is missing strict check for {selector}"
+            )
+            .into());
+        }
+    }
+    if !script.contains("expected exact true or false") || script.contains("${{") {
+        return Err(
+            "classifier selector validation must reject raw values without shell interpolation"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn rust_security_workflow_contract(source: &str) -> Result<()> {
+    let normalized = super::normalize_source_line_endings(source);
+    let source = normalized.as_str();
+    if !source.contains("workflow_call:")
+        || !source.contains("timeout-minutes: 15")
+        || source.contains("continue-on-error")
+    {
+        return Err("Rust security workflow must be reusable, bounded, and fail normally".into());
+    }
+    let checkout = workflow_named_step(source, "Checkout exact source")?;
+    require_step_line(checkout, "id: checkout", "Rust security checkout")?;
+    if !checkout.contains("ref: ${{ inputs.source_sha }}") {
+        return Err("Rust security checkout must use the caller's exact source SHA".into());
+    }
+    let identity = workflow_named_step(source, "Verify exact source identity")?;
+    let identity_script = workflow_step_run(identity, "Verify exact source identity")?;
+    for marker in [
+        "git rev-parse --verify 'HEAD^{commit}'",
+        "EXPECTED_SOURCE_SHA",
+        "40}",
+    ] {
+        if !identity_script.contains(marker) {
+            return Err(format!("Rust security source identity check is missing {marker}").into());
+        }
+    }
+    let setup = workflow_named_step(source, "Set up canonical Rust toolchain")?;
+    require_step_line(setup, "id: setup_rust", "Rust security setup")?;
+    require_step_line(
+        setup,
+        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' }}",
+        "Rust security setup",
+    )?;
+
+    let rust_prerequisite = "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' }}";
+    let audit_cache = workflow_named_step(source, "Restore pinned cargo-audit tool")?;
+    let vet_cache = workflow_named_step(source, "Restore pinned cargo-vet tool")?;
+    require_step_line(
+        audit_cache,
+        "id: cargo_audit_cache",
+        "Cargo Audit cache restore",
+    )?;
+    require_step_line(audit_cache, rust_prerequisite, "Cargo Audit cache restore")?;
+    require_step_line(vet_cache, "id: cargo_vet_cache", "Cargo-vet cache restore")?;
+    require_step_line(vet_cache, rust_prerequisite, "Cargo-vet cache restore")?;
+
+    let audit_prepare = workflow_named_step(source, "Prepare pinned Cargo Audit")?;
+    let audit_check = workflow_named_step(source, "RustSec dependency audit")?;
+    let audit_save = workflow_named_step(source, "Save pinned cargo-audit tool")?;
+    require_step_line(
+        audit_prepare,
+        "id: prepare_cargo_audit",
+        "Cargo Audit preparation",
+    )?;
+    require_step_line(audit_prepare, rust_prerequisite, "Cargo Audit preparation")?;
+    require_step_line(audit_check, "id: cargo_audit_check", "Cargo Audit check")?;
+    require_step_line(
+        audit_check,
+        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_audit.outcome == 'success' }}",
+        "Cargo Audit check",
+    )?;
+    require_step_line(
+        audit_save,
+        "if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_audit.outcome == 'success' && steps.cargo_audit_check.outcome == 'success' && steps.cargo_audit_cache.outputs.cache-hit != 'true' }}",
+        "Cargo Audit cache save",
+    )?;
+    let audit_prepare_script = workflow_step_run(audit_prepare, "Prepare pinned Cargo Audit")?;
+    let audit_check_script = workflow_step_run(audit_check, "RustSec dependency audit")?;
+    if !audit_prepare.contains("CARGO_AUDIT_VERSION: 0.22.2")
+        || !audit_prepare_script.contains("cargo install cargo-audit --version \"$CARGO_AUDIT_VERSION\" --locked --root \"$tool_root\"")
+        || !audit_prepare_script.contains("[[ \"$version\" == \"cargo-audit $CARGO_AUDIT_VERSION\" ]]")
+        || !audit_check_script.contains("test -f .cargo/audit.toml")
+        || !audit_check_script.contains("cargo audit --file Cargo.lock")
+    {
+        return Err("Cargo Audit must keep its pinned preparation, policy, and scan command".into());
+    }
+
+    let vet_prepare = workflow_named_step(source, "Prepare pinned Cargo-vet")?;
+    let vet_check = workflow_named_step(source, "Cargo-vet dependency policy")?;
+    let vet_save = workflow_named_step(source, "Save pinned cargo-vet tool")?;
+    require_step_line(
+        vet_prepare,
+        "id: prepare_cargo_vet",
+        "Cargo-vet preparation",
+    )?;
+    require_step_line(vet_prepare, rust_prerequisite, "Cargo-vet preparation")?;
+    require_step_line(vet_check, "id: cargo_vet_check", "Cargo-vet check")?;
+    require_step_line(
+        vet_check,
+        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' }}",
+        "Cargo-vet check",
+    )?;
+    require_step_line(
+        vet_save,
+        "if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' && steps.cargo_vet_check.outcome == 'success' && steps.cargo_vet_cache.outputs.cache-hit != 'true' }}",
+        "Cargo-vet cache save",
+    )?;
+    let vet_prepare_script = workflow_step_run(vet_prepare, "Prepare pinned Cargo-vet")?;
+    let vet_check_script = workflow_step_run(vet_check, "Cargo-vet dependency policy")?;
+    if !vet_prepare.contains("CARGO_VET_VERSION: 0.10.2")
+        || !vet_prepare_script.contains("cargo install cargo-vet --version \"$CARGO_VET_VERSION\" --locked --root \"$tool_root\"")
+        || !vet_prepare_script.contains("[[ \"$version\" == \"cargo-vet $CARGO_VET_VERSION\" ]]")
+        || !vet_check_script.contains("cargo vet --manifest-path Cargo.toml --locked")
+    {
+        return Err("Cargo-vet must keep its pinned preparation, policy, and scan command".into());
+    }
+    for (key, count) in [
+        (
+            "cargo-audit-${{ runner.os }}-${{ runner.arch }}-0.22.2-${{ hashFiles('rust-toolchain.toml') }}",
+            2,
+        ),
+        (
+            "cargo-vet-${{ runner.os }}-${{ runner.arch }}-0.10.2-${{ hashFiles('rust-toolchain.toml') }}",
+            2,
+        ),
+    ] {
+        if source.matches(key).count() != count {
+            return Err(format!("Rust security cache key changed or is incomplete: {key}").into());
+        }
+    }
+    if source.contains("osv-scanner-action") {
+        return Err("Rust security workflow must not scan JavaScript lockfiles".into());
+    }
+    let summary = workflow_named_step(source, "Summarize Rust security check outcomes")?;
+    require_step_line(
+        summary,
+        "if: ${{ always() }}",
+        "Rust security outcome summary",
+    )?;
+    let summary_script = workflow_step_run(summary, "Summarize Rust security check outcomes")?;
+    for marker in [
+        "Cargo Audit 0.22.2",
+        "Cargo-vet 0.10.2",
+        "GITHUB_STEP_SUMMARY",
+        "Required security proof",
+    ] {
+        if !summary_script.contains(marker) {
+            return Err(format!("Rust security summary is missing {marker}").into());
+        }
+    }
+    Ok(())
+}
+
+fn javascript_security_workflow_contract(source: &str) -> Result<()> {
+    let normalized = super::normalize_source_line_endings(source);
+    let source = normalized.as_str();
+    if !source.contains("workflow_call:") || !source.contains("timeout-minutes: 15") {
+        return Err("JavaScript security workflow must be reusable and bounded".into());
+    }
+    let checkout = workflow_named_step(source, "Checkout exact source")?;
+    if !checkout.contains("ref: ${{ inputs.source_sha }}") {
+        return Err("JavaScript security checkout must use the caller's exact source SHA".into());
+    }
+    let identity = workflow_named_step(source, "Verify exact source and select owning lockfile")?;
+    let identity_script =
+        workflow_step_run(identity, "Verify exact source and select owning lockfile")?;
+    for marker in [
+        "git rev-parse --verify 'HEAD^{commit}'",
+        "desktop) lockfile=\"apps/desktop/bun.lock\"",
+        "site) lockfile=\"apps/website/bun.lock\"",
+        "test -f \"$lockfile\"",
+        "GITHUB_REF",
+        "refs/heads/main",
+    ] {
+        if !identity_script.contains(marker) {
+            return Err(
+                format!("JavaScript security source/ownership guard is missing {marker}").into(),
+            );
+        }
+    }
+    let scan = workflow_named_step(source, "Scan selected lockfile with pinned OSV Scanner")?;
+    require_step_line(
+        scan,
+        "if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' }}",
+        "OSV Scanner",
+    )?;
+    if source.matches("google/osv-scanner-action/osv-scanner-action@9a96bc4d2b09685b6142bcfe25a3dc17cb2d7347 # v2.7.0").count() != 1
+        || !scan.contains("--lockfile=./${{ steps.source_identity.outputs.lockfile }}")
+        || source.contains("setup-rust-pinned")
+        || source.contains("cargo install")
+        || source.contains("bun install")
+    {
+        return Err("JavaScript security must run one pinned OSV scan against only its selected lockfile, without Rust or Bun installation".into());
+    }
+    let summary = workflow_named_step(source, "Summarize JavaScript security outcome")?;
+    require_step_line(
+        summary,
+        "if: ${{ always() }}",
+        "JavaScript security outcome summary",
+    )?;
+    let summary_script = workflow_step_run(summary, "Summarize JavaScript security outcome")?;
+    for marker in [
+        "Required security proof",
+        "did not run",
+        "GITHUB_STEP_SUMMARY",
+        "OSV Scanner v2.7.0",
+    ] {
+        if !summary_script.contains(marker) {
+            return Err(format!("JavaScript security summary is missing {marker}").into());
+        }
+    }
+    Ok(())
+}
+
+fn ci_security_job_contract(ci: &str) -> Result<()> {
+    for (job, next, selector, use_path, ecosystem) in [
+        (
+            "rust_security",
+            "desktop_security",
+            "rust_security_required",
+            "./.github/workflows/rust-security.yml",
+            None,
+        ),
+        (
+            "desktop_security",
+            "site_security",
+            "desktop_security_required",
+            "./.github/workflows/javascript-security.yml",
+            Some("desktop"),
+        ),
+        (
+            "site_security",
+            "validate",
+            "site_security_required",
+            "./.github/workflows/javascript-security.yml",
+            Some("site"),
+        ),
+    ] {
+        let block = workflow_job_between(ci, job, next)?;
+        if !block.contains(use_path)
+            || !block.contains(&format!("needs.changes.outputs.{selector} == 'true'"))
+        {
+            return Err(format!(
+                "CI security job {job} must use its explicit selector and reusable workflow"
+            )
+            .into());
+        }
+        if let Some(ecosystem) = ecosystem
+            && !block.contains(&format!("ecosystem: {ecosystem}"))
+        {
+            return Err(
+                format!("CI security job {job} selected the wrong JavaScript ecosystem").into(),
+            );
+        }
+        if !block.contains("source_sha: ${{ needs.changes.outputs.source_sha }}")
+            || !block.contains("contents: read")
+        {
+            return Err(format!(
+                "CI security job {job} must bind exact source and read-only permissions"
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn aggregate_gate_contract(status: &str) -> Result<()> {
+    if !status.contains("name: Sky Auto Player — required CI gate")
+        || !status.lines().any(|line| line.trim() == "if: always()")
+        || status.contains("DESKTOP_E2E_REQUIRED:")
+    {
+        return Err(
+            "required CI aggregate identity, always condition, or selector boundary changed".into(),
+        );
+    }
+    let gate = workflow_named_step(status, "Require relevant gates to pass")?;
+    const SELECTORS: &[(&str, &str)] = &[
+        ("rust_required", "RUST_REQUIRED"),
+        ("desktop_required", "DESKTOP_REQUIRED"),
+        ("desktop_native_required", "DESKTOP_NATIVE_REQUIRED"),
+        ("package_required", "PACKAGE_REQUIRED"),
+        ("updater_required", "UPDATER_REQUIRED"),
+        ("release_required", "RELEASE_REQUIRED"),
+        ("signing_proof_required", "SIGNING_PROOF_REQUIRED"),
+        ("rust_security_required", "RUST_SECURITY_REQUIRED"),
+        ("desktop_security_required", "DESKTOP_SECURITY_REQUIRED"),
+        ("site_security_required", "SITE_SECURITY_REQUIRED"),
+        ("site_required", "SITE_REQUIRED"),
+        ("static_required", "STATIC_REQUIRED"),
+    ];
+    const DERIVED: &[(&str, &str)] = &[
+        ("candidate_required", "CANDIDATE_REQUIRED"),
+        ("updater_bridge_required", "UPDATER_BRIDGE_REQUIRED"),
+        ("updater_contract_required", "UPDATER_CONTRACT_REQUIRED"),
+        ("desktop_web_required", "DESKTOP_WEB_REQUIRED"),
+    ];
+    for (selector, variable) in SELECTORS {
+        let mapping = format!("{variable}: ${{{{ needs.changes.outputs.{selector} }}}}");
+        if !gate.lines().any(|line| line.trim() == mapping) {
+            return Err(format!(
+                "required CI gate has a changed raw selector mapping for {selector}"
+            )
+            .into());
+        }
+    }
+    for (selector, variable, expression) in [
+        (
+            "candidate_required",
+            "CANDIDATE_REQUIRED",
+            "needs.changes.outputs.package_required == 'true' || needs.changes.outputs.updater_required == 'true'",
+        ),
+        (
+            "updater_bridge_required",
+            "UPDATER_BRIDGE_REQUIRED",
+            "needs.changes.outputs.updater_required",
+        ),
+        (
+            "updater_contract_required",
+            "UPDATER_CONTRACT_REQUIRED",
+            "needs.changes.outputs.updater_required",
+        ),
+        (
+            "desktop_web_required",
+            "DESKTOP_WEB_REQUIRED",
+            "needs.changes.outputs.desktop_required",
+        ),
+    ] {
+        let mapping = format!("{variable}: ${{{{ {expression} }}}}");
+        if !gate.lines().any(|line| line.trim() == mapping) {
+            return Err(format!(
+                "required CI gate has a changed derived selector mapping for {selector}"
+            )
+            .into());
+        }
+    }
+    for (selector, variable) in SELECTORS.iter().chain(DERIVED) {
+        let validation = format!("validate_selector {selector} \"${{{variable}-}}\"");
+        if !gate.contains(&validation) {
+            return Err(format!("required CI gate does not strictly validate {selector}").into());
+        }
+    }
+    let script = workflow_step_run(gate, "Require relevant gates to pass")?;
+    if !script.contains("Classifier job result must be success")
+        || !script.contains("actual=%q")
+        || script.contains("${{")
+        || !script.contains("validate_selector validate_required \"$validate_required\"")
+    {
+        return Err(
+            "required CI gate must fail closed with bounded diagnostics and env mappings".into(),
+        );
+    }
+    for (variable, job) in [
+        ("CHANGES_RESULT", "changes"),
+        ("STATIC_RESULT", "static"),
+        ("RELEASE_CONTRACT_RESULT", "release_contract"),
+        ("LINUX_PROCESS_RESULT", "linux_process_runtime"),
+        ("RUST_SECURITY_RESULT", "rust_security"),
+        ("DESKTOP_SECURITY_RESULT", "desktop_security"),
+        ("SITE_SECURITY_RESULT", "site_security"),
+        ("VALIDATE_RESULT", "validate"),
+        ("CANDIDATE_RESULT", "candidate"),
+        ("UPDATER_BRIDGE_RESULT", "updater_bridge"),
+        ("UPDATER_CONTRACT_RESULT", "updater_contract"),
+        ("UPDATER_E2E_RESULT", "updater_e2e"),
+        ("PACKAGED_RESULT", "packaged"),
+        ("DESKTOP_WEB_RESULT", "desktop_web"),
+        ("SITE_RESULT", "site"),
+        ("SIGNING_PROOF_RESULT", "signing_proof"),
+    ] {
+        let mapping = format!("{variable}: ${{{{ needs.{job}.result }}}}");
+        if !gate.lines().any(|line| line.trim() == mapping) {
+            return Err(
+                format!("required CI gate has a changed job result mapping for {job}").into(),
+            );
+        }
+    }
+    for marker in [
+        "require_job_result static \"$STATIC_REQUIRED\" \"${STATIC_RESULT-}\"",
+        "require_job_result release_contract \"$RELEASE_REQUIRED\" \"${RELEASE_CONTRACT_RESULT-}\"",
+        "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+        "require_job_result rust_security \"$RUST_SECURITY_REQUIRED\" \"${RUST_SECURITY_RESULT-}\"",
+        "require_job_result desktop_security \"$DESKTOP_SECURITY_REQUIRED\" \"${DESKTOP_SECURITY_RESULT-}\"",
+        "require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"",
+        "if [[ \"$RUST_REQUIRED\" == \"true\" || \"$DESKTOP_NATIVE_REQUIRED\" == \"true\" ]]",
+        "require_job_result validate \"$validate_required\" \"${VALIDATE_RESULT-}\"",
+        "require_job_result desktop_web \"$DESKTOP_WEB_REQUIRED\" \"${DESKTOP_WEB_RESULT-}\"",
+        "require_job_result candidate \"$CANDIDATE_REQUIRED\" \"${CANDIDATE_RESULT-}\"",
+        "require_job_result updater_bridge \"$UPDATER_BRIDGE_REQUIRED\" \"${UPDATER_BRIDGE_RESULT-}\"",
+        "require_job_result updater_contract \"$UPDATER_CONTRACT_REQUIRED\" \"${UPDATER_CONTRACT_RESULT-}\"",
+        "require_job_result updater_e2e \"$UPDATER_REQUIRED\" \"${UPDATER_E2E_RESULT-}\"",
+        "require_job_result packaged \"$PACKAGE_REQUIRED\" \"${PACKAGED_RESULT-}\"",
+        "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
+        "require_job_result signing_proof \"$SIGNING_PROOF_REQUIRED\" \"${SIGNING_PROOF_RESULT-}\"",
+    ] {
+        if !script.contains(marker) {
+            return Err(
+                format!("required CI gate is missing exact job result mapping: {marker}").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn desktop_browser_artifact_contract(desktop_web: &str, playwright: &str) -> Result<()> {
+    let development = workflow_named_step(desktop_web, "Run desktop browser E2E")?;
+    require_step_line(development, "id: desktop_e2e", "desktop development E2E")?;
+    require_step_line(
+        development,
+        "PLAYWRIGHT_OUTPUT_DIR: test-results/development-e2e",
+        "desktop development E2E",
+    )?;
+    let bundle = workflow_named_step(desktop_web, "Run production-bundle browser smoke")?;
+    require_step_line(bundle, "id: bundle_smoke", "desktop bundle smoke")?;
+    require_step_line(
+        bundle,
+        "PLAYWRIGHT_OUTPUT_DIR: test-results/production-bundle",
+        "desktop bundle smoke",
+    )?;
+
+    for (name, id, path) in [
+        (
+            "Upload failed desktop development E2E diagnostics",
+            "desktop_e2e",
+            "apps/desktop/test-results/development-e2e",
+        ),
+        (
+            "Upload failed desktop bundle smoke diagnostics",
+            "bundle_smoke",
+            "apps/desktop/test-results/production-bundle",
+        ),
+    ] {
+        let upload = workflow_named_step(desktop_web, name)?;
+        let condition =
+            format!("if: ${{{{ !cancelled() && failure() && steps.{id}.outcome == 'failure' }}}}");
+        let artifact_name = if id == "desktop_e2e" {
+            "desktop-e2e-${{ github.run_id }}-${{ github.run_attempt }}"
+        } else {
+            "desktop-bundle-smoke-${{ github.run_id }}-${{ github.run_attempt }}"
+        };
+        if !upload
+            .contains("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2")
+            || !upload.lines().any(|line| line.trim() == condition)
+            || !upload
+                .lines()
+                .any(|line| line.trim() == format!("name: {artifact_name}"))
+            || !upload
+                .lines()
+                .any(|line| line.trim() == format!("path: {path}"))
+            || !upload
+                .lines()
+                .any(|line| line.trim() == "retention-days: 7")
+            || !upload
+                .lines()
+                .any(|line| line.trim() == "if-no-files-found: ignore")
+            || upload.contains("continue-on-error")
+        {
+            return Err(format!("desktop browser artifact step `{name}` has an unsafe condition, pin, name, path, or retention").into());
+        }
+    }
+    if !playwright.contains("outputDir: process.env.PLAYWRIGHT_OUTPUT_DIR ?? './test-results'")
+        || !playwright.contains("trace: 'retain-on-failure'")
+        || playwright.contains("reporter:")
+    {
+        return Err("desktop Playwright diagnostics must use isolated result directories and failure-only traces without claiming an HTML report".into());
+    }
+    Ok(())
+}
+
+fn ci_hardening_workflow_contract(ci: &str, root: &Path) -> Result<()> {
+    let changes = workflow_job_between(ci, "changes", "updater_bridge")?;
+    classifier_selector_contract(changes)?;
+    ci_security_job_contract(ci)?;
+    let rust_security = fs::read_to_string(root.join(".github/workflows/rust-security.yml"))?;
+    rust_security_workflow_contract(&rust_security)?;
+    let javascript_security =
+        fs::read_to_string(root.join(".github/workflows/javascript-security.yml"))?;
+    javascript_security_workflow_contract(&javascript_security)?;
+    let desktop_web = workflow_job_between(ci, "desktop_web", "candidate")?;
+    let status = workflow_job_between(ci, "status", "deploy_pages")?;
+    aggregate_gate_contract(status)?;
+    let playwright = fs::read_to_string(root.join("apps/desktop/playwright.config.ts"))?;
+    desktop_browser_artifact_contract(desktop_web, &playwright)?;
+    Ok(())
+}
+
 fn updater_e2e_bindings_contract(updater: &str) -> Result<()> {
     let normalized = updater.replace("\r\n", "\n").replace('\r', "\n");
     let source_sha =
@@ -415,10 +981,10 @@ fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
         "scripts/setup_v4_test_signing.ps1",
         "scripts/cleanup_v4_test_signing.ps1",
         "linux_process_runtime:",
-        "needs: [changes, static, release_contract, supply_chain, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]",
+        "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]",
         "LINUX_PROCESS_RESULT: ${{ needs.linux_process_runtime.result }}",
-        "[[ \"$LINUX_PROCESS_RESULT\" == \"success\" ]]",
-        "[[ \"$LINUX_PROCESS_RESULT\" == \"skipped\" ]]",
+        "require_job_result release_contract \"$RELEASE_REQUIRED\" \"${RELEASE_CONTRACT_RESULT-}\"",
+        "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
         "CANDIDATE_REQUIRED",
         "CANDIDATE_RESULT",
         "name: Sky Auto Player — required CI gate",
@@ -649,7 +1215,31 @@ fn website_artifact_upload_contract(source: &str, owner: &str) -> Result<()> {
 }
 
 fn website_recovery_workflow_contract(pages: &str) -> Result<()> {
+    let normalized_pages = super::normalize_source_line_endings(pages);
+    let pages = normalized_pages.as_str();
     website_artifact_upload_contract(pages, "manual Pages recovery")?;
+    let security_job = workflow_job_between(pages, "website_security", "build")?;
+    for marker in [
+        "./.github/workflows/javascript-security.yml",
+        "ecosystem: site",
+        "source_sha: ${{ github.sha }}",
+        "require_main: true",
+    ] {
+        if !security_job.contains(marker) {
+            return Err(format!(
+                "manual Pages recovery is missing its exact-source website security gate: {marker}"
+            )
+            .into());
+        }
+    }
+    let build_job = workflow_job_between(pages, "build", "deploy")?;
+    if !build_job.contains("needs: website_security")
+        || !build_job.contains("ref: ${{ github.sha }}")
+        || !build_job.contains("test \"$GITHUB_REF\" = \"refs/heads/main\"")
+        || !build_job.contains("git rev-parse --verify 'HEAD^{commit}'")
+    {
+        return Err("manual Pages build must depend on the exact-source website scan and require canonical main".into());
+    }
     let build = pages
         .find("run: bun run build")
         .ok_or("manual Pages recovery must build the website")?;
@@ -698,7 +1288,9 @@ fn website_recovery_workflow_contract(pages: &str) -> Result<()> {
 fn website_required_status_contract(status: &str) -> Result<()> {
     for marker in [
         "SITE_REQUIRED: ${{ needs.changes.outputs.site_required }}",
+        "SITE_SECURITY_REQUIRED: ${{ needs.changes.outputs.site_security_required }}",
         "SITE_RESULT: ${{ needs.site.result }}",
+        "SITE_SECURITY_RESULT: ${{ needs.site_security.result }}",
     ] {
         if !status.lines().any(|line| line.trim() == marker) {
             return Err(format!(
@@ -715,8 +1307,13 @@ fn website_required_status_contract(status: &str) -> Result<()> {
         .find("\n      - name:")
         .map_or(status.len(), |offset| start + step_marker.len() + offset);
     let gate = &status[start..end];
-    let website_result_check = "if [[ \"$SITE_REQUIRED\" == \"true\" ]]; then [[ \"$SITE_RESULT\" == \"success\" ]]; else [[ \"$SITE_RESULT\" == \"skipped\" ]]; fi";
+    let website_result_check = "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"";
+    let website_security_check =
+        "require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"";
     if !gate.lines().any(|line| line.trim() == website_result_check)
+        || !gate
+            .lines()
+            .any(|line| line.trim() == website_security_check)
         || gate.contains("continue-on-error: true")
         || gate.contains("if: false")
         || gate.contains("|| true")
@@ -725,6 +1322,48 @@ fn website_required_status_contract(status: &str) -> Result<()> {
             "required CI aggregate must execute the website success-or-skipped gate without bypasses"
                 .into(),
         );
+    }
+    Ok(())
+}
+
+fn website_pages_deploy_contract(ci: &str) -> Result<()> {
+    let site = workflow_job_between(ci, "site", "status")?;
+    if !site.contains("ref: ${{ github.event.pull_request.head.sha || github.sha }}") {
+        return Err("website validation must build from the exact event source".into());
+    }
+    let source_identity = workflow_named_step(site, "Verify exact source for Pages artifact")?;
+    if !source_identity
+        .contains("EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}")
+        || !source_identity.contains("git rev-parse --verify 'HEAD^{commit}'")
+    {
+        return Err(
+            "Pages artifact must be bound to the exact source SHA that was validated".into(),
+        );
+    }
+    let deploy_start = ci
+        .find("\n  deploy_pages:\n")
+        .ok_or("CI is missing automatic Pages deployment job")?;
+    let deploy = &ci[deploy_start..];
+    for marker in [
+        "needs: [changes, site_security, site, status]",
+        "needs.changes.outputs.site_required == 'true'",
+        "needs.changes.outputs.site_security_required == 'true'",
+        "needs.site_security.result == 'success'",
+        "needs.site.result == 'success'",
+        "needs.status.result == 'success'",
+        "github.event_name == 'push'",
+        "github.ref == 'refs/heads/main'",
+        "actions/deploy-pages@",
+    ] {
+        if !deploy.contains(marker) {
+            return Err(format!("automatic Pages deployment is missing its exact-source security or validation gate: {marker}").into());
+        }
+    }
+    if deploy.contains("actions/checkout@")
+        || deploy.contains("actions/upload-pages-artifact@")
+        || deploy.contains("bun run build")
+    {
+        return Err("automatic Pages deployment must consume the artifact uploaded by the exact-source validated site job".into());
     }
     Ok(())
 }
@@ -865,8 +1504,10 @@ fn process_tree_boundary_contract(source: &str) -> Result<()> {
 
 const ACTIVE_CI_WORKFLOW_FILES: &[&str] = &[
     ".github/workflows/ci.yml",
+    ".github/workflows/javascript-security.yml",
     ".github/workflows/pages.yml",
     ".github/workflows/release-v4.yml",
+    ".github/workflows/rust-security.yml",
     ".github/workflows/v4-metadata-recovery.yml",
 ];
 
@@ -936,8 +1577,11 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
         "updater_required",
         "release_required",
         "signing_proof_required",
-        "supply_chain_required",
+        "rust_security_required",
+        "desktop_security_required",
+        "site_security_required",
         "site_required",
+        "static_required",
         "classification_reason",
     ] {
         let marker = format!("{output}: ${{{{ steps.classify.outputs.{output} }}}}");
@@ -961,13 +1605,15 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
         "17 3 * * 0",
         "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
         "static_required:",
-        "contains(steps.classify.outputs.classification_reason, 'static-only')",
         "desktop_e2e_required == 'true'",
         "name: Website validation",
         "if: needs.changes.outputs.site_required == 'true'",
+        "if: needs.changes.outputs.rust_security_required == 'true'",
+        "if: needs.changes.outputs.desktop_security_required == 'true'",
+        "if: needs.changes.outputs.site_security_required == 'true'",
         "if: needs.changes.outputs.signing_proof_required == 'true'",
         "name: Sky Auto Player — required CI gate",
-        "needs: [changes, static, release_contract, supply_chain, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]",
+        "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]",
     ] {
         if !ci.contains(marker) {
             return Err(
@@ -977,7 +1623,7 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
     }
     for forbidden in [
         "cargo run --manifest-path rust/tools",
-        "static_required: ${{ steps.classify.outputs.static_required }}",
+        "contains(steps.classify.outputs.classification_reason",
     ] {
         if ci.contains(forbidden) {
             return Err(format!(
@@ -986,6 +1632,10 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             .into());
         }
     }
+    ci_hardening_workflow_contract(&ci, root)
+        .map_err(|error| format!("CI hardening contract: {error}"))?;
+    website_pages_deploy_contract(&ci)
+        .map_err(|error| format!("Pages deployment contract: {error}"))?;
 
     let bridge_start = ci
         .find("\n  updater_bridge:\n")
@@ -1263,14 +1913,11 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
         "UPDATER_CONTRACT_RESULT",
         "DESKTOP_WEB_REQUIRED",
         "DESKTOP_WEB_RESULT",
-        "if [[ \"$UPDATER_BRIDGE_REQUIRED\" == \"true\" ]]",
-        "if [[ \"$UPDATER_CONTRACT_REQUIRED\" == \"true\" ]]",
-        "if [[ \"$DESKTOP_WEB_REQUIRED\" == \"true\" ]]",
-        "if [[ \"$SIGNING_PROOF_REQUIRED\" == \"true\" ]]",
-        "[[ \"$LINUX_PROCESS_RESULT\" == \"success\" ]]",
-        "[[ \"$LINUX_PROCESS_RESULT\" == \"skipped\" ]]",
-        "[[ \"$SIGNING_PROOF_RESULT\" == \"success\" ]]",
-        "[[ \"$SIGNING_PROOF_RESULT\" == \"skipped\" ]]",
+        "require_job_result updater_bridge \"$UPDATER_BRIDGE_REQUIRED\" \"${UPDATER_BRIDGE_RESULT-}\"",
+        "require_job_result updater_contract \"$UPDATER_CONTRACT_REQUIRED\" \"${UPDATER_CONTRACT_RESULT-}\"",
+        "require_job_result desktop_web \"$DESKTOP_WEB_REQUIRED\" \"${DESKTOP_WEB_RESULT-}\"",
+        "require_job_result signing_proof \"$SIGNING_PROOF_REQUIRED\" \"${SIGNING_PROOF_RESULT-}\"",
+        "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
         "Sky Auto Player — required CI gate",
     ] {
         if !status.contains(marker) {
@@ -1321,11 +1968,13 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
     let deploy = &ci[deploy_start..];
     for marker in [
         "name: Deploy validated website",
-        "needs: [changes, site, status]",
+        "needs: [changes, site_security, site, status]",
         "always() &&",
         "github.event_name == 'push'",
         "github.ref == 'refs/heads/main'",
         "needs.changes.outputs.site_required == 'true'",
+        "needs.changes.outputs.site_security_required == 'true'",
+        "needs.site_security.result == 'success'",
         "needs.site.result == 'success'",
         "needs.status.result == 'success'",
         "contents: read",
@@ -1613,572 +2262,5 @@ fn ci_classifier_source_contract(classifier: &str, tests: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn updater_bridge_source_contract_reads_implementation_and_test_owners_separately() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let fixture = fs::read_to_string(root.join("xtask/src/updater_fixture.rs"))
-            .expect("updater fixture implementation must exist");
-        let tests = fs::read_to_string(root.join("xtask/src/updater_fixture/tests.rs"))
-            .expect("updater fixture test owner must exist");
-        let as_line_ending = |source: &str, crlf: bool| {
-            let normalized = super::super::normalize_source_line_endings(source);
-            if crlf {
-                normalized.replace('\n', "\r\n")
-            } else {
-                normalized
-            }
-        };
-
-        for fixture_crlf in [false, true] {
-            for tests_crlf in [false, true] {
-                let fixture = as_line_ending(&fixture, fixture_crlf);
-                let tests = as_line_ending(&tests, tests_crlf);
-                updater_bridge_source_contract(&fixture, &tests)
-                    .expect("LF and CRLF implementation and moved regression owners must pass");
-                assert!(
-                    !fixture.contains(
-                        "tauri_signer_pair_is_verified_by_rust_and_rejects_malformed_or_wrong_pair"
-                    ),
-                    "test selector must not be copied into the production implementation"
-                );
-
-                let fixture_lf = super::super::normalize_source_line_endings(&fixture);
-                let tests_lf = super::super::normalize_source_line_endings(&tests);
-                let missing_implementation = fixture_lf.replace(
-                    "fn build_bridge_internal(",
-                    "fn retired_build_bridge_internal(",
-                );
-                assert!(
-                    updater_bridge_source_contract(
-                        &as_line_ending(&missing_implementation, fixture_crlf),
-                        &tests,
-                    )
-                    .is_err()
-                );
-
-                let missing_test = tests_lf.replace(
-                    "tauri_signer_pair_is_verified_by_rust_and_rejects_malformed_or_wrong_pair",
-                    "retired_tauri_signer_pair_regression",
-                );
-                assert!(
-                    updater_bridge_source_contract(
-                        &fixture,
-                        &as_line_ending(&missing_test, tests_crlf),
-                    )
-                    .is_err()
-                );
-
-                let required_build = "\"tauri\".to_owned(),\n            \"build\".to_owned()";
-                let misplaced_build = fixture_lf.replace(required_build, "\"tauri\".to_owned(),\n            \"version\".to_owned(),\n            \"build\".to_owned()");
-                assert_ne!(misplaced_build, fixture_lf);
-                assert!(
-                    updater_bridge_source_contract(
-                        &as_line_ending(&misplaced_build, fixture_crlf),
-                        &tests,
-                    )
-                    .is_err()
-                );
-
-                let missing_build = fixture_lf.replace(required_build, "");
-                let tests_with_build = format!("{tests_lf}\n{required_build}");
-                assert!(
-                    updater_bridge_source_contract(
-                        &as_line_ending(&missing_build, fixture_crlf),
-                        &as_line_ending(&tests_with_build, tests_crlf),
-                    )
-                    .is_err()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn classifier_source_contract_reads_implementation_and_test_owners_separately() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let classifier = fs::read_to_string(root.join("xtask/src/ci_classifier.rs"))
-            .expect("CI classifier implementation must exist");
-        let tests = fs::read_to_string(root.join("xtask/src/ci_classifier/tests.rs"))
-            .expect("CI classifier test owner must exist");
-        ci_classifier_source_contract(&classifier, &tests)
-            .expect("implementation and moved classifier tests must satisfy their own checks");
-        assert!(
-            !classifier.contains("git_paths_are_exact_and_malformed_names_fail_closed"),
-            "test selectors must remain in the test owner"
-        );
-
-        let missing_implementation =
-            classifier.replace("fn classify_git_paths(", "fn retired_classify_git_paths(");
-        assert!(ci_classifier_source_contract(&missing_implementation, &tests).is_err());
-        assert!(tests.contains("classify_git_paths"));
-
-        let missing_test = tests.replace(
-            "git_paths_are_exact_and_malformed_names_fail_closed",
-            "retired_git_paths_case",
-        );
-        assert!(ci_classifier_source_contract(&classifier, &missing_test).is_err());
-    }
-
-    #[test]
-    fn updater_bridge_feature_contract_requires_candidate_feature_set() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let source = fs::read_to_string(root.join("xtask/src/updater_fixture.rs"))
-            .expect("updater fixture source must exist");
-        let lf = super::super::normalize_source_line_endings(&source);
-        let crlf = lf.replace('\n', "\r\n");
-
-        for source in [&lf, &crlf] {
-            updater_bridge_feature_contract(source)
-                .expect("LF and CRLF bridge sources must use normal product features");
-
-            for feature in ["desktop-runtime,", ",packaged-assets"] {
-                let missing_feature = source.replace(feature, "");
-                assert_ne!(missing_feature, *source, "{feature} must be present");
-                assert!(
-                    updater_bridge_feature_contract(&missing_feature).is_err(),
-                    "bridge contract must reject omission of {feature} for either newline style"
-                );
-            }
-
-            let extended_target = source.replace(
-                "let target = ordinary_fixture_root.join(\"target\");",
-                "let target = fixture_root.join(\"target\");",
-            );
-            assert_ne!(extended_target, *source);
-            assert!(
-                updater_bridge_feature_contract(&extended_target).is_err(),
-                "bridge contract must reject Cargo target paths derived from canonical extended paths"
-            );
-
-            let reordered_features = source.replace(
-                "desktop-runtime,packaged-assets,tauri-update-fixture",
-                "packaged-assets,desktop-runtime,tauri-update-fixture",
-            );
-            assert_ne!(reordered_features, *source);
-            assert!(
-                updater_bridge_feature_contract(&reordered_features).is_err(),
-                "bridge contract must retain exact feature ordering"
-            );
-
-            let fixture_only = source.replace(
-                "desktop-runtime,packaged-assets,tauri-update-fixture",
-                "tauri-update-fixture",
-            );
-            assert!(
-                updater_bridge_feature_contract(&fixture_only).is_err(),
-                "bridge contract must reject fixture-only feature activation"
-            );
-        }
-    }
-
-    #[test]
-    fn updater_bridge_configuration_contract_normalizes_newlines_and_rejects_missing_or_wrong_scope()
-     {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let source = fs::read_to_string(root.join("xtask/src/updater_fixture.rs"))
-            .expect("updater fixture source must exist");
-        let lf = super::super::normalize_source_line_endings(&source);
-        let crlf = lf.replace('\n', "\r\n");
-
-        for source in [&lf, &crlf] {
-            updater_bridge_configuration_contract(source)
-                .expect("LF and CRLF sources must persist bridge-only identity before build");
-
-            let invalid_sources = [
-                lf.replace(
-                    "persist_bridge_tauri_config(&worktree, &config_source_path, &config, publisher)?;",
-                    "validate_bridge_tauri_config(&config, publisher)?;",
-                ),
-                lf.replace(
-                ".remove(\"installerHooks\")",
-                ".remove(\"bundleInstallerHooks\")",
-                ),
-                lf.replace(
-                    "&bridge.manifest.publisher,\n        &bridge.manifest.version,",
-                    "\"github\",\n        &bridge.manifest.version,",
-                ),
-                lf.replace(
-                    "\"InstallLocation\": &bridge_registry.install_location_raw",
-                    "\"InstallLocation\": &bridge_registry.install_root",
-                ),
-            ];
-            for (index, invalid) in invalid_sources.iter().enumerate() {
-                assert_ne!(invalid, &lf, "negative source mutation {index} must apply");
-                assert!(
-                    updater_bridge_configuration_contract(invalid).is_err(),
-                    "static bridge contract must reject negative source mutation {index}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn process_tree_boundary_contract_normalizes_line_endings_and_keeps_negative_checks() {
-        let lf = "#[cfg(not(windows))]\n    pub fn terminate() {}\nWindows process-tree termination is unavailable\n";
-        let crlf = lf.replace('\n', "\r\n");
-        process_tree_boundary_contract(lf).expect("LF source must satisfy the boundary contract");
-        process_tree_boundary_contract(&crlf)
-            .expect("CRLF source must satisfy the same boundary contract");
-
-        for invalid in [
-            lf.replace("Windows process-tree termination is unavailable", "removed"),
-            crlf.replace("pub fn terminate", "pub fn removed"),
-        ] {
-            assert!(
-                process_tree_boundary_contract(&invalid).is_err(),
-                "line-ending normalization must not weaken fail-closed markers"
-            );
-        }
-    }
-
-    #[test]
-    fn active_github_hosted_ubuntu_contract_accepts_latest() {
-        validate_active_github_hosted_ubuntu_labels(
-            ".github/workflows/ci.yml",
-            "jobs:\n  build:\n    runs-on: ubuntu-latest\n",
-        )
-        .expect("active GitHub-hosted Ubuntu jobs should use ubuntu-latest");
-    }
-
-    #[test]
-    fn active_github_hosted_ubuntu_contract_rejects_numbered_labels() {
-        for (path, job) in [
-            (".github/workflows/ci.yml", "build"),
-            (".github/workflows/release-v4.yml", "attest"),
-        ] {
-            let error = validate_active_github_hosted_ubuntu_labels(
-                path,
-                &format!("jobs:\n  {job}:\n    runs-on: ubuntu-24.04\n"),
-            )
-            .expect_err("numbered GitHub-hosted Ubuntu labels must be rejected");
-            assert!(error.to_string().contains("ubuntu-latest"));
-        }
-    }
-
-    #[test]
-    fn packaged_ci_build_once_contract_accepts_locked_workflow() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        packaged_ci_contract(&root).expect("locked build-once CI contract must pass");
-
-        let source = fs::read_to_string(root.join(".github/workflows/ci.yml"))
-            .expect("locked CI workflow fixture must exist");
-        for (current_pin, previous_pin, action) in [
-            (
-                "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-                "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-                "upload-artifact",
-            ),
-            (
-                "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-                "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
-                "download-artifact",
-            ),
-        ] {
-            let stale_pin = source.replace(current_pin, previous_pin);
-            assert_ne!(stale_pin, source, "{action} current pin must be present");
-            assert!(
-                packaged_ci_contract_source(&stale_pin).is_err(),
-                "packaged CI contract must reject the previous {action} SHA"
-            );
-        }
-    }
-
-    #[test]
-    fn packaged_ci_contract_requires_tauri_and_rejects_v3_artifacts() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let source = fs::read_to_string(root.join(".github/workflows/ci.yml"))
-            .expect("locked CI workflow fixture must exist");
-        packaged_ci_contract_source(&source).expect("locked Rust-owned CI workflow must pass");
-
-        for retired in [
-            "cargo xtask ci candidate create",
-            "cargo xtask ci candidate validate",
-            "cargo xtask ci bridge validate",
-        ] {
-            let without_rust_consumer = source.replace(retired, "retired consumer removed");
-            assert_ne!(without_rust_consumer, source, "{retired} must be present");
-            assert!(
-                packaged_ci_contract_source(&without_rust_consumer).is_err(),
-                "CI contract must reject removing {retired}"
-            );
-        }
-
-        for forbidden in [
-            "tauri-update-fixture",
-            "dangerousInsecureTransportProtocol",
-            "127.0.0.1:17845",
-            "CARGO_TARGET_DIR",
-            "--features",
-            "cargo xtask dist",
-            "verify-dist",
-            "Sky-Auto-Player-v",
-            "Sky-Auto-Player-Updater.exe",
-            "MANIFEST.json",
-            "PORTABLE_ARTIFACT",
-            "portable",
-        ] {
-            let source_with_legacy_marker = source.replace(
-                "    name: Packaged v4 Tauri NSIS qualification",
-                &format!("    # {forbidden}\\n    name: Packaged v4 Tauri NSIS qualification"),
-            );
-            assert!(
-                packaged_ci_contract_source(&source_with_legacy_marker).is_err(),
-                "{forbidden}"
-            );
-        }
-    }
-    #[test]
-    fn packaged_ci_contract_requires_the_isolated_fixture_job() {
-        let source = r#"
-  candidate:
-    name: Build current Tauri candidate
-    needs: changes
-  packaged:
-    name: Packaged v4 Tauri NSIS qualification
-    needs: [changes, static, candidate]
-"#;
-        assert!(packaged_ci_contract_source(source).is_err());
-    }
-
-    #[test]
-    fn packaged_candidate_contract_requires_verified_sccache_before_cargo() {
-        let valid = r#"
-      - name: Set up sccache
-        with:
-          version: "v0.17.0"
-      - name: Fail fast on package qualification dependencies
-      - name: Validate exact current candidate contract
-        run: cargo xtask ci candidate validate
-"#;
-        packaged_sccache_precedes_cargo_contract(valid)
-            .expect("pinned sccache setup and verification must precede Cargo");
-
-        let missing_setup = valid.replace("name: Set up sccache", "name: missing sccache");
-        assert!(
-            packaged_sccache_precedes_cargo_contract(&missing_setup).is_err(),
-            "packaged contract must reject a missing sccache setup"
-        );
-
-        let late_setup = r#"
-      - name: Validate exact current candidate contract
-        run: cargo xtask ci candidate validate
-      - name: Set up sccache
-        with:
-          version: "v0.17.0"
-      - name: Fail fast on package qualification dependencies
-"#;
-        assert!(
-            packaged_sccache_precedes_cargo_contract(late_setup).is_err(),
-            "packaged contract must reject Cargo before sccache setup"
-        );
-
-        let early_cargo = valid.replace(
-            "      - name: Set up sccache",
-            "      - name: Earlier Cargo command\n        run: cargo metadata\n      - name: Set up sccache",
-        );
-        assert!(
-            packaged_sccache_precedes_cargo_contract(&early_cargo).is_err(),
-            "packaged contract must reject any Cargo command before sccache"
-        );
-    }
-
-    #[test]
-    fn updater_consumer_requires_verified_sccache_before_cargo() {
-        let valid = r#"
-      RUSTC_WRAPPER: sccache
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
-        with:
-          version: "v0.17.0"
-      - name: Set up Bun for updater fixture frontend
-      - name: Fail fast on updater fixture dependencies
-        run: pwsh scripts/ci_require_windows_tools.ps1 -Tool cargo,rustc,rustup,git,bun,bunx,sccache,signtool.exe
-      - name: Rust cache
-      - name: Validate and bind exact current candidate
-        run: cargo xtask ci candidate validate
-"#;
-        updater_sccache_precedes_cargo_contract(valid)
-            .expect("pinned sccache setup and tool verification must precede Cargo");
-
-        let missing_setup = valid.replace("name: Set up sccache", "name: missing sccache");
-        assert!(
-            updater_sccache_precedes_cargo_contract(&missing_setup).is_err(),
-            "updater contract must reject a missing sccache setup"
-        );
-
-        let missing_verification = valid.replace(
-            "name: Fail fast on updater fixture dependencies",
-            "name: missing updater dependency verification",
-        );
-        assert!(
-            updater_sccache_precedes_cargo_contract(&missing_verification).is_err(),
-            "updater contract must reject missing pre-Cargo tool verification"
-        );
-
-        let late_setup = valid.replace(
-            "      - name: Set up sccache",
-            "      - name: Earlier Cargo validation\n        run: cargo metadata\n      - name: Set up sccache",
-        );
-        assert!(
-            updater_sccache_precedes_cargo_contract(&late_setup).is_err(),
-            "updater contract must reject Cargo before sccache setup"
-        );
-
-        let wrong_pin = valid.replace("version: \"v0.17.0\"", "version: \"v0.18.0\"");
-        assert!(
-            updater_sccache_precedes_cargo_contract(&wrong_pin).is_err(),
-            "updater contract must retain the pinned sccache version"
-        );
-
-        let wrong_action = valid.replace(
-            "mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba",
-            "mozilla-actions/sccache-action@unreviewed",
-        );
-        assert!(
-            updater_sccache_precedes_cargo_contract(&wrong_action).is_err(),
-            "updater contract must retain the pinned sccache action"
-        );
-
-        let missing_tool_check = valid.replace(
-            "pwsh scripts/ci_require_windows_tools.ps1 -Tool cargo,rustc,rustup,git,bun,bunx,sccache,signtool.exe",
-            "pwsh scripts/ci_require_windows_tools.ps1 -Tool cargo,rustc,rustup,git,bun,bunx",
-        );
-        assert!(
-            updater_sccache_precedes_cargo_contract(&missing_tool_check).is_err(),
-            "updater contract must require sccache in the pre-Cargo tool verification"
-        );
-    }
-
-    #[test]
-    fn updater_consumer_binds_exact_source_and_validated_candidate_root() {
-        let valid = r#"
-      SKY_CI_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Validate and bind exact current candidate
-        run: |
-          $candidateRoot = Join-Path $env:RUNNER_TEMP "sky-auto-player-current-candidate"
-          cargo xtask ci candidate validate `
-            --candidate-root $candidateRoot `
-            --source-sha $env:SKY_CI_SOURCE_SHA
-          if ($LASTEXITCODE -ne 0) { throw "candidate validation failed" }
-          "SKY_CANDIDATE_ROOT=$candidateRoot" | Add-Content $env:GITHUB_ENV -Encoding UTF8
-      - name: Validate and bind exact updater bridge
-        run: |
-          cargo xtask ci bridge validate `
-            --source-sha $env:SKY_CI_SOURCE_SHA `
-            --version $metadata.version
-      - name: Install provided bridge and qualify packaged Tauri updater rotation
-        run: |
-          cargo xtask ci updater-fixture run `
-            --candidate-root $env:SKY_CANDIDATE_ROOT `
-            --bridge-root $env:SKY_BRIDGE_ROOT `
-            --source-sha $env:SKY_CI_SOURCE_SHA
-"#;
-        updater_e2e_bindings_contract(valid)
-            .expect("updater consumer must bind validated job-local inputs");
-        let crlf = valid.replace('\n', "\r\n");
-        updater_e2e_bindings_contract(&crlf)
-            .expect("updater input contract must accept LF and CRLF source");
-
-        let missing_source = valid.replace(
-            "      SKY_CI_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}\n",
-            "",
-        );
-        assert!(
-            updater_e2e_bindings_contract(&missing_source).is_err(),
-            "updater contract must reject a missing job-local source SHA"
-        );
-
-        let changed_source = valid.replace(
-            "      SKY_CI_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}",
-            "      SKY_CI_SOURCE_SHA: ${{ github.sha }}",
-        );
-        assert!(
-            updater_e2e_bindings_contract(&changed_source).is_err(),
-            "updater contract must bind the PR head SHA for pull requests"
-        );
-
-        let missing_candidate_root = valid.replace(
-            "          \"SKY_CANDIDATE_ROOT=$candidateRoot\" | Add-Content $env:GITHUB_ENV -Encoding UTF8\n",
-            "",
-        );
-        assert!(
-            updater_e2e_bindings_contract(&missing_candidate_root).is_err(),
-            "updater contract must reject a missing validated candidate-root export"
-        );
-
-        let wrong_candidate_path = valid.replace(
-            "$candidateRoot = Join-Path $env:RUNNER_TEMP \"sky-auto-player-current-candidate\"",
-            "$candidateRoot = Join-Path $env:GITHUB_WORKSPACE \"candidate\"",
-        );
-        assert!(
-            updater_e2e_bindings_contract(&wrong_candidate_path).is_err(),
-            "updater contract must retain the exact runner-local downloaded candidate root"
-        );
-
-        let candidate_root_before_validation = valid.replace(
-            "          if ($LASTEXITCODE -ne 0) { throw \"candidate validation failed\" }\n          \"SKY_CANDIDATE_ROOT=$candidateRoot\" | Add-Content $env:GITHUB_ENV -Encoding UTF8",
-            "          \"SKY_CANDIDATE_ROOT=$candidateRoot\" | Add-Content $env:GITHUB_ENV -Encoding UTF8\n          if ($LASTEXITCODE -ne 0) { throw \"candidate validation failed\" }",
-        );
-        assert!(
-            updater_e2e_bindings_contract(&candidate_root_before_validation).is_err(),
-            "updater contract must reject exporting a candidate root before validation succeeds"
-        );
-
-        let changed_runtime_source = valid.replace(
-            "            --bridge-root $env:SKY_BRIDGE_ROOT `\n            --source-sha $env:SKY_CI_SOURCE_SHA",
-            "            --bridge-root $env:SKY_BRIDGE_ROOT `\n            --source-sha ${{ github.sha }}",
-        );
-        assert!(
-            updater_e2e_bindings_contract(&changed_runtime_source).is_err(),
-            "updater runtime must use the validated source binding"
-        );
-    }
-
-    #[test]
-    fn windows_rust_ci_invokes_an_isolated_xtask_copy() {
-        let valid = r#"
-          cargo build --manifest-path Cargo.toml --locked -p sky_xtask --bin xtask
-          if ($LASTEXITCODE -ne 0) { throw "Locked xtask build failed" }
-          Copy-Item -LiteralPath "target/debug/xtask.exe" -Destination $isolatedXtask
-          try {
-            & $isolatedXtask check rust
-          } finally {
-            Remove-Item -LiteralPath $isolatedXtask -Force
-          }
-"#;
-        isolated_xtask_rust_runner_step_contract(valid)
-            .expect("the locked xtask must be built, copied, run, and cleaned up outside Cargo's target path");
-
-        let missing_build = valid.replace(
-            "cargo build --manifest-path Cargo.toml --locked -p sky_xtask --bin xtask\n          if ($LASTEXITCODE -ne 0) { throw \"Locked xtask build failed\" }",
-            "# build removed",
-        );
-        assert!(
-            isolated_xtask_rust_runner_step_contract(&missing_build).is_err(),
-            "Rust CI contract must reject copying the xtask without a clean-runner build"
-        );
-
-        let missing_copy = valid.replace(
-            "Copy-Item -LiteralPath \"target/debug/xtask.exe\" -Destination $isolatedXtask",
-            "# copy removed",
-        );
-        assert!(
-            isolated_xtask_rust_runner_step_contract(&missing_copy).is_err(),
-            "Rust CI contract must reject removal of the isolated copy"
-        );
-
-        let cargo_alias = valid.replace("& $isolatedXtask check rust", "cargo xtask check rust");
-        assert!(
-            isolated_xtask_rust_runner_step_contract(&cargo_alias).is_err(),
-            "Rust CI contract must reject the self-locking cargo alias"
-        );
-
-        let no_finally = valid.replace("} finally {", "} else {");
-        assert!(
-            isolated_xtask_rust_runner_step_contract(&no_finally).is_err(),
-            "Rust CI contract must require cleanup on every exit path"
-        );
-    }
-}
+#[path = "ci_contracts/tests.rs"]
+mod tests;

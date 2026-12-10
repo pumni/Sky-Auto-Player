@@ -297,17 +297,8 @@ impl NativePlaybackService {
                 .map_err(|error| format!("native playback plan preparation failed: {error}"))?,
             )
         };
-        let timing_advisory = if let Some(compiled) = &base_runtime_schedule {
-            self.analyze_timing_variant(compiled, &config, &timing_policy, &fingerprint, cancelled)
-        } else {
-            timing_advisory::unavailable_compiled_variant(
-                &config,
-                &timing_policy,
-                &fingerprint,
-                cancelled,
-                "The dry-run schedule could not be compiled for the generation advisory.",
-            )
-        };
+        let nominal_timing =
+            nominal_timing_summary(&schedule, base_runtime_schedule.as_ref(), &config)?;
         if cancelled.load(Ordering::Acquire) {
             return Err("playback preparation was superseded by a newer request".into());
         }
@@ -333,7 +324,7 @@ impl NativePlaybackService {
             decision: PlaybackDecision::Proceed,
             config: config.clone(),
             plan_fingerprint: fingerprint.clone(),
-            timing_advisory: Some(timing_advisory),
+            nominal_timing,
         }];
         let mut dry_run_variant = None;
         if risk.severity != "low" {
@@ -453,13 +444,11 @@ impl NativePlaybackService {
                         }
                     };
                     if config.dry_run || recommended_dispatch.is_some() {
-                        let recommended_timing_advisory = self.analyze_timing_variant(
-                            &recommended_compiled,
+                        let recommended_nominal_timing = nominal_timing_summary(
+                            &recommended_schedule,
+                            Some(&recommended_compiled),
                             &recommended_config,
-                            &recommended_policy,
-                            &recommended_fingerprint,
-                            cancelled,
-                        );
+                        )?;
                         variants.insert(
                             PlaybackDecision::UseRecommended,
                             NativePlaybackVariant {
@@ -474,7 +463,7 @@ impl NativePlaybackService {
                             decision: PlaybackDecision::UseRecommended,
                             config: recommended_config,
                             plan_fingerprint: recommended_fingerprint,
-                            timing_advisory: Some(recommended_timing_advisory),
+                            nominal_timing: recommended_nominal_timing,
                         });
                         decisions.push(RiskDecisionDto {
                             decision: PlaybackDecision::UseRecommended,
@@ -494,23 +483,11 @@ impl NativePlaybackService {
                     &schedule,
                     &timing_policy,
                 )?;
-                let dry_run_timing_advisory = if let Some(compiled) = &base_runtime_schedule {
-                    self.analyze_timing_variant(
-                        compiled,
-                        &dry_run_config,
-                        &timing_policy,
-                        &dry_run_fingerprint,
-                        cancelled,
-                    )
-                } else {
-                    timing_advisory::unavailable_compiled_variant(
-                        &dry_run_config,
-                        &timing_policy,
-                        &dry_run_fingerprint,
-                        cancelled,
-                        "The dry-run schedule could not be compiled for the offline advisory.",
-                    )
-                };
+                let dry_run_nominal_timing = nominal_timing_summary(
+                    &schedule,
+                    base_runtime_schedule.as_ref(),
+                    &dry_run_config,
+                )?;
                 if cancelled.load(Ordering::Acquire) {
                     return Err("playback preparation was superseded by a newer request".into());
                 }
@@ -526,7 +503,7 @@ impl NativePlaybackService {
                         decision: PlaybackDecision::DryRun,
                         config: dry_run_config,
                         plan_fingerprint: dry_run_fingerprint,
-                        timing_advisory: Some(dry_run_timing_advisory),
+                        nominal_timing: dry_run_nominal_timing,
                     },
                 ));
             }
@@ -667,38 +644,6 @@ impl NativePlaybackService {
         )
     }
 
-    fn analyze_timing_variant(
-        &self,
-        schedule: &sky_player::adapter_support::OnsetPlan,
-        config: &PlaybackConfigDto,
-        policy: &MaterializedTimingPolicy,
-        fingerprint: &str,
-        cancelled: &AtomicBool,
-    ) -> crate::commands::GenerationTimingAdvisoryDto {
-        #[cfg(test)]
-        {
-            let hook = self
-                .prepare_before_model_test_hook
-                .lock()
-                .ok()
-                .and_then(|mut hook| hook.take());
-            timing_advisory::analyze_compiled_variant_with_model_hook(
-                schedule,
-                config,
-                policy,
-                fingerprint,
-                cancelled,
-                move || {
-                    if let Some(hook) = hook {
-                        hook();
-                    }
-                },
-            )
-        }
-        #[cfg(not(test))]
-        timing_advisory::analyze_compiled_variant(schedule, config, policy, fingerprint, cancelled)
-    }
-
     fn compile_prepared_schedule(
         &self,
         schedule: &ScheduleMetadata,
@@ -730,4 +675,28 @@ impl NativePlaybackService {
             cancelled,
         )
     }
+}
+
+fn nominal_timing_summary(
+    schedule: &ScheduleMetadata,
+    compiled: Option<&sky_player::adapter_support::OnsetPlan>,
+    config: &PlaybackConfigDto,
+) -> Result<crate::commands::NominalTimingSummaryDto, String> {
+    Ok(crate::commands::NominalTimingSummaryDto {
+        status: if compiled.is_some() {
+            crate::commands::NominalTimingStatus::Analyzed
+        } else {
+            crate::commands::NominalTimingStatus::Unavailable
+        },
+        generation_count: compiled.map(|plan| plan.generation_count()),
+        hold_us: schedule.hold_us,
+        min_same_key_slack_us: schedule.min_same_key_slack_us,
+        same_key_repeat_count: u64::try_from(schedule.same_key_repeat_count).map_err(|_| {
+            "nominal same-key repeat count exceeds the playback DTO range".to_string()
+        })?,
+        zero_slack_repeat_count: u64::try_from(schedule.zero_slack_repeat_count).map_err(|_| {
+            "nominal zero-slack repeat count exceeds the playback DTO range".to_string()
+        })?,
+        dry_run_is_hypothetical: config.dry_run,
+    })
 }

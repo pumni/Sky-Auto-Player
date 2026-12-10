@@ -16,8 +16,10 @@ if ($resolvedOutputPath.StartsWith($rootPrefix, [System.StringComparison]::Ordin
 
 Push-Location -LiteralPath $repositoryRoot
 try {
-    $branch = (& git branch --show-current).Trim()
+    $branchLines = @(& git branch --show-current)
     if ($LASTEXITCODE -ne 0) { throw 'git branch --show-current failed' }
+    $branch = ($branchLines -join "`n").Trim()
+    if ([string]::IsNullOrWhiteSpace($branch)) { $branch = '(detached HEAD)' }
     $dirty = @(& git status --porcelain=v1)
     if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
     if ($dirty.Count -ne 0) { throw 'lifecycle evidence requires a clean source checkout' }
@@ -42,7 +44,10 @@ try {
     $report = $jsonText | ConvertFrom-Json -AsHashtable
     Assert-DispatchReportSourceIdentity -Report $report -SourceSha $sourceSha -SourceTreeSha $sourceTree
     $contract = Test-DispatchLifecycleReport -Report $report
-    if ($contract.EvidenceClass -ne 'live_scheduler') { throw 'runner expected schema v2 live scheduler evidence' }
+    if ($contract.SchemaVersion -ne 4 -or
+        $contract.EvidenceClass -cne 'verified_cleanup_resume_live_scheduler') {
+        throw 'runner expected schema v4 verified cleanup/resume live scheduler evidence'
+    }
 
     $parent = [System.IO.Path]::GetDirectoryName($resolvedOutputPath)
     if (-not [System.IO.Directory]::Exists($parent)) {

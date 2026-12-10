@@ -982,7 +982,7 @@ fn catalog_cache_reconciliation_requires_exact_identity_and_path() {
 }
 
 #[test]
-fn catalog_reload_completes_while_prepare_model_is_paused_and_supersedes_it() {
+fn catalog_reload_completes_while_prepare_publication_is_paused_and_supersedes_it() {
     let suffix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
@@ -1027,9 +1027,9 @@ fn catalog_reload_completes_while_prepare_model_is_paused_and_supersedes_it() {
     let release_hook = Arc::clone(&release);
     *runtime
         .playback
-        .prepare_before_model_test_hook
+        .prepare_before_publication_test_hook
         .lock()
-        .expect("model hook") = Some(Arc::new(move || {
+        .expect("publication hook") = Some(Arc::new(move || {
         entered_hook.wait();
         release_hook.wait();
     }));
@@ -1050,7 +1050,7 @@ fn catalog_reload_completes_while_prepare_model_is_paused_and_supersedes_it() {
         .expect("search while playback preparation is paused");
     assert_eq!(overlapping_search["items"][0]["song_id"], song_id);
     // This direct lock probe is deterministic: catalog query work does not
-    // retain the catalog mutex across model analysis, and reload can proceed.
+    // retain the catalog mutex across preparation, and reload can proceed.
     assert!(runtime.catalog.try_lock().is_ok());
     let reload_runtime = Arc::clone(&runtime);
     let (started_tx, started_rx) = mpsc::channel();
@@ -1070,7 +1070,7 @@ fn catalog_reload_completes_while_prepare_model_is_paused_and_supersedes_it() {
         let _ = reload.join();
         runtime.shutdown();
         let _ = fs::remove_dir_all(root);
-        panic!("catalog reload waited for paused generation timing analysis");
+        panic!("catalog reload waited for paused Prepare publication");
     }
     reload_result
         .expect("reload result received")

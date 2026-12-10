@@ -108,18 +108,14 @@ pub fn simulate_schedule(
                 }
                 now_us = deadline_us;
             }
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                timing_window,
-                ..
-            } => {
-                let scheduled_us = timing_window.authored_target_qpc.as_u64();
+            DispatchDecision::Send(intent) => {
+                let up_mask = intent.up_mask();
+                let scheduled_us = intent.packet_not_before_qpc().as_u64();
                 let actual_us = now_us.max(scheduled_us);
                 let completed_us = actual_us.checked_add(send_latency_us).ok_or_else(|| {
                     PlanError::Simulation("simulation timestamp overflow".to_string())
                 })?;
-                let down_mask = down_chord.map_or(0, |chord| chord.key_mask);
+                let down_mask = intent.down_chord().map_or(0, |chord| chord.key_mask);
                 if up_mask == 0 && down_mask == 0 {
                     return Err(PlanError::Simulation(
                         "executor produced an empty send decision".to_string(),
@@ -145,7 +141,7 @@ pub fn simulate_schedule(
                     scan_codes.push(scan_code);
                     generation_ids.push(Some(generation_id));
                 }
-                if let Some(chord) = down_chord {
+                if let Some(chord) = intent.down_chord() {
                     let mut remaining_down = chord.key_mask;
                     while remaining_down != 0 {
                         let slot = remaining_down.trailing_zeros() as u8;

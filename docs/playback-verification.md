@@ -28,6 +28,13 @@ merge readiness. The historical qualification profiles and their pinned
 contracts remain documented below. The production worker cleanup contract is
 in [playback-engine.md](playback-engine.md).
 
+## PR #714 source closeout
+
+The completed PR #714 source audit, mock and planner evidence, and plan-only
+native dossier are archived in [HISTORY.md](HISTORY.md#pr-714-workload-driven-playback-closeout).
+Native SendInput, ReceiveOnly, and gameplay remain **NOT RUN**; G3 remains
+**OPEN**. The archive does not replace this runbook or authorize execution.
+
 In `rt-native-acceptance`, isolated safety/cleanup fixtures (`Hold`,
 `CleanupFullRelease`, `StopCleanup`, `SkipCleanup`,
 `PauseResumeActiveCleanup`, `SuspendResume`, `ModifierHeldAfterOwned`) use

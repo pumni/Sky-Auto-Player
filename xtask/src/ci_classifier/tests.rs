@@ -72,13 +72,47 @@ fn temp_dir(name: &str) -> PathBuf {
 }
 
 fn assert_lanes(classification: &Classification, expected: &[&str]) {
+    let desktop_product_required = [
+        "desktop_required",
+        "desktop_native_required",
+        "package_required",
+        "updater_required",
+        "release_required",
+        "signing_proof_required",
+    ]
+    .iter()
+    .any(|lane| expected.contains(lane));
     for lane in LANES {
-        assert_eq!(
-            classification.lane(lane),
-            expected.contains(&lane),
-            "{lane}"
-        );
+        let expected_security = match lane {
+            "rust_security_required" => {
+                expected.contains(&"rust_security_required")
+                    || expected.contains(&"rust_required")
+                    || desktop_product_required
+            }
+            "desktop_security_required" => {
+                expected.contains(&"desktop_security_required") || desktop_product_required
+            }
+            "site_security_required" => {
+                expected.contains(&"site_security_required") || expected.contains(&"site_required")
+            }
+            _ => expected.contains(&lane),
+        };
+        assert_eq!(classification.lane(lane), expected_security, "{lane}");
     }
+}
+
+fn assert_security_scopes(classification: &Classification, rust: bool, desktop: bool, site: bool) {
+    for (lane, expected) in [
+        ("rust_security_required", rust),
+        ("desktop_security_required", desktop),
+        ("site_security_required", site),
+    ] {
+        assert_eq!(classification.lane(lane), expected, "{lane}");
+    }
+}
+
+fn assert_static(classification: &Classification, expected: bool) {
+    assert_eq!(classification.static_required, expected, "static_required");
 }
 
 #[test]
@@ -347,23 +381,37 @@ fn preserves_exact_lane_output_shape_and_reason_golden() {
     let classification = classify_paths(["apps/desktop/src/App.tsx".to_owned()]);
     assert_eq!(
         classification.render(),
-        "rust_required=false\ndesktop_required=true\ndesktop_native_required=false\ndesktop_e2e_required=true\npackage_required=false\nupdater_required=false\nrelease_required=false\nsigning_proof_required=false\nsupply_chain_required=false\nsite_required=false\nclassification_reason=required lanes (desktop_required, desktop_e2e_required): apps/desktop/src/App.tsx"
+        "rust_required=false\ndesktop_required=true\ndesktop_native_required=false\ndesktop_e2e_required=true\npackage_required=false\nupdater_required=false\nrelease_required=false\nsigning_proof_required=false\nrust_security_required=true\ndesktop_security_required=true\nsite_security_required=false\nsite_required=false\nstatic_required=true\nclassification_reason=required lanes (desktop_required, desktop_e2e_required, rust_security_required, desktop_security_required): apps/desktop/src/App.tsx"
     );
 }
 
 #[test]
 fn matches_positive_and_union_classifier_matrix() {
     for path in ["README.md", "CHANGELOG.md", "docs/architecture.md"] {
-        assert_lanes(&classify_paths([path.to_owned()]), &[]);
+        let classification = classify_paths([path.to_owned()]);
+        assert_lanes(&classification, &[]);
+        assert_static(&classification, false);
     }
-    assert_lanes(&classify_paths(["docs/releases/v4.0.2.md".to_owned()]), &[]);
+    let release_notes = classify_paths(["docs/releases/v4.0.2.md".to_owned()]);
+    assert_lanes(&release_notes, &[]);
+    assert_static(&release_notes, true);
     assert_lanes(
         &classify_paths(["apps/website/package.json".to_owned()]),
-        &["supply_chain_required", "site_required"],
+        &["site_required"],
     );
     assert_lanes(
         &classify_paths(["apps/website/src/pages/index.astro".to_owned()]),
         &["site_required"],
+    );
+    assert_security_scopes(
+        &classify_paths(["apps/website/src/pages/index.astro".to_owned()]),
+        false,
+        false,
+        true,
+    );
+    assert_static(
+        &classify_paths(["apps/website/src/pages/index.astro".to_owned()]),
+        false,
     );
     assert_lanes(
         &classify_paths([
@@ -372,11 +420,48 @@ fn matches_positive_and_union_classifier_matrix() {
         ]),
         &["desktop_required", "desktop_e2e_required", "site_required"],
     );
+    assert_security_scopes(
+        &classify_paths([
+            "apps/desktop/src/App.tsx".to_owned(),
+            "apps/website/src/pages/index.astro".to_owned(),
+        ]),
+        true,
+        true,
+        true,
+    );
+    let tauri_manifest = classify_paths(["apps/desktop/src-tauri/Cargo.toml".to_owned()]);
+    assert_security_scopes(&tauri_manifest, true, true, false);
+    assert!(!tauri_manifest.lane("site_required"));
+    assert_security_scopes(
+        &classify_paths(["apps/desktop/package.json".to_owned()]),
+        true,
+        true,
+        false,
+    );
+    assert_security_scopes(
+        &classify_paths(["apps/website/bun.lock".to_owned()]),
+        false,
+        false,
+        true,
+    );
+    assert_security_scopes(
+        &classify_paths(["xtask/src/ci_metrics.rs".to_owned()]),
+        true,
+        false,
+        false,
+    );
+    assert_security_scopes(
+        &classify_paths([".config/security_audit_baseline.json".to_owned()]),
+        true,
+        false,
+        false,
+    );
     let static_site = classify_paths([
         ".config/rust_architecture_allowlist.json".to_owned(),
         "apps/website/src/pages/index.astro".to_owned(),
     ]);
     assert_lanes(&static_site, &["site_required"]);
+    assert_static(&static_site, true);
     assert!(
         static_site
             .classification_reason
@@ -388,6 +473,7 @@ fn matches_positive_and_union_classifier_matrix() {
         "apps/desktop/src/App.tsx".to_owned(),
     ]);
     assert_lanes(&desktop, &["desktop_required", "desktop_e2e_required"]);
+    assert_static(&desktop, true);
     assert!(
         desktop
             .classification_reason
@@ -470,19 +556,24 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
     let cases: &[(&str, &[&str])] = &[
         ("README.md", &[]),
         ("docs/releases/v4.0.2.md", &[]),
+        ("apps/website/package.json", &["site_required"]),
+        ("apps/website/bun.lock", &["site_required"]),
         (
-            "apps/website/package.json",
-            &["supply_chain_required", "site_required"],
+            ".github/workflows/pages.yml",
+            &[
+                "site_required",
+                "rust_security_required",
+                "desktop_security_required",
+            ],
         ),
-        (
-            "apps/website/bun.lock",
-            &["supply_chain_required", "site_required"],
-        ),
-        (".github/workflows/pages.yml", &["site_required"]),
         (".bun-version", &LANES),
         (
             ".github/workflows/release-v4.yml",
-            &["release_required", "signing_proof_required"],
+            &[
+                "release_required",
+                "signing_proof_required",
+                "site_security_required",
+            ],
         ),
         (".github/workflows/ci.yml", &LANES),
         (
@@ -500,7 +591,6 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
                 "desktop_e2e_required",
                 "package_required",
                 "updater_required",
-                "supply_chain_required",
             ],
         ),
         (
@@ -569,7 +659,6 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
                 "package_required",
                 "updater_required",
                 "release_required",
-                "supply_chain_required",
             ],
         ),
         (
@@ -579,7 +668,6 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
                 "package_required",
                 "updater_required",
                 "release_required",
-                "supply_chain_required",
             ],
         ),
         ("supply-chain/config.toml", &LANES),
@@ -590,7 +678,6 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
                 "rust_required",
                 "desktop_native_required",
                 "package_required",
-                "supply_chain_required",
             ],
         ),
         (
@@ -654,13 +741,7 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
     ];
     for (path, expected) in cases {
         let classification = classify_paths([(*path).to_owned()]);
-        for lane in LANES {
-            assert_eq!(
-                classification.lane(lane),
-                expected.contains(&lane),
-                "{path}: {lane}"
-            );
-        }
+        assert_lanes(&classification, expected);
     }
 
     let main_ui =
@@ -675,7 +756,13 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
     );
     let main_site =
         classify_normalized_paths(vec!["apps/website/package.json".to_owned()], DiffMode::Push);
-    assert_lanes(&main_site, &["supply_chain_required", "site_required"]);
+    assert_lanes(&main_site, &["site_required"]);
+    assert_security_scopes(&main_site, false, false, true);
+
+    let main_desktop =
+        classify_normalized_paths(vec!["apps/desktop/src/App.tsx".to_owned()], DiffMode::Push);
+    assert_security_scopes(&main_desktop, true, true, false);
+    assert!(main_desktop.lane("package_required"));
 }
 #[test]
 fn rust_toolchain_resolver_and_setup_action_select_all_validation_lanes() {
@@ -689,17 +776,18 @@ fn rust_toolchain_resolver_and_setup_action_select_all_validation_lanes() {
     ] {
         assert_lanes(&classify_paths([path.to_owned()]), &LANES);
     }
-    assert_lanes(
-        &classify_paths(["rust-toolchain.toml".to_owned()]),
-        &[
-            "rust_required",
-            "desktop_required",
-            "desktop_native_required",
-            "package_required",
-            "updater_required",
-            "release_required",
-        ],
-    );
+    let rust_toolchain = classify_paths(["rust-toolchain.toml".to_owned()]);
+    assert_lanes(&rust_toolchain, &LANES);
+    assert_security_scopes(&rust_toolchain, true, true, true);
+    assert_static(&rust_toolchain, true);
+    let pages_workflow = classify_paths([".github/workflows/pages.yml".to_owned()]);
+    assert_security_scopes(&pages_workflow, true, true, true);
+    assert_static(&pages_workflow, true);
+    let site_action = classify_paths([".github/actions/site-validate/action.yml".to_owned()]);
+    assert_security_scopes(&site_action, false, false, true);
+    assert_static(&site_action, true);
+    let release_workflow = classify_paths([".github/workflows/release-v4.yml".to_owned()]);
+    assert_security_scopes(&release_workflow, true, true, true);
     assert_lanes(
         &classify_paths(["apps/website/src/pages/index.astro".to_owned()]),
         &["site_required"],
@@ -848,7 +936,11 @@ fn preserves_legacy_reason_and_mixed_path_regressions() {
         let classification =
             classify_paths(["docs/releases/v4.0.2.md".to_owned(), path.to_owned()]);
         let expected = if path == ".github/workflows/release-v4.yml" {
-            &["release_required", "signing_proof_required"][..]
+            &[
+                "release_required",
+                "signing_proof_required",
+                "site_security_required",
+            ][..]
         } else {
             &["release_required"][..]
         };
@@ -1509,7 +1601,6 @@ fn rust_configuration_and_dependency_policies_select_required_lanes() {
                 "package_required",
                 "updater_required",
                 "release_required",
-                "supply_chain_required",
             ],
         );
     }
@@ -1519,6 +1610,12 @@ fn rust_configuration_and_dependency_policies_select_required_lanes() {
     }
     assert_lanes(
         &classify_paths(["xtask/Cargo.toml".to_owned()]),
-        &["rust_required", "supply_chain_required"],
+        &["rust_required"],
+    );
+    assert_security_scopes(
+        &classify_paths(["xtask/src/supply_chain.rs".to_owned()]),
+        true,
+        false,
+        false,
     );
 }

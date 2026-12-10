@@ -535,7 +535,7 @@ fn precision_timing_summary_keeps_exact_boundaries_and_lower_bounds() {
     metrics.observe_precision_packet_result(PrecisionPacketTimingObservation {
         sendinput_attempts: 1,
         healthy_completion: true,
-        authored_target_qpc: 100,
+        authored_target_qpc: Some(100),
         packet_not_before_qpc: 110,
         pre_call_qpc: Some(125),
         sendinput_completion_qpc: Some(132),
@@ -568,7 +568,7 @@ fn unqualified_sender_result_keeps_raw_counters_without_timing_samples() {
     metrics.observe_precision_packet_result(PrecisionPacketTimingObservation {
         sendinput_attempts: 1,
         healthy_completion: false,
-        authored_target_qpc: 100,
+        authored_target_qpc: Some(100),
         packet_not_before_qpc: 110,
         pre_call_qpc: Some(125),
         sendinput_completion_qpc: Some(124),

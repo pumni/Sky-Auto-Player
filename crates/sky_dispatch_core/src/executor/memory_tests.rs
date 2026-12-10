@@ -99,7 +99,11 @@ fn up_slot_timings_derives_nominal_up_and_preserves_completion_floor() {
     let prepared = PreparedDispatchSchedule::prepare(&plan, qpc_1mhz, 0).expect("prepared");
     let mut exec = DispatchExecutor::from_prepared_schedule(prepared);
 
-    assert!(exec.up_slot_timings(0b11).is_empty());
+    assert!(
+        exec.up_slot_timings(0b11)
+            .expect_err("inactive slot attribution must remain a structural error")
+            .contains("inactive slot")
+    );
 
     // Complete Down late at 12_000 ticks (authored onset was 10_000).
     // Completion-anchored release floor = 12_000 + 8_000 = 20_000.
@@ -107,7 +111,7 @@ fn up_slot_timings_derives_nominal_up_and_preserves_completion_floor() {
     exec.on_send_completed(0, 0b11, TimelineTicks::from_raw(12_000))
         .expect("down send completed");
 
-    let timings = exec.up_slot_timings(0b11);
+    let timings = exec.up_slot_timings(0b11).expect("strict Up timings");
     assert_eq!(timings.len(), 2);
     for (slot, scan_code) in [(0u8, 0x15u16), (1u8, 0x16u16)] {
         let timing = timings.iter().find(|t| t.slot == slot).expect("slot");
@@ -121,16 +125,19 @@ fn up_slot_timings_derives_nominal_up_and_preserves_completion_floor() {
     }
 
     let epoch = QpcTicks::from_raw(1_000);
-    let DispatchDecision::Send {
-        up_mask: 0b11,
-        up_summary: Some(summary),
-        ..
-    } = exec
+    let DispatchDecision::Send(intent) = exec
         .evaluate_at(QpcTicks::from_raw(20_000), epoch)
         .expect("evaluate summary")
     else {
-        panic!("expected due Up send with summary");
+        panic!("expected due Up send");
     };
+    assert_eq!(intent.up_mask(), 0b11);
+    let summary = exec
+        .capture_send_diagnostics(intent, epoch)
+        .expect("diagnostics")
+        .send
+        .up_summary
+        .expect("Up summary");
     assert_eq!(summary.slot_count, 2);
     assert_eq!(summary.first_source_action_index, 10);
     assert_eq!(summary.authored_target_qpc, QpcTicks::from_raw(19_000));

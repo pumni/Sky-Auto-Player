@@ -467,6 +467,8 @@ fn rust_release_state_machine_contract(
     let observed = jobs.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>();
     let expected = [
         "prepare",
+        "rust_security",
+        "desktop_security",
         "build_unsigned",
         "sign_qualify",
         "attest",
@@ -477,7 +479,7 @@ fn rust_release_state_machine_contract(
     ];
     if observed != expected {
         return Err(format!(
-            "production release jobs must preserve the eight bounded stages, got {observed:?}"
+            "production release jobs must preserve the ten bounded stages, got {observed:?}"
         ));
     }
     let job = |id: &str| {
@@ -487,12 +489,32 @@ fn rust_release_state_machine_contract(
             .ok_or_else(|| format!("production release workflow is missing job {id}"))
     };
     for (id, needs) in [
-        ("build_unsigned", "needs: prepare"),
-        ("sign_qualify", "needs: [prepare, build_unsigned]"),
-        ("attest", "needs: [prepare, sign_qualify]"),
-        ("metadata_probe", "needs: [prepare, attest]"),
-        ("publish", "needs: [prepare, attest, metadata_probe]"),
-        ("metadata_promote", "needs: [prepare, publish]"),
+        ("rust_security", "needs: prepare"),
+        ("desktop_security", "needs: prepare"),
+        (
+            "build_unsigned",
+            "needs: [prepare, rust_security, desktop_security]",
+        ),
+        (
+            "sign_qualify",
+            "needs: [prepare, rust_security, desktop_security, build_unsigned]",
+        ),
+        (
+            "attest",
+            "needs: [prepare, rust_security, desktop_security, sign_qualify]",
+        ),
+        (
+            "metadata_probe",
+            "needs: [prepare, rust_security, desktop_security, attest]",
+        ),
+        (
+            "publish",
+            "needs: [prepare, rust_security, desktop_security, attest, metadata_probe]",
+        ),
+        (
+            "metadata_promote",
+            "needs: [prepare, rust_security, desktop_security, publish]",
+        ),
         ("final_verify", "needs: [prepare, metadata_promote]"),
     ] {
         if !job(id)?.lines().any(|line| line.trim() == needs) {

@@ -1,6 +1,6 @@
 # Desktop JavaScript tooling
 
-The repository-root `.bun-version` is the canonical Bun pin (`1.4.4`). The
+The repository-root `.bun-version` is the canonical Bun pin (`1.4.5`). The
 `apps/website/package.json` `packageManager` value is a checked mirror used by site
 tooling. Desktop and site retain separate manifests and lockfiles:
 `apps/desktop/package.json` with `apps/desktop/bun.lock`, and `apps/website/package.json` with

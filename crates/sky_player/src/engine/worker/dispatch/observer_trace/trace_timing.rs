@@ -81,18 +81,14 @@ pub(in crate::engine::worker::dispatch) fn down_send_trace_timing(
                 .packet_not_before_qpc
                 .as_u64(),
         ),
-        hold_floor_qpc_ticks: Some(
-            observation
-                .physical_timing_window
-                .musical_up_not_before_qpc
-                .as_u64(),
-        ),
-        down_not_before_qpc_ticks: Some(
-            observation
-                .physical_timing_window
-                .down_not_before_qpc
-                .as_u64(),
-        ),
+        hold_floor_qpc_ticks: observation
+            .physical_timing_window
+            .musical_up_not_before_qpc
+            .map(|ticks| ticks.as_u64()),
+        down_not_before_qpc_ticks: observation
+            .physical_timing_window
+            .down_not_before_qpc
+            .map(|ticks| ticks.as_u64()),
         previous_sendinput_completion_qpc_ticks: observation
             .previous_sendinput_completion_qpc
             .map(|ticks| ticks.as_u64()),
@@ -107,5 +103,61 @@ pub(in crate::engine::worker::dispatch) fn down_send_trace_timing(
         post_send_metrics_available: timing.post_send_metrics_available,
         completion_error_ticks: timing.completion_error_ticks,
         authored_completion_error_ticks: timing.authored_completion_error_ticks,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sky_dispatch_core::executor::DispatchTimingWindow;
+    use sky_dispatch_win32::input::PhysicalPacket;
+
+    fn project(packet: PhysicalPacket, window: DispatchTimingWindow) -> TraceTiming {
+        let mut observation = DownObservation::test_fixture(1);
+        observation.requested_packet = packet;
+        observation.physical_target_qpc = window.authored_target_qpc;
+        observation.physical_timing_window = window;
+        down_send_trace_timing(
+            &observation,
+            DownSendTraceTiming {
+                core_post_send_us: 0,
+                post_send_metrics_available: true,
+                completion_error_ticks: 0,
+                authored_completion_error_ticks: 0,
+                wake_ticks: None,
+                observer_qpc_ticks: sky_dispatch_win32::clock::QpcTicks::from_raw(7),
+            },
+        )
+    }
+
+    #[test]
+    fn absent_direction_floors_stay_absent_in_trace_evidence() {
+        let authored = sky_dispatch_win32::clock::QpcTicks::from_raw(10);
+        let down = project(
+            PhysicalPacket::new(0, 1),
+            DispatchTimingWindow {
+                authored_target_qpc: authored,
+                musical_up_not_before_qpc: None,
+                down_not_before_qpc: Some(authored),
+                packet_not_before_qpc: authored,
+                hold_floor_mask: 0,
+            },
+        );
+        assert_eq!(down.hold_floor_qpc_ticks, None);
+        assert_eq!(down.down_not_before_qpc_ticks, Some(authored.as_u64()));
+
+        let up_floor = sky_dispatch_win32::clock::QpcTicks::from_raw(12);
+        let up = project(
+            PhysicalPacket::new(1, 0),
+            DispatchTimingWindow {
+                authored_target_qpc: authored,
+                musical_up_not_before_qpc: Some(up_floor),
+                down_not_before_qpc: None,
+                packet_not_before_qpc: up_floor,
+                hold_floor_mask: 1,
+            },
+        );
+        assert_eq!(up.hold_floor_qpc_ticks, Some(up_floor.as_u64()));
+        assert_eq!(up.down_not_before_qpc_ticks, None);
     }
 }

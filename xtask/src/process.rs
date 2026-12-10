@@ -459,17 +459,6 @@ pub(crate) struct OwnedChild {
 
 #[cfg(windows)]
 impl OwnedChild {
-    fn attach(mut child: std::process::Child) -> Result<Self> {
-        match sky_windows_security::ProcessTree::attach(&child) {
-            Ok(tree) => Ok(Self { child, tree }),
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                Err(format!("could not own spawned Windows process tree: {error}").into())
-            }
-        }
-    }
-
     pub(crate) fn try_wait(&mut self) -> Result<Option<std::process::ExitStatus>> {
         self.child
             .try_wait()
@@ -596,10 +585,19 @@ fn spawn_owned(
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr);
-    let child = command
-        .spawn()
-        .map_err(|error| format!("failed to execute {}: {error}", program.to_string_lossy()))?;
-    OwnedChild::attach(child)
+    let (child, tree) = match sky_windows_security::ProcessTree::spawn(&mut command) {
+        Ok(owned) => owned,
+        Err(error) => {
+            let message = error.to_string();
+            if let Some(source) = message.strip_prefix("suspended process creation failed: ") {
+                return Err(
+                    format!("failed to execute {}: {source}", program.to_string_lossy()).into(),
+                );
+            }
+            return Err(format!("could not own spawned Windows process tree: {message}").into());
+        }
+    };
+    Ok(OwnedChild { child, tree })
 }
 
 #[cfg(windows)]

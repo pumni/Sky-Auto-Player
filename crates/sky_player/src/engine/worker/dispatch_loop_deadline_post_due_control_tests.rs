@@ -87,7 +87,7 @@ fn due_candidate_rechecks_stop_skip_focus_and_owner_before_sender() {
             .evaluate_and_prepare_at_wake_for_test(wake_qpc, false)
             .expect("direct post-wake preparation")
             .expect("due Down candidate");
-        assert_eq!(candidate.source_action_index(), 6690);
+        assert_eq!(candidate.source_action_index(), Some(6690));
 
         match change {
             "stop" => harness.quit_requested.store(true, Ordering::Release),

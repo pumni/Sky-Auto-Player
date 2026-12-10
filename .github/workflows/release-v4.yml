@@ -96,9 +96,29 @@ jobs:
         shell: bash
         run: cargo xtask release-v4 cleanup --state-root "$V4_RELEASE_STATE_ROOT"
 
+  rust_security:
+    name: Fresh Rust workspace security proof
+    needs: prepare
+    uses: ./.github/workflows/rust-security.yml
+    with:
+      source_sha: ${{ github.sha }}
+    permissions:
+      contents: read
+
+  desktop_security:
+    name: Fresh Tauri desktop dependency security proof
+    needs: prepare
+    uses: ./.github/workflows/javascript-security.yml
+    with:
+      ecosystem: desktop
+      source_sha: ${{ github.sha }}
+      require_main: true
+    permissions:
+      contents: read
+
   build_unsigned:
     name: Build one unsigned Windows NSIS installer
-    needs: prepare
+    needs: [prepare, rust_security, desktop_security]
     runs-on: windows-latest
     timeout-minutes: 120
     permissions:
@@ -164,7 +184,7 @@ jobs:
 
   sign_qualify:
     name: Protected production signing and exact-byte qualification
-    needs: [prepare, build_unsigned]
+    needs: [prepare, rust_security, desktop_security, build_unsigned]
     runs-on: windows-latest
     timeout-minutes: 180
     environment: v4-production-release
@@ -300,7 +320,7 @@ jobs:
 
   attest:
     name: Verify qualified handoff and publish OIDC attestations
-    needs: [prepare, sign_qualify]
+    needs: [prepare, rust_security, desktop_security, sign_qualify]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -357,7 +377,7 @@ jobs:
 
   metadata_probe:
     name: Verify metadata App access before publication
-    needs: [prepare, attest]
+    needs: [prepare, rust_security, desktop_security, attest]
     runs-on: ubuntu-latest
     environment: v4-production-release
     permissions:
@@ -415,7 +435,7 @@ jobs:
 
   publish:
     name: Verify attestations and publish immutable release assets
-    needs: [prepare, attest, metadata_probe]
+    needs: [prepare, rust_security, desktop_security, attest, metadata_probe]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -480,7 +500,7 @@ jobs:
 
   metadata_promote:
     name: Promote only the qualified release channel metadata
-    needs: [prepare, publish]
+    needs: [prepare, rust_security, desktop_security, publish]
     runs-on: ubuntu-latest
     environment: v4-production-release
     permissions:

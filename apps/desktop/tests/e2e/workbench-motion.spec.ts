@@ -22,6 +22,12 @@ interface FrameSample {
   secondItemY: number | null;
   navTransitioning: boolean;
   utilTransitioning: boolean;
+  reversalActionWidth?: number;
+  pointerTakeover?: {
+    beforeW: number;
+    afterDownW: number;
+    transitioningAfterDown: string | null;
+  };
   primaryText: {
     collapsed: boolean;
     accessibleLabel: string | null;
@@ -71,12 +77,25 @@ async function installStorageWriteCounter(page: Page) {
   }, STORAGE_KEY);
 }
 
-async function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSample[]> {
-  return page.evaluate(
-    (ms) =>
+interface FrameObservationAction {
+  kind: 'reverseNavigator' | 'pointerTakeover';
+  minWidth: number;
+  maxWidth: number;
+}
+
+function startFrameObservation(
+  page: Page,
+  durationMs: number,
+  action?: FrameObservationAction,
+): { ready: () => Promise<void>; frames: Promise<FrameSample[]> } {
+  const token = Date.now() + '-' + Math.random();
+  const frames = page.evaluate(
+    ({ ms, frameAction, observationToken }) =>
       new Promise<FrameSample[]>((resolve) => {
+        Reflect.set(window, '__wp2FrameObservationToken', observationToken);
         const samples: FrameSample[] = [];
         const start = performance.now();
+        let actionAt: number | null = null;
         const step = (now: number) => {
           const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]');
           const tracks = document.querySelector<HTMLElement>('[data-pane="browser"]');
@@ -102,7 +121,7 @@ async function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSam
               ariaHidden: element.getAttribute('aria-hidden'),
             };
           };
-          samples.push({
+          const sample: FrameSample = {
             t: now - start,
             navLeft: navRect?.left ?? 0,
             navRight: navRect?.right ?? 0,
@@ -131,8 +150,71 @@ async function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSam
               label: textState(item.querySelector<HTMLElement>('[data-slot="library-nav-label"]')),
               count: textState(item.querySelector<HTMLElement>('[data-slot="library-nav-count"]')),
             })),
-          });
-          if (now - start < ms) {
+          };
+          if (
+            frameAction &&
+            actionAt === null &&
+            sample.navTransitioning &&
+            sample.navWidth > frameAction.minWidth &&
+            sample.navWidth < frameAction.maxWidth
+          ) {
+            if (frameAction.kind === 'reverseNavigator') {
+              const expand = document.querySelector<HTMLButtonElement>(
+                'button[aria-label="Expand library navigator"]',
+              );
+              if (expand) {
+                sample.reversalActionWidth = sample.navWidth;
+                expand.click();
+                actionAt = now;
+              }
+            } else {
+              const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]');
+              const separator = document.querySelector<HTMLElement>(
+                '[role="separator"][aria-label="Resize library navigator"]',
+              );
+              if (nav && separator) {
+                const separatorBox = separator.getBoundingClientRect();
+                const clientX = separatorBox.left + separatorBox.width / 2;
+                const clientY = separatorBox.top + 80;
+                separator.dispatchEvent(
+                  new PointerEvent('pointerdown', {
+                    bubbles: true,
+                    cancelable: true,
+                    button: 0,
+                    pointerId: 1,
+                    clientX,
+                    clientY,
+                  }),
+                );
+                const afterDownW = nav.getBoundingClientRect().width;
+                const transitioningAfterDown = nav.getAttribute('data-pane-transitioning');
+                separator.dispatchEvent(
+                  new PointerEvent('pointerup', {
+                    bubbles: true,
+                    cancelable: true,
+                    button: 0,
+                    pointerId: 1,
+                    clientX,
+                    clientY,
+                  }),
+                );
+                sample.pointerTakeover = {
+                  beforeW: sample.navWidth,
+                  afterDownW,
+                  transitioningAfterDown,
+                };
+                actionAt = now;
+              }
+            }
+          }
+          samples.push(sample);
+          const keepSampling =
+            frameAction?.kind === 'pointerTakeover'
+              ? actionAt === null
+              : frameAction?.kind === 'reverseNavigator'
+                ? actionAt === null || now - actionAt < ms
+                : now - start < ms;
+          if (keepSampling) {
             requestAnimationFrame(step);
           } else {
             resolve(samples);
@@ -140,8 +222,21 @@ async function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSam
         };
         requestAnimationFrame(step);
       }),
-    durationMs,
+    { ms: durationMs, frameAction: action, observationToken: token },
   );
+  const ready = () =>
+    page
+      .waitForFunction(
+        (observationToken) =>
+          Reflect.get(window, '__wp2FrameObservationToken') === observationToken,
+        token,
+      )
+      .then(() => undefined);
+  return { ready, frames };
+}
+
+function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSample[]> {
+  return startFrameObservation(page, durationMs).frames;
 }
 
 function assertFrameBoundsAndNonOverlap(frames: FrameSample[]) {
@@ -320,27 +415,25 @@ test('mid-flight reversal, pointer takeover continuity, keyboard/theme/viewport 
 }) => {
   await seedExpandedWorkbench(page, 1366, 768);
 
-  // 1. Mid-flight reversal: wait deterministically for an observed intermediate width, then reverse
+  // 1. Mid-flight reversal: measure and reverse at the same observed intermediate frame
+  const reversalObservation = startFrameObservation(page, 320, {
+    kind: 'reverseNavigator',
+    minWidth: 60,
+    maxWidth: 220,
+  });
+  await reversalObservation.ready();
   await page
     .getByRole('button', { name: 'Collapse library navigator' })
     .evaluate((el) => (el as HTMLButtonElement).click());
-  await page.waitForFunction(() => {
-    const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]');
-    if (nav?.getAttribute('data-pane-transitioning') !== 'true') return false;
-    const w = nav.getBoundingClientRect().width;
-    return w > 60 && w < 220;
-  });
-  const widthAtReversal = await page
-    .locator('[data-pane="navigator"]')
-    .evaluate((el) => el.getBoundingClientRect().width);
+  const reversalFrames = await reversalObservation.frames;
+  const reversalFrame = reversalFrames.find((frame) => frame.reversalActionWidth !== undefined);
+  if (!reversalFrame || reversalFrame.reversalActionWidth === undefined) {
+    throw new Error('The navigator did not reverse at an observed intermediate frame.');
+  }
+  const widthAtReversal = reversalFrame.reversalActionWidth;
   expect(widthAtReversal).toBeGreaterThan(60);
   expect(widthAtReversal).toBeLessThan(220);
 
-  const reversalFramesPromise = sampleFramesFor(page, 320);
-  await page
-    .getByRole('button', { name: 'Expand library navigator' })
-    .evaluate((el) => (el as HTMLButtonElement).click());
-  const reversalFrames = await reversalFramesPromise;
   assertFrameBoundsAndNonOverlap(reversalFrames);
   assertPrimaryTextVisibility(reversalFrames);
   // Bounded continuity: reversal starts near the observed intermediate width, never snapping to 48px.
@@ -352,46 +445,22 @@ test('mid-flight reversal, pointer takeover continuity, keyboard/theme/viewport 
   ).toBe(240);
 
   // 2. Pointer drag takeover mid-transition: grabs at visible intermediate width without jumping to 48px
+  const takeoverObservation = startFrameObservation(page, 0, {
+    kind: 'pointerTakeover',
+    minWidth: 80,
+    maxWidth: 225,
+  });
+  await takeoverObservation.ready();
   await page
     .getByRole('button', { name: 'Collapse library navigator' })
     .evaluate((el) => (el as HTMLButtonElement).click());
-  await page.waitForFunction(() => {
-    const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]');
-    if (nav?.getAttribute('data-pane-transitioning') !== 'true') return false;
-    const w = nav.getBoundingClientRect().width;
-    return w > 80 && w < 225;
-  });
-  const takeover = await page.evaluate(() => {
-    const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]')!;
-    const sep = document.querySelector<HTMLElement>(
-      '[role="separator"][aria-label="Resize library navigator"]',
-    )!;
-    const beforeW = nav.getBoundingClientRect().width;
-    const sepBox = sep.getBoundingClientRect();
-    sep.dispatchEvent(
-      new PointerEvent('pointerdown', {
-        bubbles: true,
-        cancelable: true,
-        button: 0,
-        pointerId: 1,
-        clientX: sepBox.left + sepBox.width / 2,
-        clientY: sepBox.top + 80,
-      }),
-    );
-    const afterDownW = nav.getBoundingClientRect().width;
-    const transitioningAfterDown = nav.getAttribute('data-pane-transitioning');
-    sep.dispatchEvent(
-      new PointerEvent('pointerup', {
-        bubbles: true,
-        cancelable: true,
-        button: 0,
-        pointerId: 1,
-        clientX: sepBox.left + sepBox.width / 2,
-        clientY: sepBox.top + 80,
-      }),
-    );
-    return { beforeW, afterDownW, transitioningAfterDown };
-  });
+  const takeoverFrames = await takeoverObservation.frames;
+  const takeover = takeoverFrames.find((frame) => frame.pointerTakeover)?.pointerTakeover;
+  if (!takeover) {
+    throw new Error('Pointer takeover did not begin at an observed intermediate frame.');
+  }
+  expect(takeover.beforeW).toBeGreaterThan(80);
+  expect(takeover.beforeW).toBeLessThan(225);
   expect(takeover.transitioningAfterDown).toBeNull();
   expect(Math.abs(takeover.afterDownW - takeover.beforeW)).toBeLessThanOrEqual(2);
 

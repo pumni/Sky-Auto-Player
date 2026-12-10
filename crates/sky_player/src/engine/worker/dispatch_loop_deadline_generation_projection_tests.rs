@@ -39,7 +39,7 @@ fn scheduler_h_floor_and_authored_repeat_trace_uses_single_sender_commits() {
     let (down, down_eval_count) =
         prepare_from_worker_direct_evaluation(&mut harness, down_eval_qpc);
     assert_eq!(down_eval_count, 1);
-    assert!(down.timing_window.packet_not_before_qpc <= down_eval_qpc);
+    assert!(down.intent.packet_not_before_qpc() <= down_eval_qpc);
     let down_sender_start_qpc = harness.qpc_now_for_test().expect("Down sender start");
     harness.set_mock_sender_start_qpc_for_test(down_sender_start_qpc);
     assert_eq!(
@@ -85,7 +85,7 @@ fn scheduler_h_floor_and_authored_repeat_trace_uses_single_sender_commits() {
     assert!(matches!(
         super::super::evaluate_scheduler_action(&harness.resources.scheduler, h_floor_qpc, epoch)
             .expect("exact H floor"),
-        sky_dispatch_core::executor::DispatchDecision::Send { .. }
+        sky_dispatch_core::executor::DispatchDecision::Send(_)
     ));
     let after_h = h_floor_qpc
         .checked_add_duration(one_tick)
@@ -93,7 +93,7 @@ fn scheduler_h_floor_and_authored_repeat_trace_uses_single_sender_commits() {
     assert!(matches!(
         super::super::evaluate_scheduler_action(&harness.resources.scheduler, after_h, epoch)
             .expect("H floor plus one tick"),
-        sky_dispatch_core::executor::DispatchDecision::Send { .. }
+        sky_dispatch_core::executor::DispatchDecision::Send(_)
     ));
 
     let h_wake = wait_to_deadline(&mut harness, h_floor_qpc);
@@ -106,8 +106,11 @@ fn scheduler_h_floor_and_authored_repeat_trace_uses_single_sender_commits() {
     let (up, up_post_wake_evaluations) =
         prepare_from_worker_direct_evaluation(&mut harness, h_wake_qpc);
     assert_eq!(up_post_wake_evaluations, 1);
-    assert_eq!(up.timing_window.packet_not_before_qpc, h_floor_qpc);
-    assert_ne!(up.timing_window.hold_floor_mask, 0);
+    assert_eq!(up.intent.packet_not_before_qpc(), h_floor_qpc);
+    let up_diagnostics = harness
+        .diagnostics_for_intent_for_test(up.intent)
+        .expect("explicit Up diagnostic projection");
+    assert_ne!(up_diagnostics.timing_window.hold_floor_mask, 0);
     harness.set_mock_sender_start_qpc_for_test(h_wake_qpc);
     assert_eq!(
         harness.dispatch_candidate_for_test(up, false),
@@ -123,10 +126,10 @@ fn scheduler_h_floor_and_authored_repeat_trace_uses_single_sender_commits() {
     let (down_b, down_b_evaluations) =
         prepare_from_worker_direct_evaluation(&mut harness, down_b_eval_qpc);
     assert_eq!(down_b_evaluations, 1);
-    assert_eq!(down_b.source_action_index(), 6672);
-    assert!(down_b.timing_window.down_not_before_qpc <= down_b_eval_qpc);
-    assert!(down_b.timing_window.packet_not_before_qpc <= down_b_eval_qpc);
-    let repeat_not_before = down_b.timing_window.packet_not_before_qpc.as_u64();
+    assert_eq!(down_b.source_action_index(), Some(6672));
+    assert!(down_b.intent.down_authored_qpc().unwrap() <= down_b_eval_qpc);
+    assert!(down_b.intent.packet_not_before_qpc() <= down_b_eval_qpc);
+    let repeat_not_before = down_b.intent.packet_not_before_qpc().as_u64();
     harness.set_mock_sender_start_qpc_for_test(down_b_eval_qpc);
     assert_eq!(
         harness.dispatch_candidate_for_test(down_b, false),

@@ -10,8 +10,8 @@
 /// needed by the desktop adapter behind one typed facade.
 pub mod adapter_support {
     pub use sky_dispatch_core::executor::{
-        DispatchDecision, DispatchExecutor, PreparedChord, PreparedDispatchMemoryMetrics,
-        PreparedDispatchSchedule,
+        DispatchDecision, DispatchExecutor, DispatchSendIntent, PreparedChord,
+        PreparedDispatchMemoryMetrics, PreparedDispatchSchedule,
     };
     pub use sky_dispatch_core::model::{
         CompileMemoryMetrics, MAX_KEYS, OnsetChord, OnsetChordInput, OnsetPlan,

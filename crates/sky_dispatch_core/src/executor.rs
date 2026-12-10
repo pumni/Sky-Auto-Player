@@ -64,44 +64,118 @@ impl PreparedChord {
 /// Absolute-QPC decision made by the production scheduler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchDecision {
-    /// Ready physical packet to prepare and send.
-    Send {
-        up_mask: u16,
-        down_chord: Option<PreparedChord>,
-        timing_window: DispatchTimingWindow,
-        up_summary: Option<UpSlotTimingSummary>,
-    },
+    /// Ready physical packet to prepare and send. This contains only the
+    /// authoritative execution identity and eligibility floors; optional
+    /// attribution is projected separately.
+    Send(DispatchSendIntent),
     /// No physical work ready; wait until the specified deadline.
     Wait { deadline_qpc: QpcTicks },
     /// All onset chords sent, all slots released, and timeline end offset reached.
     Finished,
 }
 
-/// Timeline-zero adapter retained for core unit fixtures that model an
-/// epoch at QPC zero. Production dispatch uses [`DispatchDecision`].
-#[cfg(any(test, feature = "test-support"))]
+/// Minimal authoritative intent for one selected physical Send.
+///
+/// Values can only be constructed by the executor selector, which keeps the
+/// direction identity and its actual eligibility floor paired. In
+/// particular, nominal Up attribution is not part of send eligibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DispatchAction {
-    Send {
-        up_mask: u16,
-        down_chord: Option<PreparedChord>,
-    },
-    Wait {
-        deadline_ticks: TimelineTicks,
-    },
-    Finished,
+pub struct DispatchSendIntent {
+    up_mask: u16,
+    up_not_before_qpc: Option<QpcTicks>,
+    down_chord: Option<PreparedChord>,
+    down_authored_qpc: Option<QpcTicks>,
 }
+
+impl DispatchSendIntent {
+    #[inline]
+    pub const fn up_mask(self) -> u16 {
+        self.up_mask
+    }
+
+    #[inline]
+    pub const fn up_not_before_qpc(self) -> Option<QpcTicks> {
+        self.up_not_before_qpc
+    }
+
+    #[inline]
+    pub const fn down_chord(self) -> Option<PreparedChord> {
+        self.down_chord
+    }
+
+    #[inline]
+    pub const fn down_authored_qpc(self) -> Option<QpcTicks> {
+        self.down_authored_qpc
+    }
+
+    /// Return the already-selected Up prefix of a Mixed intent. No chord is
+    /// reselected and the existing authoritative Up floor is retained.
+    #[inline]
+    pub const fn up_prefix(self) -> Option<Self> {
+        if self.up_mask == 0 || self.up_not_before_qpc.is_none() {
+            return None;
+        }
+        Some(Self {
+            up_mask: self.up_mask,
+            up_not_before_qpc: self.up_not_before_qpc,
+            down_chord: None,
+            down_authored_qpc: None,
+        })
+    }
+
+    #[inline]
+    pub fn packet_not_before_qpc(self) -> QpcTicks {
+        match (self.up_not_before_qpc, self.down_authored_qpc) {
+            (Some(up), Some(down)) => up.max(down),
+            (Some(up), None) => up,
+            (None, Some(down)) => down,
+            (None, None) => unreachable!("a Send intent has an Up or Down direction"),
+        }
+    }
+}
+
+/// Optional diagnostic evidence projected from an already selected Send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DispatchSendDiagnostics {
+    pub timing_window: DispatchTimingWindow,
+    pub up_summary: Option<UpSlotTimingSummary>,
+}
+
+/// Structural contradictions are distinct from optional nominal timing
+/// arithmetic loss. Production may omit the latter after a send, but must
+/// reconcile and terminate if the selected intent no longer matches the
+/// executor state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DispatchSendDiagnosticsError {
+    Structural(String),
+    NominalTiming(TimeArithmeticError),
+}
+
+impl std::fmt::Display for DispatchSendDiagnosticsError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Structural(error) => {
+                write!(formatter, "structural Send attribution error: {error}")
+            }
+            Self::NominalTiming(error) => {
+                write!(formatter, "nominal Send timing unavailable: {error}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DispatchSendDiagnosticsError {}
 
 /// Scheduler-owned absolute QPC eligibility evidence for one physical packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DispatchTimingWindow {
     /// Authored onset target (for Down) or diagnostic nominal release (`epoch + onset + H`, for Up).
     pub authored_target_qpc: QpcTicks,
-    /// Authoritative completion-anchored release floor for due Ups (`max(completion + H)`).
-    pub musical_up_not_before_qpc: QpcTicks,
-    /// Authoritative Down eligibility floor (`epoch + onset`).
-    pub down_not_before_qpc: QpcTicks,
-    /// Combined packet eligibility floor (`max(musical_up_not_before_qpc, down_not_before_qpc)`).
+    /// Authoritative completion-anchored release floor for due Ups (`max(completion + H)`), if any.
+    pub musical_up_not_before_qpc: Option<QpcTicks>,
+    /// Authoritative Down eligibility floor (`epoch + onset`), if any.
+    pub down_not_before_qpc: Option<QpcTicks>,
+    /// Combined execution floor from the selected Up floor and Down target.
     pub packet_not_before_qpc: QpcTicks,
     /// Bitmask of due Up slots whose completion-anchored floor exceeds their diagnostic nominal Up.
     pub hold_floor_mask: u16,
@@ -450,19 +524,11 @@ pub struct UpSlotTimingSummary {
     pub hold_floor_mask: u16,
 }
 
-/// Internal pure eligibility selection before diagnostic timing projection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SelectedDispatch {
-    Send {
-        up_ready_mask: u16,
-        up_not_before_qpc: Option<QpcTicks>,
-        down_chord: Option<PreparedChord>,
-        down_authored_qpc: Option<QpcTicks>,
-    },
-    Wait {
-        deadline_qpc: QpcTicks,
-    },
-    Finished,
+/// One checked projection of packet-level and per-slot diagnostic evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchSendDiagnosticCapture {
+    pub send: DispatchSendDiagnostics,
+    pub up_slot_timings: SmallVec<[UpSlotTiming; MAX_KEYS]>,
 }
 
 /// Bounded 15-slot completion-anchored pulse executor.
@@ -544,15 +610,51 @@ impl DispatchExecutor {
         })
     }
 
-    /// Extract per-slot diagnostic Up metadata for the keys active in `up_mask`.
-    pub fn up_slot_timings(&self, up_mask: u16) -> SmallVec<[UpSlotTiming; MAX_KEYS]> {
+    /// Extract strict per-slot diagnostic Up metadata for the keys active in
+    /// `up_mask`. Structural slot or registry inconsistencies are errors; the
+    /// optional observer path must never turn them into fabricated samples.
+    pub fn up_slot_timings(
+        &self,
+        up_mask: u16,
+    ) -> Result<SmallVec<[UpSlotTiming; MAX_KEYS]>, String> {
+        if up_mask == 0 {
+            return Ok(SmallVec::new());
+        }
+        if up_mask & !ALL_KEYS_MASK != 0 {
+            return Err("Up attribution contains out-of-range slot bits".to_string());
+        }
+        let inactive = up_mask & !self.active_mask;
+        if inactive != 0 {
+            return Err(format!(
+                "Up attribution selected inactive slot {}",
+                inactive.trailing_zeros()
+            ));
+        }
         let mut timings = SmallVec::new();
-        let mut remaining = up_mask & self.active_mask;
+        let mut remaining = up_mask;
         while remaining != 0 {
             let slot_idx = remaining.trailing_zeros() as usize;
             remaining &= remaining - 1;
-            let scan_code = self.key_registry.scan_code_for(slot_idx as u8).unwrap_or(0);
-            let chord = self.chords[self.active_slot_chord_index[slot_idx]];
+            let scan_code = self
+                .key_registry
+                .scan_code_for(slot_idx as u8)
+                .ok_or_else(|| format!("active Up slot {slot_idx} has no registered scan code"))?;
+            let chord = self
+                .chords
+                .get(self.active_slot_chord_index[slot_idx])
+                .ok_or_else(|| format!("active Up slot {slot_idx} has no source chord"))?;
+            let source_chord_index = self.active_slot_chord_index[slot_idx];
+            if source_chord_index >= self.cursor || chord.chord_index != source_chord_index {
+                return Err(format!(
+                    "active Up slot {slot_idx} has an unowned source chord"
+                ));
+            }
+            let slot_bit = 1u16 << slot_idx;
+            if chord.key_mask & slot_bit == 0 {
+                return Err(format!(
+                    "active Up slot {slot_idx} source chord does not contain that slot"
+                ));
+            }
             timings.push(UpSlotTiming {
                 slot: slot_idx as u8,
                 scan_code,
@@ -561,7 +663,13 @@ impl DispatchExecutor {
                 release_not_before_qpc: self.release_not_before_qpc[slot_idx],
             });
         }
-        timings
+        Ok(timings)
+    }
+
+    /// Return the checked first active Up slot's source action identity.
+    pub fn first_up_source_action_index(&self, up_mask: u16) -> Result<Option<u32>, String> {
+        let timings = self.up_slot_timings(up_mask)?;
+        Ok(timings.first().map(|timing| timing.source_action_index))
     }
 
     /// Return the earliest completion-anchored release deadline among every
@@ -701,13 +809,15 @@ impl DispatchExecutor {
     }
 
     /// Pure eligibility selection step: evaluates active/due masks, next chord
-    /// eligibility, earliest wake deadline, and completion without performing
-    /// diagnostic timing attribution.
+    /// eligibility, the earliest independent wake deadline, and completion
+    /// without performing diagnostic timing attribution. A blocked chord does
+    /// not add a wake candidate; with no due send, the next active-slot Up is
+    /// the wake that can make progress.
     fn select_at(
         &self,
         now_qpc: QpcTicks,
         epoch_qpc: QpcTicks,
-    ) -> Result<SelectedDispatch, TimeArithmeticError> {
+    ) -> Result<DispatchDecision, TimeArithmeticError> {
         let mut up_ready_mask = 0u16;
         let mut earliest_future_up_due_qpc: Option<QpcTicks> = None;
         let mut up_not_before_qpc: Option<QpcTicks> = None;
@@ -729,58 +839,53 @@ impl DispatchExecutor {
         }
 
         let chord_opt = self.current_chord();
-        let mut chord_eligible = false;
-        let mut chord_earliest_due_qpc = QpcTicks::ZERO;
-        let mut chord_authored_target_qpc = None;
+        let mut down_chord = None;
+        let mut down_authored_qpc = None;
+        let mut idle_down_wake_qpc = None;
 
         if let Some(chord) = chord_opt {
             let authored_down_qpc = epoch_qpc
                 .checked_add_duration(DurationTicks::from_raw(chord.onset_ticks.as_u64()))?;
-            chord_authored_target_qpc = Some(authored_down_qpc);
-            let mut blocking = chord.key_mask & self.active_mask;
-            if blocking == 0 {
-                chord_eligible = now_qpc >= authored_down_qpc;
-                chord_earliest_due_qpc = authored_down_qpc;
-            } else {
-                chord_eligible = false;
-                let mut bound = authored_down_qpc;
-                while blocking != 0 {
-                    let slot_idx = blocking.trailing_zeros() as usize;
-                    blocking &= blocking - 1;
-                    bound = bound.max(self.release_not_before_qpc[slot_idx]);
+            if (chord.key_mask & self.active_mask) == 0 {
+                if now_qpc >= authored_down_qpc {
+                    down_chord = Some(chord);
+                    down_authored_qpc = Some(authored_down_qpc);
+                } else {
+                    idle_down_wake_qpc = Some(authored_down_qpc);
                 }
-                chord_earliest_due_qpc = bound;
             }
         }
 
-        if up_ready_mask != 0 || chord_eligible {
-            return Ok(SelectedDispatch::Send {
-                up_ready_mask,
+        if up_ready_mask != 0 || down_chord.is_some() {
+            debug_assert_eq!(down_chord.is_some(), down_authored_qpc.is_some());
+            debug_assert_eq!(up_ready_mask != 0, up_not_before_qpc.is_some());
+            return Ok(DispatchDecision::Send(DispatchSendIntent {
+                up_mask: up_ready_mask,
                 up_not_before_qpc,
-                down_chord: chord_eligible.then_some(chord_opt).flatten(),
-                down_authored_qpc: chord_authored_target_qpc.filter(|_| chord_eligible),
-            });
-        }
-
-        let mut earliest_wake = earliest_future_up_due_qpc;
-        if chord_opt.is_some() {
-            earliest_wake = Some(earliest_wake.map_or(chord_earliest_due_qpc, |earliest| {
-                earliest.min(chord_earliest_due_qpc)
+                down_chord,
+                down_authored_qpc,
             }));
         }
 
+        let mut earliest_wake = earliest_future_up_due_qpc;
+        if let Some(down_wake) = idle_down_wake_qpc
+            && earliest_wake.is_none_or(|earliest| down_wake < earliest)
+        {
+            earliest_wake = Some(down_wake);
+        }
+
         if let Some(wake) = earliest_wake {
-            Ok(SelectedDispatch::Wait { deadline_qpc: wake })
+            Ok(DispatchDecision::Wait { deadline_qpc: wake })
         } else {
             let schedule_end_qpc = epoch_qpc.checked_add_duration(DurationTicks::from_raw(
                 self.schedule_end_offset_ticks.as_u64(),
             ))?;
             if now_qpc < schedule_end_qpc {
-                Ok(SelectedDispatch::Wait {
+                Ok(DispatchDecision::Wait {
                     deadline_qpc: schedule_end_qpc,
                 })
             } else {
-                Ok(SelectedDispatch::Finished)
+                Ok(DispatchDecision::Finished)
             }
         }
     }
@@ -790,57 +895,50 @@ impl DispatchExecutor {
     /// Projects `DispatchTimingWindow` and `Option<UpSlotTimingSummary>` from
     /// the selected masks and the same `epoch_qpc` without altering eligibility.
     fn project_send_timing(
-        &self,
-        up_ready_mask: u16,
-        up_not_before_qpc: Option<QpcTicks>,
-        down_authored_qpc: Option<QpcTicks>,
+        intent: DispatchSendIntent,
         epoch_qpc: QpcTicks,
+        up_slot_timings: &[UpSlotTiming],
     ) -> Result<(DispatchTimingWindow, Option<UpSlotTimingSummary>), TimeArithmeticError> {
         let mut up_authored_qpc: Option<QpcTicks> = None;
         let mut up_first_source_action_index: Option<u32> = None;
         let mut up_hold_floor_mask = 0u16;
 
-        let mut ups = up_ready_mask;
-        while ups != 0 {
-            let slot_idx = ups.trailing_zeros() as usize;
-            let slot_bit = 1u16 << slot_idx;
-            ups &= !slot_bit;
-
-            let chord = self.chords[self.active_slot_chord_index[slot_idx]];
-            up_first_source_action_index.get_or_insert(chord.source_action_index);
+        for slot in up_slot_timings {
+            let slot_bit = 1u16 << slot.slot;
+            up_first_source_action_index.get_or_insert(slot.source_action_index);
             let nominal_up_qpc = epoch_qpc.checked_add_duration(DurationTicks::from_raw(
-                chord.nominal_up_offset_ticks.as_u64(),
+                slot.nominal_up_offset_ticks.as_u64(),
             ))?;
             up_authored_qpc =
                 Some(up_authored_qpc.map_or(nominal_up_qpc, |value| value.min(nominal_up_qpc)));
-            if self.release_not_before_qpc[slot_idx] > nominal_up_qpc {
+            if slot.release_not_before_qpc > nominal_up_qpc {
                 up_hold_floor_mask |= slot_bit;
             }
         }
 
-        let up_summary = up_authored_qpc.zip(up_not_before_qpc).map(
+        let up_summary = up_authored_qpc.zip(intent.up_not_before_qpc).map(
             |(authored_target_qpc, musical_up_not_before_qpc)| UpSlotTimingSummary {
-                slot_count: up_ready_mask.count_ones() as u8,
+                slot_count: intent.up_mask.count_ones() as u8,
                 first_source_action_index: up_first_source_action_index.unwrap_or_default(),
                 authored_target_qpc,
                 musical_up_not_before_qpc,
                 hold_floor_mask: up_hold_floor_mask,
             },
         );
-        let authored_target_qpc = match (up_authored_qpc, down_authored_qpc) {
+        let authored_target_qpc = match (up_authored_qpc, intent.down_authored_qpc) {
             (Some(up), Some(down)) => up.min(down),
             (Some(up), None) => up,
             (None, Some(down)) => down,
             (None, None) => unreachable!("a send decision has an Up or Down direction"),
         };
-        let musical_up_not_before_qpc = up_not_before_qpc.unwrap_or(authored_target_qpc);
-        let down_not_before_qpc = down_authored_qpc.unwrap_or(authored_target_qpc);
+        let musical_up_not_before_qpc = intent.up_not_before_qpc;
+        let down_not_before_qpc = intent.down_authored_qpc;
         Ok((
             DispatchTimingWindow {
                 authored_target_qpc,
                 musical_up_not_before_qpc,
                 down_not_before_qpc,
-                packet_not_before_qpc: musical_up_not_before_qpc.max(down_not_before_qpc),
+                packet_not_before_qpc: intent.packet_not_before_qpc(),
                 hold_floor_mask: up_hold_floor_mask,
             },
             up_summary,
@@ -854,9 +952,11 @@ impl DispatchExecutor {
     /// - Active Ups are independently eligible at `release_not_before_qpc[slot]`
     ///   (`Down completion QPC + hold_ticks`), with no authored Up floor.
     /// - Disjoint due Ups and next Down combine into one packet (Up before Down).
-    /// - If the next chord is blocked by active slot(s), its lower-bound wake is
-    ///   `max(authored_down_qpc, latest blocking release)` to avoid spinning on
-    ///   an already-due blocked Down.
+    /// - If the current chord is blocked by active slots, its own lower bound
+    ///   is `max(authored_down_qpc, latest blocking release)`, but it does not
+    ///   determine the next wake. With no due send, Wait uses the earliest
+    ///   future active-slot Up; only an entirely idle chord contributes its
+    ///   authored deadline as a wake candidate.
     pub fn evaluate_at(
         &self,
         now_qpc: QpcTicks,
@@ -865,50 +965,78 @@ impl DispatchExecutor {
         #[cfg(any(test, feature = "test-support"))]
         SCHEDULER_EVALUATION_COUNT.with(|count| count.set(count.get().saturating_add(1)));
 
-        match self.select_at(now_qpc, epoch_qpc)? {
-            SelectedDispatch::Send {
-                up_ready_mask,
-                up_not_before_qpc,
-                down_chord,
-                down_authored_qpc,
-            } => {
-                let (timing_window, up_summary) = self.project_send_timing(
-                    up_ready_mask,
-                    up_not_before_qpc,
-                    down_authored_qpc,
-                    epoch_qpc,
-                )?;
-                Ok(DispatchDecision::Send {
-                    up_mask: up_ready_mask,
-                    down_chord,
-                    timing_window,
-                    up_summary,
-                })
-            }
-            SelectedDispatch::Wait { deadline_qpc } => Ok(DispatchDecision::Wait { deadline_qpc }),
-            SelectedDispatch::Finished => Ok(DispatchDecision::Finished),
-        }
+        self.select_at(now_qpc, epoch_qpc)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn evaluate(&self, now_ticks: TimelineTicks) -> DispatchAction {
-        match self
-            .evaluate_at(QpcTicks::from_raw(now_ticks.as_u64()), QpcTicks::ZERO)
-            .expect("timeline-zero test scheduler timestamps must fit QPC")
-        {
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                ..
-            } => DispatchAction::Send {
-                up_mask,
-                down_chord,
-            },
-            DispatchDecision::Wait { deadline_qpc } => DispatchAction::Wait {
-                deadline_ticks: TimelineTicks::from_raw(deadline_qpc.as_u64()),
-            },
-            DispatchDecision::Finished => DispatchAction::Finished,
+    fn validate_send_intent(
+        &self,
+        intent: DispatchSendIntent,
+        epoch_qpc: QpcTicks,
+        up_slot_timings: &[UpSlotTiming],
+    ) -> Result<(), String> {
+        let up_floor = up_slot_timings
+            .iter()
+            .map(|timing| timing.release_not_before_qpc)
+            .max();
+        if up_floor != intent.up_not_before_qpc {
+            return Err("selected Up floor disagrees with active-slot release floors".into());
         }
+
+        match (intent.down_chord, intent.down_authored_qpc) {
+            (Some(chord), Some(authored_qpc)) => {
+                if chord.chord_index != self.cursor
+                    || self.chords.get(self.cursor).copied() != Some(chord)
+                {
+                    return Err("selected Down intent no longer owns the scheduler cursor".into());
+                }
+                if chord.key_mask == 0 || chord.key_mask & !ALL_KEYS_MASK != 0 {
+                    return Err("selected Down intent has an invalid slot mask".into());
+                }
+                if chord.key_mask & intent.up_mask != 0 {
+                    return Err("selected Up and Down masks overlap".into());
+                }
+                let expected_authored_qpc = epoch_qpc
+                    .checked_add_duration(DurationTicks::from_raw(chord.onset_ticks.as_u64()))
+                    .map_err(|error| {
+                        format!("selected Down floor is not representable: {error}")
+                    })?;
+                if authored_qpc != expected_authored_qpc {
+                    return Err("selected Down floor disagrees with its authored onset".into());
+                }
+            }
+            (None, None) => {}
+            _ => return Err("selected Down identity and authored floor disagree".into()),
+        }
+
+        if intent.up_mask == 0 && intent.down_chord.is_none() {
+            return Err("selected Send intent contains no direction".into());
+        }
+        Ok(())
+    }
+
+    /// Capture checked structural attribution first, then project optional
+    /// nominal QPC evidence. Production calls this after transport; the strict
+    /// observer calls it before transport.
+    pub fn capture_send_diagnostics(
+        &self,
+        intent: DispatchSendIntent,
+        epoch_qpc: QpcTicks,
+    ) -> Result<DispatchSendDiagnosticCapture, DispatchSendDiagnosticsError> {
+        let up_slot_timings = self
+            .up_slot_timings(intent.up_mask)
+            .map_err(DispatchSendDiagnosticsError::Structural)?;
+        self.validate_send_intent(intent, epoch_qpc, &up_slot_timings)
+            .map_err(DispatchSendDiagnosticsError::Structural)?;
+        let (timing_window, up_summary) =
+            Self::project_send_timing(intent, epoch_qpc, &up_slot_timings)
+                .map_err(DispatchSendDiagnosticsError::NominalTiming)?;
+        Ok(DispatchSendDiagnosticCapture {
+            send: DispatchSendDiagnostics {
+                timing_window,
+                up_summary,
+            },
+            up_slot_timings,
+        })
     }
 
     /// Commit the result of a complete healthy `SendInput` transaction.
@@ -1239,16 +1367,6 @@ impl DispatchExecutor {
         .into_iter()
         .map(|(status, count)| (status.to_string(), count))
         .collect()
-    }
-
-    /// Return the authored source action index of the first released key in `up_mask`.
-    pub fn up_source_action_index(&self, up_mask: u16) -> Option<u32> {
-        let active_ups = up_mask & self.active_mask;
-        if active_ups == 0 {
-            return None;
-        }
-        let slot = active_ups.trailing_zeros() as usize;
-        Some(self.chords[self.active_slot_chord_index[slot]].source_action_index)
     }
 }
 

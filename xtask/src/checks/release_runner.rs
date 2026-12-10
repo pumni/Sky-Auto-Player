@@ -105,13 +105,10 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
         release_result_marker.as_str(),
         linux_result_marker.as_str(),
         signing_result_marker.as_str(),
-        r#"if [[ "$STATIC_REQUIRED" == "true" ]]; then"#,
-        r#"[[ "$STATIC_RESULT" == "success" ]]"#,
-        r#"if [[ "$RELEASE_REQUIRED" == "true" ]]; then"#,
-        r#"[[ "$RELEASE_CONTRACT_RESULT" == "success" ]]"#,
-        r#"[[ "$LINUX_PROCESS_RESULT" == "success" ]]"#,
-        r#"[[ "$LINUX_PROCESS_RESULT" == "skipped" ]]"#,
-        r#"if [[ "$SIGNING_PROOF_REQUIRED" == "true" ]]; then"#,
+        r#"require_job_result static "$STATIC_REQUIRED" "${STATIC_RESULT-}""#,
+        r#"require_job_result release_contract "$RELEASE_REQUIRED" "${RELEASE_CONTRACT_RESULT-}""#,
+        r#"require_job_result linux_process_runtime "$RELEASE_REQUIRED" "${LINUX_PROCESS_RESULT-}""#,
+        r#"require_job_result signing_proof "$SIGNING_PROOF_REQUIRED" "${SIGNING_PROOF_RESULT-}""#,
     ] {
         if !source.contains(marker) {
             return Err(format!(
@@ -119,7 +116,7 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
             ));
         }
     }
-    let marker = "needs: [changes, static, release_contract, supply_chain, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]";
+    let marker = "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]";
     if !status.contains(marker) {
         return Err(format!(
             "status gate is missing independent assertion: {marker}"
@@ -131,43 +128,21 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
                 .into(),
         );
     }
-    let release_gate = status
-        .split_once(r#"if [[ "$RELEASE_REQUIRED" == "true" ]]; then"#)
-        .map(|(_, body)| body)
-        .ok_or("required status gate is missing release_required branching")?;
-    let (required_release, skipped_release) = release_gate
-        .split_once("else")
-        .ok_or("required status gate is missing the release_required=false branch")?;
-    let skipped_release = skipped_release
-        .split_once("fi")
-        .map(|(branch, _)| branch)
-        .ok_or("required status gate has an unterminated release_required branch")?;
-    if !required_release.contains(r#"[[ "$LINUX_PROCESS_RESULT" == "success" ]]"#)
-        || !skipped_release.contains(r#"[[ "$LINUX_PROCESS_RESULT" == "skipped" ]]"#)
-    {
-        return Err(
-            "required status gate must require Linux runtime success for release changes and skipped otherwise".into(),
-        );
-    }
-    let (required, result) = ("SIGNING_PROOF_REQUIRED", "SIGNING_PROOF_RESULT");
-    let marker = format!(r#"if [[ "${required}" == "true" ]]; then"#);
-    let gate = status
-        .split_once(&marker)
-        .map(|(_, body)| body)
-        .ok_or_else(|| format!("required status gate is missing {required} branching"))?;
-    let (required_branch, skipped_branch) = gate
-        .split_once("else")
-        .ok_or_else(|| format!("required status gate is missing {required}=false branch"))?;
-    let skipped_branch = skipped_branch
-        .split_once("fi")
-        .map(|(branch, _)| branch)
-        .ok_or_else(|| format!("required status gate has an unterminated {required} branch"))?;
-    let success = format!(r#"[[ "${result}" == "success" ]]"#);
-    let skipped = format!(r#"[[ "${result}" == "skipped" ]]"#);
-    if !required_branch.contains(&success) || !skipped_branch.contains(&skipped) {
-        return Err(format!(
-            "required status gate must require {result} success or an explicit skipped result"
-        ));
+    let gate = workflow_step_blocks(status)
+        .into_iter()
+        .find(|(name, _)| name == "Require relevant gates to pass")
+        .map(|(_, block)| block)
+        .ok_or_else(|| "required status gate is missing its aggregate script".to_owned())?;
+    for marker in [
+        r#"require_job_result release_contract "$RELEASE_REQUIRED" "${RELEASE_CONTRACT_RESULT-}""#,
+        r#"require_job_result linux_process_runtime "$RELEASE_REQUIRED" "${LINUX_PROCESS_RESULT-}""#,
+        r#"require_job_result signing_proof "$SIGNING_PROOF_REQUIRED" "${SIGNING_PROOF_RESULT-}""#,
+    ] {
+        if !gate.contains(marker) {
+            return Err(format!(
+                "required status gate must preserve exact release proof mapping: {marker}"
+            ));
+        }
     }
     for forbidden in [
         "GH_TOKEN:",
@@ -325,8 +300,9 @@ pub(super) fn validate_metadata_app_token_scope(workflow: &str) -> Result<()> {
         .find(|(id, _)| id == "publish")
         .map(|(_, block)| block)
         .ok_or("immutable release publication job is missing")?;
-    if !probe_job.contains("needs: [prepare, attest]")
-        || !publish_job.contains("needs: [prepare, attest, metadata_probe]")
+    if !probe_job.contains("needs: [prepare, rust_security, desktop_security, attest]")
+        || !publish_job
+            .contains("needs: [prepare, rust_security, desktop_security, attest, metadata_probe]")
         || !probe_job
             .lines()
             .any(|line| line.trim() == "contents: read")
@@ -593,41 +569,51 @@ fn validate_metadata_recovery_workflow(source: &str) -> Result<()> {
 }
 
 fn validate_recovery_release_job_contract(source: &str) -> Result<()> {
-    const EXPECTED: [(&str, &str, &str); 8] = [
+    const EXPECTED: [(&str, &str, &str); 10] = [
         (
             "prepare",
             "Validate exact main source and release readiness",
             "",
         ),
         (
+            "rust_security",
+            "Fresh Rust workspace security proof",
+            "needs: prepare",
+        ),
+        (
+            "desktop_security",
+            "Fresh Tauri desktop dependency security proof",
+            "needs: prepare",
+        ),
+        (
             "build_unsigned",
             "Build one unsigned Windows NSIS installer",
-            "needs: prepare",
+            "needs: [prepare, rust_security, desktop_security]",
         ),
         (
             "sign_qualify",
             "Protected production signing and exact-byte qualification",
-            "needs: [prepare, build_unsigned]",
+            "needs: [prepare, rust_security, desktop_security, build_unsigned]",
         ),
         (
             "attest",
             "Verify qualified handoff and publish OIDC attestations",
-            "needs: [prepare, sign_qualify]",
+            "needs: [prepare, rust_security, desktop_security, sign_qualify]",
         ),
         (
             "metadata_probe",
             "Verify metadata App access before publication",
-            "needs: [prepare, attest]",
+            "needs: [prepare, rust_security, desktop_security, attest]",
         ),
         (
             "publish",
             "Verify attestations and publish immutable release assets",
-            "needs: [prepare, attest, metadata_probe]",
+            "needs: [prepare, rust_security, desktop_security, attest, metadata_probe]",
         ),
         (
             "metadata_promote",
             "Promote only the qualified release channel metadata",
-            "needs: [prepare, publish]",
+            "needs: [prepare, rust_security, desktop_security, publish]",
         ),
         (
             "final_verify",
@@ -654,6 +640,67 @@ fn validate_recovery_release_job_contract(source: &str) -> Result<()> {
         {
             return Err(format!(
                 "release workflow job {id} differs from recovery's exact name/dependency contract"
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_fresh_release_security_contract(source: &str) -> Result<()> {
+    let jobs = workflow_job_blocks(source);
+    let job = |id: &str| {
+        jobs.iter()
+            .find(|(job_id, _)| job_id == id)
+            .map(|(_, body)| body.as_str())
+            .ok_or_else(|| format!("release workflow is missing fresh security job {id}"))
+    };
+    let rust = job("rust_security")?;
+    let desktop = job("desktop_security")?;
+    for (label, body, markers) in [
+        (
+            "Rust",
+            rust,
+            &[
+                "needs: prepare",
+                "uses: ./.github/workflows/rust-security.yml",
+                "source_sha: ${{ github.sha }}",
+            ][..],
+        ),
+        (
+            "desktop",
+            desktop,
+            &[
+                "needs: prepare",
+                "uses: ./.github/workflows/javascript-security.yml",
+                "ecosystem: desktop",
+                "source_sha: ${{ github.sha }}",
+                "require_main: true",
+            ][..],
+        ),
+    ] {
+        for marker in markers {
+            if !body.contains(marker) {
+                return Err(format!("release {label} security job is missing {marker}").into());
+            }
+        }
+    }
+    if source.contains("site_security") || source.contains("ecosystem: site") {
+        return Err(
+            "desktop release security proof must not require website dependency security".into(),
+        );
+    }
+    let prepare = job("prepare")?;
+    for marker in [
+        "Require latest exact-head CI run to be successful",
+        "head_sha=$GITHUB_SHA",
+        "status=\"$(jq -r '.status // empty' <<<\"$ci_run\")\"",
+        "conclusion=\"$(jq -r '.conclusion // empty' <<<\"$ci_run\")\"",
+        "status\" != \"completed\" || \"$conclusion\" != \"success\"",
+    ] {
+        if !prepare.contains(marker) {
+            return Err(format!(
+                "release prepare must preserve exact-main CI readiness check: {marker}"
             )
             .into());
         }
@@ -713,6 +760,7 @@ pub(super) fn release_runner_contract(root: &Path) -> Result<()> {
     let release = fs::read_to_string(root.join(".github/workflows/release-v4.yml"))?;
     validate_metadata_app_token_scope(&release)?;
     validate_recovery_release_job_contract(&release)?;
+    validate_fresh_release_security_contract(&release)?;
     let recovery = fs::read_to_string(root.join(APPROVED_RECOVERY_WORKFLOW))?;
     validate_metadata_recovery_workflow(&recovery)?;
 
@@ -1046,6 +1094,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let source = fs::read_to_string(root.join(APPROVED_RELEASE_WORKFLOW)).unwrap();
         validate_recovery_release_job_contract(&source).unwrap();
+        validate_fresh_release_security_contract(&source).unwrap();
         let wrong_publish_name = replace_all_fixture(
             &source,
             "name: Verify attestations and publish immutable release assets",
@@ -1054,10 +1103,28 @@ mod tests {
         assert!(validate_recovery_release_job_contract(&wrong_publish_name).is_err());
         let wrong_publish_boundary = replace_all_fixture(
             &source,
-            "needs: [prepare, attest, metadata_probe]",
+            "needs: [prepare, rust_security, desktop_security, attest, metadata_probe]",
             "needs: [prepare, sign_qualify]",
         );
         assert!(validate_recovery_release_job_contract(&wrong_publish_boundary).is_err());
+
+        let stale_security_source = replace_all_fixture(
+            &source,
+            "source_sha: ${{ github.sha }}",
+            "source_sha: ${{ github.event.before }}",
+        );
+        assert!(validate_fresh_release_security_contract(&stale_security_source).is_err());
+
+        let website_in_desktop_release =
+            replace_all_fixture(&source, "ecosystem: desktop", "ecosystem: site");
+        assert!(validate_fresh_release_security_contract(&website_in_desktop_release).is_err());
+
+        let release_without_latest_ci = replace_all_fixture(
+            &source,
+            "Require latest exact-head CI run to be successful",
+            "Skip exact-head CI readiness",
+        );
+        assert!(validate_fresh_release_security_contract(&release_without_latest_ci).is_err());
     }
 
     #[test]
@@ -1179,28 +1246,19 @@ jobs:
           }
   status:
     if: always()
-    needs: [changes, static, release_contract, supply_chain, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]
+    needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]
     env:
       STATIC_RESULT: ${{ needs.static.result }}
       RELEASE_CONTRACT_RESULT: ${{ needs.release_contract.result }}
       LINUX_PROCESS_RESULT: ${{ needs.linux_process_runtime.result }}
       SIGNING_PROOF_RESULT: ${{ needs.signing_proof.result }}
-    run: |
-      if [[ "$STATIC_REQUIRED" == "true" ]]; then
-        [[ "$STATIC_RESULT" == "success" ]]
-      fi
-      if [[ "$RELEASE_REQUIRED" == "true" ]]; then
-        [[ "$RELEASE_CONTRACT_RESULT" == "success" ]]
-        [[ "$LINUX_PROCESS_RESULT" == "success" ]]
-      else
-        [[ "$RELEASE_CONTRACT_RESULT" == "skipped" ]]
-        [[ "$LINUX_PROCESS_RESULT" == "skipped" ]]
-      fi
-      if [[ "$SIGNING_PROOF_REQUIRED" == "true" ]]; then
-        [[ "$SIGNING_PROOF_RESULT" == "success" ]]
-      else
-        [[ "$SIGNING_PROOF_RESULT" == "skipped" ]]
-      fi
+    steps:
+      - name: Require relevant gates to pass
+        run: |
+          require_job_result static "$STATIC_REQUIRED" "${STATIC_RESULT-}"
+          require_job_result release_contract "$RELEASE_REQUIRED" "${RELEASE_CONTRACT_RESULT-}"
+          require_job_result linux_process_runtime "$RELEASE_REQUIRED" "${LINUX_PROCESS_RESULT-}"
+          require_job_result signing_proof "$SIGNING_PROOF_REQUIRED" "${SIGNING_PROOF_RESULT-}"
 "#.to_owned();
         v4_release_contract_ci_wiring(&source)
             .expect("CI must run the pinned actionlint and Rust release contract gates");
@@ -1228,24 +1286,24 @@ jobs:
             "",
         );
         assert!(v4_release_contract_ci_wiring(&missing_linux_result).is_err());
-        let linux_success_not_required = replace_all_fixture(
+        let linux_wrong_selector = replace_all_fixture(
             &source,
-            "[[ \"$LINUX_PROCESS_RESULT\" == \"success\" ]]",
-            "[[ \"$LINUX_PROCESS_RESULT\" == \"skipped\" ]]",
+            "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+            "require_job_result linux_process_runtime \"$SIGNING_PROOF_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
         );
-        assert!(v4_release_contract_ci_wiring(&linux_success_not_required).is_err());
-        let linux_skip_accepted_when_required = replace_all_fixture(
+        assert!(v4_release_contract_ci_wiring(&linux_wrong_selector).is_err());
+        let linux_mapping_missing = replace_all_fixture(
             &source,
-            "[[ \"$LINUX_PROCESS_RESULT\" == \"skipped\" ]]",
-            "[[ \"$LINUX_PROCESS_RESULT\" == \"success\" ]]",
+            "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+            "echo linux result removed",
         );
-        assert!(v4_release_contract_ci_wiring(&linux_skip_accepted_when_required).is_err());
-        let signing_skip_accepted_when_required = replace_all_fixture(
+        assert!(v4_release_contract_ci_wiring(&linux_mapping_missing).is_err());
+        let signing_mapping_missing = replace_all_fixture(
             &source,
-            "[[ \"$SIGNING_PROOF_RESULT\" == \"success\" ]]",
-            "[[ \"$SIGNING_PROOF_RESULT\" == \"skipped\" ]]",
+            "require_job_result signing_proof \"$SIGNING_PROOF_REQUIRED\" \"${SIGNING_PROOF_RESULT-}\"",
+            "echo signing result removed",
         );
-        assert!(v4_release_contract_ci_wiring(&signing_skip_accepted_when_required).is_err());
+        assert!(v4_release_contract_ci_wiring(&signing_mapping_missing).is_err());
         let missing_signing_dependency = replace_all_fixture(
             &source,
             ", linux_process_runtime, signing_proof]",

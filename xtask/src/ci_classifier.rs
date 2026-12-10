@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) const LANES: [&str; 10] = [
+pub(crate) const LANES: [&str; 12] = [
     "rust_required",
     "desktop_required",
     "desktop_native_required",
@@ -16,7 +16,9 @@ pub(crate) const LANES: [&str; 10] = [
     "updater_required",
     "release_required",
     "signing_proof_required",
-    "supply_chain_required",
+    "rust_security_required",
+    "desktop_security_required",
+    "site_security_required",
     "site_required",
 ];
 
@@ -73,6 +75,7 @@ impl DiffMode {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Classification {
     lanes: [bool; LANES.len()],
+    static_required: bool,
     pub(crate) classification_reason: String,
 }
 
@@ -80,6 +83,7 @@ impl Classification {
     fn new(reason: impl Into<String>) -> Self {
         Self {
             lanes: [false; LANES.len()],
+            static_required: false,
             classification_reason: reason.into(),
         }
     }
@@ -87,6 +91,7 @@ impl Classification {
     fn full(reason: impl Into<String>) -> Self {
         Self {
             lanes: [true; LANES.len()],
+            static_required: true,
             classification_reason: reason.into(),
         }
     }
@@ -116,6 +121,7 @@ impl Classification {
             .enumerate()
             .map(|(index, name)| format!("{name}={}", self.lanes[index]))
             .collect::<Vec<_>>();
+        lines.push(format!("static_required={}", self.static_required));
         lines.push(format!(
             "classification_reason={}",
             self.classification_reason
@@ -184,13 +190,18 @@ fn classify_path(
     }
 
     if ["apps/website/package.json", "apps/website/bun.lock"].contains(&path) {
-        classification.add_many(&["site_required", "supply_chain_required"]);
+        classification.add_many(&["site_required", "site_security_required"]);
         return;
     }
-    if path.starts_with("apps/website/")
-        || path.starts_with(".github/actions/site-validate/")
-        || path == ".github/workflows/pages.yml"
-    {
+    if path.starts_with(".github/actions/site-validate/") || path == ".github/workflows/pages.yml" {
+        static_only.push(path.to_owned());
+        classification.add("site_required");
+        if path == ".github/workflows/pages.yml" {
+            classification.add_many(&["rust_security_required", "desktop_security_required"]);
+        }
+        return;
+    }
+    if path.starts_with("apps/website/") {
         classification.add("site_required");
         return;
     }
@@ -210,7 +221,11 @@ fn classify_path(
     }
 
     if path == ".github/workflows/release-v4.yml" {
-        classification.add_many(&["release_required", "signing_proof_required"]);
+        classification.add_many(&[
+            "release_required",
+            "signing_proof_required",
+            "site_security_required",
+        ]);
         return;
     }
 
@@ -219,7 +234,7 @@ fn classify_path(
         return;
     }
     if path == ".config/security_audit_baseline.json" {
-        classification.add("supply_chain_required");
+        classification.add("rust_security_required");
         return;
     }
 
@@ -253,8 +268,6 @@ fn classify_path(
             "package_required",
             "updater_required",
             "release_required",
-            "supply_chain_required",
-            "site_required",
         ]);
         return;
     }
@@ -350,7 +363,6 @@ fn classify_path(
             "desktop_e2e_required",
             "package_required",
             "updater_required",
-            "supply_chain_required",
         ]);
         return;
     }
@@ -371,7 +383,6 @@ fn classify_path(
             "package_required",
             "updater_required",
             "release_required",
-            "supply_chain_required",
         ]);
         return;
     }
@@ -390,10 +401,11 @@ fn classify_path(
         ]);
         return;
     }
-    if path == "rust-toolchain.toml" || path.starts_with(".cargo/") {
-        if path.starts_with(".cargo/") {
-            classification.add("supply_chain_required");
-        }
+    if path == "rust-toolchain.toml" {
+        classification.add_many(&LANES);
+        return;
+    }
+    if path.starts_with(".cargo/") {
         classification.add_many(&[
             "rust_required",
             "desktop_required",
@@ -410,9 +422,6 @@ fn classify_path(
             "desktop_native_required",
             "package_required",
         ]);
-        if is_crate_manifest(path) {
-            classification.add("supply_chain_required");
-        }
         return;
     }
     if [
@@ -474,7 +483,7 @@ fn classify_path(
         return;
     }
     if path == "xtask/Cargo.toml" {
-        classification.add_many(&["rust_required", "supply_chain_required"]);
+        classification.add("rust_required");
         return;
     }
     if path.starts_with("xtask/") {
@@ -489,7 +498,7 @@ fn classify_path(
         } else if path == "xtask/src/release_metadata.rs" {
             classification.add_many(&["updater_required", "release_required"]);
         } else if path == "xtask/src/supply_chain.rs" {
-            classification.add("supply_chain_required");
+            classification.add("rust_security_required");
         } else {
             classification.add("rust_required");
         }
@@ -571,11 +580,6 @@ fn is_windows_integration_frontend_path(path: &str) -> bool {
         || path.starts_with("apps/desktop/src/bridge/generated/")
 }
 
-fn is_crate_manifest(path: &str) -> bool {
-    let remainder = path.strip_prefix("crates/").unwrap_or_default();
-    !remainder.contains('/') || remainder.ends_with("/Cargo.toml")
-}
-
 fn is_updater_script(path: &str) -> bool {
     let name = path.strip_prefix("scripts/").unwrap_or_default();
     name.ends_with(".ps1")
@@ -651,6 +655,35 @@ fn classify_normalized_paths(paths: Vec<String>, mode: DiffMode) -> Classificati
             mode,
         );
     }
+    let desktop_product_required = [
+        "desktop_required",
+        "desktop_native_required",
+        "package_required",
+        "updater_required",
+        "release_required",
+        "signing_proof_required",
+    ]
+    .iter()
+    .any(|lane| classification.lane(lane));
+    if classification.lane("rust_required") || desktop_product_required {
+        classification.add("rust_security_required");
+    }
+    if desktop_product_required {
+        classification.add("desktop_security_required");
+    }
+    if classification.lane("site_required") {
+        classification.add("site_security_required");
+    }
+    classification.static_required = !static_only.is_empty()
+        || [
+            "rust_required",
+            "desktop_required",
+            "package_required",
+            "updater_required",
+            "release_required",
+        ]
+        .iter()
+        .any(|lane| classification.lane(lane));
     if !unknown.is_empty() {
         return Classification::full(format!(
             "unknown path requires full validation: {}",
@@ -1157,6 +1190,7 @@ pub(crate) fn append_github_output(path: &Path, classification: &Classification)
     for (index, lane) in LANES.iter().enumerate() {
         writeln!(output, "{lane}={}", classification.lanes[index])?;
     }
+    writeln!(output, "static_required={}", classification.static_required)?;
     let delimiter = github_delimiter(&classification.classification_reason);
     writeln!(output, "classification_reason<<{delimiter}")?;
     writeln!(output, "{}", classification.classification_reason)?;

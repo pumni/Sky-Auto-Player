@@ -4,7 +4,6 @@ mod diagnostics;
 mod presentation;
 mod retirement;
 mod session;
-mod timing_advisory;
 
 pub(super) use diagnostics::publish_diagnostics_snapshot_inner_cancellable;
 #[cfg(test)]
@@ -98,8 +97,6 @@ pub(super) struct NativePlaybackService {
     pub(super) settings_invalidation_count: AtomicU64,
     #[cfg(test)]
     pub(super) prepare_before_publication_test_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
-    pub(super) prepare_before_model_test_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     #[cfg(all(test, feature = "tauri-test"))]
     pub(super) monitor_progress_test_hook: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     #[cfg(all(test, feature = "tauri-test"))]
@@ -191,8 +188,7 @@ pub(super) struct NativePreparedInput {
 }
 
 /// Prepare requests, source invalidation, and cache publication share this
-/// short-lived gate. Expensive compilation and advisory simulation never run
-/// while it is held.
+/// short-lived gate. Expensive compilation never runs while it is held.
 #[derive(Default)]
 pub(super) struct PreparePublicationState {
     pub(super) active_request: Option<Arc<AtomicBool>>,

@@ -9,6 +9,37 @@ afterEach(() => {
 });
 
 describe('mock bridge timing contracts', () => {
+  it('projects nominal hold from the request playback configuration', async () => {
+    const bridge = createMockBridge();
+    const search = await bridge.searchSongs({
+      query: '',
+      offset: 0,
+      limit: 1,
+      source: { kind: 'smart', id: 'all' },
+    });
+    const song = search.items[0];
+    if (!song) throw new Error('mock Library is empty');
+    const config = {
+      fps: 50,
+      hold_frames: 2,
+      timing_margin_us: 750,
+      tempo_scale: 1,
+      dry_run: false,
+    };
+
+    const prepared = await bridge.preparePlayback({
+      songId: song.song_id,
+      generation: search.generation,
+      config,
+    });
+    const summary = prepared.variants[0]?.nominal_timing;
+
+    expect(summary).toMatchObject({
+      hold_us: 40_750,
+      dry_run_is_hypothetical: false,
+    });
+  });
+
   it('defaults fresh mock settings to System and keeps the dark palette independent', async () => {
     const bridge = createMockBridge();
     expect((await bridge.getSettings()).appearance_mode).toBe('system');

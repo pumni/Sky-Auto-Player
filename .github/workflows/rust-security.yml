@@ -1,0 +1,265 @@
+name: Rust dependency security
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact checked-out source to audit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rust_security:
+    name: Rust workspace security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Start CI timing
+        run: echo "SKY_CI_JOB_STARTED_RUST_SECURITY=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout exact source
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+          ref: ${{ inputs.source_sha }}
+
+      - name: Verify exact source identity
+        id: source_identity
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "Rust security source SHA is missing or malformed" >&2
+            exit 1
+          }
+          actual="$(git rev-parse --verify 'HEAD^{commit}')"
+          [[ "$actual" == "$EXPECTED_SOURCE_SHA" ]] || {
+            echo "Rust security checkout does not match its exact source SHA" >&2
+            exit 1
+          }
+
+      - name: Set up canonical Rust toolchain
+        id: setup_rust
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' }}
+        uses: ./.github/actions/setup-rust-pinned
+
+      - name: Restore pinned cargo-audit tool
+        id: cargo_audit_cache
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cargo-audit
+          key: cargo-audit-${{ runner.os }}-${{ runner.arch }}-0.22.2-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Restore pinned cargo-vet tool
+        id: cargo_vet_cache
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cargo-vet
+          key: cargo-vet-${{ runner.os }}-${{ runner.arch }}-0.10.2-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Prepare pinned Cargo Audit
+        id: prepare_cargo_audit
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' }}
+        env:
+          CARGO_AUDIT_VERSION: 0.22.2
+        run: |
+          set -euo pipefail
+          tool_root="$RUNNER_TEMP/cargo-audit"
+          if [[ ! -x "$tool_root/bin/cargo-audit" ]]; then
+            cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked --root "$tool_root"
+          fi
+          export PATH="$tool_root/bin:$PATH"
+          echo "$tool_root/bin" >> "$GITHUB_PATH"
+          version="$("$tool_root/bin/cargo-audit" --version)"
+          [[ "$version" == "cargo-audit $CARGO_AUDIT_VERSION" ]]
+
+      - name: RustSec dependency audit
+        id: cargo_audit_check
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_audit.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          test -f .cargo/audit.toml
+          cargo audit --file Cargo.lock
+
+      - name: Save pinned cargo-audit tool
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_audit.outcome == 'success' && steps.cargo_audit_check.outcome == 'success' && steps.cargo_audit_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cargo-audit
+          key: cargo-audit-${{ runner.os }}-${{ runner.arch }}-0.22.2-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Prepare pinned Cargo-vet
+        id: prepare_cargo_vet
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' }}
+        env:
+          CARGO_VET_VERSION: 0.10.2
+        run: |
+          set -euo pipefail
+          tool_root="$RUNNER_TEMP/cargo-vet"
+          if [[ ! -x "$tool_root/bin/cargo-vet" ]]; then
+            cargo install cargo-vet --version "$CARGO_VET_VERSION" --locked --root "$tool_root"
+          fi
+          export PATH="$tool_root/bin:$PATH"
+          echo "$tool_root/bin" >> "$GITHUB_PATH"
+          version="$("$tool_root/bin/cargo-vet" --version)"
+          [[ "$version" == "cargo-vet $CARGO_VET_VERSION" ]]
+
+      - name: Cargo-vet dependency policy
+        id: cargo_vet_check
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cargo vet --manifest-path Cargo.toml --locked
+
+      - name: Save pinned cargo-vet tool
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' && steps.cargo_vet_check.outcome == 'success' && steps.cargo_vet_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cargo-vet
+          key: cargo-vet-${{ runner.os }}-${{ runner.arch }}-0.10.2-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Summarize Rust security check outcomes
+        if: ${{ always() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          SOURCE_IDENTITY_OUTCOME: ${{ steps.source_identity.outcome }}
+          RUST_SETUP_OUTCOME: ${{ steps.setup_rust.outcome }}
+          CARGO_AUDIT_PREPARE_OUTCOME: ${{ steps.prepare_cargo_audit.outcome }}
+          CARGO_AUDIT_OUTCOME: ${{ steps.cargo_audit_check.outcome }}
+          CARGO_VET_PREPARE_OUTCOME: ${{ steps.prepare_cargo_vet.outcome }}
+          CARGO_VET_OUTCOME: ${{ steps.cargo_vet_check.outcome }}
+        run: |
+          set -euo pipefail
+          format_outcome() {
+            case "${1-}" in
+              success|failure|cancelled|skipped) printf '%s' "$1" ;;
+              '') printf 'unavailable (no step outcome)' ;;
+              *) printf 'unavailable (outcome=%q)' "${1:0:80}" ;;
+            esac
+          }
+          report_row() {
+            printf '%s\n' "$1"
+            printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+          }
+          cargo_tool_status() {
+            local label="$1"
+            local preparation="$2"
+            local check="$3"
+            local rendered
+            if [[ "$JOB_STATUS" == "cancelled" ]]; then
+              rendered="cancelled (preparation=$(format_outcome "$preparation"); check=$(format_outcome "$check"))"
+            elif [[ "$CHECKOUT_OUTCOME" != "success" ]]; then
+              rendered="unavailable (checkout=$(format_outcome "$CHECKOUT_OUTCOME"); preparation=$(format_outcome "$preparation"); check=$(format_outcome "$check"))"
+            elif [[ "$SOURCE_IDENTITY_OUTCOME" != "success" ]]; then
+              rendered="unavailable (source identity=$(format_outcome "$SOURCE_IDENTITY_OUTCOME"); preparation=$(format_outcome "$preparation"); check=$(format_outcome "$check"))"
+            elif [[ "$RUST_SETUP_OUTCOME" != "success" ]]; then
+              rendered="unavailable (Rust setup=$(format_outcome "$RUST_SETUP_OUTCOME"); preparation=$(format_outcome "$preparation"); check=$(format_outcome "$check"))"
+            elif [[ "$preparation" != "success" ]]; then
+              rendered="unavailable (preparation=$(format_outcome "$preparation"); check=$(format_outcome "$check"))"
+            else
+              rendered="$(format_outcome "$check") (preparation=success)"
+            fi
+            report_row "- $label: $rendered"
+          }
+          cargo_tool_status "Cargo Audit 0.22.2" "${CARGO_AUDIT_PREPARE_OUTCOME-}" "${CARGO_AUDIT_OUTCOME-}"
+          cargo_tool_status "Cargo-vet 0.10.2" "${CARGO_VET_PREPARE_OUTCOME-}" "${CARGO_VET_OUTCOME-}"
+
+          require_outcome() {
+            local label="$1"
+            local outcome="$2"
+            if [[ "$outcome" != "success" && "$outcome" != "failure" ]]; then
+              printf 'Required security proof %s did not run: outcome=%q\n' \
+                "$label" "${outcome:0:80}" >&2
+              return 1
+            fi
+          }
+          require_skipped() {
+            local label="$1"
+            local outcome="$2"
+            if [[ "$outcome" != "skipped" ]]; then
+              printf 'Security check %s ran without its required prerequisite: outcome=%q\n' \
+                "$label" "${outcome:0:80}" >&2
+              return 1
+            fi
+          }
+
+          if [[ "$JOB_STATUS" != "cancelled" ]]; then
+            case "${CHECKOUT_OUTCOME-}" in
+              failure)
+                require_skipped "source identity" "${SOURCE_IDENTITY_OUTCOME-}"
+                require_skipped "Rust setup" "${RUST_SETUP_OUTCOME-}"
+                require_skipped "Cargo Audit preparation" "${CARGO_AUDIT_PREPARE_OUTCOME-}"
+                require_skipped "Cargo Audit" "${CARGO_AUDIT_OUTCOME-}"
+                require_skipped "Cargo-vet preparation" "${CARGO_VET_PREPARE_OUTCOME-}"
+                require_skipped "Cargo-vet" "${CARGO_VET_OUTCOME-}"
+                ;;
+              success)
+                require_outcome "exact source identity" "${SOURCE_IDENTITY_OUTCOME-}"
+                if [[ "$SOURCE_IDENTITY_OUTCOME" != "success" ]]; then
+                  require_skipped "Rust setup" "${RUST_SETUP_OUTCOME-}"
+                  require_skipped "Cargo Audit preparation" "${CARGO_AUDIT_PREPARE_OUTCOME-}"
+                  require_skipped "Cargo Audit" "${CARGO_AUDIT_OUTCOME-}"
+                  require_skipped "Cargo-vet preparation" "${CARGO_VET_PREPARE_OUTCOME-}"
+                  require_skipped "Cargo-vet" "${CARGO_VET_OUTCOME-}"
+                else
+                  require_outcome "pinned Rust setup" "${RUST_SETUP_OUTCOME-}"
+                  if [[ "$RUST_SETUP_OUTCOME" != "success" ]]; then
+                    require_skipped "Cargo Audit preparation" "${CARGO_AUDIT_PREPARE_OUTCOME-}"
+                    require_skipped "Cargo Audit" "${CARGO_AUDIT_OUTCOME-}"
+                    require_skipped "Cargo-vet preparation" "${CARGO_VET_PREPARE_OUTCOME-}"
+                    require_skipped "Cargo-vet" "${CARGO_VET_OUTCOME-}"
+                  else
+                    require_outcome "Cargo Audit preparation" "${CARGO_AUDIT_PREPARE_OUTCOME-}"
+                    if [[ "$CARGO_AUDIT_PREPARE_OUTCOME" == "success" ]]; then
+                      require_outcome "Cargo Audit 0.22.2" "${CARGO_AUDIT_OUTCOME-}"
+                    else
+                      require_skipped "Cargo Audit" "${CARGO_AUDIT_OUTCOME-}"
+                    fi
+                    require_outcome "Cargo-vet preparation" "${CARGO_VET_PREPARE_OUTCOME-}"
+                    if [[ "$CARGO_VET_PREPARE_OUTCOME" == "success" ]]; then
+                      require_outcome "Cargo-vet 0.10.2" "${CARGO_VET_OUTCOME-}"
+                    else
+                      require_skipped "Cargo-vet" "${CARGO_VET_OUTCOME-}"
+                    fi
+                  fi
+                fi
+                ;;
+              cancelled)
+                ;;
+              *)
+                printf 'Checkout had an unexpected outcome before Rust security checks: %q\n' \
+                  "${CHECKOUT_OUTCOME-}" >&2
+                exit 1
+                ;;
+            esac
+          fi
+
+      - name: Report CI timing
+        if: always()
+        run: |
+          start_time="${SKY_CI_JOB_STARTED_RUST_SECURITY:-}"
+          if [ -n "$start_time" ]; then
+            elapsed=$(( $(date +%s) - start_time ))
+            {
+              echo "## CI job timing"
+              echo "- Job: \`rust_security\`"
+              echo "- Elapsed seconds: \`$elapsed\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

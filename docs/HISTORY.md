@@ -277,3 +277,51 @@ needed.
   [song numeric compatibility inventory](https://github.com/pumni/Sky-Auto-Player/blob/3ed063b45fc546fb687437b433678c33b9ba50d8/docs/song-numeric-compatibility.md),
   and [release execution topology with deployed v4.2.0 evidence](https://github.com/pumni/Sky-Auto-Player/blob/3ed063b45fc546fb687437b433678c33b9ba50d8/docs/v4-release-execution-topology.md).
 - **Published v4.3.0 release and source snapshots:** Published notes remain at [GitHub Releases](https://github.com/pumni/Sky-Auto-Player/releases/tag/v4.3.0). Checkpoint E source snapshots include the [root changelog](https://github.com/pumni/Sky-Auto-Player/blob/35aebb64e78d4ec1fcb1665fb3472d3e888ad778/CHANGELOG.md), [wake-calibration qualification JSON](https://github.com/pumni/Sky-Auto-Player/blob/35aebb64e78d4ec1fcb1665fb3472d3e888ad778/docs/evidence/wake-calibration-qualification-20261018.json), [JSON checksum](https://github.com/pumni/Sky-Auto-Player/blob/35aebb64e78d4ec1fcb1665fb3472d3e888ad778/docs/evidence/wake-calibration-qualification-20261018.json.sha256), and [v4.3.0 source notes](https://github.com/pumni/Sky-Auto-Player/blob/35aebb64e78d4ec1fcb1665fb3472d3e888ad778/docs/releases/v4.3.0.md).
+
+## PR #714 workload-driven playback closeout
+
+WP3 archived the completed SPEC and implementation work order after source
+closeout. Their immutable source is accepted WP2 commit
+[`4b6cc7f8cd1d0eeb958d447a36eb4feb07dbfc57`](https://github.com/pumni/Sky-Auto-Player/tree/4b6cc7f8cd1d0eeb958d447a36eb4feb07dbfc57)
+and the [binding Leader Review 02R / Dispatch 03](https://github.com/pumni/Sky-Auto-Player/pull/714#issuecomment-7560473655).
+The files are planning provenance, not active requirements:
+
+| Archived file at `4b6cc7f` source | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [Lean playback SPEC](https://github.com/pumni/Sky-Auto-Player/blob/4b6cc7f8cd1d0eeb958d447a36eb4feb07dbfc57/docs/work-orders/sky-lean-playback-spec.md) | 23,736 | `2c2f53f0db3e43efe13dec5ce5a1c9ad7a9c7ee468e1bf831fc3149d0ee4cd26` |
+| [Lean playback implementation plan and dispatches](https://github.com/pumni/Sky-Auto-Player/blob/4b6cc7f8cd1d0eeb958d447a36eb4feb07dbfc57/docs/work-orders/sky-lean-playback-implementation-plan.md) | 20,479 | `cf4de09488090578a89b5f48e9c91c4beda573edafec529a2e0354f2165f646f` |
+
+The completed campaign's generator, report and two normalized mock snapshots
+are archived at immutable accepted source
+[`642b9a81987d2c84d8d6098945fd243aa64b8f3f`](https://github.com/pumni/Sky-Auto-Player/tree/642b9a81987d2c84d8d6098945fd243aa64b8f3f)
+(tree `b76b79beecc3b8a5257ebd67e2b294d57c877b93`). They are not live tools,
+fixtures, or current qualification instructions.
+
+| Archived file at `642b9a8` source | Bytes | SHA-256 | Git blob |
+| --- | ---: | --- | --- |
+| [pr714_planner_corpus.rs](https://github.com/pumni/Sky-Auto-Player/blob/642b9a81987d2c84d8d6098945fd243aa64b8f3f/crates/sky_app_core/examples/pr714_planner_corpus.rs) | 11352 | `8cf30f15d090b0bed5abbb78e4fefc3fd8229a1ae921aadaa705a4e0f4dd33a0` | `88815489b2b1a9c656bad8b6dbf13e6207512037` |
+| [pr714-wp3.md](https://github.com/pumni/Sky-Auto-Player/blob/642b9a81987d2c84d8d6098945fd243aa64b8f3f/docs/evidence/lean-native-playback/pr714-wp3.md) | 26520 | `05271ac0255bec8c461bdcf7764752caaf0fcb1b1a3b5a556968c4930d54dbac` | `c974bbd13f41859644e6205085ca30e12537eaa8` |
+| [pr714-lifecycle-normalized.json](https://github.com/pumni/Sky-Auto-Player/blob/642b9a81987d2c84d8d6098945fd243aa64b8f3f/docs/evidence/lean-native-playback/pr714-lifecycle-normalized.json) | 4339 | `7d63778a8bbd59bf42c43f9db033f31fff0330b8177545b3ec2803e99284ac58` | `84190a0d6ba8de6a3a23ca489f1942582848d0dd` |
+| [pr714-lifecycle-normalized-wp3-closeout.json](https://github.com/pumni/Sky-Auto-Player/blob/642b9a81987d2c84d8d6098945fd243aa64b8f3f/docs/evidence/lean-native-playback/pr714-lifecycle-normalized-wp3-closeout.json) | 4339 | `7953a2995486405ca38eeaab406f760ac51222ce704744e8ff89668e98a2f1c0` | `fd37837cf251c2709b96433d7c501e747d76a221` |
+
+The [final handoff](https://github.com/pumni/Sky-Auto-Player/pull/714#issuecomment-7568787073),
+[Leader source acceptance](https://github.com/pumni/Sky-Auto-Player/pull/714#issuecomment-7569005347),
+and [architecture audit / archive decision](https://github.com/pumni/Sky-Auto-Player/pull/714#issuecomment-7569371897)
+record the scope and limitations. The corrected corpus comparison reported
+153 songs × 10 profiles (1,530 records, 18 fields, zero mismatches), with
+79,174 onset groups and 133,012 physical key generations per profile.
+The normalized lifecycle evidence used deterministic mocks with zero native
+SendInput calls. Local canonical verification and
+[hosted CI](https://github.com/pumni/Sky-Auto-Player/actions/runs/48425851374)
+passed at `642b9a8`, before this archive cleanup. These results are
+revision-bound, not proof of native latency, receiver accuracy, or qualification.
+To reproduce the campaign, retrieve the pinned generator and report above
+into disposable checkouts and follow the archived report's evidence-only
+overlay and normalization instructions.
+
+Current timing, safety, and native qualification authority remain in
+[playback-engine.md](playback-engine.md),
+[playback-verification.md](playback-verification.md), and
+[SECURITY.md](../SECURITY.md). Native input, ReceiveOnly, and gameplay remain
+**NOT RUN**; G3 remains **OPEN**. The archive grants no execution,
+merge, or release authorization.

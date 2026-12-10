@@ -33,12 +33,9 @@ fn large_plan_20000_chords_executes_cleanly_within_budget() {
                 assert!(deadline_qpc > now);
                 now = deadline_qpc;
             }
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                ..
-            } => {
-                let down_mask = down_chord.map_or(0, |c| c.key_mask);
+            DispatchDecision::Send(intent) => {
+                let up_mask = intent.up_mask();
+                let down_mask = intent.down_chord().map_or(0, |c| c.key_mask);
                 now = now
                     .checked_add_duration(DurationTicks::from_raw(100))
                     .unwrap();
@@ -84,12 +81,9 @@ fn scale_fixture_1000_generations_width_5_noncanonical() {
         match exec.evaluate_at(now, epoch).expect("eval") {
             DispatchDecision::Finished => break,
             DispatchDecision::Wait { deadline_qpc } => now = deadline_qpc,
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                ..
-            } => {
-                let down_mask = down_chord.map_or(0, |c| c.key_mask);
+            DispatchDecision::Send(intent) => {
+                let up_mask = intent.up_mask();
+                let down_mask = intent.down_chord().map_or(0, |c| c.key_mask);
                 now = now
                     .checked_add_duration(DurationTicks::from_raw(50))
                     .unwrap();

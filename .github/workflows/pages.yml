@@ -11,8 +11,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  website_security:
+    name: Fresh website dependency security proof
+    uses: ./.github/workflows/javascript-security.yml
+    with:
+      ecosystem: site
+      source_sha: ${{ github.sha }}
+      require_main: true
+    permissions:
+      contents: read
+
   build:
     name: Build website
+    needs: website_security
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -20,6 +31,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Verify exact canonical main source
+        shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main" || { echo "Manual Pages recovery requires canonical main" >&2; exit 1; }
+          actual="$(git rev-parse --verify 'HEAD^{commit}')"
+          test "$actual" = "$EXPECTED_SOURCE_SHA" || { echo "Pages source does not match the dispatched SHA" >&2; exit 1; }
 
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

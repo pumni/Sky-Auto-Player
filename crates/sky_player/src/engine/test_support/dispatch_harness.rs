@@ -21,7 +21,7 @@ use crate::engine::worker::{FinalControlSignals, PreWaitAdmission, pre_wait_admi
 use sky_dispatch_core::accounting::GenerationAccounting;
 use sky_dispatch_core::clock::PlaybackClockState;
 use sky_dispatch_core::executor::{
-    DispatchDecision, DispatchExecutor, DispatchTimingWindow, PreparedChord,
+    DispatchDecision, DispatchExecutor, DispatchSendDiagnostics, DispatchSendIntent, PreparedChord,
 };
 use sky_dispatch_core::model::OnsetChordInput;
 use sky_dispatch_core::plan::build_onset_plan;
@@ -283,7 +283,7 @@ impl ProductionDispatchTestHarness {
         up_mask: u16,
         down_chord: Option<PreparedChord>,
         at_offset_ticks: TimelineTicks,
-        capture_up_slot_timings: bool,
+        capture_diagnostics: bool,
     ) -> Result<Option<DispatchCandidate>, String> {
         let epoch = self.resources.playback.epoch;
         let requested_qpc = epoch
@@ -294,108 +294,83 @@ impl ProductionDispatchTestHarness {
             .scheduler
             .evaluate_at(requested_qpc, epoch)
             .map_err(|error| format!("live dispatch scheduler evaluation failed: {error}"))?;
-        let (actual_up_mask, actual_chord, timing_window, up_summary) = match decision {
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                timing_window,
-                up_summary,
-            } => (up_mask, down_chord, timing_window, up_summary),
+        let intent = match decision {
+            DispatchDecision::Send(intent) => intent,
             decision => {
                 return Err(format!(
                     "production executor did not offer Send at {requested_qpc:?}: {decision:?}"
                 ));
             }
         };
-        if actual_up_mask != up_mask
-            || actual_chord.map(|chord| chord.key_mask) != down_chord.map(|chord| chord.key_mask)
+        if intent.up_mask() != up_mask
+            || intent.down_chord().map(|chord| chord.key_mask)
+                != down_chord.map(|chord| chord.key_mask)
         {
             return Err(format!(
-                "prepared masks do not match the live executor decision: requested up={up_mask:#06x}, down={:?}; live up={actual_up_mask:#06x}, down={:?}",
+                "prepared masks do not match the live executor decision: requested up={up_mask:#06x}, down={:?}; live up={:#06x}, down={:?}",
                 down_chord.map(|chord| chord.key_mask),
-                actual_chord.map(|chord| chord.key_mask),
+                intent.up_mask(),
+                intent.down_chord().map(|chord| chord.key_mask),
             ));
         }
+        self.prepare_candidate_from_intent_for_test(intent, capture_diagnostics)
+    }
+
+    pub fn prepare_candidate_from_intent_for_test(
+        &mut self,
+        intent: DispatchSendIntent,
+        capture_diagnostics: bool,
+    ) -> Result<Option<DispatchCandidate>, String> {
         prepare_dispatch_candidate(
-            actual_up_mask,
-            actual_chord,
-            timing_window,
-            up_summary,
-            capture_up_slot_timings,
+            intent,
+            capture_diagnostics,
             &self.target,
             &mut self.resources,
             &mut self.runtime,
         )
     }
 
-    pub fn prepare_candidate_with_scheduler_window_for_test(
+    pub fn prepare_candidate_with_selected_intent_for_test(
         &mut self,
         up_mask: u16,
         down_chord: Option<PreparedChord>,
-        timing_window: DispatchTimingWindow,
+        intent: DispatchSendIntent,
     ) -> Result<Option<DispatchCandidate>, String> {
-        self.prepare_candidate_with_scheduler_window_and_observer_for_test(
-            up_mask,
-            down_chord,
-            timing_window,
-            false,
+        self.prepare_candidate_with_selected_intent_and_observer_for_test(
+            up_mask, down_chord, intent, false,
         )
     }
 
-    pub fn prepare_candidate_with_scheduler_window_and_observer_for_test(
+    pub fn prepare_candidate_with_selected_intent_and_observer_for_test(
         &mut self,
         up_mask: u16,
         down_chord: Option<PreparedChord>,
-        timing_window: DispatchTimingWindow,
-        capture_up_slot_timings: bool,
+        intent: DispatchSendIntent,
+        capture_diagnostics: bool,
     ) -> Result<Option<DispatchCandidate>, String> {
-        let up_summary = (up_mask != 0).then(|| {
-            let timings = self.resources.scheduler.up_slot_timings(up_mask);
-            let epoch = self.resources.playback.epoch;
-            let mut authored_target_qpc: Option<QpcTicks> = None;
-            let mut musical_up_not_before_qpc: Option<QpcTicks> = None;
-            let mut hold_floor_mask = 0u16;
-            for t in &timings {
-                let nominal = epoch
-                    .checked_add_duration(sky_dispatch_core::time::DurationTicks::from_raw(
-                        t.nominal_up_offset_ticks.as_u64(),
-                    ))
-                    .expect("test nominal Up QPC");
-                authored_target_qpc = Some(authored_target_qpc.map_or(nominal, |c| c.min(nominal)));
-                musical_up_not_before_qpc = Some(
-                    musical_up_not_before_qpc.map_or(t.release_not_before_qpc, |c| {
-                        c.max(t.release_not_before_qpc)
-                    }),
-                );
-                if t.release_not_before_qpc > nominal {
-                    hold_floor_mask |= 1u16 << t.slot;
-                }
-            }
-            sky_dispatch_core::executor::UpSlotTimingSummary {
-                slot_count: timings.len() as u8,
-                first_source_action_index: timings.first().map_or(0, |t| t.source_action_index),
-                authored_target_qpc: authored_target_qpc.expect("non-empty up_mask"),
-                musical_up_not_before_qpc: musical_up_not_before_qpc.expect("non-empty up_mask"),
-                hold_floor_mask,
-            }
-        });
-        prepare_dispatch_candidate(
-            up_mask,
-            down_chord,
-            timing_window,
-            up_summary,
-            capture_up_slot_timings,
-            &self.target,
-            &mut self.resources,
-            &mut self.runtime,
-        )
+        if intent.up_mask() != up_mask
+            || intent.down_chord().map(|chord| chord.key_mask)
+                != down_chord.map(|chord| chord.key_mask)
+        {
+            return Err(format!(
+                "selected intent masks disagree: requested up={up_mask:#06x}, down={:?}; selected up={:#06x}, down={:?}",
+                down_chord.map(|chord| chord.key_mask),
+                intent.up_mask(),
+                intent.down_chord().map(|chord| chord.key_mask),
+            ));
+        }
+        self.prepare_candidate_from_intent_for_test(intent, capture_diagnostics)
     }
 
-    pub fn candidate_timing_window_for_test(
+    pub fn diagnostics_for_intent_for_test(
         &self,
-        candidate: &DispatchCandidate,
-    ) -> DispatchTimingWindow {
-        candidate.timing_window
+        intent: DispatchSendIntent,
+    ) -> Result<DispatchSendDiagnostics, String> {
+        self.resources
+            .scheduler
+            .capture_send_diagnostics(intent, self.resources.playback.epoch)
+            .map(|capture| capture.send)
+            .map_err(|error| format!("test diagnostic projection failed: {error}"))
     }
 
     /// Evaluate the live scheduler directly at `observed_wake_qpc` and prepare
@@ -403,7 +378,7 @@ impl ProductionDispatchTestHarness {
     pub fn evaluate_and_prepare_at_wake_for_test(
         &mut self,
         observed_wake_qpc: QpcTicks,
-        capture_up_slot_timings: bool,
+        capture_diagnostics: bool,
     ) -> Result<Option<DispatchCandidate>, String> {
         match self
             .resources
@@ -411,17 +386,9 @@ impl ProductionDispatchTestHarness {
             .evaluate_at(observed_wake_qpc, self.resources.playback.epoch)
             .map_err(|error| format!("post-wake scheduler evaluation failed: {error}"))?
         {
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                timing_window,
-                up_summary,
-            } => prepare_dispatch_candidate(
-                up_mask,
-                down_chord,
-                timing_window,
-                up_summary,
-                capture_up_slot_timings,
+            DispatchDecision::Send(intent) => prepare_dispatch_candidate(
+                intent,
+                capture_diagnostics,
                 &self.target,
                 &mut self.resources,
                 &mut self.runtime,

@@ -49,34 +49,15 @@ prepare time. The worker moves prepared storage into its executor; it does not
 compile, materialize, or reconvert microseconds on the hot path. Healthy
 dispatch does not allocate.
 
-Prepare reports two independent diagnostic signals:
-
-- **Nominal same-key scheduling slack (`I - H`)**: reports `min_same_key_slack_us`
-  (`None` when there are no feasible same-key repeats), `same_key_repeat_count`,
-  and `zero_slack_repeat_count` (`I == H`). There is no frame-based release-gap
-  threshold, no gap-risk status, and no runtime gate; `I == H` is valid under
-  Hold-only and reported as zero nominal slack.
-- **Bounded offline executor scenarios**: sequentially advances the shared
-  immutable plan through the production `DispatchExecutor` under three
-  deterministic **illustrative modeled cost** assumptions (`ideal` 0 µs,
-  `reference` 10 µs + 3 µs/event + 5 µs, `stress` 100 µs + 10 µs/event + 50 µs)
-  within fixed generation, work, and memory bounds. Per-Down lateness is
-  decomposed without double counting into `modeled_key_readiness_displacement`,
-  `modeled_cursor_order_displacement`, and `worker_occupancy_residual`; musical
-  Up slots retain independent nominal-vs-H-floor and pre-call-vs-floor
-  attribution even inside mixed packets. Each reported component maximum is
-  independent across the schedule; the maxima need not occur in the same
-  chord and must not be summed as a worst-case Down delay. The model work
-  counter charges one unit per inspected generation, executor iteration, and
-  attributed Up slot, shared across all three scenarios. Preparation and
-  other bounded scans are not individual work units: the timestamp-group scan
-  is linear in the canonical chord count with cancellation checkpoints; after
-  the 50,000-generation admission limit, each scenario has at most `4N + 2`
-  executor iterations and at most `N` Down and Up slots each (`N` is the
-  generation count). The memory limit is checked separately. These scenarios
-  are diagnostic only:
-  they are not measured `SendInput` latency, do not change admission, schedule
-  timing, or playback, and do not predict game observation.
+Each prepared playback variant carries a compact nominal timing summary from
+its canonical schedule: physical generation count when the onset plan was
+compiled, hold floor `H`, minimum feasible same-key slack `I - H`, repeat and
+zero-slack counts, and whether the variant is a hypothetical dry run. If a
+dry-run onset plan cannot be compiled, its generation count is unavailable;
+the summary does not block admission. There is no frame-based release-gap
+threshold or runtime gate for nominal slack. A physical repeat with `I < H`
+remains inadmissible, while `I == H` is valid under Hold-only and is reported
+as zero nominal slack.
 
 ## Session authority and final admission
 
@@ -144,13 +125,32 @@ exact current foreground owner.
 One fixed 15-slot executor (`DispatchExecutor`) owns musical Down and Up
 eligibility over a flat onset-only chord plan (`Vec<PreparedChord>`) and one
 fixed pulse hold `H`. Each active slot retains only a compact chord index into
-the immutable `PreparedChord` slice (no duplicated per-slot origin metadata),
-and canonical eligibility selection (`select_at`) is separated from diagnostic
-timing projection (`project_send_timing`). A healthy chord uses one prepared
-packet and is never split across packets. When disjoint Up and Down obligations
-are due together, they may share a packet with every Up ordered before every
-Down. Authored Down order is retained, and each slot's eligible Up is tracked
-independently.
+the immutable `PreparedChord` slice (no duplicated per-slot origin metadata).
+Canonical eligibility selection (`select_at`) returns an execution-only
+`DispatchSendIntent`: selected masks, the actual completion-anchored Up floor,
+and (when present) the Down chord and its authored target. Checked diagnostic
+capture is separate from eligibility and validates active slots, source-chord
+ownership, and selected Up floors before projecting nominal timing. Production
+captures after the sender returns while the selected Up slots remain available.
+If nominal Up arithmetic is unavailable, the send remains governed by its
+execution intent, optional Up attribution is omitted, and the existing timing
+arithmetic anomaly counter records the omission; a valid Down authored target
+and checked Up source identity remain available independently. A structural
+contradiction is terminal: before transport the observer path rejects it, and
+after transport Production records the attempt first and enters existing
+anomaly reconciliation and cleanup. A healthy chord uses one prepared packet
+and is never split across packets. When disjoint Up and Down obligations are
+due together, they may share a packet with every Up ordered before every Down.
+Authored Down order is retained, and each slot's eligible Up is tracked
+independently. Trace Up-floor and Down-floor fields are absent when their
+direction is absent from the packet.
+
+If final modifier admission rejects the Down part of an already selected
+Mixed packet, the worker keeps its initialized Up prefix and its actual Up
+floor, drops only the Down part, and runs the complete fresh Up-only admission
+path. It neither reselects scheduler work nor prepares another packet. This
+preserves independent due Up traffic while every applicable identity,
+foreground, lease, control, and final sender check remains in force.
 
 Let T be the ceiling of 1,000,000 divided by configured FPS, in microseconds.
 The sender timing policy is:
@@ -164,9 +164,12 @@ each activated key slot becomes eligible for release at
 rounding to QPC ticks). There is no separate authored Up floor and no
 additional musical release gap `G`. When the next onset chord overlaps any
 currently held slot, it is blocked until every overlapping slot's release has
-committed (bounded wait deadline `max(authored_onset, latest_blocking_release)`).
-After a successful Up commits, the next same-key Down can be sent at its
-authored onset time after a fresh scheduler evaluation.
+committed. Its lower bound is the later of its authored onset and the latest
+overlapping release, but that bound does not set the next wait by itself. With
+no due send, the scheduler wakes at the earliest future active-slot Up; an
+authored Down onset competes for the wake only while the entire current chord
+is idle. After a successful Up commits, the next same-key Down can be sent at
+its authored onset time after a fresh scheduler evaluation.
 
 When the worker evaluates the scheduler at the current QPC and receives
 `Wait { deadline_qpc }`, it performs pre-wait target, focus, and control

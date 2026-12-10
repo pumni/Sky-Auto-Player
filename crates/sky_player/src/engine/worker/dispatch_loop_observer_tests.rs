@@ -309,12 +309,16 @@ fn wait_observation_is_published_promptly_on_dispatch() {
 
     let chord = harness.current_executor_chord_for_test();
     let candidate = harness
-        .prepare_candidate_for_test(0, chord, TimelineTicks::ZERO)
+        .prepare_candidate_with_observer_for_test(0, chord, TimelineTicks::ZERO, true)
         .expect("stage candidate")
         .expect("some candidate");
 
     let outcome = harness.dispatch_candidate_for_test(candidate, true);
-    assert!(matches!(outcome, super::super::DispatchOutcome::Dispatched));
+    assert!(
+        matches!(outcome, super::super::DispatchOutcome::Dispatched),
+        "{outcome:?}: {:?}",
+        harness.runtime.terminal_error
+    );
 
     assert!(harness.runtime.pending_wait_observation.is_none());
     let observations: Vec<_> = std::iter::from_fn(|| harness.observer.pop_front()).collect();
@@ -523,7 +527,7 @@ fn interrupted_wait_is_not_attributed_to_later_dispatch() {
     );
     let chord = harness.current_executor_chord_for_test();
     let candidate = harness
-        .prepare_candidate_for_test(0, chord, TimelineTicks::ZERO)
+        .prepare_candidate_with_observer_for_test(0, chord, TimelineTicks::ZERO, true)
         .expect("stage")
         .expect("candidate");
     assert!(matches!(
@@ -570,7 +574,7 @@ fn final_control_rejects_prepared_down_and_up_before_send() {
     down.attach_executor_for_test().expect("attach executor");
     let chord = down.current_executor_chord_for_test();
     let candidate = down
-        .prepare_candidate_for_test(0, chord, TimelineTicks::ZERO)
+        .prepare_candidate_with_observer_for_test(0, chord, TimelineTicks::ZERO, true)
         .expect("stage Down")
         .expect("Down candidate");
     down.quit_requested.store(true, Ordering::Release);

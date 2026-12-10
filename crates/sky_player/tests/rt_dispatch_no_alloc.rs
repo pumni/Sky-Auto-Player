@@ -163,22 +163,21 @@ fn production_verified_cleanup_resume_fixture() -> (
         .reanchor_playback_clock_for_test(epoch)
         .expect("verified cleanup playback epoch");
 
-    let (up_mask, down_chord, timing_window) = match harness
+    let intent = match harness
         .evaluate_live_scheduler_for_test(now, epoch)
         .expect("initial live scheduler evaluation")
     {
-        DispatchDecision::Send {
-            up_mask,
-            down_chord,
-            timing_window,
-            ..
-        } => (up_mask, down_chord, timing_window),
+        DispatchDecision::Send(intent) => intent,
         decision => panic!("expected initial production Down, got {decision:?}"),
     };
-    assert_eq!(up_mask, 0);
-    assert!(down_chord.is_some());
+    assert_eq!(intent.up_mask(), 0);
+    assert!(intent.down_chord().is_some());
     let candidate = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(
+            intent.up_mask(),
+            intent.down_chord(),
+            intent,
+        )
         .expect("prepare initial production Down")
         .expect("initial production Down candidate");
     harness.set_mock_sender_start_qpc_for_test(now);
@@ -515,31 +514,30 @@ fn lifecycle_verified_cleanup_resume_dispatches_without_allocating() {
     assert!(!harness.is_paused_for_test());
     let now = clock().now().expect("fresh post-Resume QPC");
 
-    let (up_mask, down_chord, timing_window) = {
+    let intent = {
         enable_counting();
         let decision = harness
             .evaluate_live_scheduler_for_test(now, epoch)
             .expect("fresh post-Resume scheduler evaluation");
         let send = match decision {
-            DispatchDecision::Send {
-                up_mask,
-                down_chord,
-                timing_window,
-                ..
-            } => (up_mask, down_chord, timing_window),
+            DispatchDecision::Send(intent) => intent,
             other => panic!("expected immediate authored Send decision, got {other:?}"),
         };
         let allocations = disable_counting();
         assert_eq!(allocations, 0, "post-Resume scheduler query allocated");
         send
     };
-    assert_eq!(up_mask, 0);
-    assert!(down_chord.is_some());
-    assert!(timing_window.packet_not_before_qpc <= now);
+    assert_eq!(intent.up_mask(), 0);
+    assert!(intent.down_chord().is_some());
+    assert!(intent.packet_not_before_qpc() <= now);
 
     enable_counting();
     let candidate = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, down_chord, timing_window)
+        .prepare_candidate_with_selected_intent_for_test(
+            intent.up_mask(),
+            intent.down_chord(),
+            intent,
+        )
         .expect("prepare resumed production Down")
         .expect("post-Resume Down candidate");
     let preparation_allocations = disable_counting();
@@ -547,13 +545,6 @@ fn lifecycle_verified_cleanup_resume_dispatches_without_allocating() {
         preparation_allocations, 0,
         "post-Resume packet preparation allocated"
     );
-    assert!(
-        harness
-            .candidate_timing_window_for_test(&candidate)
-            .packet_not_before_qpc
-            <= now
-    );
-
     let sender_start = clock().now().expect("resumed mock sender QPC");
     harness.set_mock_sender_start_qpc_for_test(sender_start);
     enable_counting();
@@ -611,17 +602,16 @@ fn production_blocked_same_key_repeat_wait_and_replan_no_alloc() {
     let up_decision = harness
         .evaluate_live_scheduler_for_test(up_now, epoch)
         .expect("Up scheduler evaluation");
-    let (up_mask, up_down, up_window) = match up_decision {
-        DispatchDecision::Send {
-            up_mask,
-            down_chord,
-            timing_window,
-            ..
-        } => (up_mask, down_chord, timing_window),
+    let up_intent = match up_decision {
+        DispatchDecision::Send(intent) => intent,
         other => panic!("expected Up-only Send while repeat is blocked, got {other:?}"),
     };
     let up_candidate = harness
-        .prepare_candidate_with_scheduler_window_for_test(up_mask, up_down, up_window)
+        .prepare_candidate_with_selected_intent_for_test(
+            up_intent.up_mask(),
+            up_intent.down_chord(),
+            up_intent,
+        )
         .expect("prepare Up-only candidate")
         .expect("Up-only candidate");
     harness.set_mock_sender_start_qpc_for_test(up_now);
@@ -631,8 +621,8 @@ fn production_blocked_same_key_repeat_wait_and_replan_no_alloc() {
         up_allocations, 0,
         "blocked-repeat Up-only dispatch allocated"
     );
-    assert_eq!(up_mask, 1);
-    assert!(up_down.is_none());
+    assert_eq!(up_intent.up_mask(), 1);
+    assert!(up_intent.down_chord().is_none());
     assert!(matches!(up_outcome, DispatchOutcome::Dispatched));
 
     // 4. Immediately after Up commits, fresh scheduler evaluation unblocks the
@@ -642,17 +632,16 @@ fn production_blocked_same_key_repeat_wait_and_replan_no_alloc() {
     let repeat_decision = harness
         .evaluate_live_scheduler_for_test(repeat_now, epoch)
         .expect("unblocked repeat evaluation");
-    let (rep_up, rep_down, rep_window) = match repeat_decision {
-        DispatchDecision::Send {
-            up_mask,
-            down_chord,
-            timing_window,
-            ..
-        } => (up_mask, down_chord, timing_window),
+    let repeat_intent = match repeat_decision {
+        DispatchDecision::Send(intent) => intent,
         other => panic!("expected unblocked repeat Down Send, got {other:?}"),
     };
     let rep_candidate = harness
-        .prepare_candidate_with_scheduler_window_for_test(rep_up, rep_down, rep_window)
+        .prepare_candidate_with_selected_intent_for_test(
+            repeat_intent.up_mask(),
+            repeat_intent.down_chord(),
+            repeat_intent,
+        )
         .expect("prepare repeat Down candidate")
         .expect("repeat Down candidate");
     harness.set_mock_sender_start_qpc_for_test(repeat_now);
@@ -662,8 +651,11 @@ fn production_blocked_same_key_repeat_wait_and_replan_no_alloc() {
         rep_allocations, 0,
         "unblocked repeat Down dispatch allocated"
     );
-    assert_eq!(rep_up, 0);
-    assert_eq!(rep_down.map(|c| c.key_mask), Some(1));
+    assert_eq!(repeat_intent.up_mask(), 0);
+    assert_eq!(
+        repeat_intent.down_chord().map(|chord| chord.key_mask),
+        Some(1)
+    );
     assert!(matches!(rep_outcome, DispatchOutcome::Dispatched));
 
     let packets = packets.lock().expect("packet capture");

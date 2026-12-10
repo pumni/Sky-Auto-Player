@@ -344,28 +344,29 @@ fn run_child(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("credential action did not start: {error}"))?;
     #[cfg(windows)]
-    let process_tree = match sky_windows_security::ProcessTree::attach(&child) {
-        Ok(owner) => Some(owner),
-        Err(error) => {
-            let _ = child.kill();
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while Instant::now() < deadline {
-                if child.try_wait().ok().flatten().is_some() {
-                    break;
+    let (mut child, process_tree) = {
+        let (child, owner) = match sky_windows_security::ProcessTree::spawn(command) {
+            Ok(owned) => owned,
+            Err(error) => {
+                let message = error.to_string();
+                if let Some(source) = message.strip_prefix("suspended process creation failed: ") {
+                    return Err(format!("credential action did not start: {source}"));
                 }
-                thread::sleep(Duration::from_millis(10));
+                return Err(format!(
+                    "credential action process-tree ownership failed: {message}"
+                ));
             }
-            return Err(format!(
-                "credential action process-tree ownership failed: {error}"
-            ));
-        }
+        };
+        (child, Some(owner))
     };
     #[cfg(not(windows))]
-    let process_tree: Option<sky_windows_security::ProcessTree> = None;
+    let (mut child, process_tree) = (
+        command
+            .spawn()
+            .map_err(|error| format!("credential action did not start: {error}"))?,
+        None::<sky_windows_security::ProcessTree>,
+    );
 
     let stdout = child
         .stdout
