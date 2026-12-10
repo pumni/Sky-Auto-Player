@@ -35,48 +35,94 @@ const MAX_SIGNATURE_BYTES: u64 = 64 * 1024;
 const MAX_PLAN_BYTES: u64 = 256 * 1024;
 const MAX_WORKFLOW_JOBS: usize = 64;
 const MAX_WORKFLOW_JOB_PAGES: usize = 4;
-const HISTORICAL_RELEASE_JOB_IDS: [&str; 8] = [
-    "prepare",
-    "build_unsigned",
-    "sign_qualify",
-    "attest",
-    "metadata_probe",
-    "publish",
-    "metadata_promote",
-    "final_verify",
-];
-pub(crate) const CURRENT_RELEASE_JOB_IDS: [&str; 10] = [
-    "prepare",
-    "rust_security",
-    "desktop_security",
-    "build_unsigned",
-    "sign_qualify",
-    "attest",
-    "metadata_probe",
-    "publish",
-    "metadata_promote",
-    "final_verify",
-];
-const HISTORICAL_PREPUBLISH_JOB_NAMES: [&str; 6] = [
-    "Validate exact main source and release readiness",
-    "Build one unsigned Windows NSIS installer",
-    "Protected production signing and exact-byte qualification",
-    "Verify qualified handoff and publish OIDC attestations",
-    "Verify metadata App access before publication",
-    "Verify attestations and publish immutable release assets",
-];
-const CURRENT_PREPUBLISH_JOB_NAMES: [&str; 8] = [
-    "Validate exact main source and release readiness",
-    "Fresh Rust workspace security proof / Rust workspace security",
-    "Fresh Tauri desktop dependency security proof / OSV security scan",
-    "Build one unsigned Windows NSIS installer",
-    "Protected production signing and exact-byte qualification",
-    "Verify qualified handoff and publish OIDC attestations",
-    "Verify metadata App access before publication",
-    "Verify attestations and publish immutable release assets",
-];
+struct ReleaseJobSpec {
+    id: &'static str,
+    workflow_name: &'static str,
+    api_name: &'static str,
+    prepublish: bool,
+}
+
 const RELEASE_METADATA_PROMOTE_JOB: &str = "Promote only the qualified release channel metadata";
 const RELEASE_FINAL_VERIFY_JOB: &str = "Verify public release assets and updater metadata";
+
+const COMMON_RELEASE_JOBS: [ReleaseJobSpec; 8] = [
+    ReleaseJobSpec {
+        id: "prepare",
+        workflow_name: "Validate exact main source and release readiness",
+        api_name: "Validate exact main source and release readiness",
+        prepublish: true,
+    },
+    ReleaseJobSpec {
+        id: "build_unsigned",
+        workflow_name: "Build one unsigned Windows NSIS installer",
+        api_name: "Build one unsigned Windows NSIS installer",
+        prepublish: true,
+    },
+    ReleaseJobSpec {
+        id: "sign_qualify",
+        workflow_name: "Protected production signing and exact-byte qualification",
+        api_name: "Protected production signing and exact-byte qualification",
+        prepublish: true,
+    },
+    ReleaseJobSpec {
+        id: "attest",
+        workflow_name: "Verify qualified handoff and publish OIDC attestations",
+        api_name: "Verify qualified handoff and publish OIDC attestations",
+        prepublish: true,
+    },
+    ReleaseJobSpec {
+        id: "metadata_probe",
+        workflow_name: "Verify metadata App access before publication",
+        api_name: "Verify metadata App access before publication",
+        prepublish: true,
+    },
+    ReleaseJobSpec {
+        id: "publish",
+        workflow_name: "Verify attestations and publish immutable release assets",
+        api_name: "Verify attestations and publish immutable release assets",
+        prepublish: true,
+    },
+    ReleaseJobSpec {
+        id: "metadata_promote",
+        workflow_name: RELEASE_METADATA_PROMOTE_JOB,
+        api_name: RELEASE_METADATA_PROMOTE_JOB,
+        prepublish: false,
+    },
+    ReleaseJobSpec {
+        id: "final_verify",
+        workflow_name: RELEASE_FINAL_VERIFY_JOB,
+        api_name: RELEASE_FINAL_VERIFY_JOB,
+        prepublish: false,
+    },
+];
+
+const CURRENT_SECURITY_JOBS: [ReleaseJobSpec; 2] = [
+    ReleaseJobSpec {
+        id: "rust_security",
+        workflow_name: "Fresh Rust workspace security proof",
+        api_name: "Fresh Rust workspace security proof / Rust workspace security",
+        prepublish: true,
+    },
+    ReleaseJobSpec {
+        id: "desktop_security",
+        workflow_name: "Fresh Tauri desktop dependency security proof",
+        api_name: "Fresh Tauri desktop dependency security proof / OSV security scan",
+        prepublish: true,
+    },
+];
+
+pub(crate) const CURRENT_RELEASE_JOB_IDS: [&str; 10] = [
+    COMMON_RELEASE_JOBS[0].id,
+    CURRENT_SECURITY_JOBS[0].id,
+    CURRENT_SECURITY_JOBS[1].id,
+    COMMON_RELEASE_JOBS[1].id,
+    COMMON_RELEASE_JOBS[2].id,
+    COMMON_RELEASE_JOBS[3].id,
+    COMMON_RELEASE_JOBS[4].id,
+    COMMON_RELEASE_JOBS[5].id,
+    COMMON_RELEASE_JOBS[6].id,
+    COMMON_RELEASE_JOBS[7].id,
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ReleaseTopology {
@@ -85,11 +131,20 @@ enum ReleaseTopology {
 }
 
 impl ReleaseTopology {
-    fn prepublish_jobs(self) -> &'static [&'static str] {
-        match self {
-            Self::HistoricalEightJob => &HISTORICAL_PREPUBLISH_JOB_NAMES,
-            Self::CurrentTenJob => &CURRENT_PREPUBLISH_JOB_NAMES,
+    fn specs(self) -> Vec<&'static ReleaseJobSpec> {
+        let mut specs = COMMON_RELEASE_JOBS.iter().collect::<Vec<_>>();
+        if self == Self::CurrentTenJob {
+            specs.extend(CURRENT_SECURITY_JOBS.iter());
         }
+        specs
+    }
+
+    fn prepublish_jobs(self) -> Vec<&'static str> {
+        self.specs()
+            .into_iter()
+            .filter(|spec| spec.prepublish)
+            .map(|spec| spec.api_name)
+            .collect()
     }
 }
 const RECOVERY_PLAN_JOB_CONCLUSIONS: [(&str, &str); 3] = [
@@ -489,108 +544,148 @@ fn validate_release(release: &Value, id: u64, tag: &str, version: &str) -> Resul
     Ok(())
 }
 
-fn workflow_job_field<'a>(block: &'a str, key: &str) -> Option<&'a str> {
+fn workflow_job_field<'a>(block: &'a str, key: &str) -> Result<Option<&'a str>> {
     let prefix = format!("{key}:");
-    block.lines().find_map(|line| {
+    let mut found = None;
+    for line in block.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 4
+            && let Some(value) = trimmed.strip_prefix(&prefix)
+        {
+            if found.is_some() {
+                return Err(format!("workflow job contains duplicate `{key}` field").into());
+            }
+            found = Some(value.trim());
+        }
+    }
+    Ok(found)
+}
+
+fn workflow_job_with_inputs(block: &str) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut inputs = std::collections::BTreeMap::new();
+    let mut in_with = false;
+    let mut seen_with = false;
+    for line in block.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
         let indent = line.len() - line.trim_start().len();
         if indent == 4 {
-            line.trim().strip_prefix(&prefix).map(|value| value.trim())
-        } else {
-            None
+            if trimmed == "with:" {
+                if seen_with {
+                    return Err("workflow job contains duplicate `with:` mapping".into());
+                }
+                in_with = true;
+                seen_with = true;
+            } else {
+                in_with = false;
+            }
+            continue;
         }
-    })
+        if !in_with {
+            continue;
+        }
+        if indent != 6 {
+            return Err("workflow job `with:` mapping has unsupported indentation".into());
+        }
+        let Some((key, value)) = trimmed.split_once(':') else {
+            return Err("workflow job `with:` mapping contains an unsupported entry".into());
+        };
+        let key = key.trim();
+        if key.is_empty()
+            || !key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+        {
+            return Err("workflow job `with:` mapping contains an unsupported input key".into());
+        }
+        let value = value.trim();
+        if value.is_empty() {
+            return Err("workflow job `with:` input must be a single-line scalar".into());
+        }
+        if inputs.insert(key.to_owned(), value.to_owned()).is_some() {
+            return Err(format!("workflow job `with:` contains duplicate input `{key}`").into());
+        }
+    }
+    Ok(inputs)
 }
 
 fn parse_release_topology(workflow_yaml: &str) -> Result<ReleaseTopology> {
     let normalized = workflow_yaml.replace("\r\n", "\n").replace('\r', "\n");
-    let blocks = crate::checks::workflow::workflow_job_blocks(&normalized);
-    let ids = blocks.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>();
-    let topology = if ids == HISTORICAL_RELEASE_JOB_IDS {
+    let blocks = crate::checks::workflow::workflow_job_blocks_strict(&normalized)?;
+    let job_map = blocks
+        .iter()
+        .map(|(id, block)| (id.as_str(), block.as_str()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let observed_ids = job_map
+        .keys()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    let historical_ids = COMMON_RELEASE_JOBS
+        .iter()
+        .map(|spec| spec.id)
+        .collect::<std::collections::BTreeSet<_>>();
+    let current_ids = historical_ids
+        .iter()
+        .copied()
+        .chain(CURRENT_SECURITY_JOBS.iter().map(|spec| spec.id))
+        .collect::<std::collections::BTreeSet<_>>();
+    let topology = if observed_ids == historical_ids {
         ReleaseTopology::HistoricalEightJob
-    } else if ids == CURRENT_RELEASE_JOB_IDS {
+    } else if observed_ids == current_ids {
         ReleaseTopology::CurrentTenJob
     } else {
         return Err(
             "release workflow at source SHA has an unsupported or unknown job topology".into(),
         );
     };
-    let expected_job_names: &[(&str, &str)] = match topology {
-        ReleaseTopology::HistoricalEightJob => &[
-            (
-                "prepare",
-                "Validate exact main source and release readiness",
-            ),
-            (
-                "build_unsigned",
-                "Build one unsigned Windows NSIS installer",
-            ),
-            (
-                "sign_qualify",
-                "Protected production signing and exact-byte qualification",
-            ),
-            (
-                "attest",
-                "Verify qualified handoff and publish OIDC attestations",
-            ),
-            (
-                "metadata_probe",
-                "Verify metadata App access before publication",
-            ),
-            (
-                "publish",
-                "Verify attestations and publish immutable release assets",
-            ),
-            ("metadata_promote", RELEASE_METADATA_PROMOTE_JOB),
-            ("final_verify", RELEASE_FINAL_VERIFY_JOB),
-        ],
-        ReleaseTopology::CurrentTenJob => &[
-            (
-                "prepare",
-                "Validate exact main source and release readiness",
-            ),
-            ("rust_security", "Fresh Rust workspace security proof"),
-            (
-                "desktop_security",
-                "Fresh Tauri desktop dependency security proof",
-            ),
-            (
-                "build_unsigned",
-                "Build one unsigned Windows NSIS installer",
-            ),
-            (
-                "sign_qualify",
-                "Protected production signing and exact-byte qualification",
-            ),
-            (
-                "attest",
-                "Verify qualified handoff and publish OIDC attestations",
-            ),
-            (
-                "metadata_probe",
-                "Verify metadata App access before publication",
-            ),
-            (
-                "publish",
-                "Verify attestations and publish immutable release assets",
-            ),
-            ("metadata_promote", RELEASE_METADATA_PROMOTE_JOB),
-            ("final_verify", RELEASE_FINAL_VERIFY_JOB),
-        ],
-    };
-    for ((_, block), (_, expected_name)) in blocks.iter().zip(expected_job_names.iter()) {
-        if workflow_job_field(block, "name") != Some(*expected_name) {
+    for spec in topology.specs() {
+        let block = job_map
+            .get(spec.id)
+            .ok_or("release workflow at source SHA is missing an expected job")?;
+        if workflow_job_field(block, "name")? != Some(spec.workflow_name) {
             return Err("release workflow at source SHA has an unexpected job display name".into());
         }
     }
     if topology == ReleaseTopology::CurrentTenJob {
-        let rust_uses = workflow_job_field(&blocks[1].1, "uses");
-        let desktop_uses = workflow_job_field(&blocks[2].1, "uses");
-        if rust_uses != Some("./.github/workflows/rust-security.yml")
-            || desktop_uses != Some("./.github/workflows/javascript-security.yml")
+        let rust_block = job_map["rust_security"];
+        if workflow_job_field(rust_block, "uses")? != Some("./.github/workflows/rust-security.yml")
         {
             return Err(
-                "release workflow at source SHA does not use the canonical security workflows"
+                "rust_security job does not use the canonical rust-security workflow".into(),
+            );
+        }
+        let rust_with = workflow_job_with_inputs(rust_block)?;
+        if rust_with.get("source_sha").map(String::as_str) != Some("${{ github.sha }}")
+            || rust_with.len() != 1
+        {
+            return Err(
+                "rust_security job must bind only exact source_sha=${{ github.sha }}".into(),
+            );
+        }
+
+        let desktop_block = job_map["desktop_security"];
+        if workflow_job_field(desktop_block, "uses")?
+            != Some("./.github/workflows/javascript-security.yml")
+        {
+            return Err(
+                "desktop_security job does not use the canonical javascript-security workflow"
                     .into(),
+            );
+        }
+        let desktop_with = workflow_job_with_inputs(desktop_block)?;
+        if desktop_with.get("ecosystem").map(String::as_str) != Some("desktop")
+            || desktop_with.get("source_sha").map(String::as_str) != Some("${{ github.sha }}")
+            || desktop_with.get("require_main").map(String::as_str) != Some("true")
+            || desktop_with.len() != 3
+        {
+            return Err(
+                "desktop_security job must bind ecosystem=desktop, source_sha=${{ github.sha }}, and require_main=true".into(),
             );
         }
     }
@@ -643,11 +738,11 @@ fn validate_release_run_with_page_size(
     let jobs = list_run_attempt_jobs(transport, &marker.run_id, marker.run_attempt, page_size)?;
     let jobs = exact_job_map(
         &jobs,
-        prepublish_jobs,
+        &prepublish_jobs,
         Some(&[RELEASE_METADATA_PROMOTE_JOB, RELEASE_FINAL_VERIFY_JOB]),
     )?;
     let run_id = marker.run_id.parse::<u64>()?;
-    for &name in prepublish_jobs {
+    for &name in &prepublish_jobs {
         let job = jobs
             .get(name)
             .ok_or("release publication prerequisite job is missing")?;
@@ -1906,6 +2001,12 @@ jobs:
             puts, 1,
             "a Contents PUT is never retried after an unknown outcome"
         );
+        assert_eq!(
+            mutation_events(&github.events),
+            vec![format!(
+                "PUT repos/{REPOSITORY}/contents/channels/stable/latest.json"
+            )]
+        );
         assert!(github.metadata_files.contains_key("stable"));
         assert_eq!(github.metadata_files.get("beta"), Some(&beta_before));
         assert_eq!(
@@ -2058,6 +2159,20 @@ jobs:
         assert!(!github.events.iter().any(|event| event.starts_with("PUT ")));
     }
 
+    fn mutation_events(events: &[String]) -> Vec<&str> {
+        events
+            .iter()
+            .map(String::as_str)
+            .filter(|event| {
+                event.starts_with("PUT ")
+                    || event.starts_with("POST ")
+                    || event.starts_with("PATCH ")
+                    || event.starts_with("DELETE ")
+                    || event.starts_with("UPLOAD ")
+            })
+            .collect()
+    }
+
     #[test]
     fn current_ten_job_release_allows_postpublication_recovery_and_noop() {
         let (mut github, mut verifier) =
@@ -2073,12 +2188,29 @@ jobs:
         }));
         apply_test_plan(&plan, &mut github, &mut verifier).unwrap();
         assert_eq!(
-            github
-                .events
-                .iter()
-                .filter(|event| event.starts_with("PUT "))
-                .count(),
-            1
+            mutation_events(&github.events),
+            vec![format!(
+                "PUT repos/{REPOSITORY}/contents/channels/stable/latest.json"
+            )]
+        );
+
+        let (mut github, mut verifier) =
+            recovery_fixture_with_topology(ReleaseTopology::CurrentTenJob).unwrap();
+        let jobs = github
+            .workflow_jobs
+            .get_mut(&("7001".to_owned(), 1))
+            .unwrap();
+        jobs.iter_mut()
+            .find(|job| job["name"] == RELEASE_METADATA_PROMOTE_JOB)
+            .unwrap()["conclusion"] = json!("timed_out");
+        let timed_out_plan = build_test_plan("v4.2.0", &mut github, &mut verifier).unwrap();
+        assert_eq!(timed_out_plan.action, Action::UpdateStable);
+        apply_test_plan(&timed_out_plan, &mut github, &mut verifier).unwrap();
+        assert_eq!(
+            mutation_events(&github.events),
+            vec![format!(
+                "PUT repos/{REPOSITORY}/contents/channels/stable/latest.json"
+            )]
         );
 
         let (mut github, mut verifier) =
@@ -2099,7 +2231,95 @@ jobs:
         apply_test_plan(&plan, &mut github, &mut verifier).unwrap();
         let noop_plan = build_test_plan("v4.2.0", &mut github, &mut verifier).unwrap();
         assert_eq!(noop_plan.action, Action::Noop);
+        let mutations_before_noop = mutation_events(&github.events).len();
         apply_test_plan(&noop_plan, &mut github, &mut verifier).unwrap();
+        assert_eq!(mutation_events(&github.events).len(), mutations_before_noop);
+    }
+
+    #[test]
+    fn current_ten_job_release_enforces_pagination_identity_and_caller_contract() {
+        let (mut github, _) =
+            recovery_fixture_with_topology(ReleaseTopology::CurrentTenJob).unwrap();
+        let marker = TransactionMarker {
+            repository: REPOSITORY.to_owned(),
+            run_id: "7001".to_owned(),
+            run_attempt: 1,
+            source_sha: "a".repeat(40),
+            version: "4.2.0".to_owned(),
+            tag: "v4.2.0".to_owned(),
+        };
+        validate_release_run_with_page_size(&mut github, &marker, 3).unwrap();
+        for page in 1..=4 {
+            assert!(github.events.iter().any(|event| {
+                event
+                    == &format!(
+                        "GET repos/{REPOSITORY}/actions/runs/7001/attempts/1/jobs?per_page=3&page={page}"
+                    )
+            }));
+        }
+
+        for mutation in 0..4 {
+            let (mut github, mut verifier) =
+                recovery_fixture_with_topology(ReleaseTopology::CurrentTenJob).unwrap();
+            let jobs = github
+                .workflow_jobs
+                .get_mut(&("7001".to_owned(), 1))
+                .unwrap();
+            match mutation {
+                0 => jobs[1]["run_id"] = json!(9999),
+                1 => jobs[1]["head_sha"] = json!("c".repeat(40)),
+                2 => {
+                    let duplicate = jobs[1].clone();
+                    jobs.push(duplicate);
+                }
+                _ => {
+                    let mut duplicate_name = jobs[2].clone();
+                    duplicate_name["id"] = json!(999);
+                    jobs.push(duplicate_name);
+                }
+            }
+            assert!(
+                build_test_plan("v4.2.0", &mut github, &mut verifier).is_err(),
+                "10-job identity mutation {mutation} must fail closed"
+            );
+            assert!(mutation_events(&github.events).is_empty());
+        }
+
+        let current_yaml =
+            fs::read_to_string(repo::root().join(".github/workflows/release-v4.yml")).unwrap();
+        for (target, replacement, label) in [
+            (
+                "    uses: ./.github/workflows/rust-security.yml\n    with:\n      source_sha: ${{ github.sha }}",
+                "    uses: ./.github/workflows/rust-security.yml\n    with:\n      source_sha: main",
+                "rust_security wrong source_sha",
+            ),
+            (
+                "      ecosystem: desktop\n      source_sha: ${{ github.sha }}\n      require_main: true",
+                "      ecosystem: desktop\n      source_sha: main\n      require_main: true",
+                "desktop_security wrong source_sha",
+            ),
+            (
+                "      ecosystem: desktop\n      source_sha: ${{ github.sha }}\n      require_main: true",
+                "      ecosystem: site\n      source_sha: ${{ github.sha }}\n      require_main: true",
+                "desktop_security wrong ecosystem",
+            ),
+            (
+                "      ecosystem: desktop\n      source_sha: ${{ github.sha }}\n      require_main: true",
+                "      ecosystem: desktop\n      source_sha: ${{ github.sha }}\n      require_main: false",
+                "desktop_security require_main=false",
+            ),
+        ] {
+            let mutated = current_yaml.replacen(target, replacement, 1);
+            assert_ne!(mutated, current_yaml, "mutation target missing for {label}");
+            assert!(
+                parse_release_topology(&mutated).is_err(),
+                "caller contract mutation `{label}` must fail closed"
+            );
+            let (mut github, mut verifier) =
+                recovery_fixture_with_topology(ReleaseTopology::CurrentTenJob).unwrap();
+            github.release_workflows.insert("a".repeat(40), mutated);
+            assert!(build_test_plan("v4.2.0", &mut github, &mut verifier).is_err());
+        }
     }
 
     #[test]
@@ -2155,11 +2375,83 @@ jobs:
 
     #[test]
     fn unknown_partial_or_missing_release_workflow_topology_fails_closed() {
+        let column_zero_comment_reordered = r#"name: V4 Release Pipeline
+on:
+  workflow_dispatch:
+jobs:
+  prepare:
+    name: Validate exact main source and release readiness
+  build_unsigned:
+    name: Build one unsigned Windows NSIS installer
+  sign_qualify:
+    name: Protected production signing and exact-byte qualification
+  attest:
+    name: Verify qualified handoff and publish OIDC attestations
+  metadata_probe:
+    name: Verify metadata App access before publication
+  publish:
+    name: Verify attestations and publish immutable release assets
+  metadata_promote:
+    name: Promote only the qualified release channel metadata
+  final_verify:
+    name: Verify public release assets and updater metadata
+# column-zero YAML comment inside jobs mapping
+  rust_security:
+    name: Fresh Rust workspace security proof
+    uses: ./.github/workflows/rust-security.yml
+    with:
+      source_sha: ${{ github.sha }}
+  desktop_security:
+    name: Fresh Tauri desktop dependency security proof
+    uses: ./.github/workflows/javascript-security.yml
+    with:
+      ecosystem: desktop
+      source_sha: ${{ github.sha }}
+      require_main: true
+"#;
+        assert_eq!(
+            parse_release_topology(column_zero_comment_reordered).unwrap(),
+            ReleaseTopology::CurrentTenJob
+        );
+        let (mut github, mut verifier) =
+            recovery_fixture_with_topology(ReleaseTopology::HistoricalEightJob).unwrap();
+        github
+            .release_workflows
+            .insert("a".repeat(40), column_zero_comment_reordered.to_owned());
+        assert!(
+            build_test_plan("v4.2.0", &mut github, &mut verifier).is_err(),
+            "8-job Actions records with commented/reordered 10-job source must not pass as historical"
+        );
+
         let partial_nine_job = HISTORICAL_WORKFLOW_YAML.replace(
             "  build_unsigned:",
-            "  rust_security:\n    name: Fresh Rust workspace security proof\n    uses: ./.github/workflows/rust-security.yml\n  build_unsigned:",
+            "  rust_security:\n    name: Fresh Rust workspace security proof\n    uses: ./.github/workflows/rust-security.yml\n    with:\n      source_sha: ${{ github.sha }}\n  build_unsigned:",
         );
         assert!(parse_release_topology(&partial_nine_job).is_err());
+
+        for unsupported_yaml in [
+            format!("{HISTORICAL_WORKFLOW_YAML}  rust_security: {{ name: inline }}\n"),
+            format!("{HISTORICAL_WORKFLOW_YAML}  \"rust_security\":\n    name: quoted\n"),
+            format!(
+                "{HISTORICAL_WORKFLOW_YAML}  rust_security: # trailing comment\n    name: Fresh Rust workspace security proof\n"
+            ),
+            format!("{HISTORICAL_WORKFLOW_YAML}  prepare:\n    name: duplicate\n"),
+            format!(
+                "{HISTORICAL_WORKFLOW_YAML}jobs:\n  extra:\n    name: duplicate jobs section\n"
+            ),
+            format!("{HISTORICAL_WORKFLOW_YAML} bad_indent: true\n"),
+        ] {
+            assert!(
+                parse_release_topology(&unsupported_yaml).is_err(),
+                "unsupported workflow shape must fail closed:\n{unsupported_yaml}"
+            );
+            let (mut github, mut verifier) =
+                recovery_fixture_with_topology(ReleaseTopology::HistoricalEightJob).unwrap();
+            github
+                .release_workflows
+                .insert("a".repeat(40), unsupported_yaml);
+            assert!(build_test_plan("v4.2.0", &mut github, &mut verifier).is_err());
+        }
 
         let (mut github, mut verifier) =
             recovery_fixture_with_topology(ReleaseTopology::CurrentTenJob).unwrap();
@@ -2260,18 +2552,46 @@ jobs:
             "YmV0YS1zaWduYXR1cmU=",
         )
         .unwrap();
-        github
-            .metadata_files
-            .insert("beta".to_owned(), drifted_beta);
-        assert!(apply_test_plan(&plan, &mut github, &mut verifier).is_err());
-        assert!(!github.events.iter().any(|event| event.starts_with("PUT ")));
+        github.beta_override_on_second_get = Some(drifted_beta);
+        let error = apply_test_plan(&plan, &mut github, &mut verifier)
+            .expect_err("beta drift after plan recomputation must fail closed");
+        assert!(error.to_string().contains(
+            "metadata branch, public endpoint, or beta pointer changed after the reviewed plan"
+        ));
+        assert!(mutation_events(&github.events).is_empty());
 
         let (mut github, mut verifier) = recovery_fixture().unwrap();
         let plan = build_test_plan("v4.2.0", &mut github, &mut verifier).unwrap();
-        github
-            .raw_metadata_files
-            .insert("stable".to_owned(), b"diverged".to_vec());
-        assert!(apply_test_plan(&plan, &mut github, &mut verifier).is_err());
-        assert!(!github.events.iter().any(|event| event.starts_with("PUT ")));
+        github.raw_stable_override_on_second_get = Some(b"diverged".to_vec());
+        let error = apply_test_plan(&plan, &mut github, &mut verifier)
+            .expect_err("raw divergence after plan recomputation must fail closed");
+        assert!(error.to_string().contains(
+            "metadata branch, public endpoint, or beta pointer changed after the reviewed plan"
+        ));
+        assert!(mutation_events(&github.events).is_empty());
+
+        for (bytes_override, sha_override, label) in [
+            (
+                b"{\"tampered\":true}".to_vec(),
+                "c".repeat(40),
+                "changed stable bytes on final pre-PUT GET",
+            ),
+            (
+                github.metadata_files.get("stable").cloned().unwrap(),
+                "f".repeat(40),
+                "changed stable blob SHA on final pre-PUT GET",
+            ),
+        ] {
+            let (mut github, mut verifier) = recovery_fixture().unwrap();
+            let plan = build_test_plan("v4.2.0", &mut github, &mut verifier).unwrap();
+            github.stable_override_on_third_get = Some((bytes_override, sha_override));
+            let error = apply_test_plan(&plan, &mut github, &mut verifier).expect_err(label);
+            assert!(
+                error
+                    .to_string()
+                    .contains("stable metadata changed at the final Contents API write boundary")
+            );
+            assert!(mutation_events(&github.events).is_empty());
+        }
     }
 }

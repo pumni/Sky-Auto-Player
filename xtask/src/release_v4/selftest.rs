@@ -1450,6 +1450,12 @@ pub(super) struct FakeTransport {
     pub(super) workflow_runs: std::collections::BTreeMap<String, Value>,
     pub(super) workflow_jobs: std::collections::BTreeMap<(String, u32), Vec<Value>>,
     pub(super) release_workflows: std::collections::BTreeMap<String, String>,
+    pub(super) stable_contents_gets: usize,
+    pub(super) beta_contents_gets: usize,
+    pub(super) raw_stable_gets: usize,
+    pub(super) stable_override_on_fourth_get: Option<(Vec<u8>, String)>,
+    pub(super) beta_override_on_third_get: Option<Vec<u8>>,
+    pub(super) raw_stable_override_on_third_get: Option<Vec<u8>>,
 }
 
 impl FakeTransport {
@@ -1569,6 +1575,29 @@ impl Transport for FakeTransport {
             }
             match method {
                 "GET" => {
+                    if channel == "stable" {
+                        self.stable_contents_gets += 1;
+                        if self.stable_contents_gets == 4
+                            && let Some((bytes, sha)) = self.stable_override_on_fourth_get.take()
+                        {
+                            return Ok(Some(json!({
+                                "encoding": "base64",
+                                "content": base64::engine::general_purpose::STANDARD.encode(bytes),
+                                "sha": sha,
+                            })));
+                        }
+                    } else if channel == "beta" {
+                        self.beta_contents_gets += 1;
+                        if self.beta_contents_gets == 3
+                            && let Some(bytes) = self.beta_override_on_third_get.take()
+                        {
+                            return Ok(Some(json!({
+                                "encoding": "base64",
+                                "content": base64::engine::general_purpose::STANDARD.encode(bytes),
+                                "sha": "c".repeat(40),
+                            })));
+                        }
+                    }
                     if self.bad_channel_metadata.as_deref() == Some(channel) {
                         return Ok(Some(json!({
                             "encoding":"base64",
@@ -1786,6 +1815,14 @@ impl Transport for FakeTransport {
             .next()
             .and_then(|value| value.strip_suffix("/latest.json"))
             .ok_or("fake raw metadata URL was not canonical")?;
+        if channel == "stable" {
+            self.raw_stable_gets += 1;
+            if self.raw_stable_gets == 3
+                && let Some(bytes) = self.raw_stable_override_on_third_get.take()
+            {
+                return Ok(Some(bytes));
+            }
+        }
         Ok(self.raw_metadata_files.get(channel).cloned())
     }
 }

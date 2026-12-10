@@ -6,6 +6,13 @@ pub(crate) fn workflow_job_blocks(source: &str) -> Vec<(String, String)> {
 
     for line in source.lines() {
         let trimmed = line.trim();
+        if trimmed.is_empty() || line.trim_start().starts_with('#') {
+            if in_jobs && current_id.is_some() {
+                current_block.push_str(line);
+                current_block.push('\n');
+            }
+            continue;
+        }
         let indent = line.len() - line.trim_start().len();
         if !in_jobs {
             if indent == 0 && trimmed == "jobs:" {
@@ -13,14 +20,13 @@ pub(crate) fn workflow_job_blocks(source: &str) -> Vec<(String, String)> {
             }
             continue;
         }
-        if indent == 0 && !trimmed.is_empty() {
+        if indent == 0 {
             if let Some(job_id) = current_id.take() {
                 jobs.push((job_id, std::mem::take(&mut current_block)));
             }
             break;
         }
-        if indent == 2 && !trimmed.is_empty() && !trimmed.starts_with('#') && trimmed.ends_with(':')
-        {
+        if indent == 2 && trimmed.ends_with(':') {
             if let Some(job_id) = current_id.take() {
                 jobs.push((job_id, std::mem::take(&mut current_block)));
             }
@@ -37,6 +43,85 @@ pub(crate) fn workflow_job_blocks(source: &str) -> Vec<(String, String)> {
     }
 
     jobs
+}
+
+pub(crate) fn workflow_job_blocks_strict(
+    source: &str,
+) -> std::result::Result<Vec<(String, String)>, String> {
+    let mut jobs = Vec::new();
+    let mut in_jobs = false;
+    let mut seen_jobs_section = false;
+    let mut current_id: Option<String> = None;
+    let mut current_block = String::new();
+    let mut seen_ids = std::collections::BTreeSet::new();
+
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || line.trim_start().starts_with('#') {
+            if in_jobs && current_id.is_some() {
+                current_block.push_str(line);
+                current_block.push('\n');
+            }
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if !in_jobs {
+            if indent == 0 && trimmed == "jobs:" {
+                if seen_jobs_section {
+                    return Err("workflow contains duplicate jobs mappings".into());
+                }
+                in_jobs = true;
+                seen_jobs_section = true;
+            }
+            continue;
+        }
+        if indent == 0 {
+            if trimmed == "jobs:" {
+                return Err("workflow contains duplicate jobs mappings".into());
+            }
+            if let Some(job_id) = current_id.take() {
+                jobs.push((job_id, std::mem::take(&mut current_block)));
+            }
+            in_jobs = false;
+            continue;
+        }
+        if indent == 2 {
+            let Some(key) = trimmed.strip_suffix(':') else {
+                return Err(format!(
+                    "workflow jobs mapping contains unsupported declaration: {trimmed}"
+                ));
+            };
+            if key.is_empty()
+                || !key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+            {
+                return Err(format!(
+                    "workflow jobs mapping contains unsupported job key: {trimmed}"
+                ));
+            }
+            if !seen_ids.insert(key.to_owned()) {
+                return Err(format!("workflow contains duplicate job key: {key}"));
+            }
+            if let Some(job_id) = current_id.take() {
+                jobs.push((job_id, std::mem::take(&mut current_block)));
+            }
+            current_id = Some(key.to_owned());
+            continue;
+        }
+        if indent == 1 || current_id.is_none() {
+            return Err("workflow jobs mapping has invalid indentation".into());
+        }
+        current_block.push_str(line);
+        current_block.push('\n');
+    }
+    if let Some(job_id) = current_id {
+        jobs.push((job_id, current_block));
+    }
+    if !seen_jobs_section || jobs.is_empty() {
+        return Err("workflow is missing a non-empty jobs mapping".into());
+    }
+    Ok(jobs)
 }
 
 pub(super) fn workflow_step_blocks(source: &str) -> Vec<(String, String)> {

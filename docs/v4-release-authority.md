@@ -341,9 +341,13 @@ endpoint. Rust derives the expected original-run job inventory strictly from
 `.github/workflows/release-v4.yml` at the release's exact verified `source_sha`: current ten-job
 releases require every prepublish job through `publish`—including `Fresh Rust workspace security
 proof / Rust workspace security` and `Fresh Tauri desktop dependency security proof / OSV security
-scan`—to have completed successfully, while historical eight-job releases retain their exact
-eight-job data contract. A missing new security scan on a ten-job commit never downgrades to the
-historical inventory, and unknown or partial workflow topologies fail closed. The original
+scan` (whose `<caller> / <callee>` display names are inferred from caller/callee workflow
+definitions and observed CI API formatting on run `48569288136` pending a live ten-job production
+release run) and the narrow source-bound caller inputs (`source_sha: ${{ github.sha }}`,
+`ecosystem: desktop`, `require_main: true`)—to have completed successfully, while historical
+eight-job releases retain their exact eight-job data contract. A missing new security scan on a
+ten-job commit never downgrades to the historical inventory, and unknown or partial workflow
+topologies fail closed. The original
 workflow may conclude `failure` only when `metadata_promote` failed or
 timed out and `final_verify` was skipped; cancelled runs, failed publication, other failed jobs,
 missing jobs, and ambiguous attempts fail closed. Apply binds the downloaded plan to the selected

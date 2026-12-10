@@ -234,10 +234,13 @@ all are completed records bound to that run ID, head SHA, and attempt. Duplicate
 or changed records are rejected. Rust derives the expected release job inventory strictly from
 `.github/workflows/release-v4.yml` at the release's exact verified `source_sha`: current ten-job
 releases require all eight prepublish jobs (including `Fresh Rust workspace security proof / Rust
-workspace security` and `Fresh Tauri desktop dependency security proof / OSV security scan`) to
-complete successfully, while historical eight-job releases retain their exact six-prepublish-job
-contract. Missing new security scans on a ten-job release commit never downgrade to the historical
-inventory, and unknown or partial workflow topologies fail closed. A failed overall
+workspace security` and `Fresh Tauri desktop dependency security proof / OSV security scan`, whose
+`<caller> / <callee>` display names are inferred from caller/callee workflow definitions and
+observed CI API formatting on run `48569288136` pending a live ten-job production release run) and
+the narrow source-bound caller inputs (`source_sha: ${{ github.sha }}`, `ecosystem: desktop`,
+`require_main: true`) to complete successfully, while historical eight-job releases retain their exact
+six-prepublish-job contract. Missing new security scans on a ten-job release commit never downgrade to
+the historical inventory, and unknown or partial workflow topologies fail closed. A failed overall
 release workflow is eligible only when `metadata_promote` failed or timed out after successful
 publication and `final_verify` was skipped. Failed or cancelled publication, other failed jobs,
 missing jobs, and ambiguous attempts are rejected. Apply downloads the artifact from the selected

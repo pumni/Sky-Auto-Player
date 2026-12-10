@@ -655,6 +655,7 @@ fn metadata_recovery_auth_routes_reads_and_one_stable_put_to_separate_tokens() {
     for endpoint in [
         "repos/pumni/Sky-Auto-Player/actions/runs/7001",
         "repos/pumni/Sky-Auto-Player/actions/runs/7001/attempts/1/jobs",
+        "repos/pumni/Sky-Auto-Player/contents/.github/workflows/release-v4.yml?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "repos/pumni/Sky-Auto-Player/releases/latest",
         "repos/pumni/Sky-Auto-Player/releases/assets/42",
     ] {
