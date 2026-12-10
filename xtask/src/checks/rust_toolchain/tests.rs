@@ -133,6 +133,37 @@ fn rejects_missing_or_ambiguous_setup_and_stale_selection() {
 }
 
 #[test]
+fn accepts_only_the_checkout_guarded_supply_chain_rust_setup() {
+    let valid = VALID_WORKFLOW
+        .replace("jobs:\n  check:", "jobs:\n  supply_chain:")
+        .replace(
+            "      - name: Checkout\n",
+            "      - name: Checkout\n        id: checkout\n",
+        )
+        .replace(
+            "      - name: Rust setup\n",
+            "      - name: Rust setup\n        id: setup_rust\n        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}\n",
+        );
+    validate_workflow_source(&valid, Path::new(".github/workflows/ci.yml"))
+        .expect("the supply-chain Rust setup is guarded by successful checkout and cancellation");
+
+    let wrong_condition = valid.replace(
+        "!cancelled() && steps.checkout.outcome == 'success'",
+        "success()",
+    );
+    assert_rejected(
+        validate_workflow_source(&wrong_condition, Path::new(".github/workflows/ci.yml")),
+        "supply-chain Rust setup must check its explicit checkout prerequisite",
+    );
+
+    let missing_checkout_id = valid.replace("        id: checkout\n", "");
+    assert_rejected(
+        validate_workflow_source(&missing_checkout_id, Path::new(".github/workflows/ci.yml")),
+        "supply-chain checkout must expose its stable outcome id",
+    );
+}
+
+#[test]
 fn rejects_unrecognized_rust_setup_workflow_consumers() {
     let path = Path::new(".github/workflows/future-rust.yml");
     for source in [

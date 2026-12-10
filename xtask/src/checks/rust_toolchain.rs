@@ -252,7 +252,7 @@ fn step_fields<'a>(
         let Some((key, _)) = line.trim().split_once(':') else {
             return contract_error("workflow step contains an unsupported YAML field");
         };
-        if !fields.insert(key) || !matches!(key, "name" | "uses" | "with") {
+        if !fields.insert(key) || !matches!(key, "name" | "uses" | "with" | "id" | "if") {
             return contract_error(format!(
                 "workflow step has duplicate/unsupported field {key}"
             ));
@@ -294,7 +294,27 @@ fn validate_setup_use(job: &str, path: &Path) -> Result<()> {
     let step_end = (uses + 1..lines.len())
         .find(|index| lines[*index].starts_with("      - name:"))
         .unwrap_or(lines.len());
-    step_fields(&lines, step_start, step_end)?;
+    let setup_fields = step_fields(&lines, step_start, step_end)?;
+    let is_supply_chain_job = job.lines().any(|line| line.trim() == "supply_chain:");
+    let setup_id = lines[step_start..step_end]
+        .iter()
+        .find_map(|line| line.trim().strip_prefix("id:").map(str::trim));
+    let setup_condition = lines[step_start..step_end]
+        .iter()
+        .find_map(|line| line.trim().strip_prefix("if:").map(str::trim));
+    const SUPPLY_CHAIN_RUST_SETUP_IF: &str =
+        "${{ !cancelled() && steps.checkout.outcome == 'success' }}";
+    if (is_supply_chain_job && setup_id != Some("setup_rust"))
+        || (!is_supply_chain_job && setup_id.is_some())
+        || (is_supply_chain_job && setup_condition != Some(SUPPLY_CHAIN_RUST_SETUP_IF))
+        || (!is_supply_chain_job && setup_condition.is_some())
+        || (setup_fields.contains("if") != is_supply_chain_job)
+    {
+        return contract_error(format!(
+            "{} Rust setup step has an unexpected id or prerequisite condition",
+            path.display()
+        ));
+    }
     if lines[step_start..step_end]
         .iter()
         .filter(|line| line.trim() == "with:")
@@ -339,7 +359,24 @@ fn exact_checkout_position(job: &str, path: &Path, id: &str) -> Result<usize> {
     let step_end = (checkout_use + 1..lines.len())
         .find(|index| lines[*index].starts_with("      - name:"))
         .unwrap_or(lines.len());
-    step_fields(&lines, step_start, step_end)?;
+    let checkout_fields = step_fields(&lines, step_start, step_end)?;
+    if checkout_fields.contains("if") {
+        return contract_error(format!(
+            "{} job {id} must not conditionally skip exact-source checkout",
+            path.display()
+        ));
+    }
+    let checkout_id = lines[step_start..step_end]
+        .iter()
+        .find_map(|line| line.trim().strip_prefix("id:").map(str::trim));
+    if (id == "supply_chain" && checkout_id != Some("checkout"))
+        || (id != "supply_chain" && checkout_id.is_some())
+    {
+        return contract_error(format!(
+            "{} job {id} has an unexpected checkout step id",
+            path.display()
+        ));
+    }
     let refs = block_inputs(&lines, checkout_use, step_end)
         .into_iter()
         .filter(|(key, _)| *key == "ref")

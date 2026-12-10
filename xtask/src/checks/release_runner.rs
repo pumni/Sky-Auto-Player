@@ -105,13 +105,10 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
         release_result_marker.as_str(),
         linux_result_marker.as_str(),
         signing_result_marker.as_str(),
-        r#"if [[ "$STATIC_REQUIRED" == "true" ]]; then"#,
-        r#"[[ "$STATIC_RESULT" == "success" ]]"#,
-        r#"if [[ "$RELEASE_REQUIRED" == "true" ]]; then"#,
-        r#"[[ "$RELEASE_CONTRACT_RESULT" == "success" ]]"#,
-        r#"[[ "$LINUX_PROCESS_RESULT" == "success" ]]"#,
-        r#"[[ "$LINUX_PROCESS_RESULT" == "skipped" ]]"#,
-        r#"if [[ "$SIGNING_PROOF_REQUIRED" == "true" ]]; then"#,
+        r#"require_job_result static "$STATIC_REQUIRED" "${STATIC_RESULT-}""#,
+        r#"require_job_result release_contract "$RELEASE_REQUIRED" "${RELEASE_CONTRACT_RESULT-}""#,
+        r#"require_job_result linux_process_runtime "$RELEASE_REQUIRED" "${LINUX_PROCESS_RESULT-}""#,
+        r#"require_job_result signing_proof "$SIGNING_PROOF_REQUIRED" "${SIGNING_PROOF_RESULT-}""#,
     ] {
         if !source.contains(marker) {
             return Err(format!(
@@ -131,43 +128,21 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
                 .into(),
         );
     }
-    let release_gate = status
-        .split_once(r#"if [[ "$RELEASE_REQUIRED" == "true" ]]; then"#)
-        .map(|(_, body)| body)
-        .ok_or("required status gate is missing release_required branching")?;
-    let (required_release, skipped_release) = release_gate
-        .split_once("else")
-        .ok_or("required status gate is missing the release_required=false branch")?;
-    let skipped_release = skipped_release
-        .split_once("fi")
-        .map(|(branch, _)| branch)
-        .ok_or("required status gate has an unterminated release_required branch")?;
-    if !required_release.contains(r#"[[ "$LINUX_PROCESS_RESULT" == "success" ]]"#)
-        || !skipped_release.contains(r#"[[ "$LINUX_PROCESS_RESULT" == "skipped" ]]"#)
-    {
-        return Err(
-            "required status gate must require Linux runtime success for release changes and skipped otherwise".into(),
-        );
-    }
-    let (required, result) = ("SIGNING_PROOF_REQUIRED", "SIGNING_PROOF_RESULT");
-    let marker = format!(r#"if [[ "${required}" == "true" ]]; then"#);
-    let gate = status
-        .split_once(&marker)
-        .map(|(_, body)| body)
-        .ok_or_else(|| format!("required status gate is missing {required} branching"))?;
-    let (required_branch, skipped_branch) = gate
-        .split_once("else")
-        .ok_or_else(|| format!("required status gate is missing {required}=false branch"))?;
-    let skipped_branch = skipped_branch
-        .split_once("fi")
-        .map(|(branch, _)| branch)
-        .ok_or_else(|| format!("required status gate has an unterminated {required} branch"))?;
-    let success = format!(r#"[[ "${result}" == "success" ]]"#);
-    let skipped = format!(r#"[[ "${result}" == "skipped" ]]"#);
-    if !required_branch.contains(&success) || !skipped_branch.contains(&skipped) {
-        return Err(format!(
-            "required status gate must require {result} success or an explicit skipped result"
-        ));
+    let gate = workflow_step_blocks(status)
+        .into_iter()
+        .find(|(name, _)| name == "Require relevant gates to pass")
+        .map(|(_, block)| block)
+        .ok_or_else(|| "required status gate is missing its aggregate script".to_owned())?;
+    for marker in [
+        r#"require_job_result release_contract "$RELEASE_REQUIRED" "${RELEASE_CONTRACT_RESULT-}""#,
+        r#"require_job_result linux_process_runtime "$RELEASE_REQUIRED" "${LINUX_PROCESS_RESULT-}""#,
+        r#"require_job_result signing_proof "$SIGNING_PROOF_REQUIRED" "${SIGNING_PROOF_RESULT-}""#,
+    ] {
+        if !gate.contains(marker) {
+            return Err(format!(
+                "required status gate must preserve exact release proof mapping: {marker}"
+            ));
+        }
     }
     for forbidden in [
         "GH_TOKEN:",
@@ -1185,22 +1160,13 @@ jobs:
       RELEASE_CONTRACT_RESULT: ${{ needs.release_contract.result }}
       LINUX_PROCESS_RESULT: ${{ needs.linux_process_runtime.result }}
       SIGNING_PROOF_RESULT: ${{ needs.signing_proof.result }}
-    run: |
-      if [[ "$STATIC_REQUIRED" == "true" ]]; then
-        [[ "$STATIC_RESULT" == "success" ]]
-      fi
-      if [[ "$RELEASE_REQUIRED" == "true" ]]; then
-        [[ "$RELEASE_CONTRACT_RESULT" == "success" ]]
-        [[ "$LINUX_PROCESS_RESULT" == "success" ]]
-      else
-        [[ "$RELEASE_CONTRACT_RESULT" == "skipped" ]]
-        [[ "$LINUX_PROCESS_RESULT" == "skipped" ]]
-      fi
-      if [[ "$SIGNING_PROOF_REQUIRED" == "true" ]]; then
-        [[ "$SIGNING_PROOF_RESULT" == "success" ]]
-      else
-        [[ "$SIGNING_PROOF_RESULT" == "skipped" ]]
-      fi
+    steps:
+      - name: Require relevant gates to pass
+        run: |
+          require_job_result static "$STATIC_REQUIRED" "${STATIC_RESULT-}"
+          require_job_result release_contract "$RELEASE_REQUIRED" "${RELEASE_CONTRACT_RESULT-}"
+          require_job_result linux_process_runtime "$RELEASE_REQUIRED" "${LINUX_PROCESS_RESULT-}"
+          require_job_result signing_proof "$SIGNING_PROOF_REQUIRED" "${SIGNING_PROOF_RESULT-}"
 "#.to_owned();
         v4_release_contract_ci_wiring(&source)
             .expect("CI must run the pinned actionlint and Rust release contract gates");
@@ -1228,24 +1194,24 @@ jobs:
             "",
         );
         assert!(v4_release_contract_ci_wiring(&missing_linux_result).is_err());
-        let linux_success_not_required = replace_all_fixture(
+        let linux_wrong_selector = replace_all_fixture(
             &source,
-            "[[ \"$LINUX_PROCESS_RESULT\" == \"success\" ]]",
-            "[[ \"$LINUX_PROCESS_RESULT\" == \"skipped\" ]]",
+            "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+            "require_job_result linux_process_runtime \"$SIGNING_PROOF_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
         );
-        assert!(v4_release_contract_ci_wiring(&linux_success_not_required).is_err());
-        let linux_skip_accepted_when_required = replace_all_fixture(
+        assert!(v4_release_contract_ci_wiring(&linux_wrong_selector).is_err());
+        let linux_mapping_missing = replace_all_fixture(
             &source,
-            "[[ \"$LINUX_PROCESS_RESULT\" == \"skipped\" ]]",
-            "[[ \"$LINUX_PROCESS_RESULT\" == \"success\" ]]",
+            "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+            "echo linux result removed",
         );
-        assert!(v4_release_contract_ci_wiring(&linux_skip_accepted_when_required).is_err());
-        let signing_skip_accepted_when_required = replace_all_fixture(
+        assert!(v4_release_contract_ci_wiring(&linux_mapping_missing).is_err());
+        let signing_mapping_missing = replace_all_fixture(
             &source,
-            "[[ \"$SIGNING_PROOF_RESULT\" == \"success\" ]]",
-            "[[ \"$SIGNING_PROOF_RESULT\" == \"skipped\" ]]",
+            "require_job_result signing_proof \"$SIGNING_PROOF_REQUIRED\" \"${SIGNING_PROOF_RESULT-}\"",
+            "echo signing result removed",
         );
-        assert!(v4_release_contract_ci_wiring(&signing_skip_accepted_when_required).is_err());
+        assert!(v4_release_contract_ci_wiring(&signing_mapping_missing).is_err());
         let missing_signing_dependency = replace_all_fixture(
             &source,
             ", linux_process_runtime, signing_proof]",

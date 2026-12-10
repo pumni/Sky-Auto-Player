@@ -59,6 +59,27 @@ validation with an explanation. `workflow_dispatch` and the weekly schedule
 request full validation. Edits to the Rust classifier, its CLI dispatcher, or
 CI control plane also select full validation.
 
+After classification, the `changes` job validates all ten raw lane selectors
+as exact lowercase `true` or `false` values, including
+`desktop_e2e_required`. Missing or malformed output fails classification; it
+is never treated as a request to skip work. The aggregate gate validates its
+consumed raw and derived selectors again after requiring `changes` to succeed.
+It requires each selected job to report exactly `success` and each unselected
+job to report exactly `skipped`.
+
+## Independent supply-chain checks
+
+The existing `supply_chain` job runs Cargo Audit 0.22.2, OSV Scanner v2.7.0,
+and Cargo-vet 0.10.2 independently after their real prerequisites succeed.
+Cargo Audit and Cargo-vet require checkout, the pinned Rust setup, and their
+own successfully prepared and version-verified tools. OSV requires checkout
+only, so Rust setup, Rust tool caches, or another scanner failure do not
+suppress it. Cancellation or a failed required prerequisite prevents the
+dependent check from running. The job summary records each tool's actual
+success, failure, skipped, or unavailable state; a missing required check
+fails the job. Tool cache writes remain disabled on pull requests and require
+the corresponding tool preparation and check to succeed.
+
 `static_required` is a derived CI projection, not a classifier output. It is
 true for Rust, Desktop, package, updater, or release work, and for the
 existing `static-only` classification. `desktop_required` is the final
@@ -130,6 +151,15 @@ runtime. New Tauri runtime adapters must be added to the explicit owner set.
 - The site `dist` is built and tested once in the CI `site` job, packaged
   directly from that directory, and deployed as the exact validated Pages
   artifact.
+
+Desktop development E2E and production-bundle smoke use separate Playwright
+result directories under `apps/desktop/test-results`. Playwright retains a
+trace only for failed tests. CI uploads only the failed lane's result directory
+with run, attempt, and lane attribution, for seven days. Uploads do not run on
+success or cancellation. The desktop Playwright config does not produce an
+HTML report, so CI does not claim or upload one. The retained traces and test
+results contain synthetic mock UI data; they exclude credentials, environment
+dumps, installers, signing material, and dependency directories.
 
 Site CI and local builds invoke Bun/Astro directly. The website embeds stable
 download and release history destinations without reading desktop version

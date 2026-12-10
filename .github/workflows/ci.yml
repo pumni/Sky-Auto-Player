@@ -92,6 +92,41 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Validate classifier selector outputs
+        if: ${{ !cancelled() && steps.classify.outcome == 'success' }}
+        env:
+          RUST_REQUIRED: ${{ steps.classify.outputs.rust_required }}
+          DESKTOP_REQUIRED: ${{ steps.classify.outputs.desktop_required }}
+          DESKTOP_NATIVE_REQUIRED: ${{ steps.classify.outputs.desktop_native_required }}
+          DESKTOP_E2E_REQUIRED: ${{ steps.classify.outputs.desktop_e2e_required }}
+          PACKAGE_REQUIRED: ${{ steps.classify.outputs.package_required }}
+          UPDATER_REQUIRED: ${{ steps.classify.outputs.updater_required }}
+          RELEASE_REQUIRED: ${{ steps.classify.outputs.release_required }}
+          SIGNING_PROOF_REQUIRED: ${{ steps.classify.outputs.signing_proof_required }}
+          SUPPLY_CHAIN_REQUIRED: ${{ steps.classify.outputs.supply_chain_required }}
+          SITE_REQUIRED: ${{ steps.classify.outputs.site_required }}
+        run: |
+          set -euo pipefail
+          validate_selector() {
+            local name="$1"
+            local value="$2"
+            if [[ "$value" != "true" && "$value" != "false" ]]; then
+              printf 'Invalid classifier selector %s: expected exact true or false; actual=%q\n' \
+                "$name" "${value:0:80}" >&2
+              return 1
+            fi
+          }
+          validate_selector rust_required "${RUST_REQUIRED-}"
+          validate_selector desktop_required "${DESKTOP_REQUIRED-}"
+          validate_selector desktop_native_required "${DESKTOP_NATIVE_REQUIRED-}"
+          validate_selector desktop_e2e_required "${DESKTOP_E2E_REQUIRED-}"
+          validate_selector package_required "${PACKAGE_REQUIRED-}"
+          validate_selector updater_required "${UPDATER_REQUIRED-}"
+          validate_selector release_required "${RELEASE_REQUIRED-}"
+          validate_selector signing_proof_required "${SIGNING_PROOF_REQUIRED-}"
+          validate_selector supply_chain_required "${SUPPLY_CHAIN_REQUIRED-}"
+          validate_selector site_required "${SITE_REQUIRED-}"
+
       - name: Report CI timing
         if: always()
         run: |
@@ -526,6 +561,7 @@ jobs:
         run: echo "SKY_CI_JOB_STARTED_SUPPLY_CHAIN=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
@@ -534,25 +570,32 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up canonical Rust toolchain
+        id: setup_rust
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: ./.github/actions/setup-rust-pinned
       - name: Restore pinned cargo-audit tool
-        id: cargo-audit-cache
+        id: cargo_audit_cache
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cargo-audit
           key: cargo-audit-${{ runner.os }}-${{ runner.arch }}-0.22.2-${{ hashFiles('rust-toolchain.toml') }}
 
       - name: Restore pinned cargo-vet tool
-        id: cargo-vet-cache
+        id: cargo_vet_cache
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cargo-vet
           key: cargo-vet-${{ runner.os }}-${{ runner.arch }}-0.10.2-${{ hashFiles('rust-toolchain.toml') }}
 
-      - name: RustSec dependency audit
+      - name: Prepare pinned Cargo Audit
+        id: prepare_cargo_audit
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' }}
         env:
           CARGO_AUDIT_VERSION: 0.22.2
         run: |
+          set -euo pipefail
           tool_root="$RUNNER_TEMP/cargo-audit"
           if [[ ! -x "$tool_root/bin/cargo-audit" ]]; then
             cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked --root "$tool_root"
@@ -561,27 +604,38 @@ jobs:
           echo "$tool_root/bin" >> "$GITHUB_PATH"
           version="$("$tool_root/bin/cargo-audit" --version)"
           [[ "$version" == "cargo-audit $CARGO_AUDIT_VERSION" ]]
+
+      - name: RustSec dependency audit
+        id: cargo_audit_check
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_audit.outcome == 'success' }}
+        run: |
+          set -euo pipefail
           test -f .cargo/audit.toml
           cargo audit --file Cargo.lock
 
       - name: Save pinned cargo-audit tool
-        if: github.event_name != 'pull_request' && steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_audit.outcome == 'success' && steps.cargo_audit_check.outcome == 'success' && steps.cargo_audit_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cargo-audit
           key: cargo-audit-${{ runner.os }}-${{ runner.arch }}-0.22.2-${{ hashFiles('rust-toolchain.toml') }}
 
       - name: JavaScript dependency advisory scan
+        id: osv_check
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: google/osv-scanner-action/osv-scanner-action@9a96bc4d2b09685b6142bcfe25a3dc17cb2d7347 # v2.7.0
         with:
           scan-args: |-
             --lockfile=./apps/desktop/bun.lock
             --lockfile=./apps/website/bun.lock
 
-      - name: Cargo-vet dependency policy
+      - name: Prepare pinned Cargo-vet
+        id: prepare_cargo_vet
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' }}
         env:
           CARGO_VET_VERSION: 0.10.2
         run: |
+          set -euo pipefail
           tool_root="$RUNNER_TEMP/cargo-vet"
           if [[ ! -x "$tool_root/bin/cargo-vet" ]]; then
             cargo install cargo-vet --version "$CARGO_VET_VERSION" --locked --root "$tool_root"
@@ -590,14 +644,140 @@ jobs:
           echo "$tool_root/bin" >> "$GITHUB_PATH"
           version="$("$tool_root/bin/cargo-vet" --version)"
           [[ "$version" == "cargo-vet $CARGO_VET_VERSION" ]]
+
+      - name: Cargo-vet dependency policy
+        id: cargo_vet_check
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' }}
+        run: |
+          set -euo pipefail
           cargo vet --manifest-path Cargo.toml --locked
 
       - name: Save pinned cargo-vet tool
-        if: github.event_name != 'pull_request' && steps.cargo-vet-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.checkout.outcome == 'success' && steps.setup_rust.outcome == 'success' && steps.prepare_cargo_vet.outcome == 'success' && steps.cargo_vet_check.outcome == 'success' && steps.cargo_vet_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cargo-vet
           key: cargo-vet-${{ runner.os }}-${{ runner.arch }}-0.10.2-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Summarize security check outcomes
+        if: ${{ always() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          RUST_SETUP_OUTCOME: ${{ steps.setup_rust.outcome }}
+          CARGO_AUDIT_PREPARE_OUTCOME: ${{ steps.prepare_cargo_audit.outcome }}
+          CARGO_AUDIT_OUTCOME: ${{ steps.cargo_audit_check.outcome }}
+          OSV_OUTCOME: ${{ steps.osv_check.outcome }}
+          CARGO_VET_PREPARE_OUTCOME: ${{ steps.prepare_cargo_vet.outcome }}
+          CARGO_VET_OUTCOME: ${{ steps.cargo_vet_check.outcome }}
+        run: |
+          set -euo pipefail
+          format_outcome() {
+            case "${1-}" in
+              success|failure|cancelled|skipped) printf '%s' "$1" ;;
+              '') printf 'unavailable (no step outcome)' ;;
+              *) printf 'unavailable (outcome=%q)' "${1:0:80}" ;;
+            esac
+          }
+          report_row() {
+            printf '%s\n' "$1"
+            printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+          }
+          cargo_tool_status() {
+            local label="$1"
+            local preparation="$2"
+            local check="$3"
+            local rendered
+            if [[ "$JOB_STATUS" == "cancelled" ]]; then
+              rendered="cancelled (preparation=$(format_outcome "$preparation"); check=$(format_outcome "$check"))"
+            elif [[ "$CHECKOUT_OUTCOME" != "success" ]]; then
+              rendered="unavailable (checkout=$(format_outcome "$CHECKOUT_OUTCOME"); preparation=$(format_outcome "$preparation"); check=$(format_outcome "$check"))"
+            elif [[ "$RUST_SETUP_OUTCOME" != "success" ]]; then
+              rendered="unavailable (Rust setup=$(format_outcome "$RUST_SETUP_OUTCOME"); preparation=$(format_outcome "$preparation"); check=$(format_outcome "$check"))"
+            elif [[ "$preparation" != "success" ]]; then
+              rendered="unavailable (preparation=$(format_outcome "$preparation"); check=$(format_outcome "$check"))"
+            else
+              rendered="$(format_outcome "$check") (preparation=success)"
+            fi
+            report_row "- $label: $rendered"
+          }
+          cargo_tool_status "Cargo Audit 0.22.2" "${CARGO_AUDIT_PREPARE_OUTCOME-}" "${CARGO_AUDIT_OUTCOME-}"
+          if [[ "$JOB_STATUS" == "cancelled" ]]; then
+            report_row "- OSV Scanner v2.7.0: cancelled (check=$(format_outcome "${OSV_OUTCOME-}"))"
+          elif [[ "$CHECKOUT_OUTCOME" != "success" ]]; then
+            report_row "- OSV Scanner v2.7.0: unavailable (checkout=$(format_outcome "$CHECKOUT_OUTCOME"); check=$(format_outcome "${OSV_OUTCOME-}"))"
+          else
+            report_row "- OSV Scanner v2.7.0: $(format_outcome "${OSV_OUTCOME-}")"
+          fi
+          cargo_tool_status "Cargo-vet 0.10.2" "${CARGO_VET_PREPARE_OUTCOME-}" "${CARGO_VET_OUTCOME-}"
+
+          require_outcome() {
+            local label="$1"
+            local outcome="$2"
+            if [[ "$outcome" != "success" && "$outcome" != "failure" ]]; then
+              printf 'Required security proof %s did not run: outcome=%q\n' \
+                "$label" "${outcome:0:80}" >&2
+              return 1
+            fi
+          }
+          require_skipped() {
+            local label="$1"
+            local outcome="$2"
+            if [[ "$outcome" != "skipped" ]]; then
+              printf 'Security check %s ran without its required prerequisite: outcome=%q\n' \
+                "$label" "${outcome:0:80}" >&2
+              return 1
+            fi
+          }
+          if [[ "$JOB_STATUS" != "cancelled" ]]; then
+            case "${CHECKOUT_OUTCOME-}" in
+              failure)
+                require_skipped "Rust setup" "${RUST_SETUP_OUTCOME-}"
+                require_skipped "Cargo Audit preparation" "${CARGO_AUDIT_PREPARE_OUTCOME-}"
+                require_skipped "Cargo Audit" "${CARGO_AUDIT_OUTCOME-}"
+                require_skipped "OSV Scanner" "${OSV_OUTCOME-}"
+                require_skipped "Cargo-vet preparation" "${CARGO_VET_PREPARE_OUTCOME-}"
+                require_skipped "Cargo-vet" "${CARGO_VET_OUTCOME-}"
+                ;;
+              success)
+                require_outcome "OSV Scanner v2.7.0" "${OSV_OUTCOME-}"
+                case "${RUST_SETUP_OUTCOME-}" in
+                  success)
+                    require_outcome "Cargo Audit preparation" "${CARGO_AUDIT_PREPARE_OUTCOME-}"
+                    if [[ "$CARGO_AUDIT_PREPARE_OUTCOME" == "success" ]]; then
+                      require_outcome "Cargo Audit 0.22.2" "${CARGO_AUDIT_OUTCOME-}"
+                    else
+                      require_skipped "Cargo Audit" "${CARGO_AUDIT_OUTCOME-}"
+                    fi
+                    require_outcome "Cargo-vet preparation" "${CARGO_VET_PREPARE_OUTCOME-}"
+                    if [[ "$CARGO_VET_PREPARE_OUTCOME" == "success" ]]; then
+                      require_outcome "Cargo-vet 0.10.2" "${CARGO_VET_OUTCOME-}"
+                    else
+                      require_skipped "Cargo-vet" "${CARGO_VET_OUTCOME-}"
+                    fi
+                    ;;
+                  failure)
+                    require_skipped "Cargo Audit preparation" "${CARGO_AUDIT_PREPARE_OUTCOME-}"
+                    require_skipped "Cargo Audit" "${CARGO_AUDIT_OUTCOME-}"
+                    require_skipped "Cargo-vet preparation" "${CARGO_VET_PREPARE_OUTCOME-}"
+                    require_skipped "Cargo-vet" "${CARGO_VET_OUTCOME-}"
+                    ;;
+                  *)
+                    printf 'Pinned Rust setup had an unexpected outcome after successful checkout: %q\n' \
+                      "${RUST_SETUP_OUTCOME-}" >&2
+                    exit 1
+                    ;;
+                esac
+                ;;
+              cancelled)
+                ;;
+              *)
+                printf 'Checkout had an unexpected outcome before security checks: %q\n' \
+                  "${CHECKOUT_OUTCOME-}" >&2
+                exit 1
+                ;;
+            esac
+          fi
 
       - name: Report CI timing
         if: always()
@@ -752,14 +932,38 @@ jobs:
         run: bun node_modules/playwright/cli.js install chromium
 
       - name: Run desktop browser E2E
+        id: desktop_e2e
         if: needs.changes.outputs.desktop_e2e_required == 'true'
+        env:
+          PLAYWRIGHT_OUTPUT_DIR: test-results/development-e2e
         working-directory: apps/desktop
         run: bun run test:e2e
 
+      - name: Upload failed desktop development E2E diagnostics
+        if: ${{ !cancelled() && failure() && steps.desktop_e2e.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/desktop/test-results/development-e2e
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Run production-bundle browser smoke
+        id: bundle_smoke
         if: needs.changes.outputs.desktop_e2e_required == 'true'
+        env:
+          PLAYWRIGHT_OUTPUT_DIR: test-results/production-bundle
         working-directory: apps/desktop
         run: bun run test:e2e:bundle:existing
+
+      - name: Upload failed desktop bundle smoke diagnostics
+        if: ${{ !cancelled() && failure() && steps.bundle_smoke.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-bundle-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/desktop/test-results/production-bundle
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Report CI timing
         if: always()
@@ -1519,37 +1723,65 @@ jobs:
           SIGNING_PROOF_RESULT: ${{ needs.signing_proof.result }}
         run: |
           set -euo pipefail
-          [[ "$CHANGES_RESULT" == "success" ]]
-          if [[ "$STATIC_REQUIRED" == "true" ]]; then
-            [[ "$STATIC_RESULT" == "success" ]]
-          else
-            [[ "$STATIC_RESULT" == "skipped" ]]
+          validate_selector() {
+            local name="$1"
+            local value="$2"
+            if [[ "$value" != "true" && "$value" != "false" ]]; then
+              printf 'Invalid required CI selector %s: expected exact true or false; actual=%q\n' \
+                "$name" "${value:0:80}" >&2
+              return 1
+            fi
+          }
+          require_job_result() {
+            local job="$1"
+            local selected="$2"
+            local actual="$3"
+            local expected="skipped"
+            if [[ "$selected" == "true" ]]; then expected="success"; fi
+            if [[ "$actual" != "$expected" ]]; then
+              printf 'Required CI job %s result mismatch: expected=%s selector=%s actual=%q\n' \
+                "$job" "$expected" "$selected" "${actual:0:80}" >&2
+              return 1
+            fi
+          }
+
+          if [[ "${CHANGES_RESULT-}" != "success" ]]; then
+            printf 'Classifier job result must be success; actual=%q\n' "${CHANGES_RESULT-}" >&2
+            exit 1
           fi
-          if [[ "$RELEASE_REQUIRED" == "true" ]]; then
-            [[ "$RELEASE_CONTRACT_RESULT" == "success" ]]
-            [[ "$LINUX_PROCESS_RESULT" == "success" ]]
-          else
-            [[ "$RELEASE_CONTRACT_RESULT" == "skipped" ]]
-            [[ "$LINUX_PROCESS_RESULT" == "skipped" ]]
+          validate_selector rust_required "${RUST_REQUIRED-}"
+          validate_selector desktop_required "${DESKTOP_REQUIRED-}"
+          validate_selector desktop_native_required "${DESKTOP_NATIVE_REQUIRED-}"
+          validate_selector package_required "${PACKAGE_REQUIRED-}"
+          validate_selector updater_required "${UPDATER_REQUIRED-}"
+          validate_selector release_required "${RELEASE_REQUIRED-}"
+          validate_selector signing_proof_required "${SIGNING_PROOF_REQUIRED-}"
+          validate_selector supply_chain_required "${SUPPLY_CHAIN_REQUIRED-}"
+          validate_selector site_required "${SITE_REQUIRED-}"
+          validate_selector static_required "${STATIC_REQUIRED-}"
+          validate_selector candidate_required "${CANDIDATE_REQUIRED-}"
+          validate_selector updater_bridge_required "${UPDATER_BRIDGE_REQUIRED-}"
+          validate_selector updater_contract_required "${UPDATER_CONTRACT_REQUIRED-}"
+          validate_selector desktop_web_required "${DESKTOP_WEB_REQUIRED-}"
+
+          require_job_result static "$STATIC_REQUIRED" "${STATIC_RESULT-}"
+          require_job_result release_contract "$RELEASE_REQUIRED" "${RELEASE_CONTRACT_RESULT-}"
+          require_job_result linux_process_runtime "$RELEASE_REQUIRED" "${LINUX_PROCESS_RESULT-}"
+          require_job_result supply_chain "$SUPPLY_CHAIN_REQUIRED" "${SUPPLY_CHAIN_RESULT-}"
+          validate_required=false
+          if [[ "$RUST_REQUIRED" == "true" || "$DESKTOP_NATIVE_REQUIRED" == "true" ]]; then
+            validate_required=true
           fi
-          if [[ "$SUPPLY_CHAIN_REQUIRED" == "true" ]]; then
-            [[ "$SUPPLY_CHAIN_RESULT" == "success" ]]
-          else
-            [[ "$SUPPLY_CHAIN_RESULT" == "skipped" ]]
-          fi
-          if [[ "$RUST_REQUIRED" == "true" || "$DESKTOP_NATIVE_REQUIRED" == "true" ]]; then [[ "$VALIDATE_RESULT" == "success" ]]; else [[ "$VALIDATE_RESULT" == "skipped" ]]; fi
-          if [[ "$DESKTOP_WEB_REQUIRED" == "true" ]]; then [[ "$DESKTOP_WEB_RESULT" == "success" ]]; else [[ "$DESKTOP_WEB_RESULT" == "skipped" ]]; fi
-          if [[ "$CANDIDATE_REQUIRED" == "true" ]]; then [[ "$CANDIDATE_RESULT" == "success" ]]; else [[ "$CANDIDATE_RESULT" == "skipped" ]]; fi
-          if [[ "$UPDATER_BRIDGE_REQUIRED" == "true" ]]; then [[ "$UPDATER_BRIDGE_RESULT" == "success" ]]; else [[ "$UPDATER_BRIDGE_RESULT" == "skipped" ]]; fi
-          if [[ "$UPDATER_CONTRACT_REQUIRED" == "true" ]]; then [[ "$UPDATER_CONTRACT_RESULT" == "success" ]]; else [[ "$UPDATER_CONTRACT_RESULT" == "skipped" ]]; fi
-          if [[ "$UPDATER_REQUIRED" == "true" ]]; then [[ "$UPDATER_E2E_RESULT" == "success" ]]; else [[ "$UPDATER_E2E_RESULT" == "skipped" ]]; fi
-          if [[ "$PACKAGE_REQUIRED" == "true" ]]; then
-            [[ "$PACKAGED_RESULT" == "success" ]]
-          else
-            [[ "$PACKAGED_RESULT" == "skipped" ]]
-          fi
-          if [[ "$SITE_REQUIRED" == "true" ]]; then [[ "$SITE_RESULT" == "success" ]]; else [[ "$SITE_RESULT" == "skipped" ]]; fi
-          if [[ "$SIGNING_PROOF_REQUIRED" == "true" ]]; then [[ "$SIGNING_PROOF_RESULT" == "success" ]]; else [[ "$SIGNING_PROOF_RESULT" == "skipped" ]]; fi
+          validate_selector validate_required "$validate_required"
+          require_job_result validate "$validate_required" "${VALIDATE_RESULT-}"
+          require_job_result desktop_web "$DESKTOP_WEB_REQUIRED" "${DESKTOP_WEB_RESULT-}"
+          require_job_result candidate "$CANDIDATE_REQUIRED" "${CANDIDATE_RESULT-}"
+          require_job_result updater_bridge "$UPDATER_BRIDGE_REQUIRED" "${UPDATER_BRIDGE_RESULT-}"
+          require_job_result updater_contract "$UPDATER_CONTRACT_REQUIRED" "${UPDATER_CONTRACT_RESULT-}"
+          require_job_result updater_e2e "$UPDATER_REQUIRED" "${UPDATER_E2E_RESULT-}"
+          require_job_result packaged "$PACKAGE_REQUIRED" "${PACKAGED_RESULT-}"
+          require_job_result site "$SITE_REQUIRED" "${SITE_RESULT-}"
+          require_job_result signing_proof "$SIGNING_PROOF_REQUIRED" "${SIGNING_PROOF_RESULT-}"
           echo "CI status is green."
 
       - name: Report CI timing

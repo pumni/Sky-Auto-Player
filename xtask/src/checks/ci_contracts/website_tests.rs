@@ -108,7 +108,10 @@ fn website_artifact_and_required_status_contracts_fail_closed() {
         let status = &ci[status_start..status_end];
         website_required_status_contract(status)
             .unwrap_or_else(|error| panic!("{line_endings} required status contract: {error}"));
-        let disabled_gate = status.replace("[[ \"$SITE_RESULT\" == \"success\" ]]", "echo skipped");
+        let disabled_gate = status.replace(
+            "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
+            "echo skipped",
+        );
         assert_ne!(disabled_gate, status, "{line_endings}");
         assert!(website_required_status_contract(&disabled_gate).is_err());
     }
