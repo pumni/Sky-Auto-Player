@@ -1817,9 +1817,6 @@ fn unique_temp(parent: &Path, prefix: &str) -> PathBuf {
     parent.join(format!("{prefix}-{entropy}"))
 }
 
-static NEXT_DOCTOR_METADATA_TEMP_SEQUENCE: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(1);
-
 fn purge_build_outputs(
     workspace: &Path,
     dist: &Path,
@@ -3535,11 +3532,7 @@ fn promote_metadata(root: &Path, options: &Options, transport: &mut dyn Transpor
             .state_root
             .join(format!("current-{}-latest.json", context.channel));
         fs::write(&current, &existing.bytes)?;
-        release_metadata::validate(
-            release_metadata::Channel::parse(&context.channel)?,
-            &current,
-        )?;
-        if fs::read(&current)? == fs::read(&output_path)? {
+        if existing.bytes == fs::read(&output_path)? {
             state.promoted_at.get_or_insert_with(utc_now);
             write_json_atomic(&options.state_root.join("release-state.json"), &state)?;
             println!(
@@ -3661,7 +3654,8 @@ fn put_metadata_with_reconciliation(
     expected_bytes: &[u8],
     current_blob_sha: Option<&str>,
     commit_message: &str,
-) -> Result<Value> {
+) -> Result<()> {
+    release_metadata::validate_bytes(release_metadata::Channel::parse(channel)?, expected_bytes)?;
     let get_endpoint = metadata_contents_endpoint(channel);
     let put_endpoint = metadata_contents_put_endpoint(channel);
     let content = base64::engine::general_purpose::STANDARD.encode(expected_bytes);
@@ -3691,7 +3685,7 @@ fn put_metadata_with_reconciliation(
             "release-metadata Contents API readback differs from expected metadata bytes".into(),
         );
     }
-    Ok(stored)
+    Ok(())
 }
 
 fn reconcile_metadata_put(
@@ -4633,49 +4627,8 @@ fn print_doctor_report(report: &Value, format: &str) -> Result<()> {
 }
 
 fn doctor_validate_metadata(bytes: &[u8], channel: &str) -> Result<()> {
-    let (path, mut file) = loop {
-        let base = unique_temp(&env::temp_dir(), "sky-release-doctor-metadata");
-        let sequence =
-            NEXT_DOCTOR_METADATA_TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let file_name = format!(
-            "{}-{sequence}",
-            base.file_name()
-                .and_then(|name| name.to_str())
-                .ok_or("metadata validation temporary filename is invalid")?
-        );
-        let path = base.with_file_name(file_name);
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => break (path, file),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.into()),
-        }
-    };
-    let validation = (|| -> Result<()> {
-        use std::io::Write;
-        file.write_all(bytes)?;
-        drop(file);
-        release_metadata::validate(release_metadata::Channel::parse(channel)?, &path)
-    })();
-    let cleanup = if path.exists() {
-        fs::remove_file(&path).map_err(|error| error.to_string())
-    } else {
-        Ok(())
-    };
-    match (validation, cleanup) {
-        (Ok(()), Ok(())) => Ok(()),
-        (Err(error), Ok(())) => Err(error),
-        (Ok(()), Err(error)) => {
-            Err(format!("metadata validation temporary-file cleanup failed: {error}").into())
-        }
-        (Err(error), Err(cleanup_error)) => Err(format!(
-            "{error}; metadata validation temporary-file cleanup failed: {cleanup_error}"
-        )
-        .into()),
-    }
+    release_metadata::validate_bytes(release_metadata::Channel::parse(channel)?, bytes)?;
+    Ok(())
 }
 
 fn valid_workflow_run(run: &Value, sha: Option<&str>, repository: &str) -> bool {

@@ -1648,7 +1648,8 @@ impl Transport for FakeTransport {
                         })));
                     }
                     return Ok(self.metadata_files.get(channel).map(|bytes| {
-                        json!({"encoding":"base64","content":base64::engine::general_purpose::STANDARD.encode(bytes),"sha":"c".repeat(40)})
+                        // Synthetic content-derived blob identity; not a Git SHA-1 implementation.
+                        json!({"encoding":"base64","content":base64::engine::general_purpose::STANDARD.encode(bytes),"sha": &sha256_hex(bytes)[..40]})
                     }));
                 }
                 "PUT" => {
@@ -1660,6 +1661,23 @@ impl Transport for FakeTransport {
                         }));
                     }
                     let payload = body.ok_or("fake metadata PUT body missing")?;
+                    if endpoint != format!("repos/pumni/Sky-Auto-Player/contents/channels/{channel}/latest.json")
+                        || payload["branch"] != "release-metadata"
+                    {
+                        return Err("fake metadata PUT target is not canonical".into());
+                    }
+                    let expected_sha = self
+                        .metadata_files
+                        .get(channel)
+                        .map(|bytes| sha256_hex(bytes)[..40].to_owned());
+                    if payload["sha"].as_str() != expected_sha.as_deref()
+                        || (expected_sha.is_none() && payload.get("sha").is_some())
+                    {
+                        return Err(Box::new(HttpFailure {
+                            status: Some(409),
+                            detail: "injected metadata CAS conflict".to_owned(),
+                        }));
+                    }
                     let encoded = payload["content"]
                         .as_str()
                         .ok_or("fake metadata PUT content missing")?;

@@ -1558,10 +1558,24 @@ fn promote_metadata_rejects_uncommitted_timeout_same_version_regression_and_pres
     let (root, options, context, manifest) = selftest::fixture().unwrap();
     let mut github = FakeTransport::new();
     github.latest = fake_release(11, "v4.1.4", "b".repeat(40), false, false, true);
-    let beta_bytes = br#"{"version":"4.8.0-beta.1","notes":"beta","pub_date":"2026-01-01T00:00:00Z","platforms":{"windows-x86_64":{"signature":"sig","url":"https://github.com/pumni/Sky-Auto-Player/releases/download/v4.8.0-beta.1/Sky-Auto-Player_4.8.0-beta.1_x64-setup.exe"}}}"#.to_vec();
+    let (other_channel, other_version) = if context.channel == "stable" {
+        ("beta", "4.8.0-beta.1")
+    } else {
+        ("stable", "4.1.4")
+    };
+    let other_bytes = release_metadata::generate_bytes(
+        release_metadata::Channel::parse(other_channel).unwrap(),
+        other_version,
+        "other channel",
+        "2026-01-01T00:00:00Z",
+        release_metadata::WINDOWS_PLATFORM,
+        &release_metadata::canonical_asset_url(other_version),
+        "c2ln",
+    )
+    .unwrap();
     github
         .metadata_files
-        .insert("beta".to_owned(), beta_bytes.clone());
+        .insert(other_channel.to_owned(), other_bytes.clone());
     selftest::prepare_publish_fixture(&options, &context, &manifest, &github.latest).unwrap();
     publish_release_with_mock_verifier(&root, &options, &mut github).unwrap();
 
@@ -1579,18 +1593,28 @@ fn promote_metadata_rejects_uncommitted_timeout_same_version_regression_and_pres
     );
     let state: ReleaseState = read_json(&options.state_root.join("release-state.json")).unwrap();
     assert!(state.promoted_at.is_none());
-    assert_eq!(github.metadata_files.get("beta"), Some(&beta_bytes));
+    assert_eq!(github.metadata_files.get(other_channel), Some(&other_bytes));
 
-    let same_version_different_notes = br#"{"version":"4.7.0","notes":"different-notes","pub_date":"2026-01-01T00:00:00Z","platforms":{"windows-x86_64":{"signature":"sig","url":"https://github.com/pumni/Sky-Auto-Player/releases/download/v4.7.0/Sky-Auto-Player_4.7.0_x64-setup.exe"}}}"#.to_vec();
+    let same_version_different_notes = release_metadata::generate_bytes(
+        release_metadata::Channel::parse(&context.channel).unwrap(),
+        &context.version,
+        "different notes",
+        "2026-01-01T00:00:00Z",
+        release_metadata::WINDOWS_PLATFORM,
+        &release_metadata::canonical_asset_url(&context.version),
+        "c2ln",
+    )
+    .unwrap();
     github
         .metadata_files
-        .insert("stable".to_owned(), same_version_different_notes);
+        .insert(context.channel.clone(), same_version_different_notes);
     let put_count_before = github
         .events
         .iter()
         .filter(|event| event.starts_with("PUT "))
         .count();
-    assert!(promote_metadata(&root, &options, &mut github).is_err());
+    let error = promote_metadata(&root, &options, &mut github).unwrap_err();
+    assert!(error.to_string().contains("must strictly increase SemVer"), "{error}");
     assert_eq!(
         github
             .events
@@ -1599,6 +1623,73 @@ fn promote_metadata_rejects_uncommitted_timeout_same_version_regression_and_pres
             .count(),
         put_count_before
     );
-    assert_eq!(github.metadata_files.get("beta"), Some(&beta_bytes));
+    assert_eq!(github.metadata_files.get(other_channel), Some(&other_bytes));
     let _ = fs::remove_dir_all(&options.state_root);
+}
+
+#[test]
+fn shared_metadata_put_enforces_cas_and_channel_before_mutation() {
+    let mut github = FakeTransport::new();
+    let stable = |version: &str| {
+        release_metadata::generate_bytes(
+            release_metadata::Channel::Stable,
+            version,
+            "fixture",
+            "2026-01-01T00:00:00Z",
+            release_metadata::WINDOWS_PLATFORM,
+            &release_metadata::canonical_asset_url(version),
+            "c2ln",
+        )
+        .unwrap()
+    };
+    let old = stable("4.1.4");
+    let concurrent = stable("4.2.0");
+    let candidate = stable("4.3.0");
+    github.metadata_files.insert("stable".to_owned(), old);
+    let snapshot = read_channel_metadata(&mut github, "stable")
+        .unwrap()
+        .unwrap();
+    github
+        .metadata_files
+        .insert("stable".to_owned(), concurrent.clone());
+    let error = put_metadata_with_reconciliation(
+        &mut github,
+        "stable",
+        &candidate,
+        Some(&snapshot.blob_sha),
+        "fixture",
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("no retry was issued"), "{error}");
+    assert_eq!(github.metadata_files.get("stable"), Some(&concurrent));
+    let put_count = github
+        .events
+        .iter()
+        .filter(|event| event.starts_with("PUT "))
+        .count();
+    assert_eq!(put_count, 1);
+    assert!(
+        put_metadata_with_reconciliation(&mut github, "beta", &candidate, None, "fixture")
+            .is_err()
+    );
+    assert_eq!(
+        github
+            .events
+            .iter()
+            .filter(|event| event.starts_with("PUT "))
+            .count(),
+        put_count
+    );
+    let fresh = read_channel_metadata(&mut github, "stable")
+        .unwrap()
+        .unwrap();
+    put_metadata_with_reconciliation(
+        &mut github,
+        "stable",
+        &candidate,
+        Some(&fresh.blob_sha),
+        "fixture",
+    )
+    .unwrap();
+    assert_eq!(github.metadata_files.get("stable"), Some(&candidate));
 }
