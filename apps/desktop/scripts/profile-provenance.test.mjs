@@ -28,11 +28,11 @@ function makeTempFixture() {
     build_command:
       'cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --features packaged-assets --bin sky_desktop_shell --message-format=json-render-diagnostics',
     build_profile: 'debug',
-    actual_bun_version: '1.4.4',
+    actual_bun_version: '1.4.5',
     native_build_commit: HEAD_SHA,
     native_rustc_version: 'rustc 1.99.1 (test compiler)',
     rust_pin: '1.99.1',
-    bun_pin: '1.4.4',
+    bun_pin: '1.4.5',
   };
   writeFileSync(receiptPath, JSON.stringify(validReceipt));
   return { dir, exe, receiptPath, validReceipt };
@@ -71,7 +71,7 @@ test('rejects stale or arbitrary binary with current clean HEAD and expectedSour
           runGit: makeGitStub({ branch: 'ui/modern-workbench' }),
           computeExeSha256: () => EXE_DIGEST,
           rustPin: '1.99.1',
-          bunPin: '1.4.4',
+          bunPin: '1.4.5',
         }),
       /require --build-receipt/,
     );
@@ -91,7 +91,7 @@ test('accepts any clean committed branch or detached HEAD with matching receipt 
       runGit: makeGitStub({ branch: 'ui/modern-workbench' }),
       computeExeSha256: () => EXE_DIGEST,
       rustPin: '1.99.1',
-      bunPin: '1.4.4',
+      bunPin: '1.4.5',
     });
     assert.equal(result.source_head, HEAD_SHA);
     assert.equal(result.desktop_tree, TREE_SHA);
@@ -105,7 +105,7 @@ test('accepts any clean committed branch or detached HEAD with matching receipt 
       runGit: makeGitStub({ branch: '' }),
       computeExeSha256: () => EXE_DIGEST,
       rustPin: '1.99.1',
-      bunPin: '1.4.4',
+      bunPin: '1.4.5',
     });
     assert.equal(detached.source_branch, 'DETACHED');
   } finally {
@@ -131,7 +131,7 @@ test('fails closed on non-zero git exit codes and dirty or untracked worktree', 
             runGit: makeGitStub({ failCommand: cmd }),
             computeExeSha256: () => EXE_DIGEST,
             rustPin: '1.99.1',
-            bunPin: '1.4.4',
+            bunPin: '1.4.5',
           }),
         /Cannot verify/,
       );
@@ -150,7 +150,7 @@ test('fails closed on non-zero git exit codes and dirty or untracked worktree', 
             runGit: makeGitStub({ status: dirtyStatus }),
             computeExeSha256: () => EXE_DIGEST,
             rustPin: '1.99.1',
-            bunPin: '1.4.4',
+            bunPin: '1.4.5',
           }),
         /clean committed worktree/,
       );
@@ -172,9 +172,9 @@ test('rejects mismatched receipt fields including missing frontend_dist_sha256, 
       [{ ...validReceipt, frontend_dist_file_count: 0 }, /frontend_dist_file_count/],
       [{ ...validReceipt, frontend_build_command: '' }, /frontend_build_command/],
       [{ ...validReceipt, executable_sha256: 'b'.repeat(64) }, /executable_sha256/],
-      [{ ...validReceipt, actual_bun_version: '1.4.5' }, /actual_bun_version/],
+      [{ ...validReceipt, actual_bun_version: '1.4.4' }, /actual_bun_version/],
       [{ ...validReceipt, rust_pin: '1.98.0' }, /rust_pin/],
-      [{ ...validReceipt, bun_pin: '1.4.5' }, /bun_pin/],
+      [{ ...validReceipt, bun_pin: '1.4.4' }, /bun_pin/],
       [{ ...validReceipt, build_command: '' }, /build_command/],
       [{ ...validReceipt, build_profile: '' }, /build_profile/],
       [{ ...validReceipt, build_profile: 'unknown' }, /build_profile/],
@@ -192,7 +192,7 @@ test('rejects mismatched receipt fields including missing frontend_dist_sha256, 
             runGit: makeGitStub(),
             computeExeSha256: () => EXE_DIGEST,
             rustPin: '1.99.1',
-            bunPin: '1.4.4',
+            bunPin: '1.4.5',
           }),
         pattern,
       );
@@ -233,7 +233,7 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
             env: overrideEnv,
             runGit: makeGitStub(),
             rustPin: '1.99.1',
-            bunPin: '1.4.4',
+            bunPin: '1.4.5',
             skipRustCheck: true,
           }),
         /inherited environment override/,
@@ -249,13 +249,13 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
           env: {},
           runGit: makeGitStub(),
           runCommand: (_cmd, args) => {
-            if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
+            if (args[0] === '--version') return { status: 0, stdout: '1.4.5\n', stderr: '' };
             if (args[0] === 'install')
               return { status: 1, stdout: '', stderr: 'lockfile mismatch' };
             return { status: 0, stdout: '', stderr: '' };
           },
           rustPin: '1.99.1',
-          bunPin: '1.4.4',
+          bunPin: '1.4.5',
           skipRustCheck: true,
         }),
       /Frontend frozen install failed/,
@@ -270,13 +270,13 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
           env: {},
           runGit: makeGitStub(),
           runCommand: (_cmd, args) => {
-            if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
+            if (args[0] === '--version') return { status: 0, stdout: '1.4.5\n', stderr: '' };
             if (args[0] === 'install') return { status: 0, stdout: '', stderr: '' };
             if (args[0] === 'run') return { status: 1, stdout: '', stderr: 'vite failed' };
             return { status: 0, stdout: '', stderr: '' };
           },
           rustPin: '1.99.1',
-          bunPin: '1.4.4',
+          bunPin: '1.4.5',
           skipRustCheck: true,
         }),
       /Frontend build failed/,
@@ -292,7 +292,7 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
           env: {},
           runGit: makeGitStub(),
           runCommand: (_cmd, args) => {
-            if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
+            if (args[0] === '--version') return { status: 0, stdout: '1.4.5\n', stderr: '' };
             if (args[0] === 'install') return { status: 0, stdout: '', stderr: '' };
             if (args[0] === 'run') {
               mkdirSync(distDir, { recursive: true });
@@ -308,7 +308,7 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
             };
           },
           rustPin: '1.99.1',
-          bunPin: '1.4.4',
+          bunPin: '1.4.5',
           skipRustCheck: true,
         }),
       /mutated during native build/,
@@ -323,7 +323,7 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
           env: {},
           runGit: makeGitStub(),
           runCommand: (_cmd, args) => {
-            if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
+            if (args[0] === '--version') return { status: 0, stdout: '1.4.5\n', stderr: '' };
             if (args[0] === 'install') return { status: 0, stdout: '', stderr: '' };
             if (args[0] === 'run') {
               mkdirSync(distDir, { recursive: true });
@@ -337,7 +337,7 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
             };
           },
           rustPin: '1.99.1',
-          bunPin: '1.4.4',
+          bunPin: '1.4.5',
           skipRustCheck: true,
         }),
       /did not report a built sky_desktop_shell executable/,
@@ -353,7 +353,7 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
         env: {},
         runGit: makeGitStub(),
         runCommand: (cmd, args, _cwd, _capture, commandEnv) => {
-          if (args[0] === '--version') return { status: 0, stdout: '1.4.4\n', stderr: '' };
+          if (args[0] === '--version') return { status: 0, stdout: '1.4.5\n', stderr: '' };
           if (args[0] === 'install') return { status: 0, stdout: '', stderr: '' };
           if (args[0] === 'run') {
             mkdirSync(distDir, { recursive: true });
@@ -382,7 +382,7 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
         },
         computeExeSha256: () => EXE_DIGEST,
         rustPin: '1.99.1',
-        bunPin: '1.4.4',
+        bunPin: '1.4.5',
         skipRustCheck: true,
       });
     assert.throws(buildReceipt, /Native build-info selftest does not match/);
@@ -392,7 +392,7 @@ test('buildAndWriteProfileReceipt purges stale dist, fails on bad frontend/Cargo
     assert.equal(receipt.source_head, HEAD_SHA);
     assert.equal(receipt.executable_sha256, EXE_DIGEST);
     assert.equal(receipt.frontend_dist_file_count, 1);
-    assert.equal(receipt.actual_bun_version, '1.4.4');
+    assert.equal(receipt.actual_bun_version, '1.4.5');
     assert.match(receipt.frontend_install_command, /install --frozen-lockfile/);
     assert.match(receipt.frontend_dist_sha256, /^[0-9a-f]{64}$/);
     assert.equal(capturedCargoEnv?.SKY_NATIVE_BUILD_COMMIT, HEAD_SHA);

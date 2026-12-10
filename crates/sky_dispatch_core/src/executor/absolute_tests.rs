@@ -343,49 +343,105 @@ fn blocked_cursor_waits_for_earliest_independent_up_and_keeps_chords_ordered() {
 
 #[test]
 fn earliest_wake_compares_idle_down_with_independent_future_up() {
-    let mut down_first = build_executor(&[(0, 0, &[0x17]), (1, 300, &[0x15])], &[0x15, 0x17], 100);
+    let h = 100u64;
+    let epoch = QpcTicks::ZERO;
+    let mut down_first = build_executor(&[(0, 0, &[0x17]), (1, 450, &[0x15])], &[0x15, 0x17], h);
+    let DispatchDecision::Send(first_down) = down_first
+        .evaluate_at(QpcTicks::from_raw(400), epoch)
+        .expect("select first Down before completion")
+    else {
+        panic!("first Down should be due at QPC 400");
+    };
+    assert_eq!(first_down.up_mask(), 0);
+    assert_eq!(
+        first_down.down_chord().map(|chord| (
+            chord.chord_index,
+            chord.source_action_index,
+            chord.key_mask
+        )),
+        Some((0, 0, 0b10))
+    );
+    assert_eq!(first_down.down_authored_qpc(), Some(QpcTicks::ZERO));
+    assert_eq!(first_down.up_not_before_qpc(), None);
     down_first
         .on_send_completed_at(0, 0b10, QpcTicks::from_raw(400))
-        .expect("complete C Down");
+        .expect("complete first Down at QPC 400");
+    assert_eq!(
+        down_first.slot_release_not_before_qpc(1),
+        Some(QpcTicks::from_raw(500))
+    );
     assert_eq!(
         down_first
-            .evaluate_at(QpcTicks::from_raw(200), QpcTicks::ZERO)
-            .expect("future Down is earlier"),
+            .evaluate_at(QpcTicks::from_raw(400), epoch)
+            .expect("idle Down at 450 is earlier than Up at 500"),
         DispatchDecision::Wait {
-            deadline_qpc: QpcTicks::from_raw(300),
+            deadline_qpc: QpcTicks::from_raw(450),
         }
     );
     let DispatchDecision::Send(down) = down_first
-        .evaluate_at(QpcTicks::from_raw(300), QpcTicks::ZERO)
+        .evaluate_at(QpcTicks::from_raw(450), epoch)
         .expect("send authored Down before unrelated Up")
     else {
         panic!("authored idle Down should be eligible first");
     };
     assert_eq!(down.up_mask(), 0);
-    assert_eq!(down.down_chord().map(|chord| chord.chord_index), Some(1));
+    assert_eq!(down.up_not_before_qpc(), None);
+    assert_eq!(
+        down.down_chord().map(|chord| (
+            chord.chord_index,
+            chord.source_action_index,
+            chord.key_mask
+        )),
+        Some((1, 1, 0b01))
+    );
+    assert_eq!(down.down_authored_qpc(), Some(QpcTicks::from_raw(450)));
+    assert_eq!(down.packet_not_before_qpc(), QpcTicks::from_raw(450));
 
-    let mut up_first = build_executor(&[(0, 0, &[0x17]), (1, 600, &[0x15])], &[0x15, 0x17], 100);
+    let mut up_first = build_executor(&[(0, 0, &[0x17]), (1, 600, &[0x15])], &[0x15, 0x17], h);
+    let DispatchDecision::Send(first_down) = up_first
+        .evaluate_at(QpcTicks::from_raw(400), epoch)
+        .expect("select first Down before completion")
+    else {
+        panic!("first Down should be due at QPC 400");
+    };
+    assert_eq!(first_down.up_mask(), 0);
+    assert_eq!(
+        first_down.down_chord().map(|chord| (
+            chord.chord_index,
+            chord.source_action_index,
+            chord.key_mask
+        )),
+        Some((0, 0, 0b10))
+    );
+    assert_eq!(first_down.down_authored_qpc(), Some(QpcTicks::ZERO));
+    assert_eq!(first_down.up_not_before_qpc(), None);
     up_first
         .on_send_completed_at(0, 0b10, QpcTicks::from_raw(400))
-        .expect("complete C Down");
+        .expect("complete first Down at QPC 400");
+    assert_eq!(
+        up_first.slot_release_not_before_qpc(1),
+        Some(QpcTicks::from_raw(500))
+    );
     assert_eq!(
         up_first
-            .evaluate_at(QpcTicks::from_raw(200), QpcTicks::ZERO)
-            .expect("independent Up is earlier"),
+            .evaluate_at(QpcTicks::from_raw(400), epoch)
+            .expect("independent Up at 500 is earlier than idle Down at 600"),
         DispatchDecision::Wait {
             deadline_qpc: QpcTicks::from_raw(500),
         }
     );
     let DispatchDecision::Send(up) = up_first
-        .evaluate_at(QpcTicks::from_raw(500), QpcTicks::ZERO)
+        .evaluate_at(QpcTicks::from_raw(500), epoch)
         .expect("send due Up before future Down")
     else {
         panic!("earliest independent Up should be eligible first");
     };
     assert_eq!(up.up_mask(), 0b10);
+    assert_eq!(up.up_not_before_qpc(), Some(QpcTicks::from_raw(500)));
     assert_eq!(up.down_chord(), None);
+    assert_eq!(up.down_authored_qpc(), None);
+    assert_eq!(up.packet_not_before_qpc(), QpcTicks::from_raw(500));
 }
-
 #[test]
 fn arithmetic_overflow_fails_closed_before_mutation() {
     let mut exec = build_executor(&[(0, 100, &[0x15])], &[0x15], 16_667);
