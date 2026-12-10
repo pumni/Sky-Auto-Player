@@ -54,6 +54,8 @@ pub(crate) fn workflow_job_blocks_strict(
     let mut current_id: Option<String> = None;
     let mut current_block = String::new();
     let mut seen_ids = std::collections::BTreeSet::new();
+    let mut seen_root_keys = std::collections::BTreeSet::new();
+    let mut seen_job_fields = std::collections::BTreeSet::new();
 
     for line in source.lines() {
         let trimmed = line.trim();
@@ -65,24 +67,33 @@ pub(crate) fn workflow_job_blocks_strict(
             continue;
         }
         let indent = line.len() - line.trim_start().len();
-        if !in_jobs {
-            if indent == 0 && trimmed == "jobs:" {
-                if seen_jobs_section {
-                    return Err("workflow contains duplicate jobs mappings".into());
-                }
-                in_jobs = true;
-                seen_jobs_section = true;
-            }
-            continue;
-        }
+        // This is a deliberately restricted workflow reader, not a general YAML parser.
+        // Reject ambiguous root keys and mapping declarations before selecting a topology.
         if indent == 0 {
-            if trimmed == "jobs:" {
-                return Err("workflow contains duplicate jobs mappings".into());
+            let (key, value) = trimmed
+                .split_once(':')
+                .ok_or("workflow contains an unsupported root declaration")?;
+            if key.is_empty()
+                || !key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+                || !seen_root_keys.insert(key.to_owned())
+            {
+                return Err("workflow contains an unsupported or duplicate root key".into());
             }
             if let Some(job_id) = current_id.take() {
                 jobs.push((job_id, std::mem::take(&mut current_block)));
             }
-            in_jobs = false;
+            in_jobs = key == "jobs";
+            if in_jobs {
+                if !value.is_empty() {
+                    return Err("workflow jobs must use a canonical block mapping".into());
+                }
+                seen_jobs_section = true;
+            }
+            continue;
+        }
+        if !in_jobs {
             continue;
         }
         if indent == 2 {
@@ -107,10 +118,24 @@ pub(crate) fn workflow_job_blocks_strict(
                 jobs.push((job_id, std::mem::take(&mut current_block)));
             }
             current_id = Some(key.to_owned());
+            seen_job_fields.clear();
             continue;
         }
-        if indent == 1 || current_id.is_none() {
+        if indent < 4 || current_id.is_none() {
             return Err("workflow jobs mapping has invalid indentation".into());
+        }
+        if indent == 4 {
+            let (key, _) = trimmed
+                .split_once(':')
+                .ok_or("workflow job contains an unsupported field")?;
+            if key.is_empty()
+                || !key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+                || !seen_job_fields.insert(key.to_owned())
+            {
+                return Err("workflow job contains an unsupported or duplicate field".into());
+            }
         }
         current_block.push_str(line);
         current_block.push('\n');

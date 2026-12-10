@@ -2308,6 +2308,11 @@ jobs:
                 "      ecosystem: desktop\n      source_sha: ${{ github.sha }}\n      require_main: false",
                 "desktop_security require_main=false",
             ),
+            (
+                "      ecosystem: desktop\n      source_sha: ${{ github.sha }}\n      require_main: true",
+                "      ecosystem: desktop\n      source_sha: ${{ github.sha }}\n      require_main: true\n    with: {}",
+                "desktop_security duplicate inline with",
+            ),
         ] {
             let mutated = current_yaml.replacen(target, replacement, 1);
             assert_ne!(mutated, current_yaml, "mutation target missing for {label}");
@@ -2439,7 +2444,13 @@ jobs:
             format!(
                 "{HISTORICAL_WORKFLOW_YAML}jobs:\n  extra:\n    name: duplicate jobs section\n"
             ),
+            format!("{HISTORICAL_WORKFLOW_YAML}jobs: {{}}\n"),
+            format!("{HISTORICAL_WORKFLOW_YAML}\"jobs\":\n  extra:\n    name: duplicate jobs section\n"),
             format!("{HISTORICAL_WORKFLOW_YAML} bad_indent: true\n"),
+            HISTORICAL_WORKFLOW_YAML.replace(
+                "    name: Validate exact main source and release readiness",
+                "    name: Validate exact main source and release readiness\n    \"name\": duplicate",
+            ),
         ] {
             assert!(
                 parse_release_topology(&unsupported_yaml).is_err(),
@@ -2552,7 +2563,7 @@ jobs:
             "YmV0YS1zaWduYXR1cmU=",
         )
         .unwrap();
-        github.beta_override_on_second_get = Some(drifted_beta);
+        github.beta_override_on_third_get = Some(drifted_beta);
         let error = apply_test_plan(&plan, &mut github, &mut verifier)
             .expect_err("beta drift after plan recomputation must fail closed");
         assert!(error.to_string().contains(
@@ -2562,7 +2573,7 @@ jobs:
 
         let (mut github, mut verifier) = recovery_fixture().unwrap();
         let plan = build_test_plan("v4.2.0", &mut github, &mut verifier).unwrap();
-        github.raw_stable_override_on_second_get = Some(b"diverged".to_vec());
+        github.raw_stable_override_on_third_get = Some(b"diverged".to_vec());
         let error = apply_test_plan(&plan, &mut github, &mut verifier)
             .expect_err("raw divergence after plan recomputation must fail closed");
         assert!(error.to_string().contains(
@@ -2584,7 +2595,7 @@ jobs:
         ] {
             let (mut github, mut verifier) = recovery_fixture().unwrap();
             let plan = build_test_plan("v4.2.0", &mut github, &mut verifier).unwrap();
-            github.stable_override_on_third_get = Some((bytes_override, sha_override));
+            github.stable_override_on_fourth_get = Some((bytes_override, sha_override));
             let error = apply_test_plan(&plan, &mut github, &mut verifier).expect_err(label);
             assert!(
                 error
