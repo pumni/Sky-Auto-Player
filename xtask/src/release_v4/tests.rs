@@ -1521,15 +1521,13 @@ fn persisted_release_identity_rejects_field_drift_and_unknown_fields() {
             &altered_manifest,
         )
         .unwrap();
-        let error = read_manifest_with_updater_key_id(
-            &root,
-            &options,
-            &context,
-            "19AABD2E7838818C",
-        )
-        .unwrap_err();
+        let error =
+            read_manifest_with_updater_key_id(&root, &options, &context, "19AABD2E7838818C")
+                .unwrap_err();
         assert!(
-            error.to_string().contains("candidate manifest release identity"),
+            error
+                .to_string()
+                .contains("candidate manifest release identity"),
             "{field}: {error}"
         );
     }
@@ -1551,4 +1549,56 @@ fn persisted_release_identity_rejects_field_drift_and_unknown_fields() {
     let mut state_json = serde_json::to_value(&state).unwrap();
     state_json["unexpected"] = json!(true);
     assert!(serde_json::from_value::<ReleaseState>(state_json).is_err());
+    let _ = fs::remove_dir_all(&options.state_root);
+}
+
+#[test]
+fn promote_metadata_rejects_uncommitted_timeout_same_version_regression_and_preserves_other_channel()
+ {
+    let (root, options, context, manifest) = selftest::fixture().unwrap();
+    let mut github = FakeTransport::new();
+    github.latest = fake_release(11, "v4.1.4", "b".repeat(40), false, false, true);
+    let beta_bytes = br#"{"version":"4.8.0-beta.1","notes":"beta","pub_date":"2026-01-01T00:00:00Z","platforms":{"windows-x86_64":{"signature":"sig","url":"https://github.com/pumni/Sky-Auto-Player/releases/download/v4.8.0-beta.1/Sky-Auto-Player_4.8.0-beta.1_x64-setup.exe"}}}"#.to_vec();
+    github
+        .metadata_files
+        .insert("beta".to_owned(), beta_bytes.clone());
+    selftest::prepare_publish_fixture(&options, &context, &manifest, &github.latest).unwrap();
+    publish_release_with_mock_verifier(&root, &options, &mut github).unwrap();
+
+    github.fail_metadata_put_without_write = true;
+    let error = promote_metadata(&root, &options, &mut github)
+        .expect_err("uncommitted lost PUT must fail closed without blind retry");
+    assert!(error.to_string().contains("no retry was issued"), "{error}");
+    assert_eq!(
+        github
+            .events
+            .iter()
+            .filter(|event| event.starts_with("PUT repos/pumni/Sky-Auto-Player/contents/channels/"))
+            .count(),
+        1
+    );
+    let state: ReleaseState = read_json(&options.state_root.join("release-state.json")).unwrap();
+    assert!(state.promoted_at.is_none());
+    assert_eq!(github.metadata_files.get("beta"), Some(&beta_bytes));
+
+    let same_version_different_notes = br#"{"version":"4.7.0","notes":"different-notes","pub_date":"2026-01-01T00:00:00Z","platforms":{"windows-x86_64":{"signature":"sig","url":"https://github.com/pumni/Sky-Auto-Player/releases/download/v4.7.0/Sky-Auto-Player_4.7.0_x64-setup.exe"}}}"#.to_vec();
+    github
+        .metadata_files
+        .insert("stable".to_owned(), same_version_different_notes);
+    let put_count_before = github
+        .events
+        .iter()
+        .filter(|event| event.starts_with("PUT "))
+        .count();
+    assert!(promote_metadata(&root, &options, &mut github).is_err());
+    assert_eq!(
+        github
+            .events
+            .iter()
+            .filter(|event| event.starts_with("PUT "))
+            .count(),
+        put_count_before
+    );
+    assert_eq!(github.metadata_files.get("beta"), Some(&beta_bytes));
+    let _ = fs::remove_dir_all(&options.state_root);
 }

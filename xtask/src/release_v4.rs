@@ -1210,8 +1210,7 @@ fn preflight(root: &Path, options: &Options, transport: &mut dyn Transport) -> R
         return Err("release-metadata bootstrap contract content mismatch".into());
     }
     for name in ["stable", "beta"] {
-        let endpoint =
-            format!("repos/{REPOSITORY}/contents/channels/{name}/latest.json?ref=release-metadata");
+        let endpoint = metadata_contents_endpoint(name);
         if let Some(value) = transport.request("GET", &endpoint, None)? {
             let bytes = decode_contents(&value)?;
             let path = options
@@ -2989,10 +2988,7 @@ fn prepublication_metadata_qualification(
     let channel = release_metadata::Channel::parse(&context.channel)?;
     release_metadata::validate(channel, &candidate_path)?;
 
-    let endpoint = format!(
-        "repos/{REPOSITORY}/contents/channels/{}/latest.json?ref=release-metadata",
-        context.channel
-    );
+    let endpoint = metadata_contents_endpoint(&context.channel);
     if let Some(existing) = transport.request("GET", &endpoint, None)? {
         let current_path = options
             .state_root
@@ -3532,18 +3528,13 @@ fn promote_metadata(root: &Path, options: &Options, transport: &mut dyn Transpor
         &output_path,
     )?;
 
-    let endpoint = format!(
-        "repos/{REPOSITORY}/contents/channels/{}/latest.json?ref=release-metadata",
-        context.channel
-    );
-    let existing = transport.request("GET", &endpoint, None)?;
+    let existing = read_channel_metadata(transport, &context.channel)?;
     validate_latest_for_metadata_promotion(options, &context, &state, &published, transport)?;
-    let current_sha = if let Some(existing) = existing.as_ref() {
-        let bytes = decode_contents(existing)?;
+    let current_sha = if let Some(existing) = existing {
         let current = options
             .state_root
             .join(format!("current-{}-latest.json", context.channel));
-        fs::write(&current, bytes)?;
+        fs::write(&current, &existing.bytes)?;
         release_metadata::validate(
             release_metadata::Channel::parse(&context.channel)?,
             &current,
@@ -3562,41 +3553,19 @@ fn promote_metadata(root: &Path, options: &Options, transport: &mut dyn Transpor
             &current,
             &output_path,
         )?;
-        Some(
-            existing["sha"]
-                .as_str()
-                .ok_or("metadata response omitted blob SHA")?
-                .to_owned(),
-        )
+        Some(existing.blob_sha)
     } else {
         None
     };
     let expected_bytes = fs::read(&output_path)?;
-    let content = base64::engine::general_purpose::STANDARD.encode(&expected_bytes);
-    let mut payload = json!({"message":format!("promote {} metadata for {}", context.channel, context.tag),"content":content,"branch":"release-metadata"});
-    if let Some(sha) = current_sha {
-        payload["sha"] = Value::String(sha);
-    }
-    let put_endpoint = format!(
-        "repos/{REPOSITORY}/contents/channels/{}/latest.json",
-        context.channel
-    );
-    let put_result = transport.request("PUT", &put_endpoint, Some(&payload));
-    let stored = match put_result {
-        Ok(Some(_)) => required_api(transport, "GET", &endpoint, None)?,
-        Ok(None) => reconcile_metadata_put(
-            transport,
-            &endpoint,
-            &expected_bytes,
-            "successful PUT response omitted JSON",
-        )?,
-        Err(error) => {
-            reconcile_metadata_put(transport, &endpoint, &expected_bytes, &error.to_string())?
-        }
-    };
-    if decode_contents(&stored)? != expected_bytes {
-        return Err("release-metadata Contents API readback differs from candidate bytes".into());
-    }
+    let commit_message = format!("promote {} metadata for {}", context.channel, context.tag);
+    put_metadata_with_reconciliation(
+        transport,
+        &context.channel,
+        &expected_bytes,
+        current_sha.as_deref(),
+        &commit_message,
+    )?;
     state.promoted_at = Some(utc_now());
     write_json_atomic(&options.state_root.join("release-state.json"), &state)?;
     println!(
@@ -3647,6 +3616,82 @@ fn validate_latest_for_metadata_promotion(
         }
     }
     Ok(())
+}
+
+struct ChannelMetadataSnapshot {
+    bytes: Vec<u8>,
+    blob_sha: String,
+}
+
+fn metadata_contents_endpoint(channel: &str) -> String {
+    format!("repos/{REPOSITORY}/contents/channels/{channel}/latest.json?ref=release-metadata")
+}
+
+fn metadata_contents_put_endpoint(channel: &str) -> String {
+    format!("repos/{REPOSITORY}/contents/channels/{channel}/latest.json")
+}
+
+fn metadata_raw_url(channel: &str) -> String {
+    format!(
+        "https://raw.githubusercontent.com/{REPOSITORY}/release-metadata/channels/{channel}/latest.json"
+    )
+}
+
+fn read_channel_metadata(
+    transport: &mut dyn Transport,
+    channel: &str,
+) -> Result<Option<ChannelMetadataSnapshot>> {
+    let endpoint = metadata_contents_endpoint(channel);
+    let Some(value) = transport.request("GET", &endpoint, None)? else {
+        return Ok(None);
+    };
+    let bytes = decode_contents(&value)?;
+    doctor_validate_metadata(&bytes, channel)?;
+    let blob_sha = value["sha"]
+        .as_str()
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or("release-metadata Contents API response omitted a valid blob SHA")?
+        .to_owned();
+    Ok(Some(ChannelMetadataSnapshot { bytes, blob_sha }))
+}
+
+fn put_metadata_with_reconciliation(
+    transport: &mut dyn Transport,
+    channel: &str,
+    expected_bytes: &[u8],
+    current_blob_sha: Option<&str>,
+    commit_message: &str,
+) -> Result<Value> {
+    let get_endpoint = metadata_contents_endpoint(channel);
+    let put_endpoint = metadata_contents_put_endpoint(channel);
+    let content = base64::engine::general_purpose::STANDARD.encode(expected_bytes);
+    let mut payload = json!({
+        "message": commit_message,
+        "content": content,
+        "branch": "release-metadata"
+    });
+    if let Some(sha) = current_blob_sha {
+        payload["sha"] = Value::String(sha.to_owned());
+    }
+    let put_result = transport.request("PUT", &put_endpoint, Some(&payload));
+    let stored = match put_result {
+        Ok(Some(_)) => required_api(transport, "GET", &get_endpoint, None)?,
+        Ok(None) => reconcile_metadata_put(
+            transport,
+            &get_endpoint,
+            expected_bytes,
+            "successful PUT response omitted JSON",
+        )?,
+        Err(error) => {
+            reconcile_metadata_put(transport, &get_endpoint, expected_bytes, &error.to_string())?
+        }
+    };
+    if decode_contents(&stored)? != expected_bytes {
+        return Err(
+            "release-metadata Contents API readback differs from expected metadata bytes".into(),
+        );
+    }
+    Ok(stored)
 }
 
 fn reconcile_metadata_put(
@@ -3705,10 +3750,7 @@ fn final_verify(root: &Path, options: &Options, transport: &mut dyn Transport) -
     let expected_path = options.state_root.join("final-expected-metadata.json");
     let expected_bytes =
         generate_expected_metadata(root, options, &context, &release, signature, &expected_path)?;
-    let endpoint = format!(
-        "repos/{REPOSITORY}/contents/channels/{}/latest.json?ref=release-metadata",
-        context.channel
-    );
+    let endpoint = metadata_contents_endpoint(&context.channel);
     let stored = required_api(transport, "GET", &endpoint, None)?;
     let stored_bytes = decode_contents(&stored)?;
     if stored_bytes != expected_bytes {
@@ -3722,10 +3764,7 @@ fn final_verify(root: &Path, options: &Options, transport: &mut dyn Transport) -
         release_metadata::Channel::parse(&context.channel)?,
         &stored_path,
     )?;
-    let raw_url = format!(
-        "https://raw.githubusercontent.com/{REPOSITORY}/release-metadata/channels/{}/latest.json",
-        context.channel
-    );
+    let raw_url = metadata_raw_url(&context.channel);
     let started = Instant::now();
     await_raw_metadata_convergence(
         &expected_bytes,

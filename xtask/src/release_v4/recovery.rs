@@ -3,13 +3,12 @@ use super::{
     decode_contents, required_api, sha256_hex, unique_temp, validate_stable_latest,
 };
 use crate::{Result, process, release_metadata, repo, version};
-use base64::Engine;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[cfg(target_os = "linux")]
 mod process_smoke;
@@ -966,31 +965,6 @@ fn exact_release(value: &Value, expected_id: u64, tag: &str, source_sha: &str) -
     Ok(())
 }
 
-fn read_metadata(
-    transport: &mut dyn Transport,
-    channel: &str,
-) -> Result<(Option<Vec<u8>>, Option<String>)> {
-    let endpoint =
-        format!("repos/{REPOSITORY}/contents/channels/{channel}/latest.json?ref=release-metadata");
-    let Some(value) = transport.request("GET", &endpoint, None)? else {
-        return Ok((None, None));
-    };
-    let bytes = decode_contents(&value)?;
-    super::doctor_validate_metadata(&bytes, channel)?;
-    let blob_sha = value["sha"]
-        .as_str()
-        .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or("release-metadata Contents API response omitted a valid blob SHA")?
-        .to_owned();
-    Ok((Some(bytes), Some(blob_sha)))
-}
-
-fn raw_endpoint(channel: &str) -> String {
-    format!(
-        "https://raw.githubusercontent.com/{REPOSITORY}/release-metadata/channels/{channel}/latest.json"
-    )
-}
-
 fn build_plan(
     tag: &str,
     plan_run: PlanRun,
@@ -1151,9 +1125,13 @@ fn build_plan(
     )?;
     let candidate_metadata: release_metadata::TauriMetadata =
         serde_json::from_slice(&candidate_bytes)?;
-    let (stable, stable_blob_sha) = read_metadata(transport, "stable")?;
-    let (beta, _) = read_metadata(transport, "beta")?;
-    let raw_stable = transport.raw_get(&raw_endpoint("stable"))?;
+    let stable_snapshot = super::read_channel_metadata(transport, "stable")?;
+    let (stable, stable_blob_sha) = match stable_snapshot {
+        Some(snapshot) => (Some(snapshot.bytes), Some(snapshot.blob_sha)),
+        None => (None, None),
+    };
+    let beta = super::read_channel_metadata(transport, "beta")?.map(|snapshot| snapshot.bytes);
+    let raw_stable = transport.raw_get(&super::metadata_raw_url("stable"))?;
     if raw_stable != stable {
         return Err(
             "public stable endpoint does not match the release-metadata branch snapshot".into(),
@@ -1314,9 +1292,14 @@ fn apply(
         return Ok(());
     }
 
-    let (stable_before, stable_blob_sha) = read_metadata(transport, "stable")?;
-    let (beta_before, _) = read_metadata(transport, "beta")?;
-    let raw_before = transport.raw_get(&raw_endpoint("stable"))?;
+    let stable_snapshot = super::read_channel_metadata(transport, "stable")?;
+    let (stable_before, stable_blob_sha) = match stable_snapshot {
+        Some(snapshot) => (Some(snapshot.bytes), Some(snapshot.blob_sha)),
+        None => (None, None),
+    };
+    let beta_before =
+        super::read_channel_metadata(transport, "beta")?.map(|snapshot| snapshot.bytes);
+    let raw_before = transport.raw_get(&super::metadata_raw_url("stable"))?;
     let latest = required_api(
         transport,
         "GET",
@@ -1354,8 +1337,7 @@ fn apply(
             "reviewed recovery metadata digest does not match its serialized contract".into(),
         );
     }
-    let endpoint =
-        format!("repos/{REPOSITORY}/contents/channels/stable/latest.json?ref=release-metadata");
+    let endpoint = super::metadata_contents_endpoint("stable");
     let current = transport.request("GET", &endpoint, None)?;
     if match (stable_before.as_deref(), current.as_ref()) {
         (Some(expected_bytes), Some(current)) => {
@@ -1367,38 +1349,16 @@ fn apply(
     } {
         return Err("stable metadata changed at the final Contents API write boundary".into());
     }
-    let content = base64::engine::general_purpose::STANDARD.encode(&metadata_bytes);
-    let mut payload = json!({
-        "message": format!("recover stable metadata for {} (metadata only)", plan.tag),
-        "content": content,
-        "branch": "release-metadata"
-    });
-    if let Some(sha) = plan.stable_before_blob_sha.as_deref() {
-        payload["sha"] = json!(sha);
-    }
-    let put_endpoint = format!("repos/{REPOSITORY}/contents/channels/stable/latest.json");
-    let put = transport.request("PUT", &put_endpoint, Some(&payload));
-    let stored = match put {
-        Ok(Some(_)) => required_api(transport, "GET", &endpoint, None)?,
-        Ok(None) => super::reconcile_metadata_put(
-            transport,
-            &endpoint,
-            &metadata_bytes,
-            "successful recovery PUT response omitted JSON",
-        )?,
-        Err(error) => super::reconcile_metadata_put(
-            transport,
-            &endpoint,
-            &metadata_bytes,
-            &error.to_string(),
-        )?,
-    };
-    if decode_contents(&stored)? != metadata_bytes {
-        return Err(
-            "recovery Contents API readback differs from the reviewed metadata bytes".into(),
-        );
-    }
-    let beta_after = read_metadata(transport, "beta")?.0;
+    let commit_message = format!("recover stable metadata for {} (metadata only)", plan.tag);
+    super::put_metadata_with_reconciliation(
+        transport,
+        "stable",
+        &metadata_bytes,
+        plan.stable_before_blob_sha.as_deref(),
+        &commit_message,
+    )?;
+    let beta_after =
+        super::read_channel_metadata(transport, "beta")?.map(|snapshot| snapshot.bytes);
     if beta_after.as_deref().map(sha256_hex) != plan.beta_before_sha256 {
         return Err("stable metadata recovery changed or conflicted with beta metadata".into());
     }
@@ -1412,9 +1372,9 @@ fn apply(
     let convergence_started = Instant::now();
     super::await_raw_metadata_convergence(
         &metadata_bytes,
-        Duration::from_secs(60),
-        Duration::from_secs(5),
-        || transport.raw_get(&raw_endpoint("stable")),
+        super::RAW_METADATA_RETRY_BUDGET,
+        super::RAW_METADATA_RETRY_INTERVAL,
+        || transport.raw_get(&super::metadata_raw_url("stable")),
         std::thread::sleep,
         || convergence_started.elapsed(),
     )?;
@@ -1429,6 +1389,7 @@ fn apply(
 mod tests {
     use super::*;
     use crate::release_v4::{FakeTransport, fake_release};
+    use serde_json::json;
     #[derive(Default)]
     struct FakeVerifier {
         signature_calls: usize,

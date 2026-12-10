@@ -646,8 +646,21 @@ fn rust_release_state_machine_contract(
         .find("validate_latest_for_metadata_promotion(")
         .ok_or("metadata promotion lost its write-boundary Latest recheck")?;
     let metadata_put = promotion
-        .find("transport.request(\"PUT\"")
-        .ok_or("metadata promotion lost its Contents API write")?;
+        .find("put_metadata_with_reconciliation(")
+        .ok_or("metadata promotion lost its shared Contents API write")?;
+    let shared_put = rust
+        .split_once("fn put_metadata_with_reconciliation(")
+        .and_then(|(_, body)| body.split_once("\nfn reconcile_metadata_put("))
+        .map(|(body, _)| body)
+        .ok_or("shared metadata write helper is missing")?;
+    if !shared_put.contains("transport.request(\"PUT\"")
+        || !shared_put.contains("reconcile_metadata_put(")
+    {
+        return Err(
+            "shared metadata write helper must issue one PUT with ambiguous-outcome reconciliation"
+                .into(),
+        );
+    }
     if latest_recheck >= metadata_put
         || promotion
             .matches("validate_latest_for_metadata_promotion(")
