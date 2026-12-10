@@ -95,8 +95,11 @@ cargo xtask updater-trust inventory
      exact candidate` step.
    - Before mapping either updater secret, the job builds the pinned release-mode Rust `xtask.exe`,
      records the exact source SHA and executable SHA-256, and verifies those identities. The secret-
-     bearing step verifies the executable digest again and invokes `xtask.exe` directly; it must not
-     invoke Cargo or compile build scripts with production signing secrets in its environment.
+     bearing signing step, the secret-free `qualify-candidate` step, and post-build secret-free
+     cleanup steps verify the executable digest and source identity again and invoke `xtask.exe`
+     directly; the signing step must not invoke Cargo or compile build scripts with production
+     signing secrets in its environment, and cleanup falls back to `cargo xtask` only on an early
+     failure before the release-mode executable digest was recorded.
    - Before Rust starts the Tauri signer, it removes inherited environment variables except the
      bounded Windows runtime allowlist. The child receives only that runtime context, the temporary
      key path, and the passphrase required by Tauri; raw workflow secret names and unrelated tokens

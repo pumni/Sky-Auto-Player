@@ -454,6 +454,7 @@ fn classify_path(
         "xtask/src/nsis_harness.rs",
         "xtask/src/process.rs",
         "xtask/src/process/unix.rs",
+        "xtask/src/release_handoff.rs",
         "xtask/src/release_v4.rs",
         "xtask/src/release_v4/recovery.rs",
         "xtask/src/release_v4/recovery/process_smoke.rs",

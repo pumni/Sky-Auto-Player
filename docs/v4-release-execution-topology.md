@@ -91,9 +91,12 @@ processes are launched without the updater secret environment variables. The sep
 `qualify-candidate` step has no signing secrets mapped to it. The protected signing job has only
 `contents: read`; OIDC attestation and release publication permissions belong to different jobs.
 Before either updater secret is mapped, the job builds the pinned release-mode `xtask.exe`, records
-its SHA-256 and checked-out source SHA, and verifies both identities. The signing step checks the
-executable digest again and invokes that binary directly; it does not invoke Cargo while signing
-secrets are present. Rust removes inherited environment variables before starting Bun and keeps only
+its SHA-256 and checked-out source SHA, and verifies both identities. The signing step, the
+secret-free `qualify-candidate` step (including its nested `xtask.exe` qualification subcommands),
+and post-build secret-free cleanup steps check the executable digest and source identity again and
+invoke that binary directly; Cargo is not invoked while signing secrets are present, and cleanup
+falls back to `cargo xtask` only if an early failure occurred before the release-mode executable
+digest was recorded. Rust removes inherited environment variables before starting Bun and keeps only
 the Windows runtime paths and directories needed by the Tauri signer; the signer receives the
 temporary key path and passphrase, while the original workflow secret variable names are removed.
 

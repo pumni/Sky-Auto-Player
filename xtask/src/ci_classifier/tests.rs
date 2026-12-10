@@ -514,6 +514,7 @@ fn matches_positive_and_union_classifier_matrix() {
     for path in [
         "xtask/src/process.rs",
         "xtask/src/process/unix.rs",
+        "xtask/src/release_handoff.rs",
         "xtask/src/release_v4.rs",
         "xtask/src/release_v4/recovery.rs",
         "xtask/src/release_v4/recovery/process_smoke.rs",

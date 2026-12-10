@@ -14,8 +14,6 @@ mod recovery;
 pub(crate) use recovery::CURRENT_RELEASE_JOB_IDS;
 
 pub const REPOSITORY: &str = "pumni/Sky-Auto-Player";
-const RELEASE_WORKFLOW_REF: &str =
-    "pumni/Sky-Auto-Player/.github/workflows/release-v4.yml@refs/heads/main";
 const BOOTSTRAP_PATH: &str = ".release-metadata/README.md";
 const BOOTSTRAP_CONTENT: &str = "# Sky Auto Player v4 release metadata\n\nbootstrap_contract: sky-auto-player-v4-release-metadata-v1\nThis orphan branch contains deployment-state metadata only.\nThe channel latest.json files are created only by qualified immutable release promotion.";
 const EVIDENCE_NAMES: [&str; 6] = [
@@ -71,86 +69,36 @@ struct Context {
     created_at: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct RuntimeIdentity {
-    github_sha: String,
-    github_repository: String,
-    github_run_id: String,
-    github_run_attempt: String,
-    github_event_name: String,
-    github_ref: String,
-    github_workflow_ref: String,
-}
-
-impl RuntimeIdentity {
-    fn from_environment() -> Result<Self> {
-        Self::from_values(
-            env::var("GITHUB_SHA").ok(),
-            env::var("GITHUB_REPOSITORY").ok(),
-            env::var("GITHUB_RUN_ID").ok(),
-            env::var("GITHUB_RUN_ATTEMPT").ok(),
-            env::var("GITHUB_EVENT_NAME").ok(),
-            env::var("GITHUB_REF").ok(),
-            env::var("GITHUB_WORKFLOW_REF").ok(),
-        )
+impl Context {
+    fn run_identity(&self) -> release_handoff::RunIdentity<'_> {
+        release_handoff::RunIdentity {
+            repository: &self.repository,
+            source_sha: &self.source_sha,
+            workflow_sha: &self.workflow_sha,
+            run_id: &self.run_id,
+            run_attempt: self.run_attempt,
+        }
     }
 
-    fn from_values(
-        github_sha: Option<String>,
-        github_repository: Option<String>,
-        github_run_id: Option<String>,
-        github_run_attempt: Option<String>,
-        github_event_name: Option<String>,
-        github_ref: Option<String>,
-        github_workflow_ref: Option<String>,
-    ) -> Result<Self> {
-        Ok(Self {
-            github_sha: github_sha.ok_or("GITHUB_SHA is required")?,
-            github_repository: github_repository.ok_or("GITHUB_REPOSITORY is required")?,
-            github_run_id: github_run_id.ok_or("GITHUB_RUN_ID is required")?,
-            github_run_attempt: github_run_attempt.ok_or("GITHUB_RUN_ATTEMPT is required")?,
-            github_event_name: github_event_name.ok_or("GITHUB_EVENT_NAME is required")?,
-            github_ref: github_ref.ok_or("GITHUB_REF is required")?,
-            github_workflow_ref: github_workflow_ref.ok_or("GITHUB_WORKFLOW_REF is required")?,
-        })
+    fn release_identity(&self) -> release_handoff::ReleaseIdentity<'_> {
+        release_handoff::ReleaseIdentity {
+            run: self.run_identity(),
+            version: &self.version,
+            channel: &self.channel,
+            tag: &self.tag,
+        }
     }
-}
 
-fn validate_runtime_identity(
-    context: &Context,
-    workflow_sha_arg: Option<&str>,
-    runtime: &RuntimeIdentity,
-) -> Result<()> {
-    let workflow_sha_arg =
-        workflow_sha_arg.ok_or("--workflow-sha is required for this release phase")?;
-    let run_attempt = runtime
-        .github_run_attempt
-        .parse::<u32>()
-        .map_err(|_| "GITHUB_RUN_ATTEMPT must be a positive decimal integer")?;
-    if runtime.github_repository != context.repository
-        || runtime.github_event_name != "workflow_dispatch"
-        || runtime.github_ref != "refs/heads/main"
-        || runtime.github_workflow_ref != RELEASE_WORKFLOW_REF
-        || runtime.github_run_id != context.run_id
-        || run_attempt != context.run_attempt
-        || run_attempt == 0
-        || run_attempt > 100
-        || !runtime
-            .github_sha
-            .eq_ignore_ascii_case(&context.workflow_sha)
-        || !runtime.github_sha.eq_ignore_ascii_case(&context.source_sha)
-        || !workflow_sha_arg.eq_ignore_ascii_case(&context.workflow_sha)
-        || runtime.github_run_id.is_empty()
-        || !runtime
-            .github_run_id
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-    {
-        return Err(
-            "release runtime identity does not match the exact canonical workflow context".into(),
-        );
+    fn expected_handoff_identity(&self) -> release_handoff::ExpectedHandoffIdentity<'_> {
+        release_handoff::ExpectedHandoffIdentity {
+            repository: &self.repository,
+            source_sha: &self.source_sha,
+            workflow_sha: &self.workflow_sha,
+            run_id: &self.run_id,
+            run_attempt: self.run_attempt,
+            version: &self.version,
+        }
     }
-    Ok(())
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -201,6 +149,23 @@ struct ReleaseState {
     published_at: Option<String>,
     promoted_at: Option<String>,
     final_verified: bool,
+}
+
+impl ReleaseState {
+    fn release_identity(&self) -> release_handoff::ReleaseIdentity<'_> {
+        release_handoff::ReleaseIdentity {
+            run: release_handoff::RunIdentity {
+                repository: &self.repository,
+                source_sha: &self.source_sha,
+                workflow_sha: &self.workflow_sha,
+                run_id: &self.run_id,
+                run_attempt: self.run_attempt,
+            },
+            version: &self.version,
+            channel: &self.channel,
+            tag: &self.tag,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1032,10 +997,16 @@ fn require_runtime_context(root: &Path, options: &Options, command: &str) -> Res
     if !head.eq_ignore_ascii_case(&context.source_sha) {
         return Err("release phase checkout is not the exact clean source SHA".into());
     }
-    let runtime = RuntimeIdentity::from_environment()?;
-    validate_runtime_identity(&context, options.workflow_sha.as_deref(), &runtime)?;
-    let job = env::var("GITHUB_JOB").map_err(|_| "GITHUB_JOB is required for release phases")?;
-    validate_dispatch_job(command, &job)?;
+    let workflow_sha_arg = options
+        .workflow_sha
+        .as_deref()
+        .ok_or("--workflow-sha is required for this release phase")?;
+    if !workflow_sha_arg.eq_ignore_ascii_case(&context.workflow_sha) {
+        return Err("release workflow SHA differs from release-context.json".into());
+    }
+    let runtime = release_handoff::WorkflowIdentity::from_environment()?;
+    let expected_job = validate_dispatch_job(command, &runtime.job)?;
+    runtime.validate_release_context(&context.run_identity(), expected_job)?;
     Ok(())
 }
 
@@ -1088,33 +1059,23 @@ fn ensure_state_root(root: &Path, state_root: &Path) -> Result<()> {
 }
 
 fn identity(root: &Path, workflow_sha: Option<&str>) -> Result<Context> {
-    let repository = env::var("GITHUB_REPOSITORY")
-        .map_err(|_| "GITHUB_REPOSITORY is required for a production release")?;
-    if repository != REPOSITORY {
-        return Err("release pipeline refuses a non-canonical GitHub repository".into());
-    }
-    if env::var("GITHUB_EVENT_NAME").ok().as_deref() != Some("workflow_dispatch") {
-        return Err("official v4 release requires workflow_dispatch".into());
-    }
-    if env::var("GITHUB_REF").ok().as_deref() != Some("refs/heads/main") {
-        return Err("official v4 release must run from the canonical main ref".into());
-    }
-    if env::var("GITHUB_JOB").ok().as_deref() != Some("prepare") {
-        return Err("release preflight must run from the prepare job".into());
-    }
-    let workflow_ref = env::var("GITHUB_WORKFLOW_REF")
-        .map_err(|_| "GITHUB_WORKFLOW_REF is required for v4 qualification")?;
-    if workflow_ref != RELEASE_WORKFLOW_REF {
-        return Err("v4 release must run from the canonical release workflow on main".into());
-    }
+    let runtime = release_handoff::WorkflowIdentity::from_environment()?;
     let source_sha = git_text(root, &["rev-parse", "HEAD"])?.to_ascii_lowercase();
-    if source_sha.len() != 40 || !source_sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("checked-out HEAD is not an exact commit SHA".into());
-    }
     let worktree = git_text(root, &["status", "--porcelain"])?;
     if !worktree.is_empty() {
         return Err("release source worktree is not clean".into());
     }
+    let workflow_sha = workflow_sha
+        .ok_or("--workflow-sha is required for Preflight")?
+        .to_ascii_lowercase();
+    let expected_run = release_handoff::RunIdentity {
+        repository: REPOSITORY,
+        source_sha: &source_sha,
+        workflow_sha: &workflow_sha,
+        run_id: &runtime.run_id,
+        run_attempt: runtime.run_attempt,
+    };
+    runtime.validate_release_context(&expected_run, "prepare")?;
     let version_text = repo::project_version(root)?;
     let parsed = version::parse(&version_text)?;
     if parsed.major != 4 {
@@ -1129,38 +1090,17 @@ fn identity(root: &Path, workflow_sha: Option<&str>) -> Result<Context> {
     let tag = format!("v{version_text}");
     let notes_path = format!("docs/releases/{tag}.md");
     validate_release_notes(root, &notes_path, &version_text)?;
-    let env_sha = env::var("GITHUB_SHA")
-        .map_err(|_| "GITHUB_SHA is required for a production release")?
-        .to_ascii_lowercase();
-    let workflow_sha = workflow_sha
-        .ok_or("--workflow-sha is required for Preflight")?
-        .to_ascii_lowercase();
-    if workflow_sha.len() != 40 || workflow_sha != source_sha || env_sha != source_sha {
-        return Err("workflow provenance SHA must equal the exact checked-out source SHA".into());
-    }
-    let run_id = env::var("GITHUB_RUN_ID")
-        .map_err(|_| "GITHUB_RUN_ID is required for a production release")?;
-    if run_id.is_empty() || !run_id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err("workflow run identity is malformed".into());
-    }
-    let run_attempt = env::var("GITHUB_RUN_ATTEMPT")
-        .map_err(|_| "GITHUB_RUN_ATTEMPT is required for a production release")?
-        .parse::<u32>()
-        .map_err(|_| "workflow run attempt is malformed")?;
-    if run_attempt == 0 || run_attempt > 100 {
-        return Err("workflow run attempt is outside the supported bound".into());
-    }
     Ok(Context {
         schema_version: 2,
-        repository: repository.to_owned(),
+        repository: runtime.repository,
         version: version_text,
         channel: channel.to_owned(),
         tag,
         release_notes_path: notes_path,
         source_sha,
         workflow_sha,
-        run_id,
-        run_attempt,
+        run_id: runtime.run_id,
+        run_attempt: runtime.run_attempt,
         created_at: utc_now(),
     })
 }
@@ -1218,22 +1158,13 @@ fn read_context(root: &Path, options: &Options) -> Result<Context> {
 }
 
 fn validate_context(root: &Path, options: &Options, context: &Context) -> Result<()> {
-    if context.schema_version != 2 || context.repository != REPOSITORY {
-        return Err("release context has an unsupported schema or repository".into());
+    if context.schema_version != 2 {
+        return Err("release context has an unsupported schema".into());
     }
+    let (source_sha, workflow_sha) = context.run_identity().validate()?;
     if context.tag != format!("v{}", context.version)
         || context.release_notes_path != format!("docs/releases/{}.md", context.tag)
-        || context.source_sha.len() != 40
-        || context.workflow_sha.len() != 40
-        || !context
-            .source_sha
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit())
-        || !context
-            .workflow_sha
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit())
-        || context.source_sha != git_text(root, &["rev-parse", "HEAD"])?
+        || source_sha != git_text(root, &["rev-parse", "HEAD"])?.to_ascii_lowercase()
     {
         return Err("release context identity differs from the checked-out source".into());
     }
@@ -1243,17 +1174,9 @@ fn validate_context(root: &Path, options: &Options, context: &Context) -> Result
     if options
         .workflow_sha
         .as_ref()
-        .is_some_and(|sha| sha.to_ascii_lowercase() != context.workflow_sha)
+        .is_some_and(|sha| sha.to_ascii_lowercase() != workflow_sha)
     {
         return Err("release workflow SHA differs from release-context.json".into());
-    }
-    if context.run_id.is_empty()
-        || context.run_id.len() > 20
-        || !context.run_id.bytes().all(|byte| byte.is_ascii_digit())
-        || context.run_attempt == 0
-        || context.run_attempt > 100
-    {
-        return Err("release context run ID must contain decimal digits only".into());
     }
     Ok(())
 }
@@ -1460,14 +1383,7 @@ fn build_unsigned(root: &Path, options: &Options) -> Result<()> {
     let manifest = release_handoff::create_unsigned_handoff(
         &options.state_root,
         &installer,
-        &release_handoff::ExpectedHandoffIdentity {
-            repository: &context.repository,
-            source_sha: &context.source_sha,
-            workflow_sha: &context.workflow_sha,
-            run_id: &context.run_id,
-            run_attempt: context.run_attempt,
-            version: &context.version,
-        },
+        &context.expected_handoff_identity(),
     )?;
     println!(
         "V4 Rust unsigned build handoff: PASS (installer={}, size={}, sha256={}, run={} attempt={})",
@@ -1484,14 +1400,7 @@ fn sign_candidate(root: &Path, options: &Options) -> Result<()> {
     let context = read_context(root, options)?;
     let runtime = release_handoff::WorkflowIdentity::from_environment()?;
     let incoming = options.state_root.join("incoming-unsigned");
-    let expected = release_handoff::ExpectedHandoffIdentity {
-        repository: &context.repository,
-        source_sha: &context.source_sha,
-        workflow_sha: &context.workflow_sha,
-        run_id: &context.run_id,
-        run_attempt: context.run_attempt,
-        version: &context.version,
-    };
+    let expected = context.expected_handoff_identity();
     let (handoff, input_installer) =
         release_handoff::validate_unsigned_handoff(root, &incoming, &expected, &runtime)?;
     let input_signature = release_signing::sign_installer(
@@ -1536,14 +1445,7 @@ fn qualify_candidate(root: &Path, options: &Options) -> Result<()> {
     let context = read_context(root, options)?;
     let runtime = release_handoff::WorkflowIdentity::from_environment()?;
     let incoming = options.state_root.join("incoming-unsigned");
-    let expected = release_handoff::ExpectedHandoffIdentity {
-        repository: &context.repository,
-        source_sha: &context.source_sha,
-        workflow_sha: &context.workflow_sha,
-        run_id: &context.run_id,
-        run_attempt: context.run_attempt,
-        version: &context.version,
-    };
+    let expected = context.expected_handoff_identity();
     let (handoff, _input_installer) =
         release_handoff::validate_unsigned_handoff(root, &incoming, &expected, &runtime)?;
     let candidate_bundle = options.state_root.join("candidate-bundle");
@@ -2548,7 +2450,7 @@ fn read_manifest_with_updater_key_id(
 ) -> Result<CandidateManifest> {
     let manifest: CandidateManifest =
         read_json(&options.state_root.join("candidate-manifest.json"))?;
-    if manifest.schema_version != 2 || manifest.repository_mismatch(context) {
+    if manifest.schema_version != 2 || manifest.release_identity() != context.release_identity() {
         return Err("candidate manifest release identity differs from release context".into());
     }
     if manifest.qualification_assets.len() != 8 || manifest.public_assets.len() != 2 {
@@ -2557,14 +2459,7 @@ fn read_manifest_with_updater_key_id(
                 .into(),
         );
     }
-    let expected_handoff = release_handoff::ExpectedHandoffIdentity {
-        repository: &context.repository,
-        source_sha: &context.source_sha,
-        workflow_sha: &context.workflow_sha,
-        run_id: &context.run_id,
-        run_attempt: context.run_attempt,
-        version: &context.version,
-    };
+    let expected_handoff = context.expected_handoff_identity();
     release_handoff::validate_manifest_identity(&manifest.unsigned_handoff, &expected_handoff)?;
     let signed_installer = manifest
         .public_assets
@@ -2704,15 +2599,19 @@ fn verify_attestations(root: &Path, options: &Options) -> Result<()> {
 }
 
 impl CandidateManifest {
-    fn repository_mismatch(&self, context: &Context) -> bool {
-        self.repository != context.repository
-            || self.source_sha != context.source_sha
-            || self.workflow_sha != context.workflow_sha
-            || self.run_id != context.run_id
-            || self.run_attempt != context.run_attempt
-            || self.version != context.version
-            || self.channel != context.channel
-            || self.tag != context.tag
+    fn release_identity(&self) -> release_handoff::ReleaseIdentity<'_> {
+        release_handoff::ReleaseIdentity {
+            run: release_handoff::RunIdentity {
+                repository: &self.repository,
+                source_sha: &self.source_sha,
+                workflow_sha: &self.workflow_sha,
+                run_id: &self.run_id,
+                run_attempt: self.run_attempt,
+            },
+            version: &self.version,
+            channel: &self.channel,
+            tag: &self.tag,
+        }
     }
 }
 
@@ -3202,16 +3101,7 @@ fn reconcile_uncertain_upload(
 }
 
 fn validate_state(state: &ReleaseState, context: &Context) -> Result<()> {
-    if state.schema_version != 2
-        || state.repository != context.repository
-        || state.version != context.version
-        || state.channel != context.channel
-        || state.tag != context.tag
-        || state.source_sha != context.source_sha
-        || state.workflow_sha != context.workflow_sha
-        || state.run_id != context.run_id
-        || state.run_attempt != context.run_attempt
-    {
+    if state.schema_version != 2 || state.release_identity() != context.release_identity() {
         return Err("persisted release state identity differs from the current transaction".into());
     }
     Ok(())

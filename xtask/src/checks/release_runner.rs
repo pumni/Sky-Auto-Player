@@ -712,6 +712,9 @@ fn validate_precompiled_signer(signer: &str) -> Result<()> {
     const BUILD_STEP: &str = "Build the pinned Rust release control executable before secrets";
     const VERIFY_STEP: &str = "Verify prebuilt control executable identity before secrets";
     const SIGN_STEP: &str = "Sign the independently verified exact candidate";
+    const QUALIFY_STEP: &str = "Qualify the signed exact installer without signing secrets";
+    const CLEAN_SIGNING_STEP: &str = "Remove runner-local signing material";
+    const CLEAN_STATE_STEP: &str = "Clean runner-local signing state";
 
     let steps = workflow_step_blocks(signer);
     let block = |name: &str| {
@@ -730,8 +733,12 @@ fn validate_precompiled_signer(signer: &str) -> Result<()> {
     let build = block(BUILD_STEP)?;
     let verify = block(VERIFY_STEP)?;
     let sign = block(SIGN_STEP)?;
+    let qualify = block(QUALIFY_STEP)?;
+    let clean_signing = block(CLEAN_SIGNING_STEP)?;
+    let clean_state = block(CLEAN_STATE_STEP)?;
     if position(BUILD_STEP)? >= position(VERIFY_STEP)?
         || position(VERIFY_STEP)? >= position(SIGN_STEP)?
+        || position(SIGN_STEP)? >= position(QUALIFY_STEP)?
         || !build.contains("cargo build --locked --manifest-path xtask/Cargo.toml --release")
         || !build.contains("Get-FileHash -LiteralPath $controlPath -Algorithm SHA256")
         || !build.contains("source_sha=$sourceSha")
@@ -747,8 +754,32 @@ fn validate_precompiled_signer(signer: &str) -> Result<()> {
         || !sign.contains("target/release/xtask.exe")
         || !sign.contains("Get-FileHash -LiteralPath $controlPath -Algorithm SHA256")
         || sign.to_ascii_lowercase().contains("cargo")
+        || !qualify.contains("EXPECTED_RELEASE_CONTROL_SOURCE_SHA")
+        || !qualify.contains("EXPECTED_RELEASE_CONTROL_SHA256")
+        || !qualify.contains("target/release/xtask.exe")
+        || !qualify.contains("Get-FileHash -LiteralPath $controlPath -Algorithm SHA256")
+        || !qualify.contains("release-v4 qualify-candidate")
+        || qualify.to_ascii_lowercase().contains("cargo")
+        || qualify.contains(PROTECTED_UPDATER_SECRETS[0])
+        || qualify.contains(PROTECTED_UPDATER_SECRETS[1])
     {
-        return Err("protected signing must verify a precompiled, source-bound Rust executable and invoke it without Cargo while secrets are mapped".into());
+        return Err("protected signing must verify a precompiled, source-bound Rust executable and invoke it without Cargo while secrets are mapped or during qualification".into());
+    }
+    for (label, cleanup) in [
+        (CLEAN_SIGNING_STEP, clean_signing),
+        (CLEAN_STATE_STEP, clean_state),
+    ] {
+        if !cleanup.contains("EXPECTED_RELEASE_CONTROL_SOURCE_SHA")
+            || !cleanup.contains("EXPECTED_RELEASE_CONTROL_SHA256")
+            || !cleanup.contains("target/release/xtask.exe")
+            || !cleanup.contains("Get-FileHash -LiteralPath $controlPath -Algorithm SHA256")
+            || cleanup.contains(PROTECTED_UPDATER_SECRETS[0])
+            || cleanup.contains(PROTECTED_UPDATER_SECRETS[1])
+        {
+            return Err(format!(
+                "protected signer cleanup step `{label}` must reuse and verify the prebuilt release executable when present without exposing secrets"
+            ).into());
+        }
     }
     Ok(())
 }

@@ -825,10 +825,15 @@ fn rust_release_state_machine_contract(
         .and_then(|(_, body)| body.split_once("\nfn git_text("))
         .map(|(body, _)| body)
         .ok_or("Rust release authority is missing exact runtime identity validation")?;
+    let handoff_rs =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/release_handoff.rs"))
+            .map_err(|error| error.to_string())?;
     if !identity
         .contains("workflow_sha\n        .ok_or(\"--workflow-sha is required for Preflight\")")
-        || !identity.contains("GITHUB_WORKFLOW_REF")
-        || !identity.contains("RELEASE_WORKFLOW_REF")
+        || !identity.contains("WorkflowIdentity::from_environment()")
+        || !identity.contains("validate_release_context(")
+        || !handoff_rs.contains("GITHUB_WORKFLOW_REF")
+        || !handoff_rs.contains("RELEASE_WORKFLOW_REF")
     {
         return Err(
             "Preflight must require the explicit workflow SHA and an exact canonical workflow ref"

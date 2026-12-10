@@ -2286,7 +2286,9 @@ jobs:
         }
 
         let current_yaml =
-            fs::read_to_string(repo::root().join(".github/workflows/release-v4.yml")).unwrap();
+            fs::read_to_string(repo::root().join(".github/workflows/release-v4.yml"))
+                .unwrap()
+                .replace("\r\n", "\n");
         for (target, replacement, label) in [
             (
                 "    uses: ./.github/workflows/rust-security.yml\n    with:\n      source_sha: ${{ github.sha }}",

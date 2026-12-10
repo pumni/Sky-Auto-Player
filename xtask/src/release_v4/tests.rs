@@ -606,7 +606,7 @@ fn main() {{
                 .env("GITHUB_RUN_ATTEMPT", "1")
                 .env("GITHUB_EVENT_NAME", "workflow_dispatch")
                 .env("GITHUB_REF", "refs/heads/main")
-                .env("GITHUB_WORKFLOW_REF", RELEASE_WORKFLOW_REF)
+                .env("GITHUB_WORKFLOW_REF", release_handoff::RELEASE_WORKFLOW_REF)
                 .env("GITHUB_JOB", job)
                 .env("V4_TAURI_UPDATER_PRIVATE_KEY", "synthetic-private-key")
                 .env(
