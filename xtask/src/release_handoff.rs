@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const MAX_HANDOFF_MANIFEST_BYTES: u64 = 32 * 1024;
 const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
-const RELEASE_WORKFLOW_REF: &str =
+pub(crate) const RELEASE_WORKFLOW_REF: &str =
     "pumni/Sky-Auto-Player/.github/workflows/release-v4.yml@refs/heads/main";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -25,6 +25,39 @@ pub(crate) struct UnsignedArtifactManifest {
     pub(crate) installer_sha256: String,
     pub(crate) producer_job: String,
     pub(crate) artifact_name: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct RunIdentity<'a> {
+    pub(crate) repository: &'a str,
+    pub(crate) source_sha: &'a str,
+    pub(crate) workflow_sha: &'a str,
+    pub(crate) run_id: &'a str,
+    pub(crate) run_attempt: u32,
+}
+
+impl<'a> RunIdentity<'a> {
+    pub(crate) fn validate(&self) -> Result<(String, String)> {
+        if self.repository != "pumni/Sky-Auto-Player" {
+            return Err("release repository differs from the canonical release repository".into());
+        }
+        let source_sha = ci_artifacts::validate_commit_sha(self.source_sha, "release source SHA")?;
+        let workflow_sha = ci_artifacts::validate_commit_sha(self.workflow_sha, "workflow SHA")?;
+        if source_sha != workflow_sha {
+            return Err("release workflow and source SHAs differ".into());
+        }
+        validate_run_id(self.run_id)?;
+        validate_run_attempt(self.run_attempt)?;
+        Ok((source_sha, workflow_sha))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ReleaseIdentity<'a> {
+    pub(crate) run: RunIdentity<'a>,
+    pub(crate) version: &'a str,
+    pub(crate) channel: &'a str,
+    pub(crate) tag: &'a str,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -48,52 +81,75 @@ pub(crate) struct ExpectedHandoffIdentity<'a> {
     pub(crate) version: &'a str,
 }
 
+impl<'a> ExpectedHandoffIdentity<'a> {
+    pub(crate) fn run_identity(&self) -> RunIdentity<'a> {
+        RunIdentity {
+            repository: self.repository,
+            source_sha: self.source_sha,
+            workflow_sha: self.workflow_sha,
+            run_id: self.run_id,
+            run_attempt: self.run_attempt,
+        }
+    }
+}
+
 impl WorkflowIdentity {
     pub(crate) fn from_environment() -> Result<Self> {
-        let attempt = std::env::var("GITHUB_RUN_ATTEMPT")
-            .map_err(|_| "GITHUB_RUN_ATTEMPT is required for release handoff")?
+        Self::from_values(
+            std::env::var("GITHUB_REPOSITORY").ok(),
+            std::env::var("GITHUB_SHA").ok(),
+            std::env::var("GITHUB_RUN_ID").ok(),
+            std::env::var("GITHUB_RUN_ATTEMPT").ok(),
+            std::env::var("GITHUB_EVENT_NAME").ok(),
+            std::env::var("GITHUB_REF").ok(),
+            std::env::var("GITHUB_WORKFLOW_REF").ok(),
+            std::env::var("GITHUB_JOB").ok(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_values(
+        repository: Option<String>,
+        source_sha: Option<String>,
+        run_id: Option<String>,
+        run_attempt: Option<String>,
+        event_name: Option<String>,
+        reference: Option<String>,
+        workflow_ref: Option<String>,
+        job: Option<String>,
+    ) -> Result<Self> {
+        let attempt = run_attempt
+            .ok_or("GITHUB_RUN_ATTEMPT is required for release handoff")?
             .parse::<u32>()
             .map_err(|_| "GITHUB_RUN_ATTEMPT must be a positive decimal integer")?;
-        if attempt == 0 || attempt > 100 {
-            return Err("GITHUB_RUN_ATTEMPT is outside the supported bound".into());
-        }
+        validate_run_attempt(attempt)?;
         Ok(Self {
-            repository: std::env::var("GITHUB_REPOSITORY")
-                .map_err(|_| "GITHUB_REPOSITORY is required for release handoff")?,
-            source_sha: std::env::var("GITHUB_SHA")
-                .map_err(|_| "GITHUB_SHA is required for release handoff")?
+            repository: repository.ok_or("GITHUB_REPOSITORY is required for release handoff")?,
+            source_sha: source_sha
+                .ok_or("GITHUB_SHA is required for release handoff")?
                 .to_ascii_lowercase(),
-            run_id: std::env::var("GITHUB_RUN_ID")
-                .map_err(|_| "GITHUB_RUN_ID is required for release handoff")?,
+            run_id: run_id.ok_or("GITHUB_RUN_ID is required for release handoff")?,
             run_attempt: attempt,
-            event_name: std::env::var("GITHUB_EVENT_NAME")
-                .map_err(|_| "GITHUB_EVENT_NAME is required for release handoff")?,
-            reference: std::env::var("GITHUB_REF")
-                .map_err(|_| "GITHUB_REF is required for release handoff")?,
-            workflow_ref: std::env::var("GITHUB_WORKFLOW_REF")
-                .map_err(|_| "GITHUB_WORKFLOW_REF is required for release handoff")?,
-            job: std::env::var("GITHUB_JOB")
-                .map_err(|_| "GITHUB_JOB is required for release handoff")?,
+            event_name: event_name.ok_or("GITHUB_EVENT_NAME is required for release handoff")?,
+            reference: reference.ok_or("GITHUB_REF is required for release handoff")?,
+            workflow_ref: workflow_ref
+                .ok_or("GITHUB_WORKFLOW_REF is required for release handoff")?,
+            job: job.ok_or("GITHUB_JOB is required for release handoff")?,
         })
     }
 
     pub(crate) fn validate_release_context(
         &self,
-        repository: &str,
-        source_sha: &str,
-        workflow_sha: &str,
-        run_id: &str,
-        run_attempt: u32,
+        expected: &RunIdentity<'_>,
         expected_job: &str,
     ) -> Result<()> {
-        let source_sha = ci_artifacts::validate_commit_sha(source_sha, "release source SHA")?;
-        let workflow_sha = ci_artifacts::validate_commit_sha(workflow_sha, "workflow SHA")?;
-        if repository != "pumni/Sky-Auto-Player"
-            || self.repository != repository
-            || self.source_sha != source_sha
-            || self.source_sha != workflow_sha
-            || self.run_id != run_id
-            || self.run_attempt != run_attempt
+        let (source_sha, _workflow_sha) = expected.validate()?;
+        validate_run_id(&self.run_id)?;
+        validate_run_attempt(self.run_attempt)?;
+        if self.repository != expected.repository
+            || !self.source_sha.eq_ignore_ascii_case(&source_sha)
+            || self.run_id != expected.run_id
+            || self.run_attempt != expected.run_attempt
             || self.event_name != "workflow_dispatch"
             || self.reference != "refs/heads/main"
             || self.workflow_ref != RELEASE_WORKFLOW_REF
@@ -104,16 +160,13 @@ impl WorkflowIdentity {
                     .into(),
             );
         }
-        validate_run_id(&self.run_id)?;
         Ok(())
     }
 }
 
 pub(crate) fn artifact_name(run_id: &str, run_attempt: u32) -> Result<String> {
     validate_run_id(run_id)?;
-    if run_attempt == 0 || run_attempt > 100 {
-        return Err("release run attempt is outside the supported bound".into());
-    }
+    validate_run_attempt(run_attempt)?;
     Ok(format!("v4-unsigned-{run_id}-{run_attempt}"))
 }
 
@@ -123,20 +176,7 @@ pub(crate) fn create_unsigned_handoff(
     identity: &ExpectedHandoffIdentity<'_>,
 ) -> Result<UnsignedArtifactManifest> {
     ci_artifacts::validate_semver(identity.version, "unsigned installer version")?;
-    let source_sha = ci_artifacts::validate_commit_sha(identity.source_sha, "unsigned source SHA")?;
-    let workflow_sha = ci_artifacts::validate_commit_sha(identity.workflow_sha, "workflow SHA")?;
-    if source_sha != workflow_sha {
-        return Err("unsigned handoff workflow and source SHAs differ".into());
-    }
-    if identity.repository != "pumni/Sky-Auto-Player" {
-        return Err(
-            "unsigned handoff repository differs from the canonical release repository".into(),
-        );
-    }
-    validate_run_id(identity.run_id)?;
-    if identity.run_attempt == 0 || identity.run_attempt > 100 {
-        return Err("release run attempt is outside the supported bound".into());
-    }
+    let (source_sha, workflow_sha) = identity.run_identity().validate()?;
     let installer_name = release_metadata::canonical_installer_name(identity.version);
     let metadata = ci_artifacts::require_regular_file(installer, "unsigned NSIS installer")?;
     if metadata.len() == 0 || metadata.len() > MAX_INSTALLER_BYTES {
@@ -176,14 +216,7 @@ pub(crate) fn validate_unsigned_handoff(
     expected: &ExpectedHandoffIdentity<'_>,
     job: &WorkflowIdentity,
 ) -> Result<(UnsignedArtifactManifest, PathBuf)> {
-    job.validate_release_context(
-        expected.repository,
-        expected.source_sha,
-        expected.workflow_sha,
-        expected.run_id,
-        expected.run_attempt,
-        "sign_qualify",
-    )?;
+    job.validate_release_context(&expected.run_identity(), "sign_qualify")?;
     let head = repo::git_head(root, true)?;
     if !head.eq_ignore_ascii_case(expected.source_sha) {
         return Err("signer checkout HEAD is not the exact clean release source SHA".into());
@@ -204,12 +237,10 @@ pub(crate) fn validate_manifest_identity(
     manifest: &UnsignedArtifactManifest,
     expected: &ExpectedHandoffIdentity<'_>,
 ) -> Result<()> {
-    let source_sha = ci_artifacts::validate_commit_sha(expected.source_sha, "release source SHA")?;
-    let workflow_sha = ci_artifacts::validate_commit_sha(expected.workflow_sha, "workflow SHA")?;
+    let (source_sha, workflow_sha) = expected.run_identity().validate()?;
     ci_artifacts::validate_semver(expected.version, "release version")?;
     let expected_installer = release_metadata::canonical_installer_name(expected.version);
     if manifest.schema_version != 3
-        || expected.repository != "pumni/Sky-Auto-Player"
         || manifest.repository != expected.repository
         || manifest.source_sha != source_sha
         || manifest.workflow_sha != workflow_sha
@@ -268,6 +299,13 @@ fn write_manifest(path: &Path, manifest: &UnsignedArtifactManifest) -> Result<()
 fn validate_run_id(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > 20 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err("release run ID must contain 1 to 20 decimal digits".into());
+    }
+    Ok(())
+}
+
+fn validate_run_attempt(attempt: u32) -> Result<()> {
+    if attempt == 0 || attempt > 100 {
+        return Err("release run attempt is outside the supported bound".into());
     }
     Ok(())
 }
@@ -414,15 +452,16 @@ mod tests {
             workflow_ref: RELEASE_WORKFLOW_REF.to_owned(),
             job: "sign_qualify".to_owned(),
         };
+        let sha = "a".repeat(40);
+        let expected = RunIdentity {
+            repository: "pumni/Sky-Auto-Player",
+            source_sha: &sha,
+            workflow_sha: &sha,
+            run_id: "123456",
+            run_attempt: 2,
+        };
         valid
-            .validate_release_context(
-                "pumni/Sky-Auto-Player",
-                &"a".repeat(40),
-                &"a".repeat(40),
-                "123456",
-                2,
-                "sign_qualify",
-            )
+            .validate_release_context(&expected, "sign_qualify")
             .expect("canonical job identity");
         for invalid in [
             WorkflowIdentity {
@@ -445,14 +484,7 @@ mod tests {
         ] {
             assert!(
                 invalid
-                    .validate_release_context(
-                        "pumni/Sky-Auto-Player",
-                        &"a".repeat(40),
-                        &"a".repeat(40),
-                        "123456",
-                        2,
-                        "sign_qualify",
-                    )
+                    .validate_release_context(&expected, "sign_qualify")
                     .is_err()
             );
         }

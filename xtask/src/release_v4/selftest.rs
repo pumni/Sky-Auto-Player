@@ -1040,21 +1040,23 @@ pub(super) fn metadata_token_probe_rejects_wrong_repository_state() -> Result<()
 
 pub(super) fn mock_pr_merge_sha_does_not_break_release_or_owned_cleanup() -> Result<()> {
     let (root, options, context, manifest) = fixture()?;
-    let runtime = RuntimeIdentity::from_values(
-        Some(context.workflow_sha.clone()),
+    let runtime = release_handoff::WorkflowIdentity::from_values(
         Some(context.repository.clone()),
+        Some(context.workflow_sha.clone()),
         Some(context.run_id.clone()),
         Some(context.run_attempt.to_string()),
         Some("workflow_dispatch".to_owned()),
         Some("refs/heads/main".to_owned()),
-        Some(RELEASE_WORKFLOW_REF.to_owned()),
+        Some(release_handoff::RELEASE_WORKFLOW_REF.to_owned()),
+        Some("publish".to_owned()),
     )?;
-    let pr_merge_runtime = RuntimeIdentity {
-        github_sha: "0".repeat(40),
+    let pr_merge_runtime = release_handoff::WorkflowIdentity {
+        source_sha: "0".repeat(40),
         ..runtime
     };
     assert!(
-        validate_runtime_identity(&context, Some(&context.workflow_sha), &pr_merge_runtime,)
+        pr_merge_runtime
+            .validate_release_context(&context.run_identity(), "publish")
             .is_err()
     );
     validate_context(&root, &options, &context)?;
@@ -1342,64 +1344,104 @@ pub(super) fn workflow_run_identity_fails_closed() -> Result<()> {
 }
 
 fn runtime_identity_fails_closed_without_exact_workflow_context() -> Result<()> {
-    let (_, options, context, _) = fixture()?;
+    let (root, options, context, _) = fixture()?;
     let alternate_run_id = format!("{}0", context.run_id);
-    let alternate_attempt = if context.run_attempt == 1 { "2" } else { "1" };
-    let valid = RuntimeIdentity::from_values(
-        Some(context.workflow_sha.clone()),
+    let alternate_attempt = if context.run_attempt == 1 { 2 } else { 1 };
+    let valid = release_handoff::WorkflowIdentity::from_values(
         Some(context.repository.clone()),
+        Some(context.workflow_sha.clone()),
         Some(context.run_id.clone()),
         Some(context.run_attempt.to_string()),
         Some("workflow_dispatch".to_owned()),
         Some("refs/heads/main".to_owned()),
-        Some(RELEASE_WORKFLOW_REF.to_owned()),
+        Some(release_handoff::RELEASE_WORKFLOW_REF.to_owned()),
+        Some("prepare".to_owned()),
     )?;
-    assert!(validate_runtime_identity(&context, Some(&context.workflow_sha), &valid).is_ok());
-    assert!(validate_runtime_identity(&context, None, &valid).is_err());
+    valid.validate_release_context(&context.run_identity(), "prepare")?;
     assert!(
-        RuntimeIdentity::from_values(
-            None,
+        valid
+            .validate_release_context(&context.run_identity(), "publish")
+            .is_err()
+    );
+    let wrong_workflow_sha_options = Options {
+        workflow_sha: Some("0".repeat(40)),
+        ..options.clone()
+    };
+    assert!(validate_context(&root, &wrong_workflow_sha_options, &context).is_err());
+    for bad_attempt in [
+        None,
+        Some("0".to_owned()),
+        Some("101".to_owned()),
+        Some("abc".to_owned()),
+    ] {
+        assert!(
+            release_handoff::WorkflowIdentity::from_values(
+                Some(context.repository.clone()),
+                Some(context.workflow_sha.clone()),
+                Some(context.run_id.clone()),
+                bad_attempt,
+                Some("workflow_dispatch".to_owned()),
+                Some("refs/heads/main".to_owned()),
+                Some(release_handoff::RELEASE_WORKFLOW_REF.to_owned()),
+                Some("prepare".to_owned()),
+            )
+            .is_err()
+        );
+    }
+    assert!(
+        release_handoff::WorkflowIdentity::from_values(
             Some(context.repository.clone()),
+            None,
             Some(context.run_id.clone()),
             Some(context.run_attempt.to_string()),
             Some("workflow_dispatch".to_owned()),
             Some("refs/heads/main".to_owned()),
-            Some(RELEASE_WORKFLOW_REF.to_owned()),
+            Some(release_handoff::RELEASE_WORKFLOW_REF.to_owned()),
+            Some("prepare".to_owned()),
         )
         .is_err()
     );
     for invalid in [
-        RuntimeIdentity {
-            github_sha: "f".repeat(40),
+        release_handoff::WorkflowIdentity {
+            source_sha: "f".repeat(40),
             ..valid.clone()
         },
-        RuntimeIdentity {
-            github_repository: "attacker/other".to_owned(),
+        release_handoff::WorkflowIdentity {
+            repository: "attacker/other".to_owned(),
             ..valid.clone()
         },
-        RuntimeIdentity {
-            github_run_id: alternate_run_id,
+        release_handoff::WorkflowIdentity {
+            run_id: alternate_run_id,
             ..valid.clone()
         },
-        RuntimeIdentity {
-            github_run_attempt: alternate_attempt.to_owned(),
+        release_handoff::WorkflowIdentity {
+            run_attempt: alternate_attempt,
             ..valid.clone()
         },
-        RuntimeIdentity {
-            github_event_name: "push".to_owned(),
+        release_handoff::WorkflowIdentity {
+            event_name: "push".to_owned(),
             ..valid.clone()
         },
-        RuntimeIdentity {
-            github_ref: "refs/heads/feature".to_owned(),
+        release_handoff::WorkflowIdentity {
+            reference: "refs/heads/feature".to_owned(),
             ..valid.clone()
         },
-        RuntimeIdentity {
-            github_workflow_ref: format!("{RELEASE_WORKFLOW_REF}@refs/heads/feature"),
+        release_handoff::WorkflowIdentity {
+            workflow_ref: format!(
+                "{}@refs/heads/feature",
+                release_handoff::RELEASE_WORKFLOW_REF
+            ),
+            ..valid.clone()
+        },
+        release_handoff::WorkflowIdentity {
+            job: "sign_qualify".to_owned(),
             ..valid.clone()
         },
     ] {
         assert!(
-            validate_runtime_identity(&context, Some(&context.workflow_sha), &invalid).is_err()
+            invalid
+                .validate_release_context(&context.run_identity(), "prepare")
+                .is_err()
         );
     }
     let _ = fs::remove_dir_all(&options.state_root);
@@ -1449,6 +1491,13 @@ pub(super) struct FakeTransport {
     pub(super) raw_metadata_files: std::collections::BTreeMap<String, Vec<u8>>,
     pub(super) workflow_runs: std::collections::BTreeMap<String, Value>,
     pub(super) workflow_jobs: std::collections::BTreeMap<(String, u32), Vec<Value>>,
+    pub(super) release_workflows: std::collections::BTreeMap<String, String>,
+    pub(super) stable_contents_gets: usize,
+    pub(super) beta_contents_gets: usize,
+    pub(super) raw_stable_gets: usize,
+    pub(super) stable_override_on_fourth_get: Option<(Vec<u8>, String)>,
+    pub(super) beta_override_on_third_get: Option<Vec<u8>>,
+    pub(super) raw_stable_override_on_third_get: Option<Vec<u8>>,
 }
 
 impl FakeTransport {
@@ -1503,6 +1552,25 @@ impl Transport for FakeTransport {
             let id = path.split('?').next().unwrap_or_default();
             return Ok(self.workflow_runs.get(id).cloned());
         }
+        if method == "GET"
+            && endpoint.starts_with(
+                "repos/pumni/Sky-Auto-Player/contents/.github/workflows/release-v4.yml?ref=",
+            )
+        {
+            let reference = endpoint
+                .strip_prefix(
+                    "repos/pumni/Sky-Auto-Player/contents/.github/workflows/release-v4.yml?ref=",
+                )
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            return Ok(self.release_workflows.get(&reference).map(|workflow| {
+                json!({
+                    "encoding": "base64",
+                    "content": base64::engine::general_purpose::STANDARD.encode(workflow),
+                    "sha": "e".repeat(40),
+                })
+            }));
+        }
         if method == "GET" && endpoint == "repos/pumni/Sky-Auto-Player" {
             let target = if self.bad_metadata_target {
                 "pumni/Other-Repository"
@@ -1549,6 +1617,29 @@ impl Transport for FakeTransport {
             }
             match method {
                 "GET" => {
+                    if channel == "stable" {
+                        self.stable_contents_gets += 1;
+                        if self.stable_contents_gets == 4
+                            && let Some((bytes, sha)) = self.stable_override_on_fourth_get.take()
+                        {
+                            return Ok(Some(json!({
+                                "encoding": "base64",
+                                "content": base64::engine::general_purpose::STANDARD.encode(bytes),
+                                "sha": sha,
+                            })));
+                        }
+                    } else if channel == "beta" {
+                        self.beta_contents_gets += 1;
+                        if self.beta_contents_gets == 3
+                            && let Some(bytes) = self.beta_override_on_third_get.take()
+                        {
+                            return Ok(Some(json!({
+                                "encoding": "base64",
+                                "content": base64::engine::general_purpose::STANDARD.encode(bytes),
+                                "sha": "c".repeat(40),
+                            })));
+                        }
+                    }
                     if self.bad_channel_metadata.as_deref() == Some(channel) {
                         return Ok(Some(json!({
                             "encoding":"base64",
@@ -1557,7 +1648,8 @@ impl Transport for FakeTransport {
                         })));
                     }
                     return Ok(self.metadata_files.get(channel).map(|bytes| {
-                        json!({"encoding":"base64","content":base64::engine::general_purpose::STANDARD.encode(bytes),"sha":"c".repeat(40)})
+                        // Synthetic content-derived blob identity; not a Git SHA-1 implementation.
+                        json!({"encoding":"base64","content":base64::engine::general_purpose::STANDARD.encode(bytes),"sha": &sha256_hex(bytes)[..40]})
                     }));
                 }
                 "PUT" => {
@@ -1569,6 +1661,26 @@ impl Transport for FakeTransport {
                         }));
                     }
                     let payload = body.ok_or("fake metadata PUT body missing")?;
+                    if endpoint
+                        != format!(
+                            "repos/pumni/Sky-Auto-Player/contents/channels/{channel}/latest.json"
+                        )
+                        || payload["branch"] != "release-metadata"
+                    {
+                        return Err("fake metadata PUT target is not canonical".into());
+                    }
+                    let expected_sha = self
+                        .metadata_files
+                        .get(channel)
+                        .map(|bytes| sha256_hex(bytes)[..40].to_owned());
+                    if payload["sha"].as_str() != expected_sha.as_deref()
+                        || (expected_sha.is_none() && payload.get("sha").is_some())
+                    {
+                        return Err(Box::new(HttpFailure {
+                            status: Some(409),
+                            detail: "injected metadata CAS conflict".to_owned(),
+                        }));
+                    }
                     let encoded = payload["content"]
                         .as_str()
                         .ok_or("fake metadata PUT content missing")?;
@@ -1766,6 +1878,14 @@ impl Transport for FakeTransport {
             .next()
             .and_then(|value| value.strip_suffix("/latest.json"))
             .ok_or("fake raw metadata URL was not canonical")?;
+        if channel == "stable" {
+            self.raw_stable_gets += 1;
+            if self.raw_stable_gets == 3
+                && let Some(bytes) = self.raw_stable_override_on_third_get.take()
+            {
+                return Ok(Some(bytes));
+            }
+        }
         Ok(self.raw_metadata_files.get(channel).cloned())
     }
 }

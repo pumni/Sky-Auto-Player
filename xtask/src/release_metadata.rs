@@ -122,8 +122,7 @@ pub(crate) fn generate_bytes(
 }
 
 pub fn validate(channel: Channel, metadata_path: &Path) -> Result<()> {
-    let metadata: TauriMetadata = serde_json::from_slice(&fs::read(metadata_path)?)?;
-    validate_metadata(&metadata, channel)?;
+    let metadata = validate_bytes(channel, &fs::read(metadata_path)?)?;
     println!(
         "[xtask] v4 {} metadata: PASS (v{}, destination {})",
         channel_name(channel),
@@ -131,6 +130,12 @@ pub fn validate(channel: Channel, metadata_path: &Path) -> Result<()> {
         channel.metadata_path()
     );
     Ok(())
+}
+
+pub(crate) fn validate_bytes(channel: Channel, bytes: &[u8]) -> Result<TauriMetadata> {
+    let metadata: TauriMetadata = serde_json::from_slice(bytes)?;
+    validate_metadata(&metadata, channel)?;
+    Ok(metadata)
 }
 
 pub fn validate_monotonic(

@@ -606,7 +606,7 @@ fn main() {{
                 .env("GITHUB_RUN_ATTEMPT", "1")
                 .env("GITHUB_EVENT_NAME", "workflow_dispatch")
                 .env("GITHUB_REF", "refs/heads/main")
-                .env("GITHUB_WORKFLOW_REF", RELEASE_WORKFLOW_REF)
+                .env("GITHUB_WORKFLOW_REF", release_handoff::RELEASE_WORKFLOW_REF)
                 .env("GITHUB_JOB", job)
                 .env("V4_TAURI_UPDATER_PRIVATE_KEY", "synthetic-private-key")
                 .env(
@@ -655,6 +655,7 @@ fn metadata_recovery_auth_routes_reads_and_one_stable_put_to_separate_tokens() {
     for endpoint in [
         "repos/pumni/Sky-Auto-Player/actions/runs/7001",
         "repos/pumni/Sky-Auto-Player/actions/runs/7001/attempts/1/jobs",
+        "repos/pumni/Sky-Auto-Player/contents/.github/workflows/release-v4.yml?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "repos/pumni/Sky-Auto-Player/releases/latest",
         "repos/pumni/Sky-Auto-Player/releases/assets/42",
     ] {
@@ -1486,4 +1487,211 @@ fn main() {{
     let logged = fs::read_to_string(&gh_log).expect("read gh log");
     assert_eq!(logged.lines().count(), 3);
     assert!(logged.contains("--predicate-type https://spdx.dev/Document/v2.3"));
+}
+
+#[test]
+fn persisted_release_identity_rejects_field_drift_and_unknown_fields() {
+    let (root, options, context, manifest) = fixture().unwrap();
+    let _cleanup = TestDirectory(options.state_root.clone());
+    validate_context(&root, &options, &context).unwrap();
+    let state = selftest::fixture_state(&context);
+    validate_state(&state, &context).unwrap();
+    assert_eq!(manifest.release_identity(), context.release_identity());
+
+    for (field, value) in [
+        ("repository", json!("other/repository")),
+        ("source_sha", json!("0".repeat(40))),
+        ("workflow_sha", json!("0".repeat(40))),
+        ("run_id", json!("99999999999999999999")),
+        ("run_attempt", json!(101)),
+        ("version", json!("4.0.0")),
+        ("channel", json!("invalid-channel")),
+        ("tag", json!("v0.0.0")),
+    ] {
+        let mut state_json = serde_json::to_value(&state).unwrap();
+        state_json[field] = value.clone();
+        let altered_state: ReleaseState = serde_json::from_value(state_json).unwrap();
+        assert!(validate_state(&altered_state, &context).is_err(), "{field}");
+
+        let mut manifest_json = serde_json::to_value(&manifest).unwrap();
+        manifest_json[field] = value;
+        let altered_manifest: CandidateManifest = serde_json::from_value(manifest_json).unwrap();
+        write_json_atomic(
+            &options.state_root.join("candidate-manifest.json"),
+            &altered_manifest,
+        )
+        .unwrap();
+        let error =
+            read_manifest_with_updater_key_id(&root, &options, &context, "19AABD2E7838818C")
+                .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("candidate manifest release identity"),
+            "{field}: {error}"
+        );
+    }
+
+    let mut altered_context = context.clone();
+    altered_context.source_sha = context.source_sha.to_ascii_uppercase();
+    assert_ne!(altered_context.source_sha, context.source_sha);
+    assert!(validate_context(&root, &options, &altered_context).is_err());
+    altered_context = context.clone();
+    altered_context.workflow_sha = context.workflow_sha.to_ascii_uppercase();
+    assert!(validate_context(&root, &options, &altered_context).is_err());
+
+    let mut context_json = serde_json::to_value(&context).unwrap();
+    context_json["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<Context>(context_json).is_err());
+    let mut manifest_json = serde_json::to_value(&manifest).unwrap();
+    manifest_json["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<CandidateManifest>(manifest_json).is_err());
+    let mut state_json = serde_json::to_value(&state).unwrap();
+    state_json["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<ReleaseState>(state_json).is_err());
+    let _ = fs::remove_dir_all(&options.state_root);
+}
+
+#[test]
+fn promote_metadata_rejects_uncommitted_timeout_same_version_regression_and_preserves_other_channel()
+ {
+    let (root, options, context, manifest) = selftest::fixture().unwrap();
+    let mut github = FakeTransport::new();
+    github.latest = fake_release(11, "v4.1.4", "b".repeat(40), false, false, true);
+    let (other_channel, other_version) = if context.channel == "stable" {
+        ("beta", "4.8.0-beta.1")
+    } else {
+        ("stable", "4.1.4")
+    };
+    let other_bytes = release_metadata::generate_bytes(
+        release_metadata::Channel::parse(other_channel).unwrap(),
+        other_version,
+        "other channel",
+        "2026-01-01T00:00:00Z",
+        release_metadata::WINDOWS_PLATFORM,
+        &release_metadata::canonical_asset_url(other_version),
+        "c2ln",
+    )
+    .unwrap();
+    github
+        .metadata_files
+        .insert(other_channel.to_owned(), other_bytes.clone());
+    selftest::prepare_publish_fixture(&options, &context, &manifest, &github.latest).unwrap();
+    publish_release_with_mock_verifier(&root, &options, &mut github).unwrap();
+
+    github.fail_metadata_put_without_write = true;
+    let error = promote_metadata(&root, &options, &mut github)
+        .expect_err("uncommitted lost PUT must fail closed without blind retry");
+    assert!(error.to_string().contains("no retry was issued"), "{error}");
+    assert_eq!(
+        github
+            .events
+            .iter()
+            .filter(|event| event.starts_with("PUT repos/pumni/Sky-Auto-Player/contents/channels/"))
+            .count(),
+        1
+    );
+    let state: ReleaseState = read_json(&options.state_root.join("release-state.json")).unwrap();
+    assert!(state.promoted_at.is_none());
+    assert_eq!(github.metadata_files.get(other_channel), Some(&other_bytes));
+
+    let same_version_different_notes = release_metadata::generate_bytes(
+        release_metadata::Channel::parse(&context.channel).unwrap(),
+        &context.version,
+        "different notes",
+        "2026-01-01T00:00:00Z",
+        release_metadata::WINDOWS_PLATFORM,
+        &release_metadata::canonical_asset_url(&context.version),
+        "c2ln",
+    )
+    .unwrap();
+    github
+        .metadata_files
+        .insert(context.channel.clone(), same_version_different_notes);
+    let put_count_before = github
+        .events
+        .iter()
+        .filter(|event| event.starts_with("PUT "))
+        .count();
+    let error = promote_metadata(&root, &options, &mut github).unwrap_err();
+    assert!(
+        error.to_string().contains("must strictly increase SemVer"),
+        "{error}"
+    );
+    assert_eq!(
+        github
+            .events
+            .iter()
+            .filter(|event| event.starts_with("PUT "))
+            .count(),
+        put_count_before
+    );
+    assert_eq!(github.metadata_files.get(other_channel), Some(&other_bytes));
+    let _ = fs::remove_dir_all(&options.state_root);
+}
+
+#[test]
+fn shared_metadata_put_enforces_cas_and_channel_before_mutation() {
+    let mut github = FakeTransport::new();
+    let stable = |version: &str| {
+        release_metadata::generate_bytes(
+            release_metadata::Channel::Stable,
+            version,
+            "fixture",
+            "2026-01-01T00:00:00Z",
+            release_metadata::WINDOWS_PLATFORM,
+            &release_metadata::canonical_asset_url(version),
+            "c2ln",
+        )
+        .unwrap()
+    };
+    let old = stable("4.1.4");
+    let concurrent = stable("4.2.0");
+    let candidate = stable("4.3.0");
+    github.metadata_files.insert("stable".to_owned(), old);
+    let snapshot = read_channel_metadata(&mut github, "stable")
+        .unwrap()
+        .unwrap();
+    github
+        .metadata_files
+        .insert("stable".to_owned(), concurrent.clone());
+    let error = put_metadata_with_reconciliation(
+        &mut github,
+        "stable",
+        &candidate,
+        Some(&snapshot.blob_sha),
+        "fixture",
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("no retry was issued"), "{error}");
+    assert_eq!(github.metadata_files.get("stable"), Some(&concurrent));
+    let put_count = github
+        .events
+        .iter()
+        .filter(|event| event.starts_with("PUT "))
+        .count();
+    assert_eq!(put_count, 1);
+    assert!(
+        put_metadata_with_reconciliation(&mut github, "beta", &candidate, None, "fixture").is_err()
+    );
+    assert_eq!(
+        github
+            .events
+            .iter()
+            .filter(|event| event.starts_with("PUT "))
+            .count(),
+        put_count
+    );
+    let fresh = read_channel_metadata(&mut github, "stable")
+        .unwrap()
+        .unwrap();
+    put_metadata_with_reconciliation(
+        &mut github,
+        "stable",
+        &candidate,
+        Some(&fresh.blob_sha),
+        "fixture",
+    )
+    .unwrap();
+    assert_eq!(github.metadata_files.get("stable"), Some(&candidate));
 }

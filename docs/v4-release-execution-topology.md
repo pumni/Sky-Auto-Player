@@ -231,8 +231,16 @@ artifact and SHA-256; the artifact contains the proposed metadata bytes for oper
 The plan run's complete job inventory is exactly `Validate operator dispatch=success`, `Verify
 immutable release and publish read-only plan=success`, and `Protected metadata-only apply=skipped`;
 all are completed records bound to that run ID, head SHA, and attempt. Duplicate, extra, missing,
-or changed records are rejected. Every job in the original release attempt through `publish` must
-have completed successfully. A failed overall
+or changed records are rejected. Rust derives the expected release job inventory strictly from
+`.github/workflows/release-v4.yml` at the release's exact verified `source_sha`: current ten-job
+releases require all eight prepublish jobs (including `Fresh Rust workspace security proof / Rust
+workspace security` and `Fresh Tauri desktop dependency security proof / OSV security scan`, whose
+`<caller> / <callee>` display names are inferred from caller/callee workflow definitions and
+observed CI API formatting on run `48569288136` pending a live ten-job production release run) and
+the narrow source-bound caller inputs (`source_sha: ${{ github.sha }}`, `ecosystem: desktop`,
+`require_main: true`) to complete successfully, while historical eight-job releases retain their exact
+six-prepublish-job contract. Missing new security scans on a ten-job release commit never downgrade to
+the historical inventory, and unknown or partial workflow topologies fail closed. A failed overall
 release workflow is eligible only when `metadata_promote` failed or timed out after successful
 publication and `final_verify` was skipped. Failed or cancelled publication, other failed jobs,
 missing jobs, and ambiguous attempts are rejected. Apply downloads the artifact from the selected
@@ -247,7 +255,11 @@ GitHub state and requires the reviewed hash to match. It checks GitHub Latest, s
 again at the write boundary, and issues at most one Contents API `PUT` for
 `channels/stable/latest.json`. It then verifies exact readback, unchanged beta state and GitHub
 Latest, and raw stable endpoint convergence. Unknown outcomes are reconciled by read-only GETs and
-never retried as a second mutation. No updater private key or passphrase is used.
+never retried as a second mutation. Normal release promotion and recovery share the bounded
+Contents read, channel metadata validation, one-shot CAS payload, ambiguous-outcome reconciliation
+and exact-byte readback implementation. Eligibility, authorization, recovery plan approval,
+Latest/snapshot checks and state transitions remain separate. No updater private key or passphrase
+is used in recovery.
 
 GitHub Latest advances at immutable release publication; stable metadata is a separate later
 write, so a temporary Latest-to-stable mismatch is inherent. The normal release workflow and the

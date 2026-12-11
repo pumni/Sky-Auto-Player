@@ -8,7 +8,7 @@ mod release_runner;
 mod rust_toolchain;
 mod tauri_metadata;
 mod trust;
-mod workflow;
+pub(crate) mod workflow;
 
 use crate::{Result, audits, branding, builtin_catalog, process, repo, supply_chain, tauri_bundle};
 use serde::Serialize;
