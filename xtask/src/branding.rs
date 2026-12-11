@@ -555,20 +555,6 @@ mod tests {
     }
 
     #[test]
-    fn desktop_titlebar_svg_branding_passes_validation() {
-        let root = crate::repo::root();
-        let titlebar =
-            fs::read_to_string(root.join("apps/desktop/src/components/chrome/AppTitleBar.tsx"))
-                .expect("titlebar component");
-        validate_desktop_titlebar_brand(
-            &titlebar,
-            &root.join("apps/desktop/src/assets/brand"),
-            &root.join("branding"),
-        )
-        .expect("titlebar branding");
-    }
-
-    #[test]
     fn desktop_titlebar_svg_branding_rejects_missing_assets() {
         let root = crate::repo::root();
         let titlebar_missing_dark = "import brandMarkDarkUrl from '../../assets/brand/other.svg';\nimport brandMarkLightUrl from '../../assets/brand/mark-mono-dark.svg';";

@@ -34,40 +34,22 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
     if static_job.matches(FULL_STATIC_CHECK).count() != 1 || release.contains(FULL_STATIC_CHECK) {
         return Err("the independent static check must run exactly once".to_owned());
     }
-    let static_rust_tests = workflow_step_blocks(static_job)
-        .into_iter()
-        .find(|(name, _)| name == "Run Rust-native CI, candidate, bridge, and release self-tests")
-        .map(|(_, block)| block)
-        .ok_or_else(|| "static is missing the Rust-native test suite".to_owned())?;
     const FULL_XTASK_TESTS: &str = "cargo test --locked --manifest-path xtask/Cargo.toml";
-    let default_xtask_command = format!("run: {FULL_XTASK_TESTS}");
-    if !static_rust_tests
-        .lines()
-        .any(|line| line.trim() == default_xtask_command)
-    {
+    let has_enabled_xtask_test_step =
+        workflow_step_blocks(static_job)
+            .into_iter()
+            .any(|(_, block)| {
+                let runs_xtask_tests = block
+                    .lines()
+                    .any(|line| line.trim() == format!("run: {FULL_XTASK_TESTS}"));
+                let conditional = block.lines().any(|line| line.trim().starts_with("if:"));
+                let continues_on_error = block
+                    .lines()
+                    .any(|line| line.trim().starts_with("continue-on-error:"));
+                runs_xtask_tests && !conditional && !continues_on_error
+            });
+    if !has_enabled_xtask_test_step {
         return Err("static is missing the default xtask test suite".to_owned());
-    }
-    let linux_runtime = jobs
-        .iter()
-        .find(|(id, _)| id == "linux_process_runtime")
-        .map(|(_, block)| block)
-        .ok_or_else(|| "CI is missing the Linux process runtime job".to_owned())?;
-    let linux_rust_tests = workflow_step_blocks(linux_runtime)
-        .into_iter()
-        .find(|(name, _)| name == "Run Rust tests on Linux")
-        .map(|(_, block)| block)
-        .ok_or_else(|| "Linux process runtime is missing its fallback Rust tests".to_owned())?;
-    if !linux_rust_tests
-        .lines()
-        .any(|line| line.trim() == "if: needs.changes.outputs.static_required != 'true'")
-        || !linux_rust_tests
-            .lines()
-            .any(|line| line.trim() == default_xtask_command)
-    {
-        return Err(
-            "Linux process runtime must retain xtask tests when the static suite is not selected"
-                .to_owned(),
-        );
     }
     for marker in [
         "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e",
@@ -1245,7 +1227,7 @@ jobs:
   static:
     needs: changes
     steps:
-      - name: Run Rust-native CI, candidate, bridge, and release self-tests
+      - name: Static tests
         run: cargo test --locked --manifest-path xtask/Cargo.toml
       - run: cargo xtask check static --skip-supply-chain
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
@@ -1278,9 +1260,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.release_required == 'true'
     steps:
-      - name: Run Rust tests on Linux
-        if: needs.changes.outputs.static_required != 'true'
-        run: cargo test --locked --manifest-path xtask/Cargo.toml
+      - name: Build non-test Linux release binary
+        run: cargo build --locked --manifest-path xtask/Cargo.toml --release
+      - name: Exercise production subprocess and recovery transports with fake CLIs
+        run: timeout --signal=TERM --kill-after=10s 5m target/release/xtask ci linux-process-smoke
   status:
     if: always()
     needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]
@@ -1310,12 +1293,18 @@ jobs:
             "cargo test --locked --manifest-path xtask/Cargo.toml --lib\n",
         );
         assert!(v4_release_contract_ci_wiring(&missing_static_suite).is_err());
-        let missing_linux_fallback = replace_all_fixture(
+        let static_suite_disabled = replace_all_fixture(
             &source,
-            "if: needs.changes.outputs.static_required != 'true'",
-            "if: always()",
+            "        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
+            "        if: false\n        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
         );
-        assert!(v4_release_contract_ci_wiring(&missing_linux_fallback).is_err());
+        assert!(v4_release_contract_ci_wiring(&static_suite_disabled).is_err());
+        let static_suite_ignored_failure = replace_all_fixture(
+            &source,
+            "        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
+            "        continue-on-error: true\n        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
+        );
+        assert!(v4_release_contract_ci_wiring(&static_suite_ignored_failure).is_err());
         let no_static = replace_all_fixture(
             &source,
             "cargo xtask check static --skip-supply-chain",

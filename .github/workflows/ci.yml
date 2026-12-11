@@ -540,10 +540,6 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.event_name != 'pull_request' }}
 
-      - name: Run Rust tests on Linux
-        if: needs.changes.outputs.static_required != 'true'
-        run: cargo test --locked --manifest-path xtask/Cargo.toml
-
       - name: Build non-test Linux release binary
         run: cargo build --locked --manifest-path xtask/Cargo.toml --release
 

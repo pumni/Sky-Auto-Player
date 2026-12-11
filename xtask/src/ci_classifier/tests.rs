@@ -501,6 +501,31 @@ fn matches_positive_and_union_classifier_matrix() {
         &["updater_required"],
     );
 
+    let release_only = classify_paths([".github/workflows/release-v4.yml".to_owned()]);
+    assert_lanes(
+        &release_only,
+        &[
+            "release_required",
+            "signing_proof_required",
+            "site_security_required",
+        ],
+    );
+    assert_static(&release_only, true);
+    let mixed_release = classify_paths([
+        ".github/workflows/release-v4.yml".to_owned(),
+        "apps/website/src/pages/index.astro".to_owned(),
+    ]);
+    assert_lanes(
+        &mixed_release,
+        &[
+            "release_required",
+            "signing_proof_required",
+            "site_security_required",
+            "site_required",
+        ],
+    );
+    assert_static(&mixed_release, true);
+
     let nsis_owner = classify_paths(["xtask/src/nsis_harness.rs".to_owned()]);
     assert_lanes(
         &nsis_owner,
@@ -726,6 +751,38 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
             &["updater_required"],
         ),
         (
+            "scripts/ci_metrics.mjs",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+            ],
+        ),
+        (
+            "scripts/ci_metrics.test.mjs",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+            ],
+        ),
+        (
+            "scripts/ci_job_timing.ps1",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+            ],
+        ),
+        (
+            "scripts/ci_require_windows_tools.ps1",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+            ],
+        ),
+        (
             "scripts/sign_v4_authenticode.ps1",
             &[
                 "package_required",
@@ -753,6 +810,14 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
     for (path, expected) in cases {
         let classification = classify_paths([(*path).to_owned()]);
         assert_lanes(&classification, expected);
+    }
+    for path in [
+        "scripts/ci_metrics.mjs",
+        "scripts/ci_metrics.test.mjs",
+        "scripts/ci_job_timing.ps1",
+        "scripts/ci_require_windows_tools.ps1",
+    ] {
+        assert_static(&classify_paths([path.to_owned()]), true);
     }
 
     let main_ui =
@@ -1018,12 +1083,12 @@ fn unknown_or_malformed_paths_fail_closed_and_workflow_dispatch_is_full() {
         "xtask/src/ci_classifier.rs",
         "xtask/src/ci.rs",
         "xtask/src/main.rs",
-        "scripts/ci_metrics.mjs",
         "scripts/ci_unknown_control.ps1",
         "scripts/test_ci_unknown_control.ps1",
     ] {
         let classification = classify_paths([path.to_owned()]);
         assert_lanes(&classification, &LANES);
+        assert_static(&classification, true);
         assert!(
             classification
                 .classification_reason
@@ -1034,12 +1099,26 @@ fn unknown_or_malformed_paths_fail_closed_and_workflow_dispatch_is_full() {
         &classify_paths(["scripts/test_v4_updater_private_key.ps1".to_owned()]),
         &["updater_required"],
     );
-    let control_plane_union = classify_paths([
+    let live_script_union = classify_paths([
         "scripts/ci_metrics.mjs".to_owned(),
         "apps/website/src/pages/index.astro".to_owned(),
     ]);
-    assert_lanes(&control_plane_union, &LANES);
-    assert_static(&control_plane_union, true);
+    assert_lanes(
+        &live_script_union,
+        &[
+            "rust_required",
+            "desktop_required",
+            "desktop_native_required",
+            "site_required",
+        ],
+    );
+    assert_static(&live_script_union, true);
+    let unknown_control_union = classify_paths([
+        "scripts/test_ci_unknown_control.ps1".to_owned(),
+        "apps/website/src/pages/index.astro".to_owned(),
+    ]);
+    assert_lanes(&unknown_control_union, &LANES);
+    assert_static(&unknown_control_union, true);
     let malformed = classify_paths(["apps/desktop/src/a\nfile.tsx".to_owned()]);
     assert_lanes(&malformed, &LANES);
     assert!(

@@ -82,7 +82,7 @@ const run = spawnSync(
   process.execPath,
   [
     resolve(desktopRoot, 'scripts/run-e2e.mjs'),
-    'tests/e2e/visual-evidence.spec.ts',
+    'visual-evidence.spec.ts',
     '--grep',
     'captures selected Graphite workspace evidence views on request',
     '--workers=1',
@@ -92,6 +92,7 @@ const run = spawnSync(
     stdio: 'inherit',
     env: {
       ...process.env,
+      PLAYWRIGHT_TEST_DIR: './tests/manual',
       GRAPHITE_WORKSPACE_CAPTURE: 'candidate',
       GRAPHITE_WORKSPACE_CAPTURE_VIEWS: [
         'populated',

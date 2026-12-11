@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { chooseSelectOption, palettes } from './testHelpers';
+import { chooseSelectOption, palettes } from '../e2e/testHelpers';
 
 const captureStage = process.env.GRAPHITE_WORKSPACE_CAPTURE;
 const requestedCaptureViews = process.env.GRAPHITE_WORKSPACE_CAPTURE_VIEWS?.split(',')
@@ -447,11 +447,6 @@ async function readWorkspaceGeometry(page: Page) {
     };
   }, workbenchPreferenceKey);
 }
-
-test.skip(
-  captureStage !== 'candidate',
-  'manual visual evidence capture; set GRAPHITE_WORKSPACE_CAPTURE=candidate',
-);
 
 test('captures selected Graphite workspace evidence views on request', async ({ page }) => {
   test.setTimeout(120_000);

@@ -115,13 +115,12 @@ artifact as a substitute for a dependency proof.
 ## Rust test execution across hosted jobs
 
 The Ubuntu `static` job runs the default xtask test suite from the repository
-root with the pinned Rust toolchain. The Ubuntu `linux_process_runtime` job has
-the same runner platform, command, working directory, default feature set, and
-test environment. It runs that suite only when `static_required` is false;
-when the static suite is selected, Linux runtime keeps its distinct release
-build and production subprocess/recovery smoke test. Both jobs remain selected
-and independently required by the aggregate gate when their selectors are
-true.
+root with the pinned Rust toolchain. A release selection always implies
+`static_required` in the classifier, including mixed and fail-closed full
+selections, so the Linux `linux_process_runtime` job does not repeat that
+suite. It keeps its distinct release build and production subprocess/recovery
+smoke test. Both jobs remain selected and independently required by the
+aggregate gate when their selectors are true.
 
 The Windows `release_contract` job keeps the release mock self-test, the
 private-key verifier regression, the complete default xtask suite, and the

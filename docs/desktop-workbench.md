@@ -378,15 +378,18 @@ pixel or prove Windows High Contrast or packaged WebView2 behavior.
   movement, the lazy Diagnostics mount, and close focus restoration.
 - `apps/desktop/src/components/workbench` unit tests plus `apps/desktop/tests/e2e/workbench-layout.spec.ts`,
   `apps/desktop/tests/e2e/workbench-resize.spec.ts`, `apps/desktop/tests/e2e/workbench-motion.spec.ts`,
-  and `apps/desktop/tests/e2e/workbench-state-regression.spec.ts` cover pane geometry, explicit
-  reversible pane transitions, interruption handling, focus/scroll preservation, pointer/keyboard
-  resize, focus/ARIA state, responsive topology, and preference v5 persistence.
+  cover pane geometry, explicit reversible pane transitions, interruption handling, focus/scroll
+  preservation, pointer/keyboard resize, focus/ARIA state, responsive topology, and preference v5
+  persistence. Cross-feature smoke assertions formerly grouped in a single regression test remain
+  in the focused library, playback, settings, and diagnostics browser tests.
 - `apps/desktop/tests/e2e/settings-diagnostics.spec.ts`,
   `apps/desktop/tests/e2e/theme-accessibility.spec.ts`,
   `apps/desktop/tests/e2e/update-modal-geometry.spec.ts`, and
-  `apps/desktop/tests/e2e/visual-evidence.spec.ts` cover modal accessibility, Diagnostics
+  `apps/desktop/tests/manual/visual-evidence.spec.ts` cover modal accessibility, Diagnostics
   truthfulness, all six palettes, Light and Graphite rendering, focus and semantic color roles,
-  forced-colors, reduced motion, update states, and representative visual states.
+  forced-colors, reduced motion, update states, and representative visual states. The manual
+  capture spec is excluded from routine Playwright discovery and remains available to the existing
+  ui:refresh provenance workflow.
 - Current Base UI focus-guard evidence and its negative controls are described in
   [`desktop-type-boundary.md`](desktop-type-boundary.md); the historical suite migration is indexed
   from [`HISTORY.md`](HISTORY.md).

@@ -525,6 +525,21 @@ fn classify_path(
         ]);
         return;
     }
+    if [
+        "scripts/ci_metrics.mjs",
+        "scripts/ci_metrics.test.mjs",
+        "scripts/ci_job_timing.ps1",
+        "scripts/ci_require_windows_tools.ps1",
+    ]
+    .contains(&path)
+    {
+        classification.add_many(&[
+            "rust_required",
+            "desktop_required",
+            "desktop_native_required",
+        ]);
+        return;
+    }
     if path.starts_with("scripts/ci_") || path.starts_with("scripts/test_ci_") {
         unknown.push(path.to_owned());
         return;

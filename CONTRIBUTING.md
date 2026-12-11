@@ -59,6 +59,9 @@ product/development toolchains.
 2. Iterate with focused tests and relevant format/lint. Demonstrate the
    production path for production behavior claims; explicitly bound simulation,
    browser and native evidence. See [playback verification](docs/playback-verification.md).
+   Keep tests tied to live behavior, compatibility, explicit invariants, or
+   actionable failures; use an independent expected result and the smallest
+   layer that exercises the contract.
 3. Run pinned local checks that cover the changed source and verify required
    hosted CI at the exact PR HEAD before claiming merge readiness. `check all`
    covers local static, Rust, and desktop groups; hosted security, platform,
@@ -76,7 +79,10 @@ product/development toolchains.
 6. Keep secrets and `.env` out of commits. Never bypass required CI or weaken
    security/release checks. Changes to assertions, goldens, skips and tolerances
    require independent behavioral justification. Turn repeatable failures into
-   regression tests or improvements to the owning tool.
+   regression tests or improvements to the owning tool. Remove replaced tests,
+   fixtures, callers, registrations, documentation and exceptions together;
+   retain a live assertion only when it protects a distinct contract or lacks
+   equivalent independent proof.
 
 ## Commits and license
 
