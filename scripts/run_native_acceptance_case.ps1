@@ -22,6 +22,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $sinkScript = Join-Path $root 'scripts\native_acceptance_sink.ps1'
+Import-Module -Name (Join-Path $PSScriptRoot 'native_case_preflight.psm1')
 $receiveOnlyObserverVersion = if ($QualificationProfile -eq 'Scheduler') {
     'scheduler-receiveonly-queue-v3-compat3'
 } else {
@@ -274,11 +275,9 @@ function Assert-PathOutsideRepository {
 }
 
 try {
+    Assert-NativeCasePreflight -Scenario $Scenario -SampleSeconds $SampleSeconds
     if (-not [Environment]::UserInteractive) {
         throw 'Windows is not interactive; refusing physical acceptance'
-    }
-    if ($SampleSeconds -and $Scenario -notin @('canonical-max-chord', 'dense-alternating', 'near-minimum-retrigger', 'mixed-up-down', 'long-idle', 'hol-interleaved')) {
-        throw '-SampleSeconds is valid only for canonical-max-chord, dense-alternating, near-minimum-retrigger, mixed-up-down, long-idle, and hol-interleaved'
     }
     if ($OutputRoot) {
         Assert-PathOutsideRepository ([System.IO.Path]::GetFullPath($OutputRoot)) 'native evidence output root'
@@ -346,10 +345,10 @@ try {
         sample_seconds = if ($SampleSeconds) { $SampleSeconds } else { $null }
         hol_stall_us = $HolStallUs
         hol_cycles = $HolCycles
-        expected_hold_us = [long][Math]::Ceiling(1000000.0 / $GameFps) * 2 + $TimingMarginUs
+        expected_hold_us = [long][Math]::Ceiling(1000000.0 / $GameFps) + $TimingMarginUs
         profile = 'production'
-        cargo_profile = 'legacy-checkout-release'
-        cargo_features = @()
+        cargo_profile = 'release'
+        cargo_features = @('real-input-acceptance')
         qpc_read_counting = $false
         observer_mode = if ($TimingObserverForQualification) { 'qualification-on' } else { 'off' }
         telemetry_mode = 'ring'

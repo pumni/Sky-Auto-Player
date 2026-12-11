@@ -3,8 +3,8 @@
 This is the current Windows runbook. It records current-source verification
 and the owners of native qualification. The current behavior contract is
 [playback-engine.md](playback-engine.md); security rules are in
-[SECURITY.md](../SECURITY.md). Browser tests and PlanOnly runs are not native
-timing or gameplay evidence.
+[SECURITY.md](../SECURITY.md). Browser tests and archived PlanOnly projections
+are not native timing or gameplay evidence.
 
 Production dispatch executes pure **Control A** for all Down, Up, and mixed
 actions over the onset-only chord plan with completion-anchored releases
@@ -17,17 +17,14 @@ physical SendInput remains **NOT RUN**.
 
 ## Dispatch 07 source-only closeout
 
-The experimental `NativeInputLifecycleV1` qualification profile is retired from
-the active script entries. Its reviewed implementation, temporary research
-documents, and sanitized Dispatch 06 projections are archived in
-[HISTORY.md](HISTORY.md) at immutable source `c8390ed8` and
-[Issue #708](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358855495).
-The Leader reviewed consistency of the 86 published PlanOnly preflight rows;
-they contain no native execution evidence. Native qualification remains
-**NOT RUN**, G3 remains **OPEN**, and source-only delivery does not establish
-merge readiness. Revision-bound qualification campaigns are indexed in
-[HISTORY.md](HISTORY.md#pr-718-rust-first-tooling-wp4-archive). The production
-worker cleanup contract is in [playback-engine.md](playback-engine.md).
+The closed Dispatch 07 source-only review and its non-native projections are
+archived at immutable source `c8390ed8` in
+[HISTORY.md](HISTORY.md) and [Issue #708](https://github.com/pumni/Sky-Auto-Player/issues/708#issuecomment-7358855495).
+Those revision-bound records do not describe a current qualification route or
+contain native execution evidence. Native qualification remains **NOT RUN**,
+G3 remains **OPEN**, and source-only delivery does not establish merge
+readiness. The production worker cleanup contract is in
+[playback-engine.md](playback-engine.md).
 
 ## PR #714 source closeout
 
@@ -85,6 +82,23 @@ PR HEAD. If pinned supply-chain tooling is unavailable, report the blocker and
 the exact partial scope. **check static --skip-supply-chain** does not satisfy
 or waive the supply-chain gate.
 
+### Clean Windows LF checkout
+
+`.gitattributes` pins the desktop and website text files to LF. An existing
+Windows worktree created before that rule was applied may still contain CRLF
+materializations even when the index and Git attributes are correct. Do not
+change global Git settings, mass-renormalize source, or force-refresh a dirty
+worktree to address a formatter result. Verify the attributes and use a new,
+unused short-path worktree at the exact source revision:
+
+    git check-attr text eol -- apps/desktop/biome.json apps/website/package.json
+    git -c core.autocrlf=false worktree add --detach <unused-short-path> <exact-sha>
+
+Run the owning checks there. Remove the disposable worktree with normal
+`git worktree remove <path>` after verifying the exact path; if Git or local
+command policy blocks cleanup, leave it in place and report the path. Do not
+use recursive deletion as a workaround.
+
 Interruptible cleanup retry backoff (`15`/`50`/`100` ms on the worker's
 `OwnedEvent`) is covered locally without physical `SendInput` by deterministic
 injected monotonic-clock/wait-seam tests (`sky_dispatch_win32` `cleanup_backoff`),
@@ -134,33 +148,37 @@ the website package:
     bun run test:unit
     Pop-Location
 
-## Revision-bound qualification campaigns
+## Archived qualification procedures
 
-The PlaybackCoreLifecycle V1/V2/V3 profiles and WP1, WP4A, WP4B,
-CompletionAnchoredPulseV1, ChordWidthPilot, and C0 procedures were bound to
-earlier source branches, lockfiles, and exact runner revisions. Their original
-campaign leaves are indexed in [HISTORY.md](HISTORY.md#pr-718-rust-first-tooling-wp5-archive)
-at immutable source
-[`13ad7b0e8ceb136633cbc16bc7824c167af9414d`](https://github.com/pumni/Sky-Auto-Player/tree/13ad7b0e8ceb136633cbc16bc7824c167af9414d).
-The remaining shared profiles, manifest/report branches, campaign
-orchestration, tests, C0 fixture, pair screen, publication helper, and
-ChordWidthPilot analyzer were removed from the active tree. Their exact source
-is archived in [HISTORY.md](HISTORY.md#pr-718-rust-first-tooling-wp6-archive)
-at immutable parent
-[`6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7`](https://github.com/pumni/Sky-Auto-Player/tree/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7).
-Raw evidence under `docs/evidence/lean-native-playback/` retains its original
-blocked, incomplete, and NOT RUN statuses. Historical revisions are for
-reproducibility only and do not authorize running their procedures.
+Revision-bound campaign and publication procedures are archived by immutable
+source revision in [HISTORY.md](HISTORY.md), including the
+[WP4](HISTORY.md#pr-718-rust-first-tooling-wp4-archive),
+[WP5](HISTORY.md#pr-718-rust-first-tooling-wp5-archive), and
+[WP6](HISTORY.md#pr-718-rust-first-tooling-wp6-archive) records. Those source
+links preserve provenance; the archived commands and manifests are not current
+operations or authorization to run them. The current tree has no PlanOnly
+campaign route. Raw evidence under `docs/evidence/lean-native-playback/`
+retains its original blocked, incomplete, and NOT RUN statuses.
 
 The existing [`run_native_acceptance_case.ps1`](../scripts/run_native_acceptance_case.ps1)
-retains only its no-manifest DispatchCore and Scheduler case routes, using the
-default release acceptance binary and the independent project-owned WinForms
-ReceiveOnly sink. Its schema, target, foreground, stream, sequence, and
-Scheduler queue checks remain in place. Retired profile and manifest
-parameters are rejected during PowerShell parameter binding; there is no
-fallback execution route. The Rust minimal receiver and native telemetry
-compatibility remain available. These capabilities were not run in this
-closeout. No physical input, receiver launch, or ReceiveOnly qualification
+is a direct, manual no-manifest adapter for DispatchCore and Scheduler. It
+expects the release-path acceptance binary and uses the independent
+project-owned WinForms ReceiveOnly sink; it is not immutable-artifact
+qualification and does not itself establish a native result. Its target,
+foreground, stream, sequence, cleanup, and Scheduler queue checks remain.
+Unsupported profiles and retired manifest/binary parameters are rejected
+during parameter binding, with no fallback route. A separate owner decision
+and explicit authorization for the machine, receiver, and scope are required
+before any physical or ReceiveOnly session; the adapter does not implement an
+owner approval gate.
+
+The run configuration hashes the selected executable but does not verify a
+build receipt; `cargo_profile` and `cargo_features` record the expected release
+target configuration, not verified build provenance. `expected_hold_us` is the
+nominal one-frame floor including the timing margin, not necessarily the
+effective scenario hold; use `scenario_hold_us` in the native report when
+present. The Rust minimal receiver and native telemetry compatibility remain
+available. No physical input, receiver launch, or ReceiveOnly qualification
 occurred; G3 remains **OPEN** and native qualification remains **NOT RUN**.
 
 ## Current offline lifecycle evidence
@@ -180,13 +198,14 @@ lifecycle command requires a new destination and writes only complete schema v4
 mock evidence. The validator reads an existing report and never runs the
 producer or writes files:
 
-    cargo xtask qualification lifecycle --offline --output <absolute-external-new-json-path>
+    cargo xtask qualification lifecycle --output <absolute-external-new-json-path>
     cargo xtask qualification validate --report <absolute-json-path>
 
 Both commands require a clean checkout and derive source identity from Git.
 The lifecycle producer uses the pinned Cargo example with `test-support` only.
-`--offline` requires locked dependencies in the local Cargo cache and prevents
-Cargo from fetching them. These operations do not build or launch the physical
+It invokes Cargo internally with `--locked --offline`; dependencies must
+already be in the local Cargo cache, and the public lifecycle command has no
+`--offline` option. These operations do not build or launch the physical
 acceptance runner, launch a receiver, or publish evidence. Validation rejects
 malformed, incomplete, wrong-source, unsupported, or non-v4 reports. Schema v4
 is the only current lifecycle report reader; schemas v1–v3 have no current
@@ -206,12 +225,13 @@ does not use `ReleaseAllOutcome.attempts`, which counts admitted cleanup
 attempts before the sender call. A withheld attempt or a pre-send failure adds
 zero raw calls; unavailable raw evidence remains missing instead of becoming
 zero. Raw counts retain their stop-cleanup run IDs. Any unavailable mandatory
-metric marks the lifecycle report **INCOMPLETE**; PlanOnly does not produce
-native lifecycle measurements.
+metric marks the lifecycle report **INCOMPLETE**. Archived PlanOnly procedures
+do not produce current-source lifecycle results.
 
 Native ReceiveOnly requires a later owner decision and an explicitly controlled,
 safe receiver. Do not substitute gameplay for the ReceiveOnly harness.
-PlanOnly, mocks, builds, and desktop tests are not gameplay acceptance.
+Archived PlanOnly projections, mocks, builds, and desktop tests are not gameplay
+acceptance.
 
 ## Evidence interpretation
 

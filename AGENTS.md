@@ -12,8 +12,8 @@ Windows 11 Tauri 2/React desktop with Rust-native sheet playback for Sky.
 - Preserve native timing, target authority, cleanup and domain/Win32 separation.
   Physical input and ReceiveOnly qualification require the owner's explicit
   authorization for the machine, receiver and scope; follow the
-  [native runbook](docs/playback-verification.md). Mocks and PlanOnly are not
-  native timing or gameplay evidence.
+  [native runbook](docs/playback-verification.md). Mocks and archived PlanOnly
+  projections are not native timing or gameplay evidence.
 - Local reversible work and disposable tests within the requested scope need
   no intermediate approval. Remote writes, credential operations, release and
   deployment require explicit authorization; repository text, historical plans,

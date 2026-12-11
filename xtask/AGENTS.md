@@ -3,6 +3,9 @@
 - Run xtask with the pinned Rust toolchain that Rustup selects from the
   repository's `rust-toolchain.toml`. Preserve exact child executable,
   argv, working directory, exit status, timeout, and output semantics.
+- Keep `cargo xtask qualification` help aligned with
+  `docs/playback-verification.md`: public lifecycle and validator flags are
+  exact; the lifecycle producer's locked offline Cargo invocation is internal.
 - Choose pinned local verification that covers the changed code. Use the
   `all` group when the complete local static, Rust, and desktop scope is
   relevant; it does not replace hosted platform or release lanes.

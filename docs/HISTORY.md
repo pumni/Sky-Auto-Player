@@ -116,7 +116,16 @@ they were inspected and left intact. No outstanding current publication
 obligation or consumer was found in tracked source and the reviewed PR #718
 history. Publication and pair-screen tooling had no surviving caller, so both
 and their private tests were archived. No campaign, receiver, physical input,
-or publication was executed. G3 remains **OPEN**; WP7 remains held.
+or publication was executed. G3 remains **OPEN**; WP7 was held pending further
+Leader dispatch at the time of this archive.
+
+## PR #718 Rust-first tooling WP7 archive
+
+The standalone `cpu_contention_load.ps1` helper had no active caller; the live
+native case adapter already owns its opt-in inline contention workers. The
+standalone helper is preserved at its immutable source
+[`059a71eaace83227395adac5a4159b0616c643ff`](https://github.com/pumni/Sky-Auto-Player/blob/059a71eaace83227395adac5a4159b0616c643ff/scripts/cpu_contention_load.ps1).
+No native or contention run was performed for WP7.
 
 ## PR #718 lean verification WP1 source archive
 
