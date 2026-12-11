@@ -343,8 +343,6 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$GOBIN/actionlint" -color
 
-      - name: Run startup calibration export hash self-test
-        run: pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/test_startup_calibration_evidence_export.ps1
 
       - name: Test canonical toolchain pin resolvers
         run: node --test scripts/rust-pin.test.mjs scripts/bun-pin.test.mjs

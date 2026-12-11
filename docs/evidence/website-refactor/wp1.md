@@ -114,7 +114,8 @@ baseline-comparison branch of the evidence harness — each explained below.
   `.home-language`, `.locale-switch__option`, `.home-intro__layout`,
   `.product-showcase__features` and `.guide-page__cta`. These are the required
   old→new mapping in source form; they are comments, not live selectors.
-- `scripts/wp1-evidence.mjs` probes `.container` and `.home-intro__layout` only in
+- The archived [`wp1-evidence.mjs`](https://github.com/pumni/Sky-Auto-Player/blob/28d8577e8738a78bc4b2406217c9eba895ee1941/apps/website/scripts/wp1-evidence.mjs)
+  probes `.container` and `.home-intro__layout` only in
   its baseline fallback chain, because the baseline tree has no `.rail`. It is
   measurement code for the before/after comparison, not production CSS.
 
@@ -195,7 +196,8 @@ nav presence, 320 px menu open without overflow and Escape to close, axe clean o
 
 ## Performance
 
-Method: `scripts/wp1-perf.mjs`, a fresh browser context per run (cold cache),
+Method: archived [`wp1-perf.mjs`](https://github.com/pumni/Sky-Auto-Player/blob/28d8577e8738a78bc4b2406217c9eba895ee1941/apps/website/scripts/wp1-perf.mjs),
+a fresh browser context per run (cold cache),
 `waitUntil: 'load'` plus `document.fonts.ready`, then a 2.5 s window observing
 layout shift and LCP from page start. 5 cold runs for Home EN/VI, 3 for docs.
 Gzip is `zlib` level 9 on text resources; fonts and images are counted raw
@@ -240,7 +242,8 @@ routes load none of them.
 
 ## Screenshots
 
-`scripts/wp1-evidence.mjs` captures, for both trees, 8 route/locale combinations ×
+Archived [`wp1-evidence.mjs`](https://github.com/pumni/Sky-Auto-Player/blob/28d8577e8738a78bc4b2406217c9eba895ee1941/apps/website/scripts/wp1-evidence.mjs)
+captures, for both trees, 8 route/locale combinations ×
 6 viewports × (viewport + full page), plus geometry at 3 additional viewports and
 12 interaction/preference states.
 

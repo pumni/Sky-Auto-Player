@@ -280,7 +280,7 @@ Future classifier changes must:
 The fixture must demonstrate both the intended lane and the unchanged lanes
 for representative multi-path and unknown-path inputs.
 
-## Rust-owned CI, artifact, and calibration tools
+## Rust-owned CI and artifact tools
 
 Rust owns deterministic CI classification, candidate and bridge schemas,
 artifact inventory and digest checks, PE inspection, and the isolated
@@ -293,7 +293,6 @@ orchestration.
 | `xtask/src/ci_classifier.rs` and unit tests | Classifies event base/head SHAs and manual full dispatch; unknown or invalid changes fail closed to full validation. | The `changes` job calls `cargo xtask ci classify`. |
 | `ci_candidate.rs` and shared `ci_artifacts.rs` | Candidate schema v3 binds only the installer, updater signature, and public key; the exact four-file inventory remains locked. | Candidate producer, packaged CI, and updater fixture call `cargo xtask ci candidate create/validate`. |
 | `ci_bridge.rs` and `ci_artifacts.rs` | Bridge schema v1 preserves its exact two-file inventory and detached source worktree. | `cargo xtask ci bridge build-fixture` builds and validates the bridge; updater consumers call Rust validation. |
-| `startup_calibration.rs` evidence projection | Canonicalizes historical startup wake-calibration evidence bytes and writes the SHA-256 sidecar. Production startup wake calibration has been removed in favor of the fixed `1000 us` spin threshold; this offline projection utility is retained solely for historical evidence reproducibility and its CI self-test. | Historical evidence export scripts and CI self-test call `cargo xtask startup-calibration project-evidence`. |
 | `ci.rs` and `updater_fixture.rs` | Verify exact-commit source identity and prepare detached fixture sources without rewriting the canonical Cargo manifest, lockfile, Tauri config, or catalog. | Updater fixture callers use the Rust-owned source preparation and validation. |
 
 `sky_windows_security::registry` and the `xtask` NSIS/updater owners enforce the
@@ -345,20 +344,6 @@ the fixed modifier order and the scoped Win32 send path, including one
 `SendInput` between pre-call and completion QPC samples. It deliberately does
 not apply copy/division thresholds to the whole worker function.
 
-`prepared-normal` is retained only as a command-line compatibility alias for
-the same live dispatch audit; it does not refer to the removed prepared-normal
-scheduler. The `scripts/audit_*_assembly.ps1` files are thin adapters for these
-current audits. Rust fixture tests cover accepted and rejected assembly
-shapes, and the audit has also been run against actual Windows x64 `dist`
-assembly output.
-
-`cargo xtask startup-calibration project-evidence` owns startup wake-calibration JSON
-projection bytes and SHA-256 sidecars. It normalizes CRLF and CR to LF, writes
-UTF-8 without a BOM, and emits exactly one trailing LF. The startup export
-PowerShell entrypoint still validates the 120-run manifests and assembles the
-sanitized paired-run report; its projection helper delegates to Rust. The
-existing self-test checks that adapter against LF/CRLF fixtures and Git
-checkout behavior with `core.autocrlf=true`.
-
-The complete startup report builder remains PowerShell while a golden export
-fixture for Rust output parity is unavailable.
+The `scripts/audit_*_assembly.ps1` files are thin adapters for these current
+audits. Rust fixture tests cover accepted and rejected assembly shapes, and the
+audit has also been run against actual Windows x64 `dist` assembly output.

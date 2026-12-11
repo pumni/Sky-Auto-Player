@@ -1,5 +1,15 @@
 # Historical source snapshots
 
+## PR #718 lean verification WP1 source archive
+
+The historical startup-calibration evidence exporter, prepared-normal audit
+alias, offline Issue #666 A/B runner, and website WP1/WP2 evidence runners are
+replayable from the immutable [pre-cleanup source at
+`28d8577e`](https://github.com/pumni/Sky-Auto-Player/tree/28d8577e8738a78bc4b2406217c9eba895ee1941).
+This source snapshot is historical provenance, not current CI or qualification
+authority. The original wake-calibration record remains in the [Checkpoint E
+snapshot](https://github.com/pumni/Sky-Auto-Player/blob/35aebb64e78d4ec1fcb1665fb3472d3e888ad778/docs/evidence/wake-calibration-qualification-20261018.json).
+
 ## Lean release architecture source closeout
 
 WP1–WP4 source implementation was accepted at
