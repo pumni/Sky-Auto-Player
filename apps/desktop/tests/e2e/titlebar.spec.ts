@@ -697,77 +697,81 @@ async function expectNonOverlappingGeometry(
   }
 }
 
-test('titlebar stays collision-free and pointer-operable across viewport, update, label, and scale matrices', async ({
-  browser,
-}) => {
-  test.setTimeout(240_000);
+test.describe('titlebar geometry by device scale factor', () => {
+  test.describe.configure({ mode: 'parallel' });
+
   for (const deviceScaleFactor of scaleFactors) {
-    const context = await browser.newContext({
-      viewport: { width: 1366, height: 768 },
-      deviceScaleFactor,
-    });
-    try {
-      for (const updateAvailable of [true, false]) {
-        const page = await context.newPage();
-        await createLongPlaylistSource(page, updateAvailable);
-        const search = page.getByRole('searchbox', { name: `Search ${longPlaylistName}` });
+    test(`stays collision-free and pointer-operable at device scale factor ${deviceScaleFactor}`, async ({
+      browser,
+    }) => {
+      test.setTimeout(240_000);
+      const context = await browser.newContext({
+        viewport: { width: 1366, height: 768 },
+        deviceScaleFactor,
+      });
+      try {
+        for (const updateAvailable of [true, false]) {
+          const page = await context.newPage();
+          await createLongPlaylistSource(page, updateAvailable);
+          const search = page.getByRole('searchbox', { name: `Search ${longPlaylistName}` });
 
-        for (const viewport of viewports) {
-          await page.setViewportSize(viewport);
-          await expectNonOverlappingGeometry(page, deviceScaleFactor, updateAvailable);
-          await expectPointerCenter(page, page.locator('[data-slot="titlebar-drag-space"]'));
-          await expectPointerCenter(
-            page,
-            page.locator('[data-slot="titlebar-drag-space-trailing"]'),
-          );
+          for (const viewport of viewports) {
+            await page.setViewportSize(viewport);
+            await expectNonOverlappingGeometry(page, deviceScaleFactor, updateAvailable);
+            await expectPointerCenter(page, page.locator('[data-slot="titlebar-drag-space"]'));
+            await expectPointerCenter(
+              page,
+              page.locator('[data-slot="titlebar-drag-space-trailing"]'),
+            );
 
-          const searchInput = page.locator('[data-slot="global-search"] input');
-          await expectPointerCenter(page, searchInput);
-          await expect(searchInput).toBeFocused();
-          await page.evaluate(() => {
-            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-          });
-          await page.keyboard.press('/');
-          await expect(search).toBeFocused();
-          await search.fill('Moonlit');
-          await expect(search).toHaveValue('Moonlit');
-          await expect(search).toBeFocused();
-          await expect
-            .poll(() => search.evaluate((input: HTMLInputElement) => input.selectionStart))
-            .toBe('Moonlit'.length);
-          await search.fill('');
+            const searchInput = page.locator('[data-slot="global-search"] input');
+            await expectPointerCenter(page, searchInput);
+            await expect(searchInput).toBeFocused();
+            await page.evaluate(() => {
+              if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+            });
+            await page.keyboard.press('/');
+            await expect(search).toBeFocused();
+            await search.fill('Moonlit');
+            await expect(search).toHaveValue('Moonlit');
+            await expect(search).toBeFocused();
+            await expect
+              .poll(() => search.evaluate((input: HTMLInputElement) => input.selectionStart))
+              .toBe('Moonlit'.length);
+            await search.fill('');
 
-          if (updateAvailable) {
-            const update = page.getByRole('button', { name: /Open update / });
-            await expectPointerCenter(page, update);
-            const updateDialog = page.getByRole('dialog');
-            await expect(updateDialog).toBeVisible();
-            await updateDialog.getByRole('button', { name: 'Close update' }).click();
-            await expect(updateDialog).toBeHidden();
+            if (updateAvailable) {
+              const update = page.getByRole('button', { name: /Open update / });
+              await expectPointerCenter(page, update);
+              const updateDialog = page.getByRole('dialog');
+              await expect(updateDialog).toBeVisible();
+              await updateDialog.getByRole('button', { name: 'Close update' }).click();
+              await expect(updateDialog).toBeHidden();
+            }
+
+            await expectPointerCenter(page, page.getByRole('button', { name: 'Reload library' }));
+            await expect(page.locator('[data-pane="browser"]')).toBeVisible();
+            await expectPointerCenter(page, page.getByRole('button', { name: 'Open settings' }));
+            const settings = page.getByRole('dialog', { name: 'Settings' });
+            await expect(settings).toBeVisible();
+            await settings.getByRole('button', { name: 'Close settings' }).click();
+            await expect(settings).toBeHidden();
+
+            await expectPointerCenter(page, page.getByRole('button', { name: 'Minimize window' }));
+            const maximize = page.getByRole('button', { name: 'Maximize window' });
+            await expectPointerCenter(page, maximize);
+            await expect(page.getByRole('button', { name: 'Restore window' })).toBeVisible();
+            await expectPointerCenter(page, page.getByRole('button', { name: 'Restore window' }));
+            await expectPointerCenter(page, page.getByRole('button', { name: 'Close window' }));
+            await expect
+              .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+              .toBeLessThanOrEqual(viewport.width);
           }
-
-          await expectPointerCenter(page, page.getByRole('button', { name: 'Reload library' }));
-          await expect(page.locator('[data-pane="browser"]')).toBeVisible();
-          await expectPointerCenter(page, page.getByRole('button', { name: 'Open settings' }));
-          const settings = page.getByRole('dialog', { name: 'Settings' });
-          await expect(settings).toBeVisible();
-          await settings.getByRole('button', { name: 'Close settings' }).click();
-          await expect(settings).toBeHidden();
-
-          await expectPointerCenter(page, page.getByRole('button', { name: 'Minimize window' }));
-          const maximize = page.getByRole('button', { name: 'Maximize window' });
-          await expectPointerCenter(page, maximize);
-          await expect(page.getByRole('button', { name: 'Restore window' })).toBeVisible();
-          await expectPointerCenter(page, page.getByRole('button', { name: 'Restore window' }));
-          await expectPointerCenter(page, page.getByRole('button', { name: 'Close window' }));
-          await expect
-            .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-            .toBeLessThanOrEqual(viewport.width);
+          await page.close();
         }
-        await page.close();
+      } finally {
+        await context.close();
       }
-    } finally {
-      await context.close();
-    }
+    });
   }
 });

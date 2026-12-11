@@ -325,6 +325,7 @@ describe('BuiltinPager', () => {
 
       if (count === 0) {
         expect(screen.getByText('The built-in song catalog is empty.')).toBeInTheDocument();
+        expect(container.querySelector('[data-slot="builtin-pager"]')).toBeNull();
         expect(container.querySelector('[aria-label="Built-in Songs pages"]')).toBeNull();
         expect(screen.queryByText(/Page 1 of 0/)).toBeNull();
         return;
@@ -336,7 +337,9 @@ describe('BuiltinPager', () => {
         `Showing 1–${lastRow} of ${count} songs.`,
       );
       if (count <= 100) {
+        expect(container.querySelector('[data-slot="builtin-pager"]')).not.toBeNull();
         expect(container.querySelector('[aria-label="Built-in Songs pages"]')).toBeNull();
+        expect(screen.queryByRole('button', { name: /Jump to page/i })).toBeNull();
         return;
       }
 
@@ -345,6 +348,9 @@ describe('BuiltinPager', () => {
       expect(pager.querySelectorAll('button')).toHaveLength(3);
       expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Next page' })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: 'First page' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Last page' })).toBeNull();
+      expect(screen.getAllByRole('button', { name: /Jump to page/i })).toHaveLength(1);
       expect(
         screen.getByRole('button', {
           name: `1 / ${pageCount}, Page 1 of ${pageCount}. Jump to page`,
