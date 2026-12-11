@@ -1,83 +1,28 @@
 param(
-    [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')]
+    [ValidateSet('DispatchCore', 'Scheduler')]
     [string]$QualificationProfile = 'DispatchCore',
     [Parameter(Mandatory)]
     [ValidateSet('canonical-single', 'canonical-chord', 'canonical-max-chord', 'hold', 'long-single-sequence', 'dense-alternating', 'chord-sweep', 'near-minimum-retrigger', 'rapid-retrigger', 'short-up-gap-stress', 'mixed-up-down', 'ambiguous-packet', 'preflight-user-held', 'modifier-held-final-boundary', 'modifier-held-after-owned', 'cleanup-full-release', 'focus-loss', 'focus-return-no-resume', 'focus-loss-background-resume', 'target-hwnd-change', 'owner-mismatch', 'owner-query-failure', 'owner-process-termination', 'pause-resume', 'pause-resume-active-cleanup', 'suspend-resume', 'stop-cleanup', 'skip-cleanup', 'supervisor-lease-expiry', 'lease-age-watchdog-delayed', 'noncanonical-profile', 'timing-margin-sweep', 'long-idle', 'hol-interleaved')]
     [string]$Scenario,
-    [ValidateSet('canonical-single', 'safety-smoke', 'dense-alternating', 'mixed-up-down', 'canonical-max-chord', 'near-minimum-retrigger', 'long-idle', 'boundary-60fps-margin-0', 'boundary-120fps-margin-500')]
-    [string]$Workload,
     [Parameter(Mandatory)]
     [ValidateScript({ $_ -ge 0 -and $_ -le 3000 -and $_ % 100 -eq 0 })]
     [int]$TimingMarginUs,
     [switch]$TimingObserverForQualification,
     [switch]$CpuContention,
-    [switch]$HistoricalSourceAllowed,
-    [switch]$QpcReadCountingEvidenceOnly,
-    [string]$HarnessPath,
-    [string]$HarnessManifestPath,
     [string]$OutputRoot,
-    [switch]$OwnerApprovedReceiveOnlyRun,
-    [switch]$PreflightOnly,
     [ValidateRange(15, 15)]
     [int]$SampleSeconds,
     [ValidateSet(60, 120)]
     [int]$GameFps = 60,
     [int]$HolStallUs = 0,
-    [int]$HolCycles = 0,
-    [ValidateSet('control-a')]
-    [string]$AdmissionVariant = 'control-a'
+    [int]$HolCycles = 0
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-Import-Module (Join-Path $PSScriptRoot 'dispatch_harness_manifest.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_profiles.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_report.psm1') -Force
-$isDispatchCleanupM3 = $QualificationProfile -eq 'DispatchCleanupM3'
-$isSessionRedesignProfile = $QualificationProfile -eq 'DispatchSessionRedesignM3'
-$isPlaybackCoreLifecycle = $QualificationProfile -in @('PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')
-if ($PreflightOnly -and -not $isPlaybackCoreLifecycle) {
-    throw '-PreflightOnly is restricted to PlaybackCoreLifecycle profiles'
-}
-if ($PreflightOnly -and $OwnerApprovedReceiveOnlyRun) {
-    throw '-PreflightOnly cannot be combined with -OwnerApprovedReceiveOnlyRun'
-}
-$usesSessionQualificationContracts = $isDispatchCleanupM3 -or $isSessionRedesignProfile -or $isPlaybackCoreLifecycle
-$dispatchCleanupM3 = if ($isDispatchCleanupM3) { Get-DispatchCleanupM3Profile } else { $null }
-$sessionRedesignProfile = if ($isSessionRedesignProfile) { Get-DispatchSessionRedesignM3Profile } else { $null }
-$playbackCoreProfile = if ($isPlaybackCoreLifecycle) { Get-PlaybackCoreLifecycleProfileForName -Name $QualificationProfile } else { $null }
-$expectedHarnessManifestSchemaVersion = if ($isPlaybackCoreLifecycle) {
-    $playbackCoreProfile.HarnessManifestSchemaVersion
-} elseif ($isSessionRedesignProfile) {
-    $sessionRedesignProfile.HarnessManifestSchemaVersion
-} else {
-    1
-}
-$sessionTimingFloors = if ($isDispatchCleanupM3) {
-    Get-DispatchCleanupM3TimingFloors -Scenario $Scenario -GameFps $GameFps -TimingMarginUs $TimingMarginUs
-} elseif ($isSessionRedesignProfile) {
-    Assert-DispatchSessionRedesignM3SessionIdentity -Scenario $Scenario -Workload $Workload `
-        -TimingMarginUs $TimingMarginUs -GameFps $GameFps -SampleSeconds $SampleSeconds
-} elseif ($isPlaybackCoreLifecycle) {
-    Assert-PlaybackCoreLifecycleSessionIdentity -Scenario $Scenario -Workload $Workload `
-        -TimingMarginUs $TimingMarginUs -GameFps $GameFps -SampleSeconds $SampleSeconds `
-        -ProfileVersion $playbackCoreProfile.Version
-} else { $null }
-if ($usesSessionQualificationContracts) {
-    if (-not $HarnessPath -or -not $HarnessManifestPath -or -not $OutputRoot) {
-        throw ($QualificationProfile + ' requires explicit immutable binary, manifest, and external evidence paths')
-    }
-    if ($QpcReadCountingEvidenceOnly) {
-        throw ($QualificationProfile + ' does not permit qpc-read-counting outside a separately approved evidence protocol')
-    }
-    if (-not (Test-DispatchM3PathOutside -Path $OutputRoot -RepositoryRoot $root)) {
-        throw ($QualificationProfile + ' native evidence output root must be outside the repository checkout')
-    }
-}
 $sinkScript = Join-Path $root 'scripts\native_acceptance_sink.ps1'
-$qualifiedProfile = $QualificationProfile -in @('Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')
-$receiveOnlyObserverVersion = if ($qualifiedProfile) {
+$receiveOnlyObserverVersion = if ($QualificationProfile -eq 'Scheduler') {
     'scheduler-receiveonly-queue-v3-compat3'
 } else {
     $null
@@ -102,13 +47,7 @@ $windowPath = Join-Path $runDir 'sink-event-window.json'
 $probeReadyPath = Join-Path $runDir 'focus-probe-ready.json'
 $probeEventsPath = Join-Path $runDir 'focus-probe-events.jsonl'
 $focusActivationRequestPath = Join-Path $runDir 'focus-activation.request'
-$harness = if ($HarnessPath) {
-    [System.IO.Path]::GetFullPath($HarnessPath)
-} else {
-    Join-Path $root 'target\release\rt-native-acceptance.exe'
-}
-$harnessManifest = $null
-$harnessManifestHash = $null
+$harness = Join-Path $root 'target\release\rt-native-acceptance.exe'
 $sinkProcess = $null
 $probeProcess = $null
 $contentionProcesses = @()
@@ -117,9 +56,6 @@ $report = $null
 $windowIntegrity = $false
 $resultCode = 2
 $head = $null
-$profileBaseRevision = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineRevision } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineRevision } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.BaselineRevision } elseif ($QualificationProfile -eq 'FrameSnapshot') { '8a800ff07a5dc362a5ee3aaa59204ff40b6ae327' } else { 'b9ed666e3ddddc4952831626f1654e1cc9071a10' }
-$profileBaseTree = if ($isDispatchCleanupM3) { $dispatchCleanupM3.BaselineTree } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.BaselineTree } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.BaselineTree } elseif ($QualificationProfile -eq 'FrameSnapshot') { '48eec424c155e98fa1a81ad018bc832b6e6b964f' } else { 'f554c41b23a3969d02ed29842d4178f6143c9d86' }
-$profileBranch = if ($isDispatchCleanupM3) { $dispatchCleanupM3.CandidateLineageBranch } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.CandidateLineageBranch } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.CandidateLineageBranch } elseif ($QualificationProfile -eq 'FrameSnapshot') { 'refactor/frame-snapshot-dispatch' } else { 'refactor/scheduler-single-owner-20261112' }
 
 Add-Type -TypeDefinition @"
 using System;
@@ -209,47 +145,6 @@ function Assert-SinkIdentity {
             throw ('pre-arm DispatchCore stream must retain the legacy observer protocol at record ' + $index)
         }
     }
-}
-
-function Assert-DispatchCleanupM3SessionIdentity {
-    param(
-        [Parameter(Mandatory)] [string]$Scenario,
-        [Parameter(Mandatory)] [string]$Workload,
-        [Parameter(Mandatory)] [int]$TimingMarginUs,
-        [Parameter(Mandatory)] [int]$GameFps,
-        [int]$SampleSeconds
-    )
-    $performanceWorkloads = @('dense-alternating', 'mixed-up-down', 'canonical-max-chord', 'near-minimum-retrigger', 'long-idle')
-    $safetyScenarios = @(
-        'canonical-single', 'canonical-max-chord', 'near-minimum-retrigger', 'short-up-gap-stress',
-        'mixed-up-down', 'ambiguous-packet', 'preflight-user-held',
-        'modifier-held-final-boundary', 'modifier-held-after-owned', 'focus-loss', 'target-hwnd-change',
-        'owner-mismatch', 'owner-query-failure', 'owner-process-termination', 'pause-resume',
-        'suspend-resume', 'stop-cleanup', 'skip-cleanup',
-        'supervisor-lease-expiry', 'lease-age-watchdog-delayed', 'noncanonical-profile'
-    )
-    if ($Workload -in $performanceWorkloads) {
-        if ($Scenario -ne $Workload -or $TimingMarginUs -ne 0 -or $GameFps -ne 60 -or $SampleSeconds -ne 15) {
-            throw 'DispatchCleanupM3 performance sessions require 60 FPS, 0 us performance margin, and 15-second samples'
-        }
-        return $true
-    }
-    if ($Workload -eq 'boundary-60fps-margin-0' -or $Workload -eq 'boundary-120fps-margin-500') {
-        $validBoundary = $Scenario -eq 'timing-margin-sweep' -and
-            (($Workload -eq 'boundary-60fps-margin-0' -and $GameFps -eq 60 -and $TimingMarginUs -eq 0) -or
-                ($Workload -eq 'boundary-120fps-margin-500' -and $GameFps -eq 120 -and $TimingMarginUs -eq 500))
-        if (-not $validBoundary -or $SampleSeconds -gt 0) {
-            throw 'DispatchCleanupM3 boundary sessions must be 60 FPS/0 us or 120 FPS/500 us without a timed performance sample'
-        }
-        return $true
-    }
-    if ($Workload -in @('canonical-single', 'safety-smoke') -and $Scenario -in $safetyScenarios) {
-        if ($TimingMarginUs -ne 500 -or $GameFps -ne 60 -or $SampleSeconds -gt 0) {
-            throw 'DispatchCleanupM3 safety sessions require 60 FPS, 500 us safety margin, and no performance sample'
-        }
-        return $true
-    }
-    throw ('DispatchCleanupM3 does not authorize workload/scenario ' + $Workload + '/' + $Scenario)
 }
 
 function Assert-SchedulerObserverEvidence {
@@ -379,29 +274,15 @@ function Assert-PathOutsideRepository {
 }
 
 try {
-    if ($isPlaybackCoreLifecycle -and -not $OwnerApprovedReceiveOnlyRun -and -not $PreflightOnly) {
-        throw 'PlaybackCoreLifecycle native case requires -OwnerApprovedReceiveOnlyRun after explicit owner approval of this Windows machine and project-owned receiver'
-    }
-    if (-not $PreflightOnly -and -not [Environment]::UserInteractive) {
+    if (-not [Environment]::UserInteractive) {
         throw 'Windows is not interactive; refusing physical acceptance'
-    }
-    if ([bool]$HarnessPath -ne [bool]$HarnessManifestPath) {
-        throw 'immutable harness runs require both -HarnessPath and -HarnessManifestPath'
-    }
-    if ($QualificationProfile -eq 'FrameSnapshot' -and -not $HarnessManifestPath) {
-        throw 'FrameSnapshot acceptance requires its immutable role-specific manifest and binary path'
     }
     if ($SampleSeconds -and $Scenario -notin @('canonical-max-chord', 'dense-alternating', 'near-minimum-retrigger', 'mixed-up-down', 'long-idle', 'hol-interleaved')) {
         throw '-SampleSeconds is valid only for canonical-max-chord, dense-alternating, near-minimum-retrigger, mixed-up-down, long-idle, and hol-interleaved'
     }
-    if ($QpcReadCountingEvidenceOnly -and (-not $HarnessManifestPath -or $Scenario -ne 'canonical-single' -or $SampleSeconds -or -not $TimingObserverForQualification)) {
-        throw 'QPC counting evidence requires an immutable counted harness, one canonical-single ReceiveOnly case, no timed sample, and the qualification observer'
+    if ($OutputRoot) {
+        Assert-PathOutsideRepository ([System.IO.Path]::GetFullPath($OutputRoot)) 'native evidence output root'
     }
-    if ($HarnessPath) {
-        Assert-PathOutsideRepository $harness 'immutable harness binary'
-        Assert-PathOutsideRepository $HarnessManifestPath 'immutable harness manifest'
-    }
-    if ($OutputRoot) { Assert-PathOutsideRepository ([System.IO.Path]::GetFullPath($OutputRoot)) 'native evidence output root' }
     if (-not (Test-Path -LiteralPath $harness -PathType Leaf)) {
         throw 'feature-gated release acceptance harness is missing; build it before the run'
     }
@@ -412,202 +293,6 @@ try {
     $treeChanges = (& git -C $root status --porcelain --untracked-files=all) -join ''
     if ($LASTEXITCODE -ne 0) { throw 'could not verify source-tree cleanliness' }
     $sourceTreeClean = [string]::IsNullOrWhiteSpace($treeChanges)
-    $c1TimedVerified = $false
-    if ($HarnessManifestPath) {
-        if (-not $sourceTreeClean) { throw 'immutable harness acceptance requires a clean source checkout' }
-        $harnessManifest = (Get-Content -LiteralPath $HarnessManifestPath -Raw) | ConvertFrom-Json
-        if ($isDispatchCleanupM3) {
-            $expectedRole = [string]$harnessManifest.source_role
-            if ($expectedRole -notin @('Baseline', 'Candidate')) { throw 'DispatchCleanupM3 manifest source role is invalid' }
-            Assert-DispatchCleanupM3ManifestIdentity -Manifest $harnessManifest -ExpectedRole $expectedRole -RepositoryRoot $root | Out-Null
-            $runnerCheckoutIdentity = Get-DispatchCleanupM3RunnerIdentity -RunnerRoot $root
-            if ($runnerCheckoutIdentity.revision -ne $head -or $runnerCheckoutIdentity.tree -ne $sourceTree) {
-                throw 'DispatchCleanupM3 runner identity changed during native case preflight'
-            }
-            Assert-DispatchCleanupM3RunnerProvenance -Manifest $harnessManifest -RunnerIdentity $runnerCheckoutIdentity -RunnerRoot $root | Out-Null
-            $manifestSourceRoot = [System.IO.Path]::GetFullPath([string]$harnessManifest.source_root)
-            if (-not (Test-DispatchM3PathOutside -Path $evidenceRoot -RepositoryRoot $manifestSourceRoot)) {
-                throw 'DispatchCleanupM3 native evidence output must be outside the immutable source checkout'
-            }
-            $manifestSourceCheckoutIdentity = Assert-DispatchCleanupM3SourceCheckout -SourceRoot $manifestSourceRoot -SourceRole $expectedRole -RunnerRoot $root
-            if ($manifestSourceCheckoutIdentity.revision -ne $harnessManifest.source_revision -or
-                $manifestSourceCheckoutIdentity.tree -ne $harnessManifest.source_tree_sha -or
-                $manifestSourceCheckoutIdentity.checkout.git_dir -ne $harnessManifest.source_checkout_identity.git_dir -or
-                $manifestSourceCheckoutIdentity.checkout.git_common_dir -ne $harnessManifest.source_checkout_identity.git_common_dir) {
-                throw 'DispatchCleanupM3 manifest source identity differs from the exact detached worktree'
-            }
-            Assert-ImmutableHarnessManifestIntegrity -Manifest $harnessManifest -ManifestPath $HarnessManifestPath | Out-Null
-        } elseif ($isSessionRedesignProfile) {
-            $expectedRole = [string]$harnessManifest.source_role
-            if ($expectedRole -notin @('Baseline', 'Candidate')) { throw 'DispatchSessionRedesignM3 manifest source role is invalid' }
-            Assert-DispatchSessionRedesignM3ManifestIdentity -Manifest $harnessManifest -ExpectedRole $expectedRole -RepositoryRoot $root | Out-Null
-            $runnerCheckoutIdentity = Get-DispatchSessionRedesignM3RunnerIdentity -RunnerRoot $root
-            if ($runnerCheckoutIdentity.revision -ne $head -or $runnerCheckoutIdentity.tree -ne $sourceTree) {
-                throw 'DispatchSessionRedesignM3 runner identity changed during native case preflight'
-            }
-            Assert-DispatchSessionRedesignM3RunnerProvenance -Manifest $harnessManifest -RunnerIdentity $runnerCheckoutIdentity -RunnerRoot $root | Out-Null
-            $manifestSourceRoot = [System.IO.Path]::GetFullPath([string]$harnessManifest.source_root)
-            if (-not (Test-DispatchM3PathOutside -Path $evidenceRoot -RepositoryRoot $manifestSourceRoot)) {
-                throw 'DispatchSessionRedesignM3 native evidence output must be outside the immutable source checkout'
-            }
-            $manifestSourceCheckoutIdentity = Assert-DispatchSessionRedesignM3SourceCheckout -SourceRoot $manifestSourceRoot -SourceRole $expectedRole -RunnerRoot $root
-            if ($manifestSourceCheckoutIdentity.revision -ne $harnessManifest.source_revision -or
-                $manifestSourceCheckoutIdentity.tree -ne $harnessManifest.source_tree_sha -or
-                $manifestSourceCheckoutIdentity.checkout.git_dir -ne $harnessManifest.source_checkout_identity.git_dir -or
-                $manifestSourceCheckoutIdentity.checkout.git_common_dir -ne $harnessManifest.source_checkout_identity.git_common_dir) {
-                throw 'DispatchSessionRedesignM3 manifest source identity differs from the exact detached worktree'
-            }
-            Assert-ImmutableHarnessManifestIntegrity -Manifest $harnessManifest -ManifestPath $HarnessManifestPath | Out-Null
-        } elseif ($isPlaybackCoreLifecycle) {
-            $expectedRole = [string]$harnessManifest.source_role
-            if ($expectedRole -notin @('Baseline', 'Candidate')) { throw 'PlaybackCoreLifecycle manifest source role is invalid' }
-            Assert-PlaybackCoreLifecycleManifestIdentity -Manifest $harnessManifest -ExpectedRole $expectedRole -RepositoryRoot $root | Out-Null
-            $runnerCheckoutIdentity = Get-PlaybackCoreLifecycleRunnerIdentity -RunnerRoot $root -ProfileVersion $playbackCoreProfile.Version
-            if ($runnerCheckoutIdentity.revision -ne $head -or $runnerCheckoutIdentity.tree -ne $sourceTree) {
-                throw 'PlaybackCoreLifecycle runner identity changed during native case preflight'
-            }
-            Assert-PlaybackCoreLifecycleRunnerProvenance -Manifest $harnessManifest -RunnerIdentity $runnerCheckoutIdentity -RunnerRoot $root | Out-Null
-            $manifestSourceRoot = [System.IO.Path]::GetFullPath([string]$harnessManifest.source_root)
-            if (-not (Test-DispatchM3PathOutside -Path $evidenceRoot -RepositoryRoot $manifestSourceRoot)) {
-                throw 'PlaybackCoreLifecycle native evidence output must be outside the immutable source checkout'
-            }
-            $manifestSourceIdentity = Assert-PlaybackCoreLifecycleSourceCheckout -SourceRoot $manifestSourceRoot -SourceRole $expectedRole `
-                -RunnerRoot $root -RunnerIdentity $runnerCheckoutIdentity -ProfileVersion $playbackCoreProfile.Version
-            if ($manifestSourceIdentity.revision -ne $harnessManifest.source_revision -or
-                $manifestSourceIdentity.tree -ne $harnessManifest.source_tree_sha -or
-                $manifestSourceIdentity.checkout.git_dir -ne [string]$harnessManifest.source_checkout_identity.git_dir -or
-                $manifestSourceIdentity.checkout.git_common_dir -ne [string]$harnessManifest.source_checkout_identity.git_common_dir) {
-                throw 'PlaybackCoreLifecycle manifest source identity differs from its exact source checkout'
-            }
-            Assert-ImmutableHarnessManifestIntegrity -Manifest $harnessManifest -ManifestPath $HarnessManifestPath | Out-Null
-        }  elseif ($qualifiedProfile) {
-            $manifestSourceRoot = [System.IO.Path]::GetFullPath([string]$harnessManifest.source_root)
-            if ($QualificationProfile -eq 'FrameSnapshot') {
-                $expectedRole = [string]$harnessManifest.source_role
-                if ($expectedRole -notin @('Baseline', 'Candidate')) { throw 'FrameSnapshot manifest source role is invalid' }
-                Assert-FrameSnapshotManifestIdentity -Manifest $harnessManifest -ExpectedRole $expectedRole
-            }
-            if ($harnessManifest.qualification_profile -ne $QualificationProfile -or
-                $harnessManifest.source_role -notin @('Baseline', 'Candidate') -or
-                -not [bool]$harnessManifest.source_tree_clean -or
-                $harnessManifest.base_source_revision -ne $profileBaseRevision -or
-                $harnessManifest.base_source_tree_sha -ne $profileBaseTree -or
-                -not (Test-Path -LiteralPath (Join-Path $manifestSourceRoot 'rust\Cargo.toml') -PathType Leaf)) {
-                if ($QualificationProfile -eq 'Scheduler') {
-                    throw 'Scheduler manifest role, pinned base, source cleanliness, or source root is invalid'
-                }
-                throw 'FrameSnapshot manifest role, pinned base, source cleanliness, or source root is invalid'
-            }
-            $manifestSourceRevision = (& git -C $manifestSourceRoot rev-parse HEAD).Trim()
-            if ($LASTEXITCODE -ne 0) { throw ($QualificationProfile + ' manifest source root is not a Git checkout') }
-            $manifestSourceTree = (& git -C $manifestSourceRoot rev-parse 'HEAD^{tree}').Trim()
-            if ($LASTEXITCODE -ne 0) { throw ($QualificationProfile + ' manifest source tree could not be resolved') }
-            $manifestSourceBranch = ((& git -C $manifestSourceRoot branch --show-current) -join '').Trim()
-            if ($LASTEXITCODE -ne 0) { throw ($QualificationProfile + ' manifest source branch could not be resolved') }
-            $manifestSourceChanges = (& git -C $manifestSourceRoot status --porcelain --untracked-files=all) -join ''
-            if ($LASTEXITCODE -ne 0 -or -not [string]::IsNullOrWhiteSpace($manifestSourceChanges) -or
-                $manifestSourceRevision -ne $harnessManifest.source_revision -or
-                $manifestSourceTree -ne $harnessManifest.source_tree_sha) {
-                throw ($QualificationProfile + ' manifest SHA/tree does not match a clean source checkout')
-            }
-            if ($harnessManifest.source_role -eq 'Candidate') {
-                if (-not [string]::Equals($manifestSourceRoot, $root, [System.StringComparison]::OrdinalIgnoreCase) -or $manifestSourceRevision -ne $head -or
-                    $manifestSourceTree -ne $sourceTree -or $manifestSourceBranch -ne $profileBranch) {
-                    throw ($QualificationProfile + ' candidate manifest must match the current clean candidate branch')
-                }
-                & git -C $manifestSourceRoot merge-base --is-ancestor $profileBaseRevision HEAD
-                if ($LASTEXITCODE -ne 0) { throw ($QualificationProfile + ' candidate does not descend from the pinned base') }
-            } elseif ($manifestSourceRevision -ne $profileBaseRevision -or
-                $manifestSourceTree -ne $profileBaseTree -or
-                -not [string]::IsNullOrWhiteSpace($manifestSourceBranch)) {
-                throw ($QualificationProfile + ' baseline must be a detached clean checkout at the pinned base SHA/tree')
-            }
-            if ($QualificationProfile -in @('Scheduler', 'FrameSnapshot')) {
-                Assert-ImmutableHarnessManifestIntegrity -Manifest $harnessManifest -ManifestPath $HarnessManifestPath | Out-Null
-            }
-        } else {
-            $c1TimedVerified = Assert-C1TimedControlProvenance -Manifest $harnessManifest -RepositoryRoot $root -Role 'case-runner' -AllowHistoricalControl:$HistoricalSourceAllowed
-        }
-        $harnessManifestHash = Get-Sha256 $HarnessManifestPath
-        $manifestFeatures = @($harnessManifest.cargo_features)
-        $expectedManifestFeatures = if ($isPlaybackCoreLifecycle) { @($playbackCoreProfile.RequiredFeatures) } else { @('real-input-acceptance') }
-        if ($QpcReadCountingEvidenceOnly) { $expectedManifestFeatures += 'qpc-read-counting' }
-        $manifestBinaryPath = [System.IO.Path]::GetFullPath([string]$harnessManifest.binary_path)
-        # V4 binds the built-in qualification observer as an artifact capability;
-        # per-row timing collection remains opt-in through the runner switch.
-        $expectedObserverMode = if ($TimingObserverForQualification) { 'qualification-on' } else { 'off' }
-        $rustcVersion = (& rustc -Vv) -join [Environment]::NewLine
-        if ($LASTEXITCODE -ne 0) { throw 'could not identify active rustc version' }
-        $sourceRevisionMatches = $harnessManifest.source_revision -eq $head -and $harnessManifest.source_tree_sha -eq $sourceTree
-        if ($harnessManifest.guard_mode -eq 'adaptive') {
-            throw 'adaptive guard mode is retired (#646); only frozen manifests are accepted for qualification'
-        }
-        if ($harnessManifest.schema_version -ne $expectedHarnessManifestSchemaVersion) {
-            throw ($QualificationProfile + ' case runner requires harness manifest schema ' + $expectedHarnessManifestSchemaVersion + ', got ' + $harnessManifest.schema_version)
-        }
-        if ($harnessManifest.qualification_profile -ne $QualificationProfile) {
-            throw ($QualificationProfile + ' case runner cannot consume a ' + $harnessManifest.qualification_profile + ' harness manifest')
-        }
-        $expectedSourceBranch = if (($qualifiedProfile -and $harnessManifest.source_role -eq 'Baseline') -or ($usesSessionQualificationContracts -and -not $isPlaybackCoreLifecycle)) { '' } elseif ($QualificationProfile -eq 'FrameSnapshot') { 'refactor/frame-snapshot-dispatch' } elseif ($QualificationProfile -eq 'Scheduler') { 'refactor/scheduler-single-owner-20261112' } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.CandidateLineageBranch } else { 'perf/dispatch-core-20261109' }
-        $expectedWorkloadVersion = if ($isDispatchCleanupM3) { $dispatchCleanupM3.WorkloadVersion } elseif ($isSessionRedesignProfile) { $sessionRedesignProfile.WorkloadVersion } elseif ($isPlaybackCoreLifecycle) { $playbackCoreProfile.WorkloadVersion } elseif ($QualificationProfile -eq 'FrameSnapshot') { 'frame-snapshot-v1' } elseif ($QualificationProfile -eq 'Scheduler') { 'scheduler-single-owner-v1' } else { 'dispatch-core-646-a1' }
-        $sourceIdentityAllowed = if ($isDispatchCleanupM3) {
-            $true
-        } elseif ($qualifiedProfile) {
-            $harnessManifest.source_role -eq 'Baseline' -or $sourceRevisionMatches
-        } else {
-            $HistoricalSourceAllowed -or $sourceRevisionMatches
-        }
-        if (-not $sourceIdentityAllowed -or
-            $harnessManifest.source_revision -notmatch '^[0-9a-f]{40}$' -or
-            $harnessManifest.source_tree_sha -notmatch '^[0-9a-f]{40}$' -or
-            $harnessManifest.source_branch -ne $expectedSourceBranch -or
-            ([bool]$harnessManifest.source_tree_clean -ne (-not $c1TimedVerified)) -or
-            -not [bool]$harnessManifest.clean_build -or
-            $harnessManifest.cargo_profile -ne 'dist' -or
-            (($manifestFeatures -join ',') -ne ($expectedManifestFeatures -join ',')) -or
-            ([bool]$harnessManifest.qpc_read_counting -ne [bool]$QpcReadCountingEvidenceOnly) -or
-            $harnessManifest.observer_mode -ne $expectedObserverMode -or
-            $harnessManifest.guard_mode -ne 'frozen' -or
-            $harnessManifest.workload_version -ne $expectedWorkloadVersion -or
-            $harnessManifest.target -ne 'x86_64-pc-windows-msvc' -or
-            $harnessManifest.rustc_version -ne $rustcVersion.Trim() -or
-            -not [string]::Equals($manifestBinaryPath, $harness, [System.StringComparison]::OrdinalIgnoreCase) -or
-            $harnessManifest.binary_name -ne 'rt-native-acceptance.exe' -or
-            $harnessManifest.binary_sha256 -ne (Get-Sha256 $harness)) {
-            throw 'immutable harness manifest source, profile, features, path, name, or SHA-256 mismatch'
-        }
-        if ($QualificationProfile -eq 'FrameSnapshot') {
-            $expectedRole = [string]$harnessManifest.source_role
-            Assert-FrameSnapshotManifestIdentity -Manifest $harnessManifest -ExpectedRole $expectedRole
-        }
-        if ($isDispatchCleanupM3) {
-            if ([string]::IsNullOrWhiteSpace($Workload)) { throw 'DispatchCleanupM3 native cases require an explicit workload identity' }
-            Assert-DispatchCleanupM3SessionIdentity -Scenario $Scenario -Workload $Workload -TimingMarginUs $TimingMarginUs -GameFps $GameFps -SampleSeconds $SampleSeconds | Out-Null
-        } elseif ($isSessionRedesignProfile) {
-            if ([string]::IsNullOrWhiteSpace($Workload)) { throw 'DispatchSessionRedesignM3 native cases require an explicit workload identity' }
-            Assert-DispatchSessionRedesignM3SessionIdentity -Scenario $Scenario -Workload $Workload `
-                -TimingMarginUs $TimingMarginUs -GameFps $GameFps -SampleSeconds $SampleSeconds | Out-Null
-        } elseif ($isPlaybackCoreLifecycle) {
-            if ([string]::IsNullOrWhiteSpace($Workload)) { throw 'PlaybackCoreLifecycle native cases require an explicit workload identity' }
-            Assert-PlaybackCoreLifecycleSessionIdentity -Scenario $Scenario -Workload $Workload `
-                -TimingMarginUs $TimingMarginUs -GameFps $GameFps -SampleSeconds $SampleSeconds `
-                -ProfileVersion $playbackCoreProfile.Version | Out-Null
-        }
-    }
-    if ($PreflightOnly) {
-        if (Test-Path -LiteralPath $evidenceRoot) {
-            throw '-PreflightOnly requires a nonexistent output root so it cannot create or alter case evidence'
-        }
-        Write-Output ('CASE_PREFLIGHT_ONLY PASS profile=' + $QualificationProfile + ' role=' + $harnessManifest.source_role +
-            ' schema=' + $harnessManifest.schema_version + ' scenario=' + $Scenario + ' workload=' + $Workload +
-            ' manifest_sha256=' + $harnessManifestHash + ' binary_sha256=' + $harnessManifest.binary_sha256 +
-            ' receiver_started=false harness_started=false output_created=false')
-        $resultCode = 0
-        return
-    }
-
-
-
     New-Item -ItemType Directory -Force -Path $runDir | Out-Null
     $sessionId = (Get-Process -Id $PID).SessionId
     $sinkArgv = @('-NoProfile', '-File', $sinkScript, '-Mode', 'ReceiveOnly', '-RunId', $runId, '-ReadyFile', $readyPath, '-EventLog', $eventsPath)
@@ -642,56 +327,31 @@ try {
     }
 
     $harnessHash = Get-Sha256 $harness
-
     $runnerHash = Get-Sha256 $PSCommandPath
     $operatingSystem = Get-CimInstance Win32_OperatingSystem
     $processor = Get-CimInstance Win32_Processor | Select-Object -First 1
     $rustVersion = (& rustc --version).Trim()
     $runConfig = [ordered]@{
         run_id = $runId
-        owner_approved_receive_only_run = [bool]$OwnerApprovedReceiveOnlyRun
         source_revision = $head
         source_tree_sha = $sourceTree
         source_tree_clean = $sourceTreeClean
-        runner_source_revision = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'runner_source_revision' } else { $null }
-        runner_source_tree_sha = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'runner_source_tree_sha' } else { $null }
-        runner_source_branch = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'runner_source_branch' } else { $null }
-        candidate_lineage_branch = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'candidate_lineage_branch' } else { $null }
-        candidate_lineage_tip_revision = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'candidate_lineage_tip_revision' } else { $null }
-        runner_script_provenance = if ($usesSessionQualificationContracts -and $harnessManifest) { @($harnessManifest.runner_script_provenance) } else { $null }
         scenario = $Scenario
         cpu_contention = [bool]$CpuContention
         cpu_contention_processes = $contentionProcesses.Count
         cpu_contention_method = if ($CpuContention) { 'two hidden pwsh busy workers at BelowNormal priority' } else { $null }
         timing_margin_us = $TimingMarginUs
         qualification_profile = $QualificationProfile
-        performance_timing_margin_us = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'performance_timing_margin_us' } else { $null }
-        safety_timing_margin_us = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'safety_timing_margin_us' } else { $null }
         game_fps = $GameFps
         sample_seconds = if ($SampleSeconds) { $SampleSeconds } else { $null }
         hol_stall_us = $HolStallUs
         hol_cycles = $HolCycles
-        expected_hold_us = if ($usesSessionQualificationContracts) { [long]$sessionTimingFloors.expected_hold_us } else { [long][Math]::Ceiling(1000000.0 / $GameFps) * 2 + $TimingMarginUs }
+        expected_hold_us = [long][Math]::Ceiling(1000000.0 / $GameFps) * 2 + $TimingMarginUs
         profile = 'production'
-        cargo_profile = if ($harnessManifest) { $harnessManifest.cargo_profile } else { 'legacy-checkout-release' }
-        cargo_features = if ($harnessManifest) { @($harnessManifest.cargo_features) } else { @() }
-        cargo_lock_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'cargo_lock_sha256' } else { $null }
-        harness_source_revision = if ($harnessManifest) { $harnessManifest.source_revision } else { $null }
-        harness_source_tree_sha = if ($harnessManifest) { $harnessManifest.source_tree_sha } else { $null }
-        harness_control_kind = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'control_kind' } else { $null }
-        harness_control_label = if ($c1TimedVerified) { 'C1-TIMED' } elseif ($QualificationProfile -eq 'FrameSnapshot') { if ($harnessManifest.source_role -eq 'Baseline') { 'FrameSnapshot-Baseline' } else { 'FrameSnapshot-Candidate' } } elseif ($QualificationProfile -eq 'DispatchCleanupM3') { if ($harnessManifest.source_role -eq 'Baseline') { 'DispatchCleanupM3-Baseline' } else { 'DispatchCleanupM3-Candidate' } } elseif ($QualificationProfile -eq 'DispatchSessionRedesignM3') { if ($harnessManifest.source_role -eq 'Baseline') { 'DispatchSessionRedesignM3-Baseline' } else { 'DispatchSessionRedesignM3-Candidate' } } elseif ($isPlaybackCoreLifecycle) { if ($harnessManifest.source_role -eq 'Baseline') { $playbackCoreProfile.Name + '-Baseline' } else { $playbackCoreProfile.Name + '-Candidate' } } elseif ($QualificationProfile -eq 'Scheduler') { if ($harnessManifest.source_role -eq 'Baseline') { 'Scheduler-Baseline' } else { 'Scheduler-Candidate' } } elseif ($HistoricalSourceAllowed) { 'C0' } else { 'A' }
-        harness_base_source_revision = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'base_source_revision' } else { $null }
-        harness_base_source_tree_sha = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'base_source_tree_sha' } else { $null }
-        harness_base_source_archive_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'base_source_archive_sha256' } else { $null }
-        harness_base_source_file_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'base_source_file_sha256' } else { $null }
-        harness_overlay_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'overlay_sha256' } else { $null }
-        harness_derived_source_file_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'derived_source_file_sha256' } else { $null }
-        harness_source_changes_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'source_changes_sha256' } else { $null }
-        harness_derived_source_inventory_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'derived_source_inventory_sha256' } else { $null }
-        qpc_read_counting = [bool]($harnessManifest -and $harnessManifest.qpc_read_counting)
+        cargo_profile = 'legacy-checkout-release'
+        cargo_features = @()
+        qpc_read_counting = $false
         observer_mode = if ($TimingObserverForQualification) { 'qualification-on' } else { 'off' }
-        guard_mode = if ($harnessManifest) { $harnessManifest.guard_mode } else { 'unknown' }
-        workload_version = if ($harnessManifest) { $harnessManifest.workload_version } else { 'legacy' }
         telemetry_mode = 'ring'
         telemetry_capacity = 1024
         timing_observer_for_qualification = [bool]$TimingObserverForQualification
@@ -700,8 +360,6 @@ try {
         priority_mode = 'auto'
         harness_path = [System.IO.Path]::GetFileName($harness)
         harness_sha256 = $harnessHash
-        harness_manifest_path = if ($HarnessManifestPath) { '<immutable-manifest>' } else { $null }
-        harness_manifest_sha256 = $harnessManifestHash
         runner_sha256 = $runnerHash
         rust_version = $rustVersion
         windows_caption = $operatingSystem.Caption
@@ -725,20 +383,12 @@ try {
         sink_process_start_time_filetime = [long]$sink.process_start_time_filetime
         sink_process_image_path = $pwshExecutablePath
         foreground_permission_granted_to_sink = [bool]$foregroundPermissionGranted
-        admission_variant = $AdmissionVariant
-    }
-    if ($usesSessionQualificationContracts) {
-        $runConfig['workload'] = $Workload
-        $runConfig['workload_version'] = $harnessManifest.workload_version
-        $runConfig['session_seed'] = $null
-        $runConfig['seed_mode'] = 'none; deterministic workload definitions do not accept a PRNG seed'
-        $runConfig['configured_H_us'] = [long]$sessionTimingFloors.configured_H_us
+        admission_variant = 'control-a'
     }
     $runConfig['machine_name'] = [Environment]::MachineName
     $runConfig['os_boot_time_utc'] = $operatingSystem.LastBootUpTime.ToUniversalTime().ToString('O')
     $runConfig | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $runConfigPath -Encoding UTF8
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $runDir 'runner.ps1')
-
     $startedUtc = [DateTimeOffset]::UtcNow.ToString('O')
     $harnessArgs = @(
         'run', '--allow-real-input', '--run-id', $runId,
@@ -756,22 +406,10 @@ try {
             $harnessArgs += @('--hol-cycles', [string]$HolCycles)
         }
     }
-    if ($harnessManifest -and $harnessManifest.guard_mode) {
-        $harnessArgs += @('--guard-mode', [string]$harnessManifest.guard_mode)
-    }
-    if ($AdmissionVariant -ne 'control-a') {
-        $harnessArgs += @('--admission-variant', $AdmissionVariant)
-    }
     if ($Scenario -in @('focus-loss', 'focus-return-no-resume', 'focus-loss-background-resume')) {
         $harnessArgs += @('--focus-probe-ready', $probeReadyPath, '--focus-probe-events', $probeEventsPath, '--focus-probe-hwnd', ([long]$probe.hwnd).ToString([System.Globalization.CultureInfo]::InvariantCulture))
          $harnessArgs += @('--focus-activation-request', $focusActivationRequestPath)
     }
-
-    if ($harnessManifest -and (Get-Sha256 $HarnessManifestPath) -ne $harnessManifestHash) {
-        throw 'immutable harness manifest changed after identity validation'
-    }
-
-
 
         # Request foreground activation through the sink's bounded handshake.
         if ($focusActivationRequestPath) {
@@ -795,12 +433,6 @@ try {
         $captured = @(& $harness @harnessArgs 2>&1)
         $nativeExit = $LASTEXITCODE
 
-    if ($harnessManifest -and (Get-Sha256 $harness) -ne $harnessManifest.binary_sha256) {
-        throw 'immutable harness binary changed during acceptance run'
-    }
-    if ($harnessManifest -and (Get-Sha256 $HarnessManifestPath) -ne $harnessManifestHash) {
-        throw 'immutable harness manifest changed during acceptance run'
-    }
     $endedUtc = [DateTimeOffset]::UtcNow.ToString('O')
 
         $capturedText = ($captured | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
@@ -832,8 +464,8 @@ try {
     if ($report.run_id -ne $runId -or $report.scenario -ne $Scenario -or $report.timing_margin_us -ne $TimingMarginUs -or $report.sample_seconds -ne $expectedSampleSeconds -or $report.game_fps -ne $GameFps) {
         throw 'native report identity does not match this invocation'
     }
-    if ($report.admission_variant -ne $AdmissionVariant) {
-        throw "native report admission_variant ($($report.admission_variant)) does not match invocation ($AdmissionVariant)"
+    if ($report.admission_variant -ne 'control-a') {
+        throw "native report admission_variant ($($report.admission_variant)) does not match the direct-case control-a setting"
     }
     if ($report.status -eq 'PASS' -and ([bool]$report.details.timing_observer_for_qualification -ne [bool]$TimingObserverForQualification)) {
         throw 'passing native report settings do not match this invocation'
@@ -923,53 +555,20 @@ try {
     $invocation = [ordered]@{
         run_id = $runId
         qualification_profile = $QualificationProfile
-        workload = if ($usesSessionQualificationContracts) { $Workload } else { $null }
         source_revision = $head
         source_tree_sha = $sourceTree
         source_tree_clean = $sourceTreeClean
-        runner_source_revision = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'runner_source_revision' } else { $null }
-        runner_source_tree_sha = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'runner_source_tree_sha' } else { $null }
-        runner_source_branch = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'runner_source_branch' } else { $null }
-        candidate_lineage_branch = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'candidate_lineage_branch' } else { $null }
-        candidate_lineage_tip_revision = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'candidate_lineage_tip_revision' } else { $null }
-        runner_script_provenance = if ($usesSessionQualificationContracts -and $harnessManifest) { @($harnessManifest.runner_script_provenance) } else { $null }
-        workload_version = if ($usesSessionQualificationContracts -and $harnessManifest) { $harnessManifest.workload_version } else { $null }
-        session_seed = $null
-        seed_mode = if ($usesSessionQualificationContracts) { 'none; deterministic workload definitions do not accept a PRNG seed' } else { $null }
-        configured_H_us = if ($usesSessionQualificationContracts) { [long]$sessionTimingFloors.configured_H_us } else { $null }
-        harness_source_revision = if ($harnessManifest) { $harnessManifest.source_revision } else { $null }
-        harness_source_tree_sha = if ($harnessManifest) { $harnessManifest.source_tree_sha } else { $null }
-        harness_source_role = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'source_role' } else { $null }
-        harness_binary_path = if ($harnessManifest) { $harnessManifest.binary_path } else { $null }
-        harness_binary_sha256 = if ($harnessManifest) { $harnessManifest.binary_sha256 } else { $null }
-        performance_timing_margin_us = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'performance_timing_margin_us' } else { $null }
-        safety_timing_margin_us = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'safety_timing_margin_us' } else { $null }
-        harness_control_kind = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'control_kind' } else { $null }
-        harness_control_label = if ($c1TimedVerified) { 'C1-TIMED' } elseif ($QualificationProfile -eq 'FrameSnapshot') { if ($harnessManifest.source_role -eq 'Baseline') { 'FrameSnapshot-Baseline' } else { 'FrameSnapshot-Candidate' } } elseif ($QualificationProfile -eq 'DispatchCleanupM3') { if ($harnessManifest.source_role -eq 'Baseline') { 'DispatchCleanupM3-Baseline' } else { 'DispatchCleanupM3-Candidate' } } elseif ($QualificationProfile -eq 'DispatchSessionRedesignM3') { if ($harnessManifest.source_role -eq 'Baseline') { 'DispatchSessionRedesignM3-Baseline' } else { 'DispatchSessionRedesignM3-Candidate' } } elseif ($QualificationProfile -eq 'Scheduler') { if ($harnessManifest.source_role -eq 'Baseline') { 'Scheduler-Baseline' } else { 'Scheduler-Candidate' } } elseif ($HistoricalSourceAllowed) { 'C0' } else { 'A' }
-        harness_base_source_revision = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'base_source_revision' } else { $null }
-        harness_base_source_tree_sha = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'base_source_tree_sha' } else { $null }
-        harness_base_source_archive_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'base_source_archive_sha256' } else { $null }
-        harness_base_source_file_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'base_source_file_sha256' } else { $null }
-        harness_overlay_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'overlay_sha256' } else { $null }
-        harness_derived_source_file_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'derived_source_file_sha256' } else { $null }
-        harness_source_changes_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'source_changes_sha256' } else { $null }
-        harness_derived_source_inventory_sha256 = if ($harnessManifest) { Get-ManifestProperty $harnessManifest 'derived_source_inventory_sha256' } else { $null }
         scenario = $Scenario
         cpu_contention = [bool]$CpuContention
-        cpu_contention_processes = $contentionProcesses.Count
-        cpu_contention_method = if ($CpuContention) { 'two hidden pwsh busy workers at BelowNormal priority' } else { $null }
         timing_margin_us = $TimingMarginUs
         game_fps = $GameFps
         sample_seconds = if ($SampleSeconds) { $SampleSeconds } else { $null }
-        hol_stall_us = $HolStallUs
-        hol_cycles = $HolCycles
         started_utc = $startedUtc
         ended_utc = $endedUtc
         exit_code = $nativeExit
         status = $report.status
         reason = $report.reason
         event_log_id = $sink.event_log_id
-        owner_approved_receive_only_run = [bool]$OwnerApprovedReceiveOnlyRun
         target_identity = [ordered]@{
             role = [string]$sink.role
             sink_kind = [string]$sink.sink_kind
@@ -1019,10 +618,8 @@ try {
         observer_handler_latency_max_us = if ($observerSummary) { $observerSummary.handler_latency_max_us } else { $null }
         observer_writer_failures = if ($observerSummary) { [long]$observerSummary.writer_failures } else { $null }
         observer_internal_failures = if ($observerSummary) { [long]$observerSummary.observer_internal_failures } else { $null }
-        owner_process_termination_verified = $ownerProcessTerminationVerified
         report_path = 'rt-native-acceptance.jsonl'
     }
-
     $invocation | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $invocationPath -Encoding UTF8
 
     if ($nativeExit -ne 0 -or $report.status -ne 'PASS' -or -not $windowIntegrity) {
@@ -1035,26 +632,21 @@ try {
         $resultCode = 0
     }
 } catch {
-    if ($PreflightOnly) {
-        Write-Output ('CASE_PREFLIGHT_ONLY REJECTED profile=' + $QualificationProfile + ' scenario=' + $Scenario +
-            ' workload=' + $Workload + ' error=' + $_.Exception.Message)
-    }  else {
-        New-Item -ItemType Directory -Force -Path $runDir | Out-Null
-        $failure = [ordered]@{
-            run_id = $runId
-            scenario = $Scenario
-            timing_margin_us = $TimingMarginUs
-            game_fps = $GameFps
-            sample_seconds = if ($SampleSeconds) { $SampleSeconds } else { $null }
-            hol_stall_us = $HolStallUs
-            hol_cycles = $HolCycles
-            source_revision = if ($head) { $head } else { $null }
-            error = $_.Exception.Message
-        }
-        $failure | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $runDir 'runner-failure.json') -Encoding UTF8
-        Write-Output ('RUNNER FAILURE: ' + $_.Exception.Message)
-        Write-Output ('EVIDENCE ' + $runDir)
+    New-Item -ItemType Directory -Force -Path $runDir | Out-Null
+    $failure = [ordered]@{
+        run_id = $runId
+        scenario = $Scenario
+        timing_margin_us = $TimingMarginUs
+        game_fps = $GameFps
+        sample_seconds = if ($SampleSeconds) { $SampleSeconds } else { $null }
+        hol_stall_us = $HolStallUs
+        hol_cycles = $HolCycles
+        source_revision = if ($head) { $head } else { $null }
+        error = $_.Exception.Message
     }
+    $failure | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $runDir 'runner-failure.json') -Encoding UTF8
+    Write-Output ('RUNNER FAILURE: ' + $_.Exception.Message)
+    Write-Output ('EVIDENCE ' + $runDir)
     $resultCode = 2
 } finally {
     foreach ($process in $contentionProcesses) {

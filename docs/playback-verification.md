@@ -11,7 +11,8 @@ actions over the onset-only chord plan with completion-anchored releases
 (`release_not_before = completion_qpc + H_ticks`), `ProcessQosPolicy` pinned to
 **Default**, and a frozen pre-spin window. Experimental B/C process QoS and
 runtime adaptive spin are not deployed. Physical SendInput tests require
-interactive foreground authorization; in unattended CI and automated runs,
+interactive foreground authorization and the owner's explicit authorization
+for the machine, receiver, and scope. In unattended CI and automated runs,
 physical SendInput remains **NOT RUN**.
 
 ## Dispatch 07 source-only closeout
@@ -44,8 +45,8 @@ reach actively held keys without altering production defaults. Fixed-pulse
 candidate workloads carry distinct identities
 (`mixed-up-down-fixed-pulse-v1`, `canonical-max-chord-fixed-pulse-v1`) and do
 not claim identity with immutable historical 50 ms / 40 ms variable-hold
-baselines. Historical V1/V2/V3 qualification profiles remain immutable and
-branch-pinned.
+baselines. Historical V1/V2/V3 qualification profiles are reproducible only
+from their immutable Git revisions.
 
 ## Evidence reachability
 
@@ -73,7 +74,9 @@ skipped tests, and any environmental limitation.
     cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -p sky_desktop_shell --lib --all-features -- --test-threads=1
     cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -p sky_desktop_shell --lib --all-features -- -D warnings
     cargo xtask check static --skip-supply-chain
-    pwsh -NoProfile -File scripts/test_qualify_dispatch_core_contracts.ps1
+    cargo check --locked --manifest-path Cargo.toml -p sky_player --bin rt-native-acceptance --features sky_player/real-input-acceptance
+    pwsh -NoProfile -File scripts/test_run_native_case_contracts.ps1
+    pwsh -NoProfile -File scripts/native_acceptance_sink.ps1 -SelfTest
     git diff --check
 
 For broad local coverage, **cargo xtask check all** runs the local static,
@@ -133,22 +136,32 @@ the website package:
 
 ## Revision-bound qualification campaigns
 
-The PlaybackCoreLifecycle V1/V2/V3 profiles and the WP1, WP4A, WP4B,
-CompletionAnchoredPulseV1, and ChordWidthPilot campaign procedures were bound
-to earlier source branches, lockfiles, and exact runner revisions. Their
-campaign-specific entrypoints, preparation tools, fixtures, and private
-reporters are historical only. The deleted source is indexed in
-[HISTORY.md](HISTORY.md#pr-718-rust-first-tooling-wp5-archive) at immutable
-source [`13ad7b0e8ceb136633cbc16bc7824c167af9414d`](https://github.com/pumni/Sky-Auto-Player/tree/13ad7b0e8ceb136633cbc16bc7824c167af9414d).
+The PlaybackCoreLifecycle V1/V2/V3 profiles and WP1, WP4A, WP4B,
+CompletionAnchoredPulseV1, ChordWidthPilot, and C0 procedures were bound to
+earlier source branches, lockfiles, and exact runner revisions. Their original
+campaign leaves are indexed in [HISTORY.md](HISTORY.md#pr-718-rust-first-tooling-wp5-archive)
+at immutable source
+[`13ad7b0e8ceb136633cbc16bc7824c167af9414d`](https://github.com/pumni/Sky-Auto-Player/tree/13ad7b0e8ceb136633cbc16bc7824c167af9414d).
+The remaining shared profiles, manifest/report branches, campaign
+orchestration, tests, C0 fixture, pair screen, publication helper, and
+ChordWidthPilot analyzer were removed from the active tree. Their exact source
+is archived in [HISTORY.md](HISTORY.md#pr-718-rust-first-tooling-wp6-archive)
+at immutable parent
+[`6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7`](https://github.com/pumni/Sky-Auto-Player/tree/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7).
 Raw evidence under `docs/evidence/lean-native-playback/` retains its original
-blocked, incomplete, and NOT RUN statuses; it is not current-source evidence
-or authorization.
+blocked, incomplete, and NOT RUN statuses. Historical revisions are for
+reproducibility only and do not authorize running their procedures.
 
-The shared native case runner, retained profile and manifest modules, general
-native entry, WinForms reference observer, and Rust minimal receiver remain the
-owners of surviving native safety and compatibility obligations. Historical
-campaign retirement does not authorize physical SendInput or ReceiveOnly
-execution. G3 remains **OPEN**, and native qualification remains **NOT RUN**.
+The existing [`run_native_acceptance_case.ps1`](../scripts/run_native_acceptance_case.ps1)
+retains only its no-manifest DispatchCore and Scheduler case routes, using the
+default release acceptance binary and the independent project-owned WinForms
+ReceiveOnly sink. Its schema, target, foreground, stream, sequence, and
+Scheduler queue checks remain in place. Retired profile and manifest
+parameters are rejected during PowerShell parameter binding; there is no
+fallback execution route. The Rust minimal receiver and native telemetry
+compatibility remain available. These capabilities were not run in this
+closeout. No physical input, receiver launch, or ReceiveOnly qualification
+occurred; G3 remains **OPEN** and native qualification remains **NOT RUN**.
 
 ## Current offline lifecycle evidence
 
@@ -167,18 +180,23 @@ lifecycle command requires a new destination and writes only complete schema v4
 mock evidence. The validator reads an existing report and never runs the
 producer or writes files:
 
-    cargo xtask qualification lifecycle --output <absolute-external-new-json-path>
+    cargo xtask qualification lifecycle --offline --output <absolute-external-new-json-path>
     cargo xtask qualification validate --report <absolute-json-path>
 
 Both commands require a clean checkout and derive source identity from Git.
-The lifecycle producer uses the pinned Cargo example with `test-support` only;
-these operations do not build or launch the physical acceptance runner, launch
-a receiver, or publish evidence. Validation rejects malformed, incomplete,
-wrong-source, unsupported, or non-v4 reports. Schema v4 is the only current
-lifecycle report reader; schemas v1–v3 have no current reader. Native telemetry
-schema 28 is current; schemas 25–27 remain pinned key-fixture compatibility
-evidence. `scripts/test_evidence_contracts.ps1` now covers publication metadata
-and pair-screen behavior only.
+The lifecycle producer uses the pinned Cargo example with `test-support` only.
+`--offline` requires locked dependencies in the local Cargo cache and prevents
+Cargo from fetching them. These operations do not build or launch the physical
+acceptance runner, launch a receiver, or publish evidence. Validation rejects
+malformed, incomplete, wrong-source, unsupported, or non-v4 reports. Schema v4
+is the only current lifecycle report reader; schemas v1–v3 have no current
+reader. Native telemetry schema 28 is current; schemas 25–27 remain pinned
+key-fixture compatibility evidence. The lifecycle output parent must already
+exist, be outside the checkout, and be trusted against concurrent modification;
+the no-clobber and owned-file cleanup checks do not claim defense against a
+hostile writer with access to that directory. The separate Authenticode
+CMS/SPC verification, updater, signing, credential, and release paths are
+unchanged.
 
 These mock and contract checks do not run native input. Native ReceiveOnly and
 gameplay evidence remain subject to the authorization and runbook above.
