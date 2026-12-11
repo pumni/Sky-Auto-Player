@@ -785,13 +785,13 @@ fn validate_pause_cleanup_resume(branch: &PauseCleanupResume) -> std::result::Re
         return Err("cleanup sender and capture attempt totals differ".to_owned());
     }
     if branch.resume_commit_qpc_ticks == 0
-        || branch.resumed_epoch_qpc_ticks != branch.resume_commit_qpc_ticks
+        || branch.resumed_epoch_qpc_ticks == 0
         || branch.resumed_authored_target_qpc_ticks > branch.resume_commit_qpc_ticks
         || branch.candidate_packet_not_before_qpc_ticks != branch.resumed_authored_target_qpc_ticks
         || branch.resumed_sender_start_qpc_ticks != branch.packets[1].started_qpc_ticks
         || branch.resumed_sender_start_qpc_ticks < branch.resume_commit_qpc_ticks
     {
-        return Err("Resume commit, resumed epoch, authored due target, packet floor, and captured sender-start aliases are inconsistent".to_owned());
+        return Err("Resume commit/epoch, authored due target, packet floor, and captured sender-start aliases are inconsistent".to_owned());
     }
     Ok(())
 }
@@ -1328,8 +1328,14 @@ mod tests {
         report
             .live_scheduler
             .pause_cleanup_resume
+            .resumed_epoch_qpc_ticks = 0;
+        reject(&report, "resumed epoch must be positive");
+        let mut report = fixture_report();
+        report
+            .live_scheduler
+            .pause_cleanup_resume
             .resumed_epoch_qpc_ticks += 1;
-        reject(&report, "Resume epoch is not the commit tick");
+        assert!(validate_report_bytes(&fixture_bytes(&report), &fixture_identity()).is_ok());
         let mut report = fixture_report();
         report.live_scheduler.pause_cleanup_resume.packets[1].started_qpc_ticks += 1;
         reject(&report, "captured sender-start alias mismatch");
@@ -1431,6 +1437,26 @@ mod tests {
         fs::write(&target, b"existing").unwrap();
         assert!(validate_output_target(&root, &target).is_err());
         assert!(validate_output_target(&root, &dir.join("missing-parent/report.json")).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_report_failure_leaves_no_accepted_output_or_staging_file() {
+        let root = repo::root();
+        let dir = unique_temp_dir("no-output-on-failure");
+        let target = dir.join("invalid-report.json");
+        let output = OutputTarget {
+            path: target.clone(),
+            parent: dir.clone(),
+        };
+        let malformed = b"{\"schema_version\":4}";
+        let identity = SourceIdentity {
+            sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+            tree: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+        };
+        assert!(write_report_atomically(&root, &output, malformed, &identity).is_err());
+        assert!(!target.exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         fs::remove_dir_all(dir).unwrap();
     }
 
