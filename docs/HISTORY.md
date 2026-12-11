@@ -1,5 +1,52 @@
 # Historical source snapshots
 
+## PR #718 Rust-first tooling WP4 archive
+
+The pre-WP4 checkout at immutable source
+[`ced80f115e24fbd9871c9c07c3df73268091f305`](https://github.com/pumni/Sky-Auto-Player/tree/ced80f115e24fbd9871c9c07c3df73268091f305)
+preserves the superseded qualification procedures and their exact callers.
+This revision is archival provenance only; it is not authority to run a
+historical campaign against the current checkout.
+
+| Archived item at immutable source `ced80f1` |
+| --- |
+| [C0 replay campaign](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/scripts/requalify_dispatch_core_c0.ps1) |
+| [scheduler ReceiveOnly pump probe](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/scripts/scheduler_receiveonly_pump_probe.ps1) and its [standalone contract test](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/scripts/test_scheduler_receiveonly_pump_probe_contracts.ps1) |
+| [branch-pinned CompletionAnchoredPulseV1 planner and its contract test](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/scripts/dispatch_qualification_profiles.psm1) and [test source](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/scripts/test_qualify_dispatch_core_contracts.ps1) |
+| [Lean Native Playback plan](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/docs/lean-native-playback-plan.md) and [specification](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/docs/lean-native-playback-spec.md) |
+| [pre-WP4 playback verification procedures](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/docs/playback-verification.md) |
+
+The C0 campaign had no live caller; its manifest fixture remains in the active
+`test_qualify_dispatch_core_contracts.ps1` suite as an independent profile and
+manifest oracle. The scheduler pump probe had only its self-test as a caller;
+the independent WinForms [`native_acceptance_sink.ps1`](../scripts/native_acceptance_sink.ps1)
+remains the current reference observer. The retired admission-variant name
+branch was an always-throw path; generic invalid-value coverage remains in the
+Rust argument parser test.
+
+The CompletionAnchoredPulseV1 PlanOnly profile and its parity/lineage contract
+were exported only from the shared profile module for their historical
+contract-test block; neither current shared runner accepted that profile.
+Their fixed branch and lock are retained at `ced80f1`. Static token mining
+that paired these old rows with Rust source was retired; current Rust scenario
+planning and safety tests assert hold floors and zero-Down lifecycles through
+the production plan path.
+
+PlaybackCoreLifecycle V1/V2/V3, WP1/WP4A/WP4B, CompletionAnchoredPulseV1,
+ChordWidthPilotV1, and C0 artifacts remain bound to their historical branch,
+source, lock, and runner identities. Their raw evidence under
+[`docs/evidence/lean-native-playback`](evidence/lean-native-playback/) is
+retained unchanged: [WP1 final record](evidence/lean-native-playback/wp1.md),
+[WP3 source evidence](evidence/lean-native-playback/wp3.md),
+[WP4A preparation](evidence/lean-native-playback/wp4a.md), and
+[WP4B preparation](evidence/lean-native-playback/wp4b.md). These revision-bound
+records do not authorize execution on this checkout. The current runbook
+describes only current-source obligations. Shared qualification profiles and manifests, the native case
+runner, WinForms reference observer, publication authority, and independent
+Authenticode CMS/SPC verifier remain live pending Leader-approved migration
+contracts. No physical input or ReceiveOnly qualification was performed;
+native qualification remains **NOT RUN** and G3 remains **OPEN**.
+
 ## PR #718 lean verification WP1 source archive
 
 The historical startup-calibration evidence exporter, prepared-normal audit

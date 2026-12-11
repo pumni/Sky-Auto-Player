@@ -1169,7 +1169,7 @@ fn validate_ready_record_rejects_game_target_or_class_mismatch() {
 }
 
 #[test]
-fn parse_args_defaults_to_control_a_and_fails_closed_on_retired_candidate_b_up_diagnostic() {
+fn parse_args_defaults_to_control_a_and_rejects_unsupported_admission_variants() {
     let default_args = base_arguments("canonical-single");
     let parsed = parse_args(default_args).expect("parse default args");
     match parsed {
@@ -1189,11 +1189,11 @@ fn parse_args_defaults_to_control_a_and_fails_closed_on_retired_candidate_b_up_d
         ParsedCommand::Help => panic!("expected run command"),
     }
 
-    let mut candidate_b_args = base_arguments("canonical-single");
-    candidate_b_args.extend(["--admission-variant".into(), "candidate-b-up-diagnostic".into()]);
-    let err = parse_args(candidate_b_args).expect_err("candidate-b-up-diagnostic must fail closed");
+    let mut unsupported_variant_args = base_arguments("canonical-single");
+    unsupported_variant_args.extend(["--admission-variant".into(), "unsupported".into()]);
+    let err = parse_args(unsupported_variant_args).expect_err("unsupported admission variants must fail closed");
     assert!(
-        err.contains("candidate-b-up-diagnostic has been retired following LAB4 evaluation"),
+        err.contains("--admission-variant must be control-a"),
         "unexpected error message: {err}"
     );
 }

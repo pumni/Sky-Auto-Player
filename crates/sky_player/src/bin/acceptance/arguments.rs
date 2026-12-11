@@ -15,10 +15,7 @@ impl AdmissionVariantChoice {
     pub(super) fn parse(value: &str) -> Result<Self, String> {
         match value {
             "control-a" => Ok(Self::ControlA),
-            "candidate-b-up-diagnostic" => Err(
-                "candidate-b-up-diagnostic has been retired following LAB4 evaluation: Candidate B-Up was rejected/unqualified for shipping".to_string(),
-            ),
-            _ => Err("--admission-variant must be control-a (candidate-b-up-diagnostic is retired)".to_string()),
+            _ => Err("--admission-variant must be control-a".to_string()),
         }
     }
 

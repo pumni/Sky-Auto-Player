@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn scenario_plans_materialize_timing_and_safety_holds() {
+    let cases = [
+        (Scenario::CanonicalSingle, 60, 0, 16_667),
+        (Scenario::CanonicalSingle, 60, 500, 17_167),
+        (Scenario::CanonicalSingle, 120, 500, 8_834),
+        (Scenario::HolInterleaved, 60, 500, 33_834),
+        (Scenario::Hold, 60, 500, 450_000),
+        (Scenario::PauseResumeActiveCleanup, 60, 500, 450_000),
+        (Scenario::SuspendResume, 60, 500, 450_000),
+        (Scenario::CleanupFullRelease, 60, 500, 9_950_000),
+        (Scenario::StopCleanup, 60, 500, 9_950_000),
+        (Scenario::SkipCleanup, 60, 500, 9_950_000),
+        (Scenario::ModifierHeldAfterOwned, 60, 500, 100_000),
+    ];
+    for (scenario, fps, margin_us, expected_hold_us) in cases {
+        let plan = super::super::scenarios::scenario_plan_for_settings_with_pilot(
+            scenario, margin_us, fps, None, None,
+        )
+        .expect("current scenario plan");
+        assert_eq!(plan.schedule.hold_us(), expected_hold_us, "{scenario:?}/{fps} FPS");
+    }
+}
+
+#[test]
 fn timed_sample_argument_is_15_seconds_and_only_for_benchmark_workloads() {
     let mut args = base_arguments("dense-alternating");
     args.extend(["--sample-seconds", "15"].into_iter().map(str::to_owned));

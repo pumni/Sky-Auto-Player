@@ -11,14 +11,6 @@ function Assert-Contract([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw "Evidence contract self-test failed: $Message" }
 }
 
-$historicalV1 = [ordered]@{
-    schema_version = 1
-    source_revision = 'historical-source'
-    transport_kind = 'deterministic-mock'
-}
-$historicalResult = Test-DispatchLifecycleReport -Report $historicalV1
-Assert-Contract ($historicalResult.EvidenceClass -ceq 'historical') 'schema v1 reports must remain readable as historical evidence'
-
 function New-LiveAccountingStage {
     param([string]$Phase, [long]$Scheduled, [long]$Activated, [long]$Released, [long]$Cancelled, [long]$Active)
     return [ordered]@{
@@ -50,20 +42,18 @@ function New-DispatchPacket {
 }
 
 function New-DispatchCleanupCapture {
-    param([long]$CompletionQpcTicks)
     return [ordered]@{
         attempts = 1
         up_attempts = 1
         down_attempts = 0
         up_events = 1
         down_events = 0
-        completion_qpc_ticks = $CompletionQpcTicks
         packets = @([ordered]@{ scan_codes = @(21); key_up = $true })
     }
 }
 
-$liveV2 = [ordered]@{
-    schema_version = 2
+$liveV4 = [ordered]@{
+    schema_version = 4
     report_kind = 'dispatch_lifecycle'
     result = 'PASS'
     provenance = [ordered]@{
@@ -79,9 +69,7 @@ $liveV2 = [ordered]@{
         hold_frames = 1
         timing_margin_us = 500
         min_hold_us = 17167
-        min_release_gap_us = 17167
         qpc_frequency_hz = 10000003
-        min_release_gap_ticks = 171671
     }
     live_scheduler = [ordered]@{
         generation_accounting_owner = 'live_scheduler'
@@ -129,87 +117,30 @@ $liveV2 = [ordered]@{
                 (New-DispatchPacket 0 1 171871 171881)
             )
             cleanup_captures = [ordered]@{
-                pause = New-DispatchCleanupCapture 200
-                final = New-DispatchCleanupCapture 171882
+                pause = New-DispatchCleanupCapture
+                final = New-DispatchCleanupCapture
                 total_attempts = 2
             }
-            cleanup_completion_qpc_ticks = 200
-            min_release_gap_us = 17167
-            min_release_gap_ticks = 171671
-            resume_barrier_qpc_ticks = 171871
-            candidate_packet_not_before_qpc_ticks = 171871
+            verified_cleanup_before_resume = $true
+            send_attempts_while_paused = 0
+            resume_control_committed = $true
+            resume_commit_qpc_ticks = 171870
+            resumed_epoch_qpc_ticks = 171870
+            resumed_authored_target_qpc_ticks = 171800
+            candidate_packet_not_before_qpc_ticks = 171800
             resumed_sender_start_qpc_ticks = 171871
-            g_minus_one_decision = 'wait'
-            exact_g_decision = 'send'
         }
     }
-}
-$liveResult = Test-DispatchLifecycleReport -Report $liveV2
-Assert-Contract ($liveResult.EvidenceClass -ceq 'live_scheduler') 'schema v2 must prove the live scheduler owner'
-
-$liveV3 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$liveV3.schema_version = 3
-$liveV3.timing.Remove('min_release_gap_us')
-$liveV3.timing.Remove('min_release_gap_ticks')
-$liveV3.timing['resume_cleanup_delay_us'] = 17167
-$liveV3.timing['resume_cleanup_delay_ticks'] = 171671
-$normalV3 = $liveV3.live_scheduler.no_pause_control.packets
-$normalV3[2].started_qpc_ticks = 290000
-$normalV3[2].completed_qpc_ticks = 290010
-$normalV3[3].started_qpc_ticks = 461681
-$normalV3[3].completed_qpc_ticks = 461690
-$pausedV3 = $liveV3.live_scheduler.pause_cleanup_resume
-$pausedV3.Remove('min_release_gap_us')
-$pausedV3.Remove('min_release_gap_ticks')
-$pausedV3['resume_cleanup_delay_us'] = 17167
-$pausedV3['resume_cleanup_delay_ticks'] = 171671
-$pausedV3.Remove('g_minus_one_decision')
-$pausedV3.Remove('exact_g_decision')
-$pausedV3['resume_delay_minus_one_decision'] = 'wait'
-$pausedV3['exact_resume_delay_decision'] = 'send'
-$liveV3Result = Test-DispatchLifecycleReport -Report $liveV3
-Assert-Contract ($liveV3Result.SchemaVersion -eq 3 -and $liveV3Result.EvidenceClass -ceq 'canonical_generation_live_scheduler') 'schema v3 must accept a Down after Up commit without a musical release floor'
-
-# Schema v3 fixtures remain pinned to their historical cleanup-delay contract.
-# Current v4 evidence records verified cleanup plus control-plane Resume without a time floor.
-$liveV4 = $liveV3 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$liveV4.schema_version = 4
-$liveV4.timing.Remove('resume_cleanup_delay_us')
-$liveV4.timing.Remove('resume_cleanup_delay_ticks')
-$pausedV4 = $liveV4.live_scheduler.pause_cleanup_resume
-foreach ($field in @(
-    'cleanup_completion_qpc_ticks', 'min_release_gap_us', 'min_release_gap_ticks',
-    'resume_cleanup_delay_us', 'resume_cleanup_delay_ticks', 'resume_barrier_qpc_ticks',
-    'resume_delay_minus_one_decision', 'exact_resume_delay_decision',
-    'g_minus_one_decision', 'exact_g_decision'
-)) { $pausedV4.Remove($field) }
-$pausedV4['verified_cleanup_before_resume'] = $true
-$pausedV4['send_attempts_while_paused'] = 0
-$pausedV4['resume_control_committed'] = $true
-$pausedV4['resume_commit_qpc_ticks'] = 171870
-$pausedV4['resumed_epoch_qpc_ticks'] = 171870
-$pausedV4['resumed_authored_target_qpc_ticks'] = 171800
-$pausedV4['candidate_packet_not_before_qpc_ticks'] = 171800
-$pausedV4['resumed_sender_start_qpc_ticks'] = 171871
-foreach ($capture in @($pausedV4.cleanup_captures.pause, $pausedV4.cleanup_captures.final)) {
-    $capture.Remove('completion_qpc_ticks')
 }
 $liveV4Result = Test-DispatchLifecycleReport -Report $liveV4
 Assert-Contract ($liveV4Result.SchemaVersion -eq 4 -and $liveV4Result.EvidenceClass -ceq 'verified_cleanup_resume_live_scheduler') 'schema v4 must prove verified cleanup and immediate post-Resume admission without a timing floor'
 
-$earlyMusicalDownV3 = $liveV3 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$earlyMusicalDownV3.live_scheduler.no_pause_control.packets[2].started_qpc_ticks = 289999
-$earlyMusicalDownRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $earlyMusicalDownV3) } catch { $earlyMusicalDownRejected = $true }
-Assert-Contract $earlyMusicalDownRejected 'schema v3 accepted a Down before the prior Up transport commit'
-
-$earlyResumeV3 = $liveV3 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$earlyResumeV3.live_scheduler.pause_cleanup_resume.packets[1].started_qpc_ticks = 171870
-$earlyResumeV3.live_scheduler.pause_cleanup_resume.packets[1].completed_qpc_ticks = 171870
-$earlyResumeV3.live_scheduler.pause_cleanup_resume.resumed_sender_start_qpc_ticks = 171870
-$earlyResumeRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $earlyResumeV3) } catch { $earlyResumeRejected = $true }
-Assert-Contract $earlyResumeRejected 'schema v3 accepted resume before verified cleanup plus the separate resume cleanup delay'
+foreach ($unsupportedVersion in @(1, 2, 3, 5)) {
+    $unsupportedReport = [ordered]@{ schema_version = $unsupportedVersion }
+    $unsupportedRejected = $false
+    try { [void](Test-DispatchLifecycleReport -Report $unsupportedReport) } catch { $unsupportedRejected = $true }
+    Assert-Contract $unsupportedRejected "non-current lifecycle schema $unsupportedVersion was accepted"
+}
 
 $retiredDelayV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
 $retiredDelayV4.timing['resume_cleanup_delay_us'] = 17167
@@ -230,126 +161,94 @@ $futureResumeTargetRejected = $false
 try { [void](Test-DispatchLifecycleReport -Report $futureResumeTargetV4) } catch { $futureResumeTargetRejected = $true }
 Assert-Contract $futureResumeTargetRejected 'schema v4 accepted a future authored target as immediate Resume admission'
 
-$badAccountingV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$badFinalStage = $badAccountingV2.live_scheduler.pause_cleanup_resume.accounting_stages[4]
+$badAccountingV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$badFinalStage = $badAccountingV4.live_scheduler.pause_cleanup_resume.accounting_stages[4]
 $badFinalStage.cancelled = 0
 $badFinalStage.active = 2
 $badAccountingRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $badAccountingV2) } catch { $badAccountingRejected = $true }
-Assert-Contract $badAccountingRejected 'schema v2 accepted an active generation after final cleanup'
+try { [void](Test-DispatchLifecycleReport -Report $badAccountingV4) } catch { $badAccountingRejected = $true }
+Assert-Contract $badAccountingRejected 'schema v4 accepted an active generation after final cleanup'
 
-$duplicatePhaseV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$duplicatePhaseV2.live_scheduler.pause_cleanup_resume.accounting_stages[3].phase = 'after_pause_cleanup'
+$duplicatePhaseV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$duplicatePhaseV4.live_scheduler.pause_cleanup_resume.accounting_stages[3].phase = 'after_pause_cleanup'
 $duplicatePhaseRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $duplicatePhaseV2) } catch { $duplicatePhaseRejected = $true }
-Assert-Contract $duplicatePhaseRejected 'schema v2 accepted a duplicate accounting phase'
+try { [void](Test-DispatchLifecycleReport -Report $duplicatePhaseV4) } catch { $duplicatePhaseRejected = $true }
+Assert-Contract $duplicatePhaseRejected 'schema v4 accepted a duplicate accounting phase'
 
-$badTotalV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$badTotalV2.live_scheduler.no_pause_control.accounting_stages[4].total = 1
+$badTotalV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$badTotalV4.live_scheduler.no_pause_control.accounting_stages[4].total = 1
 $badTotalRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $badTotalV2) } catch { $badTotalRejected = $true }
-Assert-Contract $badTotalRejected 'schema v2 accepted accounting with total != scheduled + activated'
+try { [void](Test-DispatchLifecycleReport -Report $badTotalV4) } catch { $badTotalRejected = $true }
+Assert-Contract $badTotalRejected 'schema v4 accepted accounting with total != scheduled + activated'
 
-$fractionalHoldV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$fractionalHoldV2.timing.hold_frames = 1.25
+$fractionalHoldV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$fractionalHoldV4.timing.hold_frames = 1.25
 $fractionalHoldRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $fractionalHoldV2) } catch { $fractionalHoldRejected = $true }
-Assert-Contract $fractionalHoldRejected 'schema v2 accepted hold_frames=1.25 with the one-frame H value'
+try { [void](Test-DispatchLifecycleReport -Report $fractionalHoldV4) } catch { $fractionalHoldRejected = $true }
+Assert-Contract $fractionalHoldRejected 'schema v4 accepted hold_frames=1.25 with the one-frame H value'
 
-$missingV2 = $liveV2 | ConvertTo-Json -Depth 12 | ConvertFrom-Json -AsHashtable
-$missingV2.Remove('timing')
+$missingV4 = $liveV4 | ConvertTo-Json -Depth 12 | ConvertFrom-Json -AsHashtable
+$missingV4.Remove('timing')
 $missingRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $missingV2) } catch { $missingRejected = $true }
-Assert-Contract $missingRejected 'schema v2 accepted a report missing timing evidence'
+try { [void](Test-DispatchLifecycleReport -Report $missingV4) } catch { $missingRejected = $true }
+Assert-Contract $missingRejected 'schema v4 accepted a report missing timing evidence'
 
-$mixedOwnerV2 = $liveV2 | ConvertTo-Json -Depth 12 | ConvertFrom-Json -AsHashtable
-$mixedOwnerV2.live_scheduler.pause_cleanup_resume.accounting_stages[1].generation_accounting_owner = 'legacy_fixture'
+$mixedOwnerV4 = $liveV4 | ConvertTo-Json -Depth 12 | ConvertFrom-Json -AsHashtable
+$mixedOwnerV4.live_scheduler.pause_cleanup_resume.accounting_stages[1].generation_accounting_owner = 'legacy_fixture'
 $mixedOwnerRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $mixedOwnerV2) } catch { $mixedOwnerRejected = $true }
-Assert-Contract $mixedOwnerRejected 'schema v2 accepted mixed accounting owners'
+try { [void](Test-DispatchLifecycleReport -Report $mixedOwnerV4) } catch { $mixedOwnerRejected = $true }
+Assert-Contract $mixedOwnerRejected 'schema v4 accepted mixed accounting owners'
 
-$wrongBarrierV2 = $liveV2 | ConvertTo-Json -Depth 12 | ConvertFrom-Json -AsHashtable
-$wrongBarrierV2.live_scheduler.pause_cleanup_resume.resume_barrier_qpc_ticks++
-$wrongBarrierRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $wrongBarrierV2) } catch { $wrongBarrierRejected = $true }
-Assert-Contract $wrongBarrierRejected 'schema v2 accepted a barrier other than cleanup completion + G'
-
-$earlyResumedSendV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$earlyResumedSendV2.live_scheduler.pause_cleanup_resume.packets[1].started_qpc_ticks = 171870
-$earlyResumedSendV2.live_scheduler.pause_cleanup_resume.packets[1].completed_qpc_ticks = 171870
-$earlyResumedSendV2.live_scheduler.pause_cleanup_resume.resumed_sender_start_qpc_ticks = 171870
+$earlyResumedSendV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$earlyResumedSendV4.live_scheduler.pause_cleanup_resume.packets[1].started_qpc_ticks = 171869
+$earlyResumedSendV4.live_scheduler.pause_cleanup_resume.packets[1].completed_qpc_ticks = 171869
+$earlyResumedSendV4.live_scheduler.pause_cleanup_resume.resumed_sender_start_qpc_ticks = 171869
 $earlyResumedSendRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $earlyResumedSendV2) } catch { $earlyResumedSendRejected = $true }
-Assert-Contract $earlyResumedSendRejected 'schema v2 accepted a resumed Down capture at G-1'
+try { [void](Test-DispatchLifecycleReport -Report $earlyResumedSendV4) } catch { $earlyResumedSendRejected = $true }
+Assert-Contract $earlyResumedSendRejected 'schema v4 accepted a resumed Down before Resume committed'
 
-$captureAliasMismatchV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$captureAliasMismatchV2.live_scheduler.pause_cleanup_resume.packets[1].started_qpc_ticks = 171870
-$captureAliasMismatchV2.live_scheduler.pause_cleanup_resume.packets[1].completed_qpc_ticks = 171870
+$captureAliasMismatchV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$captureAliasMismatchV4.live_scheduler.pause_cleanup_resume.packets[1].started_qpc_ticks = 171870
+$captureAliasMismatchV4.live_scheduler.pause_cleanup_resume.packets[1].completed_qpc_ticks = 171870
 $captureAliasMismatchRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $captureAliasMismatchV2) } catch { $captureAliasMismatchRejected = $true }
-Assert-Contract $captureAliasMismatchRejected 'schema v2 accepted a packet capture that disagrees with the summary sender-start alias'
+try { [void](Test-DispatchLifecycleReport -Report $captureAliasMismatchV4) } catch { $captureAliasMismatchRejected = $true }
+Assert-Contract $captureAliasMismatchRejected 'schema v4 accepted a packet capture that disagrees with the summary sender-start alias'
 
-$holdOneTickEarlyV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$holdOneTickEarlyV2.live_scheduler.no_pause_control.packets[1].started_qpc_ticks = 281670
-$holdOneTickEarlyV2.live_scheduler.no_pause_control.packets[1].completed_qpc_ticks = 281670
+$holdOneTickEarlyV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$holdOneTickEarlyV4.live_scheduler.no_pause_control.packets[1].started_qpc_ticks = 281670
+$holdOneTickEarlyV4.live_scheduler.no_pause_control.packets[1].completed_qpc_ticks = 281670
 $holdOneTickEarlyRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $holdOneTickEarlyV2) } catch { $holdOneTickEarlyRejected = $true }
-Assert-Contract $holdOneTickEarlyRejected 'schema v2 accepted Up one QPC tick before Down completion + H'
+try { [void](Test-DispatchLifecycleReport -Report $holdOneTickEarlyV4) } catch { $holdOneTickEarlyRejected = $true }
+Assert-Contract $holdOneTickEarlyRejected 'schema v4 accepted Up one QPC tick before Down completion + H'
 
-$gapOneTickEarlyV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$gapOneTickEarlyV2.live_scheduler.no_pause_control.packets[2].started_qpc_ticks = 461670
-$gapOneTickEarlyV2.live_scheduler.no_pause_control.packets[2].completed_qpc_ticks = 470000
+$gapOneTickEarlyV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$gapOneTickEarlyV4.live_scheduler.no_pause_control.packets[2].started_qpc_ticks = 289999
+$gapOneTickEarlyV4.live_scheduler.no_pause_control.packets[2].completed_qpc_ticks = 289999
 $gapOneTickEarlyRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $gapOneTickEarlyV2) } catch { $gapOneTickEarlyRejected = $true }
-Assert-Contract $gapOneTickEarlyRejected 'schema v2 accepted Down one QPC tick before Up completion + G'
+try { [void](Test-DispatchLifecycleReport -Report $gapOneTickEarlyV4) } catch { $gapOneTickEarlyRejected = $true }
+Assert-Contract $gapOneTickEarlyRejected 'schema v4 accepted Down one QPC tick before the prior Up transport commit'
 
-$cleanupBeforeDownV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$cleanupBeforeDown = $cleanupBeforeDownV2.live_scheduler.pause_cleanup_resume
-$cleanupBeforeDown.cleanup_captures.pause.completion_qpc_ticks = 149
-$cleanupBeforeDown.cleanup_completion_qpc_ticks = 149
-$cleanupBeforeDown.resume_barrier_qpc_ticks = 171820
-$cleanupBeforeDown.candidate_packet_not_before_qpc_ticks = 171820
-$cleanupBeforeDown.packets[1].started_qpc_ticks = 171820
-$cleanupBeforeDown.packets[1].completed_qpc_ticks = 171830
-$cleanupBeforeDown.resumed_sender_start_qpc_ticks = 171820
-$cleanupBeforeDown.cleanup_captures.final.completion_qpc_ticks = 171831
-$cleanupBeforeDownRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $cleanupBeforeDownV2) } catch { $cleanupBeforeDownRejected = $true }
-Assert-Contract $cleanupBeforeDownRejected 'schema v2 accepted cleanup completion before the initial Down completion'
-
-$cleanupDownV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$cleanupDownV2.live_scheduler.pause_cleanup_resume.cleanup_captures.pause.packets[0].key_up = $false
+$cleanupDownV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$cleanupDownV4.live_scheduler.pause_cleanup_resume.cleanup_captures.pause.packets[0].key_up = $false
 $cleanupDownRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $cleanupDownV2) } catch { $cleanupDownRejected = $true }
-Assert-Contract $cleanupDownRejected 'schema v2 accepted a Down in the cleanup capture'
+try { [void](Test-DispatchLifecycleReport -Report $cleanupDownV4) } catch { $cleanupDownRejected = $true }
+Assert-Contract $cleanupDownRejected 'schema v4 accepted a Down in the cleanup capture'
 
-$extraCleanupUpV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$extraCleanupUpV2.live_scheduler.pause_cleanup_resume.cleanup_captures.pause.up_events = 2
+$extraCleanupUpV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$extraCleanupUpV4.live_scheduler.pause_cleanup_resume.cleanup_captures.pause.up_events = 2
 $extraCleanupUpRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $extraCleanupUpV2) } catch { $extraCleanupUpRejected = $true }
-Assert-Contract $extraCleanupUpRejected 'schema v2 accepted an extra cleanup Up outside the one-key lifecycle fixture'
+try { [void](Test-DispatchLifecycleReport -Report $extraCleanupUpV4) } catch { $extraCleanupUpRejected = $true }
+Assert-Contract $extraCleanupUpRejected 'schema v4 accepted an extra cleanup Up outside the one-key lifecycle fixture'
 
-$cleanupStampV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$cleanupStampV2.live_scheduler.pause_cleanup_resume.cleanup_captures.pause.completion_qpc_ticks = 99
-$cleanupStampRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $cleanupStampV2) } catch { $cleanupStampRejected = $true }
-Assert-Contract $cleanupStampRejected 'schema v2 accepted cleanup capture with a completion stamp different from its resume barrier source'
-
-$wrongCleanupKeyV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$wrongCleanupKeyV2.live_scheduler.pause_cleanup_resume.cleanup_captures.pause.packets[0].scan_codes[0] = 0x39
+$wrongCleanupKeyV4 = $liveV4 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+$wrongCleanupKeyV4.live_scheduler.pause_cleanup_resume.cleanup_captures.pause.packets[0].scan_codes[0] = 0x39
 $wrongCleanupKeyRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $wrongCleanupKeyV2) } catch { $wrongCleanupKeyRejected = $true }
-Assert-Contract $wrongCleanupKeyRejected 'schema v2 accepted a cleanup Up for a scan code outside the fixture slot'
+try { [void](Test-DispatchLifecycleReport -Report $wrongCleanupKeyV4) } catch { $wrongCleanupKeyRejected = $true }
+Assert-Contract $wrongCleanupKeyRejected 'schema v4 accepted a cleanup Up for a scan code outside the fixture slot'
 
-$finalCleanupTooEarlyV2 = $liveV2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
-$finalCleanupTooEarlyV2.live_scheduler.pause_cleanup_resume.cleanup_captures.final.completion_qpc_ticks = 1
-$finalCleanupTooEarlyRejected = $false
-try { [void](Test-DispatchLifecycleReport -Report $finalCleanupTooEarlyV2) } catch { $finalCleanupTooEarlyRejected = $true }
-Assert-Contract $finalCleanupTooEarlyRejected 'schema v2 accepted final cleanup completion before the resumed Down completion'
-
-Assert-DispatchReportSourceIdentity -Report $liveV2 -SourceSha ('a' * 40) -SourceTreeSha ('b' * 40)
+Assert-DispatchReportSourceIdentity -Report $liveV4 -SourceSha ('a' * 40) -SourceTreeSha ('b' * 40)
 $sourceMismatchRejected = $false
-try { Assert-DispatchReportSourceIdentity -Report $liveV2 -SourceSha ('c' * 40) -SourceTreeSha ('b' * 40) }
+try { Assert-DispatchReportSourceIdentity -Report $liveV4 -SourceSha ('c' * 40) -SourceTreeSha ('b' * 40) }
 catch { $sourceMismatchRejected = $true }
 Assert-Contract $sourceMismatchRejected 'runner source identity validator accepted a report from a different HEAD'
 

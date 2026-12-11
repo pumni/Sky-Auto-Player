@@ -26,7 +26,7 @@ param(
     [int]$GameFps = 60,
     [int]$HolStallUs = 0,
     [int]$HolCycles = 0,
-    [ValidateSet('control-a', 'candidate-b-up-diagnostic')]
+    [ValidateSet('control-a')]
     [string]$AdmissionVariant = 'control-a',
     [string]$ApprovedPreflightPlanPath,
     [string]$ExpectedApprovedSourceRevision,
@@ -61,9 +61,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-if ($AdmissionVariant -eq 'candidate-b-up-diagnostic') {
-    throw 'candidate-b-up-diagnostic has been retired following LAB4 evaluation: Candidate B-Up was rejected/unqualified for shipping'
-}
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Import-Module (Join-Path $PSScriptRoot 'dispatch_harness_manifest.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'dispatch_qualification_profiles.psm1') -Force
