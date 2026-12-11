@@ -1143,7 +1143,6 @@ test('F3.1 heading typography and pager alignment stay clear at desktop and comp
   ).toBeLessThanOrEqual(1);
   expect(playlistMetrics.title.bottom).toBeLessThanOrEqual(playlistMetrics.source.bottom + 1);
   expect(playlistMetrics.title.right).toBeLessThanOrEqual(playlistMetrics.count.x + 1);
-
 });
 
 test('Built-in pager handles the approved result-count boundaries', async ({ page }) => {
