@@ -989,9 +989,7 @@ test('page indicator switches between compact view and full-width editing withou
       const pageTwo = await readBuiltinPagerGeometry(page);
       expectBuiltinPagerGeometryStable(before, pageTwo);
       const pageTwoGlyphs = await readBuiltinPagerGlyphGeometry(page);
-      expect(Math.abs(pageTwoGlyphs.leftGlyphGap - viewGlyphs.leftGlyphGap)).toBeLessThanOrEqual(
-        1,
-      );
+      expect(Math.abs(pageTwoGlyphs.leftGlyphGap - viewGlyphs.leftGlyphGap)).toBeLessThanOrEqual(1);
       expect(Math.abs(pageTwoGlyphs.rightGlyphGap - viewGlyphs.rightGlyphGap)).toBeLessThanOrEqual(
         1,
       );
