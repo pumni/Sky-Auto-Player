@@ -107,7 +107,6 @@ fn linux_process_runtime_contract(
         "if: needs.changes.outputs.release_required == 'true'",
         "runs-on: ubuntu-latest",
         "contents: read",
-        "cargo test --locked --manifest-path xtask/Cargo.toml",
         "cargo build --locked --manifest-path xtask/Cargo.toml --release",
         "target/release/xtask ci linux-process-smoke",
     ] {

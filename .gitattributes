@@ -1,8 +1,8 @@
 # Auto detect text files and perform LF normalization
 * text=auto
-# Exported startup-calibration JSON and sidecars use LF checkout representation.
-docs/evidence/wake-calibration-qualification-*.json text eol=lf
-docs/evidence/wake-calibration-qualification-*.json.sha256 text eol=lf
+apps/desktop/** text=auto eol=lf
+apps/website/** text=auto eol=lf
+branding/**/*.svg text eol=lf
 songs/** text eol=lf
 builtin-songs/manifest.json text eol=lf
 supply-chain/*.toml text eol=lf

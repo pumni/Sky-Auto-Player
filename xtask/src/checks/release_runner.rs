@@ -34,6 +34,23 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
     if static_job.matches(FULL_STATIC_CHECK).count() != 1 || release.contains(FULL_STATIC_CHECK) {
         return Err("the independent static check must run exactly once".to_owned());
     }
+    const FULL_XTASK_TESTS: &str = "cargo test --locked --manifest-path xtask/Cargo.toml";
+    let has_enabled_xtask_test_step =
+        workflow_step_blocks(static_job)
+            .into_iter()
+            .any(|(_, block)| {
+                let runs_xtask_tests = block
+                    .lines()
+                    .any(|line| line.trim() == format!("run: {FULL_XTASK_TESTS}"));
+                let conditional = block.lines().any(|line| line.trim().starts_with("if:"));
+                let continues_on_error = block
+                    .lines()
+                    .any(|line| line.trim().starts_with("continue-on-error:"));
+                runs_xtask_tests && !conditional && !continues_on_error
+            });
+    if !has_enabled_xtask_test_step {
+        return Err("static is missing the default xtask test suite".to_owned());
+    }
     for marker in [
         "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e",
         "go-version: 1.25.0",
@@ -100,7 +117,6 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
     .concat();
     for marker in [
         "cargo xtask release-v4 self-test",
-        "cargo test --locked --manifest-path xtask/Cargo.toml release_v4::tests",
         static_result_marker.as_str(),
         release_result_marker.as_str(),
         linux_result_marker.as_str(),
@@ -146,15 +162,11 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
     }
     for forbidden in [
         "GH_TOKEN:",
-        "scripts/test_v4_release_pipeline.ps1",
-        "scripts/test_v4_post_publication_transaction.ps1",
-        "scripts/test_ci_v4_release_latest_guard.ps1",
-        "scripts/ci_v4_release_latest_guard.ps1",
         "https://api.github.com/repos/pumni/Sky-Auto-Player/releases",
     ] {
         if release.contains(forbidden) {
             return Err(format!(
-                "release_contract must not call production release APIs or retired PowerShell tests: {forbidden}"
+                "release_contract must not expose production credentials or call production release APIs: {forbidden}"
             ));
         }
     }
@@ -350,7 +362,6 @@ pub(super) fn validate_release_runner_workflow(relative: &str, source: &str) -> 
     if source.contains("self-hosted")
         || source.contains("v4-release, single-tenant")
         || source.contains("V4_UPDATER_PRIVATE_KEY_PATH")
-        || source.contains("rehearse-v4")
         || !source.contains("test \"$GITHUB_REF\" = \"refs/heads/main\"")
         || !source
             .contains("EXPECTED_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}")
@@ -1216,6 +1227,8 @@ jobs:
   static:
     needs: changes
     steps:
+      - name: Static tests
+        run: cargo test --locked --manifest-path xtask/Cargo.toml
       - run: cargo xtask check static --skip-supply-chain
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
@@ -1231,7 +1244,6 @@ jobs:
     steps:
       - name: Rust v4 release transaction mock tests
         run: cargo xtask release-v4 self-test
-        run: cargo test --locked --manifest-path xtask/Cargo.toml release_v4::tests
       - name: Run Rust NSIS and registry owner regression tests
         run: |
           cargo test --locked --manifest-path xtask/Cargo.toml || {
@@ -1244,6 +1256,14 @@ jobs:
             echo "Rust Windows registry/process ownership tests failed with exit code ${exit_code}" >&2
             exit "$exit_code"
           }
+  linux_process_runtime:
+    needs: changes
+    if: needs.changes.outputs.release_required == 'true'
+    steps:
+      - name: Build non-test Linux release binary
+        run: cargo build --locked --manifest-path xtask/Cargo.toml --release
+      - name: Exercise production subprocess and recovery transports with fake CLIs
+        run: timeout --signal=TERM --kill-after=10s 5m target/release/xtask ci linux-process-smoke
   status:
     if: always()
     needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]
@@ -1262,15 +1282,29 @@ jobs:
 "#.to_owned();
         v4_release_contract_ci_wiring(&source)
             .expect("CI must run the pinned actionlint and Rust release contract gates");
-        for marker in [
-            "cargo xtask release-v4 self-test",
-            "cargo test --locked --manifest-path xtask/Cargo.toml release_v4::tests",
-        ] {
-            assert!(
-                v4_release_contract_ci_wiring(&replace_all_fixture(&source, marker, "removed"))
-                    .is_err()
-            );
-        }
+        let mock_self_test = "cargo xtask release-v4 self-test";
+        assert!(
+            v4_release_contract_ci_wiring(&replace_all_fixture(&source, mock_self_test, "removed"))
+                .is_err()
+        );
+        let missing_static_suite = replace_all_fixture(
+            &source,
+            "cargo test --locked --manifest-path xtask/Cargo.toml\n",
+            "cargo test --locked --manifest-path xtask/Cargo.toml --lib\n",
+        );
+        assert!(v4_release_contract_ci_wiring(&missing_static_suite).is_err());
+        let static_suite_disabled = replace_all_fixture(
+            &source,
+            "        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
+            "        if: false\n        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
+        );
+        assert!(v4_release_contract_ci_wiring(&static_suite_disabled).is_err());
+        let static_suite_ignored_failure = replace_all_fixture(
+            &source,
+            "        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
+            "        continue-on-error: true\n        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
+        );
+        assert!(v4_release_contract_ci_wiring(&static_suite_ignored_failure).is_err());
         let no_static = replace_all_fixture(
             &source,
             "cargo xtask check static --skip-supply-chain",

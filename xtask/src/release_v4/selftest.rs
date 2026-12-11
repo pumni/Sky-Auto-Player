@@ -1332,7 +1332,7 @@ pub(super) fn workflow_run_identity_fails_closed() -> Result<()> {
     let good = json!({"path":".github/workflows/release-v4.yml@refs/heads/main","event":"workflow_dispatch","head_sha":"a".repeat(40),"repository":{"full_name":REPOSITORY}});
     assert!(valid_workflow_run(&good, Some(&"a".repeat(40)), REPOSITORY));
     for bad in [
-        json!({"path":".github/workflows/rehearse-v4.yml","event":"workflow_dispatch","head_sha":"a".repeat(40),"repository":{"full_name":REPOSITORY}}),
+        json!({"path":".github/workflows/other-release.yml","event":"workflow_dispatch","head_sha":"a".repeat(40),"repository":{"full_name":REPOSITORY}}),
         json!({"path":"attacker/.github/workflows/release-v4.yml@refs/heads/main","event":"workflow_dispatch","head_sha":"a".repeat(40),"repository":{"full_name":REPOSITORY}}),
         json!({"path":".github/workflows/release-v4.yml","event":"push","head_sha":"a".repeat(40),"repository":{"full_name":REPOSITORY}}),
         json!({"path":".github/workflows/release-v4.yml","event":"workflow_dispatch","head_sha":"b".repeat(40),"repository":{"full_name":REPOSITORY}}),

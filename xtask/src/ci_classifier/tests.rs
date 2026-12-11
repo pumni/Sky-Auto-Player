@@ -483,7 +483,7 @@ fn matches_positive_and_union_classifier_matrix() {
     let lanes = classify_paths([
         "apps/desktop/src-tauri/tauri.conf.json".to_owned(),
         "xtask/src/ci_candidate.rs".to_owned(),
-        "scripts/ci_build_updater_bridge.ps1".to_owned(),
+        "scripts/test_v4_updater_private_key.ps1".to_owned(),
     ]);
     assert_lanes(
         &lanes,
@@ -497,9 +497,34 @@ fn matches_positive_and_union_classifier_matrix() {
         ],
     );
     assert_lanes(
-        &classify_paths(["scripts/ci_build_updater_bridge.ps1".to_owned()]),
+        &classify_paths(["scripts/test_v4_updater_private_key.ps1".to_owned()]),
         &["updater_required"],
     );
+
+    let release_only = classify_paths([".github/workflows/release-v4.yml".to_owned()]);
+    assert_lanes(
+        &release_only,
+        &[
+            "release_required",
+            "signing_proof_required",
+            "site_security_required",
+        ],
+    );
+    assert_static(&release_only, true);
+    let mixed_release = classify_paths([
+        ".github/workflows/release-v4.yml".to_owned(),
+        "apps/website/src/pages/index.astro".to_owned(),
+    ]);
+    assert_lanes(
+        &mixed_release,
+        &[
+            "release_required",
+            "signing_proof_required",
+            "site_security_required",
+            "site_required",
+        ],
+    );
+    assert_static(&mixed_release, true);
 
     let nsis_owner = classify_paths(["xtask/src/nsis_harness.rs".to_owned()]);
     assert_lanes(
@@ -713,7 +738,42 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
             ],
         ),
         ("xtask/src/checks/hosted_signing.rs", &LANES),
-        ("scripts/ci_build_updater_bridge.ps1", &["updater_required"]),
+        (
+            "scripts/test_v4_updater_private_key.ps1",
+            &["updater_required"],
+        ),
+        (
+            "scripts/ci_metrics.mjs",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+            ],
+        ),
+        (
+            "scripts/ci_metrics.test.mjs",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+            ],
+        ),
+        (
+            "scripts/ci_job_timing.ps1",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+            ],
+        ),
+        (
+            "scripts/ci_require_windows_tools.ps1",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+            ],
+        ),
         (
             "scripts/sign_v4_authenticode.ps1",
             &[
@@ -723,7 +783,7 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
             ],
         ),
         (
-            "scripts/test_v4_authenticode.ps1",
+            "scripts/test_v4_authenticode_integrity.ps1",
             &[
                 "package_required",
                 "release_required",
@@ -731,22 +791,25 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
             ],
         ),
         (
-            "scripts/v4_nsis_smoke_boundary.ps1",
+            "scripts/test_v4_production_signing_contract.ps1",
             &[
-                "release_required",
                 "package_required",
+                "release_required",
                 "signing_proof_required",
             ],
-        ),
-        ("scripts/v4_release_pipeline.ps1", &["release_required"]),
-        (
-            "scripts/promote_v4_metadata.ps1",
-            &["updater_required", "release_required"],
         ),
     ];
     for (path, expected) in cases {
         let classification = classify_paths([(*path).to_owned()]);
         assert_lanes(&classification, expected);
+    }
+    for path in [
+        "scripts/ci_metrics.mjs",
+        "scripts/ci_metrics.test.mjs",
+        "scripts/ci_job_timing.ps1",
+        "scripts/ci_require_windows_tools.ps1",
+    ] {
+        assert_static(&classify_paths([path.to_owned()]), true);
     }
 
     let main_ui =
@@ -927,30 +990,25 @@ fn production_tauri_runtime_imports_are_windows_package_qualified() {
 }
 
 #[test]
-fn preserves_legacy_reason_and_mixed_path_regressions() {
+fn preserves_static_docs_reason_and_mixed_path_regressions() {
     assert!(
         classify_paths(["docs/releases/v4.0.2.md".to_owned()])
             .classification_reason
             .starts_with("static-only")
     );
 
-    for path in [
-        "scripts/v4_release_pipeline.ps1",
-        ".github/workflows/release-v4.yml",
-    ] {
-        let classification =
-            classify_paths(["docs/releases/v4.0.2.md".to_owned(), path.to_owned()]);
-        let expected = if path == ".github/workflows/release-v4.yml" {
-            &[
-                "release_required",
-                "signing_proof_required",
-                "site_security_required",
-            ][..]
-        } else {
-            &["release_required"][..]
-        };
-        assert_lanes(&classification, expected);
-    }
+    let classification = classify_paths([
+        "docs/releases/v4.0.2.md".to_owned(),
+        ".github/workflows/release-v4.yml".to_owned(),
+    ]);
+    assert_lanes(
+        &classification,
+        &[
+            "release_required",
+            "signing_proof_required",
+            "site_security_required",
+        ],
+    );
 
     let no_changes = classify_paths(std::iter::empty());
     assert_lanes(&no_changes, &[]);
@@ -1008,26 +1066,51 @@ fn git_path_decoding_preserves_trailing_space_and_rejects_invalid_utf8() {
 fn unknown_or_malformed_paths_fail_closed_and_workflow_dispatch_is_full() {
     for path in [
         "unclassified/file.txt",
-        "desktop/src/App.tsx",
-        "desktop/src-tauri/Cargo.toml",
-        "site/package.json",
-        "site/src/pages/index.astro",
+        "legacy-ui-root/src/App.tsx",
+        "legacy-native-root/Cargo.toml",
+        "legacy-web-root/package.json",
+        "legacy-web-root/src/index.astro",
         ".github/workflows/unknown.yml",
         ".github/actions/unknown/action.yml",
         "xtask/src/ci_classifier.rs",
         "xtask/src/ci.rs",
         "xtask/src/main.rs",
-        "scripts/ci_classify.ps1",
-        "scripts/test_ci_classify.ps1",
+        "scripts/ci_unknown_control.ps1",
+        "scripts/test_ci_unknown_control.ps1",
     ] {
         let classification = classify_paths([path.to_owned()]);
         assert_lanes(&classification, &LANES);
+        assert_static(&classification, true);
         assert!(
             classification
                 .classification_reason
                 .starts_with("unknown path")
         );
     }
+    assert_lanes(
+        &classify_paths(["scripts/test_v4_updater_private_key.ps1".to_owned()]),
+        &["updater_required"],
+    );
+    let live_script_union = classify_paths([
+        "scripts/ci_metrics.mjs".to_owned(),
+        "apps/website/src/pages/index.astro".to_owned(),
+    ]);
+    assert_lanes(
+        &live_script_union,
+        &[
+            "rust_required",
+            "desktop_required",
+            "desktop_native_required",
+            "site_required",
+        ],
+    );
+    assert_static(&live_script_union, true);
+    let unknown_control_union = classify_paths([
+        "scripts/test_ci_unknown_control.ps1".to_owned(),
+        "apps/website/src/pages/index.astro".to_owned(),
+    ]);
+    assert_lanes(&unknown_control_union, &LANES);
+    assert_static(&unknown_control_union, true);
     let malformed = classify_paths(["apps/desktop/src/a\nfile.tsx".to_owned()]);
     assert_lanes(&malformed, &LANES);
     assert!(
@@ -1547,33 +1630,27 @@ fn empty_paths_are_static_and_path_normalization_matches_powershell_inputs() {
 }
 
 #[test]
-fn retired_release_and_script_paths_fail_closed_on_real_git_deletions_and_renames() {
-    for retired_path in [
-        "xtask/src/release_v4/malware.rs",
-        "xtask/src/checks/hosted_malware.rs",
-        "scripts/ci_bootstrap_clamav.sh",
-        "scripts/test_ci_bootstrap_clamav.sh",
-        "scripts/scan_v4_malware_exact.py",
-    ] {
-        let root = temp_dir("sky-xtask-classifier-retired-git");
+fn unknown_git_deletions_and_renames_fail_closed() {
+    for changed_path in ["future/release_owner.rs", "scripts/new_security_check.py"] {
+        let root = temp_dir("sky-xtask-classifier-unknown-git");
         git(&root, &["init", "--quiet"]);
         git(&root, &["config", "user.name", "Classifier Test"]);
         git(
             &root,
             &["config", "user.email", "classifier@example.invalid"],
         );
-        let full_path = root.join(retired_path);
+        let full_path = root.join(changed_path);
         fs::create_dir_all(full_path.parent().unwrap()).unwrap();
-        fs::write(&full_path, "// retired fixture\n").unwrap();
+        fs::write(&full_path, "// unknown fixture\n").unwrap();
         git(&root, &["add", "--all"]);
         git(
             &root,
-            &["commit", "--quiet", "-m", "base with retired file"],
+            &["commit", "--quiet", "-m", "base with changed path"],
         );
         let base = git_sha(&root);
 
-        git(&root, &["rm", "--quiet", retired_path]);
-        git(&root, &["commit", "--quiet", "-m", "delete retired file"]);
+        git(&root, &["rm", "--quiet", changed_path]);
+        git(&root, &["commit", "--quiet", "-m", "delete changed path"]);
         let deleted_head = git_sha(&root);
         let deleted =
             classify_git_range_with_refs(&root, DiffMode::Push, &base, &deleted_head, None);
@@ -1582,8 +1659,8 @@ fn retired_release_and_script_paths_fail_closed_on_real_git_deletions_and_rename
 
         git(&root, &["checkout", "--quiet", &base]);
         let renamed_target = "README.md";
-        git(&root, &["mv", retired_path, renamed_target]);
-        git(&root, &["commit", "--quiet", "-m", "rename retired file"]);
+        git(&root, &["mv", changed_path, renamed_target]);
+        git(&root, &["commit", "--quiet", "-m", "rename changed path"]);
         let renamed_head = git_sha(&root);
         let renamed =
             classify_git_range_with_refs(&root, DiffMode::Push, &base, &renamed_head, None);

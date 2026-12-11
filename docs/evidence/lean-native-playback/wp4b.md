@@ -1,5 +1,7 @@
 # WP4B — ordered execution integration and campaign preparation
 
+> **Historical archive:** This report is bound to its original source and preserves its recorded status. Its campaign scripts were removed from the active checkout; inspect them only at immutable pre-removal source [`13ad7b0e8ceb136633cbc16bc7824c167af9414d`](https://github.com/pumni/Sky-Auto-Player/tree/13ad7b0e8ceb136633cbc16bc7824c167af9414d). This archive does not authorize campaign execution. Current native input and ReceiveOnly remain **NOT RUN**; G3 remains **OPEN**.
+
 Status: execution integration is implemented for review. The preparation run is
 nonphysical. No receiver, native sender, `SendInput`, timing run, WP1 continuation,
 WP4C experiment, merge, or release is authorized by this source package.
@@ -10,7 +12,7 @@ The accepted WP3 baseline is
 [`7eacf87d01220a11efec14bc22fcd0bd652c99bb`](https://github.com/pumni/Sky-Auto-Player/commit/7eacf87d01220a11efec14bc22fcd0bd652c99bb).
 The accepted WP4A preparation artifacts remain historical and unchanged. WP4B
 uses its own fixture,
-[`lean-native-playback-wp4b-v1.json`](../../../scripts/fixtures/lean-native-playback-wp4b-v1.json),
+[archived `lean-native-playback-wp4b-v1.json`](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/fixtures/lean-native-playback-wp4b-v1.json),
 execution profile contract, and freshly generated external plan and artifacts.
 PlaybackCoreLifecycle V1, V2, V3, and the WP4A V4 evidence retain their original
 source, assertions, manifests, and results.
@@ -109,17 +111,12 @@ missing summaries, unexpected owner termination, HKL and foreground changes
 for both arms, third-party focus, activation-policy changes, conditional
 injection non-reachability, and incomplete completion receipts.
 
-## Preparation command
+## Historical preparation record
 
-From the clean, pushed branch, use a new absolute output root outside the
-checkout:
+The historical procedure used a clean pushed branch and new external output
+root. Its preparation source is preserved at [immutable source](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/prepare_lean_playback_wp4b_v1.ps1); this archive does not authorize campaign execution.
 
-```powershell
-pwsh -NoProfile -File scripts/prepare_lean_playback_wp4b_v1.ps1 `
-  -OutputRoot 'D:\evidence\lean-wp4b-<unique-id>'
-```
-
-Preparation builds a fresh exact-source dist manifest, V4 sender and minimal
+At that revision, preparation built a fresh exact-source dist manifest, V4 sender and minimal
 receiver, captures machine UUID/boot/session/desktop/QPC/AC/power-scheme
 context, then runs all 32 existing case-runner `-PreflightOnly` checks. Every
 row must report no receiver, sender, output case directory, or `SendInput`
@@ -141,10 +138,7 @@ plan and machine before execution:
   independent confirmation of non-composition, and focus actions restricted to
   the row's project-owned ReceiveOnly sink or inert focus probe.
 
-Only `run_lean_playback_wp4b_campaign.ps1` accepts this scope. The runnable
-owner command is recorded in the exact-HEAD handoff with every prepared hash
-and path expanded. Owner approval and the reviewed Leader decision remain
-separate requirements.
+At the historical source, only the archived [WP4B campaign runner](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/run_lean_playback_wp4b_campaign.ps1) accepted this scope. Owner approval and the reviewed Leader decision were separate requirements; the archive does not authorize execution.
 
 Stop on any source, artifact, remote, plan, machine, admission, focus, report,
 transport, cleanup, authority, lease, modifier, no-replay, or receipt failure.

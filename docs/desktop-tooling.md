@@ -23,8 +23,14 @@ bun run tauri:dev
 The Vite development server is the frontend-only entry point. `tauri:dev`
 starts the native shell and uses the configured Vite server. The Tauri package
 build starts from this same app directory; its `beforeBuildCommand` runs only
-`bun run build`. The dedicated calibration executable is no longer built or
-bundled.
+`bun run build`. Git checks out formatter-managed text under both app roots as
+LF, matching Biome, Prettier, and `.editorconfig`; run formatting commands from
+the owning app directory. The retired dedicated calibration executable is not
+built or bundled.
+
+`cargo xtask check all` covers local static, Rust, and desktop groups. It does
+not execute all hosted platform, security, package, signing, or release lanes;
+verify the required hosted checks at the exact PR HEAD before merge readiness.
 
 The desktop's emitted JavaScript size is advisory under D13: there is no hard raw/gzip ceiling or
 percentage growth gate. Keep the approved CSS-first UI treatment and selectively use Motion only

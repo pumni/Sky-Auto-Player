@@ -18,8 +18,6 @@ const REQUIRED_FILES: &[&str] = &[
 ];
 
 const FORBIDDEN_DUPLICATES: &[&str] = &[
-    "desktop",
-    "site",
     "package.json",
     "bun.lock",
     "bun.lockb",
@@ -119,7 +117,7 @@ fn validate_layout(root: &Path) -> std::result::Result<(), String> {
     for path in FORBIDDEN_DUPLICATES {
         if root.join(path).exists() {
             return Err(format!(
-                "duplicate or retired application/toolchain path must not exist: {path}"
+                "duplicate application/toolchain path must not exist: {path}"
             ));
         }
     }
@@ -323,45 +321,6 @@ fn normalize(path: &Path) -> PathBuf {
     normalized
 }
 
-fn validate_script_desktop_root(
-    script_path: &str,
-    source: &str,
-    expected: &str,
-    retired: &str,
-) -> std::result::Result<(), String> {
-    if !source.contains(expected) {
-        return Err(format!(
-            "{script_path} must resolve its desktop tool working directory to apps/desktop"
-        ));
-    }
-    if source.contains(retired) {
-        return Err(format!(
-            "{script_path} still references the retired root desktop directory"
-        ));
-    }
-    Ok(())
-}
-
-fn validate_root_tool_script_paths(root: &Path) -> Result<()> {
-    for (path, expected, retired) in [
-        (
-            "scripts/test_v4_updater_key_rotation.ps1",
-            r#"Push-Location (Join-Path $PSScriptRoot "..\apps\desktop")"#,
-            r#"Join-Path $PSScriptRoot "..\desktop""#,
-        ),
-        (
-            "scripts/test_v4_updater_private_key.ps1",
-            r#"Push-Location (Join-Path $repoRoot 'apps/desktop')"#,
-            r#"Join-Path $repoRoot 'desktop'"#,
-        ),
-    ] {
-        let source = fs::read_to_string(root.join(path))?;
-        validate_script_desktop_root(path, &source, expected, retired)
-            .map_err(|error| format!("root tooling script path contract: {error}"))?;
-    }
-    Ok(())
-}
-
 fn canonical(path: PathBuf, label: &str) -> std::result::Result<PathBuf, String> {
     path.canonicalize().map_err(|error| {
         format!(
@@ -491,7 +450,6 @@ pub(crate) fn run(root: &Path) -> Result<()> {
         validate_source_imports(app, &root.join(app.name()))?;
     }
     validate_website_build_sources(&root.join("apps/website"))?;
-    validate_root_tool_script_paths(root)?;
     let tauri_config = fs::read_to_string(root.join("apps/desktop/src-tauri/tauri.conf.json"))?;
     validate_relative_packaging_paths(root, &tauri_config)
         .map_err(|error| format!("relocated package path contract: {error}"))?;
@@ -617,7 +575,7 @@ mod tests {
     }
 
     #[test]
-    fn application_layout_requires_independent_locks_and_rejects_duplicate_roots() {
+    fn application_layout_requires_independent_locks_and_rejects_root_package_manifest() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock is after the Unix epoch")
@@ -633,7 +591,7 @@ mod tests {
         }
         assert!(validate_layout(&root).is_ok());
 
-        fs::create_dir_all(root.join("desktop")).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
         assert!(validate_layout(&root).is_err());
         fs::remove_dir_all(root).unwrap();
     }
@@ -719,29 +677,5 @@ mod tests {
             );
         assert!(validate_relative_packaging_paths(&root, &source).is_err());
         fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn root_updater_scripts_use_apps_desktop_and_reject_retired_paths() {
-        for (script_path, expected, retired) in [
-            (
-                "scripts/test_v4_updater_key_rotation.ps1",
-                r#"Push-Location (Join-Path $PSScriptRoot "..\apps\desktop")"#,
-                r#"Join-Path $PSScriptRoot "..\desktop""#,
-            ),
-            (
-                "scripts/test_v4_updater_private_key.ps1",
-                r#"Push-Location (Join-Path $repoRoot 'apps/desktop')"#,
-                r#"Join-Path $repoRoot 'desktop'"#,
-            ),
-        ] {
-            let source = fs::read_to_string(crate::repo::root().join(script_path)).unwrap();
-            assert!(validate_script_desktop_root(script_path, &source, expected, retired).is_ok());
-            let regressed = source.replace(expected, retired);
-            assert!(
-                validate_script_desktop_root(script_path, &regressed, expected, retired).is_err(),
-                "{script_path} accepted a retired desktop path"
-            );
-        }
     }
 }

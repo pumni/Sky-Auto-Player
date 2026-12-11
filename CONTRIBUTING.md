@@ -34,8 +34,9 @@ require the corresponding executable boundary checks and owning documentation.
 Use repository pins, not versions copied into instructions. The
 [Rust toolchain policy](docs/rust-toolchain-policy.md) owns the compiler,
 locked dependencies and production lint rules. Rustup selects the pinned
-toolchain from `rust-toolchain.toml` automatically, so at the repository root
-run:
+toolchain from `rust-toolchain.toml` automatically. Run the local check group
+that covers the changed source; `cargo xtask check all` runs all local static,
+Rust, and desktop groups:
 
 ```powershell
 cargo xtask check all
@@ -58,11 +59,16 @@ product/development toolchains.
 2. Iterate with focused tests and relevant format/lint. Demonstrate the
    production path for production behavior claims; explicitly bound simulation,
    browser and native evidence. See [playback verification](docs/playback-verification.md).
-3. Before claiming merge readiness, run the pinned canonical check on final
-   relevant source and verify required CI at exact PR HEAD. The
-   [CI contract](docs/ci-validation-topology.md) owns lane scope and the
-   merge gate. Do not run each broad subgroup and then repeat the same checks
-   through `check all` unless inputs or coverage changed.
+   Keep tests tied to live behavior, compatibility, explicit invariants, or
+   actionable failures; use an independent expected result and the smallest
+   layer that exercises the contract.
+3. Run pinned local checks that cover the changed source and verify required
+   hosted CI at the exact PR HEAD before claiming merge readiness. `check all`
+   covers local static, Rust, and desktop groups; hosted security, platform,
+   package, signing, and release lanes remain separate. The [CI
+   contract](docs/ci-validation-topology.md) owns lane scope and the merge
+   gate. Do not repeat an unchanged subgroup through `check all` unless inputs
+   or coverage changed.
 4. Run specialized package, updater, release, Windows timing or benchmark
    evidence when the changed boundary warrants it and authorization permits.
    Avoid repeating full cold/warm baselines or native acceptance without a
@@ -73,7 +79,10 @@ product/development toolchains.
 6. Keep secrets and `.env` out of commits. Never bypass required CI or weaken
    security/release checks. Changes to assertions, goldens, skips and tolerances
    require independent behavioral justification. Turn repeatable failures into
-   regression tests or improvements to the owning tool.
+   regression tests or improvements to the owning tool. Remove replaced tests,
+   fixtures, callers, registrations, documentation and exceptions together;
+   retain a live assertion only when it protects a distinct contract or lacks
+   equivalent independent proof.
 
 ## Commits and license
 

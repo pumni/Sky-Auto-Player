@@ -1,0 +1,80 @@
+{
+  "schema_version": 4,
+  "report_kind": "dispatch_lifecycle",
+  "result": "PASS",
+  "provenance": {
+    "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source_tree_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "execution": "offline_test_support",
+    "transport_kind": "deterministic_mock",
+    "native_sendinput_calls": 0
+  },
+  "timing": {
+    "fps": 60,
+    "frame_us": 16667,
+    "hold_frames": 1,
+    "timing_margin_us": 500,
+    "min_hold_us": 17167,
+    "qpc_frequency_hz": 10000003
+  },
+  "live_scheduler": {
+    "generation_accounting_owner": "live_scheduler",
+    "no_pause_control": {
+      "pause_requested": false,
+      "sender_attempts": 4,
+      "musical_sender_attempts": 4,
+      "cleanup_sender_attempts": 0,
+      "total_mock_send_attempts": 4,
+      "final_release_obligation_mask": 0,
+      "passed": true,
+      "generation_accounting_owner": "live_scheduler",
+      "accounting_stages": [
+        { "phase": "before_first_down", "generation_accounting_owner": "live_scheduler", "total": 2, "scheduled": 2, "activated": 0, "released": 0, "cancelled": 0, "active": 0 },
+        { "phase": "after_first_down", "generation_accounting_owner": "live_scheduler", "total": 2, "scheduled": 1, "activated": 1, "released": 0, "cancelled": 0, "active": 1 },
+        { "phase": "after_first_up", "generation_accounting_owner": "live_scheduler", "total": 2, "scheduled": 1, "activated": 1, "released": 1, "cancelled": 0, "active": 0 },
+        { "phase": "after_second_down", "generation_accounting_owner": "live_scheduler", "total": 2, "scheduled": 0, "activated": 2, "released": 1, "cancelled": 0, "active": 1 },
+        { "phase": "after_final_up", "generation_accounting_owner": "live_scheduler", "total": 2, "scheduled": 0, "activated": 2, "released": 2, "cancelled": 0, "active": 0 }
+      ],
+      "packets": [
+        { "up_mask": 0, "down_mask": 1, "requested_mask": 1, "confirmed_mask": 1, "first_inserted": 1, "attempts": 1, "started_qpc_ticks": 100000, "completed_qpc_ticks": 110000, "worker_outcome": "dispatched" },
+        { "up_mask": 1, "down_mask": 0, "requested_mask": 1, "confirmed_mask": 1, "first_inserted": 1, "attempts": 1, "started_qpc_ticks": 281671, "completed_qpc_ticks": 290000, "worker_outcome": "dispatched" },
+        { "up_mask": 0, "down_mask": 1, "requested_mask": 1, "confirmed_mask": 1, "first_inserted": 1, "attempts": 1, "started_qpc_ticks": 461671, "completed_qpc_ticks": 470000, "worker_outcome": "dispatched" },
+        { "up_mask": 1, "down_mask": 0, "requested_mask": 1, "confirmed_mask": 1, "first_inserted": 1, "attempts": 1, "started_qpc_ticks": 641671, "completed_qpc_ticks": 650000, "worker_outcome": "dispatched" }
+      ]
+    },
+    "pause_cleanup_resume": {
+      "pause_requested": true,
+      "sender_attempts": 2,
+      "musical_sender_attempts": 2,
+      "cleanup_sender_attempts": 2,
+      "total_mock_send_attempts": 4,
+      "final_release_obligation_mask": 0,
+      "passed": true,
+      "generation_accounting_owner": "live_scheduler",
+      "accounting_stages": [
+        { "phase": "before_first_down", "generation_accounting_owner": "live_scheduler", "total": 2, "scheduled": 2, "activated": 0, "released": 0, "cancelled": 0, "active": 0 },
+        { "phase": "after_initial_down", "generation_accounting_owner": "live_scheduler", "total": 2, "scheduled": 1, "activated": 1, "released": 0, "cancelled": 0, "active": 1 },
+        { "phase": "after_pause_cleanup", "generation_accounting_owner": "live_scheduler", "total": 2, "scheduled": 1, "activated": 1, "released": 0, "cancelled": 1, "active": 0 },
+        { "phase": "after_resumed_down", "generation_accounting_owner": "live_scheduler", "total": 2, "scheduled": 0, "activated": 2, "released": 0, "cancelled": 1, "active": 1 },
+        { "phase": "after_final_cleanup", "generation_accounting_owner": "live_scheduler", "total": 2, "scheduled": 0, "activated": 2, "released": 0, "cancelled": 2, "active": 0 }
+      ],
+      "packets": [
+        { "up_mask": 0, "down_mask": 1, "requested_mask": 1, "confirmed_mask": 1, "first_inserted": 1, "attempts": 1, "started_qpc_ticks": 100, "completed_qpc_ticks": 150, "worker_outcome": "dispatched" },
+        { "up_mask": 0, "down_mask": 1, "requested_mask": 1, "confirmed_mask": 1, "first_inserted": 1, "attempts": 1, "started_qpc_ticks": 171871, "completed_qpc_ticks": 171881, "worker_outcome": "dispatched" }
+      ],
+      "cleanup_captures": {
+        "pause": { "attempts": 1, "up_attempts": 1, "down_attempts": 0, "up_events": 1, "down_events": 0, "packets": [{ "scan_codes": [21], "key_up": true }] },
+        "final": { "attempts": 1, "up_attempts": 1, "down_attempts": 0, "up_events": 1, "down_events": 0, "packets": [{ "scan_codes": [21], "key_up": true }] },
+        "total_attempts": 2
+      },
+      "verified_cleanup_before_resume": true,
+      "send_attempts_while_paused": 0,
+      "resume_control_committed": true,
+      "resume_commit_qpc_ticks": 171870,
+      "resumed_epoch_qpc_ticks": 171870,
+      "resumed_authored_target_qpc_ticks": 171800,
+      "candidate_packet_not_before_qpc_ticks": 171800,
+      "resumed_sender_start_qpc_ticks": 171871
+    }
+  }
+}

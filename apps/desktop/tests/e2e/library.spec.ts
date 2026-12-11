@@ -777,97 +777,6 @@ test('Built-in Songs pages keep local row semantics and adapt to the browser con
   }
 });
 
-test('F3.5 two-page Built-in pager spacing stays compact through inline editing and navigation', async ({
-  page,
-}, testInfo) => {
-  await page.setViewportSize({ width: 995, height: 706 });
-  await page.goto('/?mockCatalogCount=106');
-  const navigator = page.getByRole('navigation', { name: 'Library' });
-  await navigator.getByRole('button', { name: /Built-in Songs/ }).click();
-  const previous = page.getByRole('button', { name: 'Previous page' });
-  const next = page.getByRole('button', { name: 'Next page' });
-  const indicator = page.getByRole('button', { name: builtinPageTriggerName(1, 2) });
-  await expect(previous).toBeVisible();
-  await expect(next).toBeVisible();
-  await expect(indicator).toBeVisible();
-  await expect(indicator).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('[data-slot="builtin-pager-jump-trigger"]')).toHaveCount(1);
-  await expect(page.locator('[data-slot="builtin-pager-navigation"] button')).toHaveCount(3);
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('[data-slot="builtin-pager"]')).not.toContainText(/Go to page|\bGo\b/);
-
-  const before = await readBuiltinPagerGeometry(page);
-  const beforeVisual = await readBuiltinPagerGlyphGeometry(page);
-  console.info('[F3.5 compact pager spacing]', JSON.stringify(beforeVisual));
-  expectBuiltinPagerIndicatorFitsCompactly(beforeVisual);
-  expect(beforeVisual.leftGlyphGap).toBeLessThanOrEqual(35);
-  expect(beforeVisual.rightGlyphGap).toBeLessThanOrEqual(35);
-  expect(beforeVisual.previous.width).toBe(32);
-  expect(beforeVisual.next.width).toBe(32);
-  expect(beforeVisual.outerControlGap).toBe(4);
-  await indicator.focus();
-  await page.keyboard.press('Enter');
-  let input = page.getByRole('textbox', { name: 'Page number, from 1 to 2' });
-  await expect(input).toBeFocused();
-  await input.press('Escape');
-  await expect(indicator).toBeFocused();
-  expectBuiltinPagerGeometryStable(before, await readBuiltinPagerGeometry(page));
-  await indicator.press('Space');
-  input = page.getByRole('textbox', { name: 'Page number, from 1 to 2' });
-  const confirm = page.getByRole('button', { name: 'Confirm page change' });
-  await expect(input).toBeFocused();
-  await expect(input).toHaveValue('1');
-  await expect(confirm).toBeVisible();
-  const editorGeometry = await readBuiltinPagerEditorGeometry(page);
-  expect(editorGeometry.confirm.width).toBeGreaterThanOrEqual(32);
-  expect(editorGeometry.confirm.height).toBeGreaterThanOrEqual(32);
-  expect(editorGeometry.input.width).toBeGreaterThanOrEqual(20);
-  expect(editorGeometry.pageCountFits).toBe(true);
-  expect(editorGeometry.receivesPointer).toBe(true);
-  expectBuiltinPagerGeometryStable(before, await readBuiltinPagerGeometry(page));
-  await testInfo.attach('f3.5-two-page-spacing-geometry.json', {
-    body: JSON.stringify(
-      { compactTwoPage: beforeVisual, pager: before, editor: editorGeometry },
-      null,
-      2,
-    ),
-    contentType: 'application/json',
-  });
-  await page.screenshot({
-    path: testInfo.outputPath('f3.5-two-page-editor-995x706.png'),
-    animations: 'disabled',
-  });
-  console.info('[F3.5 compact pager geometry]', JSON.stringify({ beforeVisual, editorGeometry }));
-
-  await input.fill('2');
-  await input.press('Enter');
-  await expect(page.getByRole('grid', { name: 'Built-in Songs, page 2' })).toBeVisible();
-  await expect(page.getByRole('row', { name: /Song 101/ })).toHaveAttribute('aria-rowindex', '2');
-  await expect(page.locator('[data-slot="builtin-pager-range"]')).toHaveText(
-    '101–106 of 106 songs',
-  );
-  const pageTwoIndicator = page.getByRole('button', { name: builtinPageTriggerName(2, 2) });
-  await expect(pageTwoIndicator).toBeFocused();
-  expectBuiltinPagerGeometryStable(before, await readBuiltinPagerGeometry(page));
-  const afterNavigationVisual = await readBuiltinPagerGlyphGeometry(page);
-  expect(afterNavigationVisual.pageSlot.width).toBe(beforeVisual.pageSlot.width);
-  expect(
-    Math.abs(afterNavigationVisual.leftGlyphGap - beforeVisual.leftGlyphGap),
-  ).toBeLessThanOrEqual(1);
-  expect(
-    Math.abs(afterNavigationVisual.rightGlyphGap - beforeVisual.rightGlyphGap),
-  ).toBeLessThanOrEqual(1);
-  console.info('[F3.5 pager geometry after 1→2]', JSON.stringify(afterNavigationVisual));
-
-  await pageTwoIndicator.click();
-  const pageTwoInput = page.getByRole('textbox', { name: 'Page number, from 1 to 2' });
-  await pageTwoInput.fill('1');
-  await page.getByRole('button', { name: 'Confirm page change' }).click();
-  await expect(page.getByRole('grid', { name: 'Built-in Songs, page 1' })).toBeVisible();
-  await expect(page.getByRole('button', { name: builtinPageTriggerName(1, 2) })).toBeFocused();
-  expectBuiltinPagerGeometryStable(before, await readBuiltinPagerGeometry(page));
-});
-
 test('F3.6 pager chevrons stay quiet, accessible, and grouped across navigation', async ({
   page,
 }, testInfo) => {
@@ -1003,6 +912,10 @@ test('page indicator switches between compact view and full-width editing withou
     await expect(pager).toHaveAttribute('data-editing', 'false');
     await expect(pager.locator('button')).toHaveCount(3);
     expectBuiltinPagerIndicatorFitsCompactly(viewGlyphs);
+    if (total === 106) {
+      expect(viewGlyphs.leftGlyphGap).toBeLessThanOrEqual(35);
+      expect(viewGlyphs.rightGlyphGap).toBeLessThanOrEqual(35);
+    }
     expect(
       Math.abs((before.navigation?.width ?? 0) - before.indicator.width - 72),
     ).toBeLessThanOrEqual(1);
@@ -1075,6 +988,11 @@ test('page indicator switches between compact view and full-width editing withou
       );
       const pageTwo = await readBuiltinPagerGeometry(page);
       expectBuiltinPagerGeometryStable(before, pageTwo);
+      const pageTwoGlyphs = await readBuiltinPagerGlyphGeometry(page);
+      expect(Math.abs(pageTwoGlyphs.leftGlyphGap - viewGlyphs.leftGlyphGap)).toBeLessThanOrEqual(1);
+      expect(Math.abs(pageTwoGlyphs.rightGlyphGap - viewGlyphs.rightGlyphGap)).toBeLessThanOrEqual(
+        1,
+      );
 
       const pageTwoIndicator = page.getByRole('button', { name: builtinPageTriggerName(2, 2) });
       await pageTwoIndicator.click();
@@ -1088,7 +1006,8 @@ test('page indicator switches between compact view and full-width editing withou
       expectBuiltinPagerGeometryStable(before, returnedToPageOne);
 
       const pageOneIndicator = page.getByRole('button', { name: builtinPageTriggerName(1, 2) });
-      await pageOneIndicator.click();
+      await pageOneIndicator.focus();
+      await page.keyboard.press('Space');
       input = page.getByRole('textbox', { name: 'Page number, from 1 to 2' });
       await expect(input).toBeFocused();
       const search = page.getByRole('searchbox', { name: 'Search Built-in Songs' });
@@ -1304,7 +1223,7 @@ test('F3.1 heading typography and pager alignment stay clear at desktop and comp
     expect(constrainedGlyphGeometry.rightGlyphGap).toBeLessThanOrEqual(50);
     pagerGlyphMeasurements.push({ paneWidth: width, pageOne: constrainedGlyphGeometry });
   }
-  console.info('[F3.5 compact pager viewport gaps]', JSON.stringify(pagerGlyphMeasurements));
+  console.info('[Built-in pager viewport gaps]', JSON.stringify(pagerGlyphMeasurements));
   await page.locator('[data-pane="browser"]').evaluate((element) => {
     element.style.removeProperty('flex');
     element.style.removeProperty('min-width');
@@ -1337,7 +1256,7 @@ test('F3.1 heading typography and pager alignment stay clear at desktop and comp
       document.documentElement.style.removeProperty('zoom');
     });
   }
-  console.info('[F3.5 pager font zoom geometry]', JSON.stringify(zoomMeasurements));
+  console.info('[Built-in pager font zoom geometry]', JSON.stringify(zoomMeasurements));
 
   await page.setViewportSize({ width: 640, height: 448 });
   const mixedPlaylistTitle =

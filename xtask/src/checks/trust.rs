@@ -551,28 +551,6 @@ pub(super) fn v4_trust_material_contract(root: &Path) -> Result<()> {
     let nsis_harness = fs::read_to_string(root.join("xtask/src/nsis_harness.rs"))?;
     let nsis_hook = fs::read_to_string(root.join("apps/desktop/src-tauri/nsis-hooks.nsh"))?;
     v4_calibration_retirement_contract(&nsis_harness, &nsis_hook)?;
-    let retired_release_scripts = [
-        "scripts/v4_release_pipeline.ps1",
-        "scripts/release_doctor.ps1",
-        "scripts/orchestrate_v4_production_release.ps1",
-        "scripts/promote_v4_metadata.ps1",
-        "scripts/v4_release_asset_upload.ps1",
-        "scripts/v4_release_draft_lookup.ps1",
-        "scripts/v4_release_latest_policy.ps1",
-        "scripts/ci_v4_release_latest_guard.ps1",
-        "scripts/probe_v4_metadata_app_access.ps1",
-        "scripts/cleanup_v4_release_state.ps1",
-        "scripts/v4_qualification_evidence.ps1",
-        "scripts/test_v4_release_pipeline.ps1",
-        "scripts/test_v4_post_publication_transaction.ps1",
-        "scripts/test_ci_v4_release_latest_guard.ps1",
-        "scripts/test_v4_production_orchestrator.ps1",
-    ];
-    for relative in retired_release_scripts {
-        if root.join(relative).exists() {
-            return Err(format!("retired PowerShell release authority remains: {relative}").into());
-        }
-    }
     let topology_doc = fs::read_to_string(root.join("docs/v4-release-execution-topology.md"))?;
     for marker in [
         "Build Once, Qualify Exact Bytes",

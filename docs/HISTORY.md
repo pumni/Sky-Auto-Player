@@ -1,5 +1,142 @@
 # Historical source snapshots
 
+## PR #718 Rust-first tooling WP4 archive
+
+The pre-WP4 checkout at immutable source
+[`ced80f115e24fbd9871c9c07c3df73268091f305`](https://github.com/pumni/Sky-Auto-Player/tree/ced80f115e24fbd9871c9c07c3df73268091f305)
+preserves the superseded qualification procedures and their exact callers.
+This revision is archival provenance only; it is not authority to run a
+historical campaign against the current checkout.
+
+| Archived item at immutable source `ced80f1` |
+| --- |
+| [C0 replay campaign](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/scripts/requalify_dispatch_core_c0.ps1) |
+| [scheduler ReceiveOnly pump probe](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/scripts/scheduler_receiveonly_pump_probe.ps1) and its [standalone contract test](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/scripts/test_scheduler_receiveonly_pump_probe_contracts.ps1) |
+| [branch-pinned CompletionAnchoredPulseV1 planner and its contract test](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/scripts/dispatch_qualification_profiles.psm1) and [test source](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/scripts/test_qualify_dispatch_core_contracts.ps1) |
+| [Lean Native Playback plan](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/docs/lean-native-playback-plan.md) and [specification](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/docs/lean-native-playback-spec.md) |
+| [pre-WP4 playback verification procedures](https://github.com/pumni/Sky-Auto-Player/blob/ced80f115e24fbd9871c9c07c3df73268091f305/docs/playback-verification.md) |
+
+The C0 campaign had no live caller; its manifest fixture remains in the active
+`test_qualify_dispatch_core_contracts.ps1` suite as an independent profile and
+manifest oracle. The scheduler pump probe had only its self-test as a caller;
+the independent WinForms [`native_acceptance_sink.ps1`](../scripts/native_acceptance_sink.ps1)
+remains the current reference observer. The retired admission-variant name
+branch was an always-throw path; generic invalid-value coverage remains in the
+Rust argument parser test.
+
+The CompletionAnchoredPulseV1 PlanOnly profile and its parity/lineage contract
+were exported only from the shared profile module for their historical
+contract-test block; neither current shared runner accepted that profile.
+Their fixed branch and lock are retained at `ced80f1`. Static token mining
+that paired these old rows with Rust source was retired; current Rust scenario
+planning and safety tests assert hold floors and zero-Down lifecycles through
+the production plan path.
+
+PlaybackCoreLifecycle V1/V2/V3, WP1/WP4A/WP4B, CompletionAnchoredPulseV1,
+ChordWidthPilotV1, and C0 artifacts remain bound to their historical branch,
+source, lock, and runner identities. Their raw evidence under
+[`docs/evidence/lean-native-playback`](evidence/lean-native-playback/) is
+retained unchanged: [WP1 final record](evidence/lean-native-playback/wp1.md),
+[WP3 source evidence](evidence/lean-native-playback/wp3.md),
+[WP4A preparation](evidence/lean-native-playback/wp4a.md), and
+[WP4B preparation](evidence/lean-native-playback/wp4b.md). These revision-bound
+records do not authorize execution on this checkout. The current runbook
+describes only current-source obligations. At the WP4 snapshot, shared
+qualification profiles and manifests, the native case runner, WinForms
+reference observer, publication authority, and the independent Authenticode
+CMS/SPC verifier remained live pending later review. WP6 supersedes that status
+for the branch-bound profile, manifest, orchestration, and publication helpers;
+the WinForms observer, direct case capability, minimal Rust receiver, and
+independent Authenticode verifier remain. No physical input or ReceiveOnly
+qualification was performed; native qualification remains **NOT RUN** and G3
+remains **OPEN**.
+
+## PR #718 Rust-first tooling WP5 archive
+
+WP5 removed the historical campaign leaf families and the PowerShell lifecycle
+producer/validator after migrating current offline schema v4 lifecycle
+ownership to the approved Rust `xtask qualification` commands. Immutable source
+[`13ad7b0e8ceb136633cbc16bc7824c167af9414d`](https://github.com/pumni/Sky-Auto-Player/tree/13ad7b0e8ceb136633cbc16bc7824c167af9414d)
+is the accepted pre-removal WP4 HEAD. Links below preserve original source for
+inspection and reproducibility in disposable historical checkouts. They grant
+no current execution authority; original campaign reports keep their original
+blocked, incomplete, and NOT RUN outcomes. External artifacts or branch tips
+must not be substituted for the exact historical source, lock, and manifest.
+
+| Archived leaf at immutable source `13ad7b0` |
+| --- |
+| WP1 runner, preparation, contract test, offline report, and Rust report fixture: [runner](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_playback_wp1.ps1), [preparation](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/prepare_lean_playback_wp1_v1.ps1), [contract test](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/test_lean_playback_wp1_contracts.ps1), [reporter](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/report_lean_playback_wp1.mjs), [Rust report fixture test](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/test_wp1_rust_report.mjs), [minimal receiver validator](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_receive_only_v1.mjs), [WP1 receiver/reporter test](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_receive_only_v1.test.mjs) |
+| WP4A preparation and fixture: [preparation](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/prepare_lean_playback_wp4a_v1.ps1), [fixture](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/fixtures/lean-native-playback-wp4a-v1.json) |
+| WP4B campaign runner, adapter, preparation, contracts, report, tests, and fixture: [campaign runner](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/run_lean_playback_wp4b_campaign.ps1), [case adapter](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_playback_wp4b.ps1), [adapter module](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lib/lean_native_playback_wp4b.psm1), [preparation](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/prepare_lean_playback_wp4b_v1.ps1), [contracts](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/test_lean_playback_wp4b_contracts.ps1), [reporter](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/report_lean_playback_wp4b.mjs), [Node contracts](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_playback_wp4b.test.mjs), [fixture](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/fixtures/lean-native-playback-wp4b-v1.json) |
+| ChordWidthPilot preparation and preflight contract test: [preparation](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/prepare_chord_width_pilot_v1.ps1), [contract test](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/test_chord_width_pilot_v1_preflight.ps1) |
+| PowerShell dispatch lifecycle producer and schema v4 validator: [producer](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/run_dispatch_lifecycle_evidence.ps1), [validator](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lib/dispatch_lifecycle_report_contract.ps1) |
+
+The independent Rust lifecycle fixture and its mutation tests remain at current
+source. The Rust scenario plan, production native safety proofs, telemetry
+compatibility, WinForms observer, and minimal receiver implementation remain
+live; only their obsolete campaign callers and private campaign formats were
+retired. The current runbook is [playback-verification.md](playback-verification.md).
+
+## PR #718 Rust-first tooling WP6 archive
+
+WP6 retired the remaining revision-bound comparison, build, PlanOnly,
+profile/manifest/report, campaign orchestration, and publication procedures
+after tracing their consumers. The exact pre-retirement checkout is the
+immutable parent
+[`6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7`](https://github.com/pumni/Sky-Auto-Player/tree/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7).
+These links preserve historical source for review and disposable reproduction;
+they grant no authority to run campaigns or publish evidence. Existing
+`rt-r3` source/evidence refs, manifests, hashes, and reported statuses remain
+unchanged.
+
+| Archived family at immutable source `6c78d7b` |
+| --- |
+| Shared compare/PlanOnly orchestration and private contract suite: [qualifier](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/qualify_dispatch_core.ps1), [contract suite](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/test_qualify_dispatch_core_contracts.ps1) |
+| Branch-pinned builder, profiles, manifest validator, report projection, orchestration, and lifecycle collector: [builder](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/build_dispatch_core_harness.ps1), [profiles](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/dispatch_qualification_profiles.psm1), [manifest](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/dispatch_harness_manifest.psm1), [report](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/dispatch_qualification_report.psm1), [orchestration](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/dispatch_qualification_orchestration.psm1), [collector](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/lib/playback_core_lifecycle_collector.psm1) |
+| Campaign-only C0 manifest fixture and pair screen: [C0 fixture](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/fixtures/dispatch-core-c0-b52106b4.manifest.json), [pair screen](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/dispatch_pair_screen.psm1) |
+| ChordWidthPilot campaign analyzer and its analyzer-to-Rust campaign test: [Node analyzer](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/analyze_chord_reception.mjs), [Node tests](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/analyze_chord_reception.test.mjs), [Rust serializer round trip](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/crates/sky_player/src/bin/acceptance/benchmark_schedule_tests.rs) |
+| Branch-bound publication utility and private publication metadata tests: [publisher](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/publish_rt_dispatch_evidence.ps1), [contract](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/lib/evidence_publication_contract.ps1), [tests](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/test_evidence_contracts.ps1) |
+| Previous shared native case runner before removing its historical manifest branches: [runner at WP6 start](https://github.com/pumni/Sky-Auto-Player/blob/6c78d7ba7834c2e433a72c7c81d5f6068c05dfc7/scripts/run_native_acceptance_case.ps1) |
+
+The current direct case adapter remains in PowerShell for its existing
+DispatchCore and Scheduler no-manifest paths: it uses the repository's default
+release acceptance binary, preserves target/foreground/process cleanup and
+report-window checks, and retains the independent WinForms ReceiveOnly
+observer. The Rust minimal receiver, current Rust scenario and zero-send
+lifecycle path, telemetry schemas 25–28, and schema-3 observer compatibility
+also remain. The campaign-specific analyzer round trip was retired; the
+current receiver and observer remain independent capabilities. The
+Authenticode CMS/SPC verifier, signing and credential protections, updater,
+release authority, workflows, and hosted gate coverage were not changed.
+
+The deleted qualification family had no current repository caller outside its
+own orchestration/tests and no current workflow registration. The publisher's
+`rt-r3` P0–P5 source branches and existing evidence refs are historical outputs;
+they were inspected and left intact. No outstanding current publication
+obligation or consumer was found in tracked source and the reviewed PR #718
+history. Publication and pair-screen tooling had no surviving caller, so both
+and their private tests were archived. No campaign, receiver, physical input,
+or publication was executed. G3 remains **OPEN**; WP7 was held pending further
+Leader dispatch at the time of this archive.
+
+## PR #718 Rust-first tooling WP7 archive
+
+The standalone `cpu_contention_load.ps1` helper had no active caller; the live
+native case adapter already owns its opt-in inline contention workers. The
+standalone helper is preserved at its immutable source
+[`059a71eaace83227395adac5a4159b0616c643ff`](https://github.com/pumni/Sky-Auto-Player/blob/059a71eaace83227395adac5a4159b0616c643ff/scripts/cpu_contention_load.ps1).
+No native or contention run was performed for WP7.
+
+## PR #718 lean verification WP1 source archive
+
+The historical startup-calibration evidence exporter, prepared-normal audit
+alias, offline Issue #666 A/B runner, and website WP1/WP2 evidence runners are
+replayable from the immutable [pre-cleanup source at
+`28d8577e`](https://github.com/pumni/Sky-Auto-Player/tree/28d8577e8738a78bc4b2406217c9eba895ee1941).
+This source snapshot is historical provenance, not current CI or qualification
+authority. The original wake-calibration record remains in the [Checkpoint E
+snapshot](https://github.com/pumni/Sky-Auto-Player/blob/35aebb64e78d4ec1fcb1665fb3472d3e888ad778/docs/evidence/wake-calibration-qualification-20261018.json).
+
 ## Lean release architecture source closeout
 
 WP1–WP4 source implementation was accepted at

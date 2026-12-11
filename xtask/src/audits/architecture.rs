@@ -10,186 +10,11 @@ use allowlist::{
 };
 #[cfg(test)]
 use allowlist::{ArchitectureException, parse_architecture_allowlist};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
-const NATIVE_RUNTIME_MODULE_ADVISORY_THRESHOLDS: &[(&str, usize)] = &[
-    ("apps/desktop/src-tauri/src/native_runtime.rs", 2_000),
-    (
-        "apps/desktop/src-tauri/src/native_runtime/catalog.rs",
-        1_650,
-    ),
-    ("apps/desktop/src-tauri/src/native_runtime/tests.rs", 900),
-    (
-        "apps/desktop/src-tauri/src/native_runtime/tests/catalog.rs",
-        1_100,
-    ),
-    (
-        "apps/desktop/src-tauri/src/native_runtime/tests/event_delivery.rs",
-        800,
-    ),
-];
-const PLAYBACK_INTEGRATION_ROOT_PATH: &str =
-    "apps/desktop/src-tauri/src/native_runtime/tests/playback_integration.rs";
-const ENGINE_TEST_ROOT_PATH: &str = "crates/sky_player/src/engine/tests.rs";
-const ENGINE_TEST_MODULE_ADVISORY_THRESHOLD: usize = 2_200;
-const XTASK_MODULE_ADVISORY_THRESHOLDS: &[(&str, usize)] = &[
-    ("xtask/src/assembly_audit.rs", 1_300),
-    ("xtask/src/checks.rs", 1_600),
-    ("xtask/src/checks/bindings.rs", 700),
-    ("xtask/src/checks/bun_pin.rs", 600),
-    ("xtask/src/checks/ci_contracts.rs", 2_100),
-    ("xtask/src/checks/hosted_signing.rs", 300),
-    ("xtask/src/checks/recovery_auth.rs", 350),
-    ("xtask/src/checks/release_pipeline.rs", 1_200),
-    ("xtask/src/checks/release_runner.rs", 1_900),
-    ("xtask/src/checks/rust_toolchain.rs", 820),
-    ("xtask/src/checks/tauri_metadata.rs", 1_300),
-    ("xtask/src/checks/trust.rs", 1_050),
-    ("xtask/src/checks/workflow.rs", 850),
-    ("xtask/src/audits/security.rs", 700),
-    ("xtask/src/audits/architecture.rs", 1_600),
-    ("xtask/src/audits/architecture/allowlist.rs", 350),
-    ("xtask/src/audits/source.rs", 100),
-];
-
-fn module_line_advisory_warning(
-    rule: &str,
-    path: &str,
-    source: &str,
-    threshold: usize,
-) -> Option<String> {
-    let line_count = source.lines().count();
-    (line_count > threshold).then(|| {
-        format!(
-            "[{rule}] {path}: {line_count} lines (> advisory threshold {threshold}); consider splitting or clarifying responsibilities if the module is hard to review"
-        )
-    })
-}
-
-fn is_engine_test_owner_path(path: &str) -> bool {
-    path == ENGINE_TEST_ROOT_PATH || path.starts_with("crates/sky_player/src/engine/tests/")
-}
-
-fn scan_module_advisory_warnings(
-    root: &Path,
-    required_files: &[&str],
-    required_directories: &[&str],
-    rule: &str,
-    fallback_threshold: fn(&str) -> usize,
-    threshold_overrides: &[(&str, usize)],
-) -> Result<Vec<String>> {
-    let mut sources = BTreeMap::<String, String>::new();
-    for relative in required_files {
-        let path = root.join(relative);
-        if !path.is_file() {
-            return Err(format!("required Rust source file is missing: {relative}").into());
-        }
-        sources.insert((*relative).to_owned(), fs::read_to_string(path)?);
-    }
-
-    for relative_directory in required_directories {
-        let directory = required_source_directory(root, relative_directory)?;
-        for entry in WalkDir::new(&directory).follow_links(false) {
-            let entry = entry?;
-            if !entry.file_type().is_file()
-                || entry
-                    .path()
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    != Some("rs")
-            {
-                continue;
-            }
-            let relative = entry
-                .path()
-                .strip_prefix(root)?
-                .to_string_lossy()
-                .replace('\\', "/");
-            if let std::collections::btree_map::Entry::Vacant(source) = sources.entry(relative) {
-                source.insert(fs::read_to_string(entry.path())?);
-            }
-        }
-    }
-
-    Ok(sources
-        .iter()
-        .filter_map(|(path, source)| {
-            let threshold = threshold_overrides
-                .iter()
-                .find_map(|(override_path, threshold)| {
-                    (*override_path == path).then_some(*threshold)
-                })
-                .unwrap_or_else(|| fallback_threshold(path));
-            module_line_advisory_warning(rule, path, source, threshold)
-        })
-        .collect())
-}
-
-fn native_runtime_advisory_warnings(root: &Path) -> Result<Vec<String>> {
-    let overrides = NATIVE_RUNTIME_MODULE_ADVISORY_THRESHOLDS
-        .iter()
-        .map(|(path, threshold)| (*path, *threshold))
-        .chain(std::iter::once((PLAYBACK_INTEGRATION_ROOT_PATH, 500)))
-        .collect::<Vec<_>>();
-    scan_module_advisory_warnings(
-        root,
-        &[
-            "apps/desktop/src-tauri/src/native_runtime.rs",
-            PLAYBACK_INTEGRATION_ROOT_PATH,
-        ],
-        &[
-            "apps/desktop/src-tauri/src/native_runtime",
-            "apps/desktop/src-tauri/src/native_runtime/tests/playback_integration",
-        ],
-        "native_runtime_module_lines",
-        native_runtime_default_threshold,
-        &overrides,
-    )
-}
-
-fn native_runtime_default_threshold(path: &str) -> usize {
-    if path.contains("/tests/playback_integration/") {
-        1_600
-    } else if path.contains("/tests/") {
-        1_100
-    } else {
-        1_650
-    }
-}
-
-fn engine_test_default_threshold(_: &str) -> usize {
-    ENGINE_TEST_MODULE_ADVISORY_THRESHOLD
-}
-
-fn xtask_default_threshold(_: &str) -> usize {
-    2_100
-}
-
-fn engine_test_advisory_warnings(root: &Path) -> Result<Vec<String>> {
-    let overrides = [(ENGINE_TEST_ROOT_PATH, 750)];
-    scan_module_advisory_warnings(
-        root,
-        &[ENGINE_TEST_ROOT_PATH],
-        &["crates/sky_player/src/engine/tests"],
-        "engine_test_module_lines",
-        engine_test_default_threshold,
-        &overrides,
-    )
-}
-
-fn xtask_module_advisory_warnings(root: &Path) -> Result<Vec<String>> {
-    scan_module_advisory_warnings(
-        root,
-        &[],
-        &["xtask/src", "xtask/src/checks"],
-        "xtask_module_lines",
-        xtask_default_threshold,
-        XTASK_MODULE_ADVISORY_THRESHOLDS,
-    )
-}
 fn adapter_boundary(root: &Path) -> Result<()> {
     let workspace = dependencies::manifest_at(root, "Cargo.toml")?;
     let manifest = dependencies::manifest_at(root, "crates/sky_native_adapters/Cargo.toml")?;
@@ -260,10 +85,7 @@ fn app_core_boundary(root: &Path) -> Result<()> {
     Ok(())
 }
 
-const FACADE_ADVISORY_LIMIT: usize = 250;
-const REGULAR_ADVISORY_LIMIT: usize = 700;
 const WORKER_FUNCTION_HARD_LIMIT: usize = 350;
-const CONTEXT_FIELD_ADVISORY_LIMIT: usize = 12;
 const DISPATCH_FUNCTION_HARD_LIMIT: usize = 180;
 const WORKER_SCHEDULE_CLONE_PATTERNS: &[&str] = &[
     "schedule.clone()",
@@ -272,12 +94,6 @@ const WORKER_SCHEDULE_CLONE_PATTERNS: &[&str] = &[
     "Clone::clone(&config.schedule",
     "Clone::clone(&plan",
     "Clone::clone(&config.plan",
-];
-const FACADES: &[&str] = &["engine.rs", "input.rs", "wait.rs", "lib.rs"];
-const LEGACY_DISPATCH_PATHS: &[&str] = &[
-    "crates/sky_player/src/engine/worker/downs.rs",
-    "crates/sky_player/src/engine/worker/down_outcome.rs",
-    "crates/sky_player/src/engine/worker/releases.rs",
 ];
 const CANONICAL_DISPATCH_FILES: &[&str] = &[
     "hold_forensics.rs",
@@ -317,54 +133,6 @@ fn brace_end(lines: &[String], start: usize) -> Option<usize> {
         }
     }
     None
-}
-
-fn context_violations(lines: &[String]) -> Vec<(String, usize)> {
-    let mut result = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-        let Some(struct_position) = trimmed.find("struct ") else {
-            continue;
-        };
-        let name = trimmed[struct_position + "struct ".len()..]
-            .split(['<', '{'])
-            .next()
-            .unwrap_or("")
-            .trim();
-        if !(name.ends_with("Context")
-            || name.ends_with("Inputs")
-            || name.ends_with("Config")
-            || name.ends_with("Options")
-            || name.ends_with("Shared"))
-        {
-            continue;
-        }
-        let Some(end) = brace_end(lines, index) else {
-            continue;
-        };
-        let fields = lines[index + 1..end]
-            .iter()
-            .filter(|field| {
-                let field = field.trim();
-                !field.starts_with("fn ") && field.contains(':') && !field.starts_with("#")
-            })
-            .count();
-        if fields > CONTEXT_FIELD_ADVISORY_LIMIT {
-            result.push((name.to_owned(), fields));
-        }
-    }
-    result
-}
-
-fn context_advisory_warnings(path: &str, lines: &[String]) -> Vec<String> {
-    context_violations(lines)
-        .into_iter()
-        .map(|(name, fields)| {
-            format!(
-                "[context_fields] {path}: {name} has {fields} fields (> advisory threshold {CONTEXT_FIELD_ADVISORY_LIMIT}); consider whether the options remain clear to callers"
-            )
-        })
-        .collect()
 }
 
 fn function_line_violations(lines: &[String], hard_limit: usize) -> Vec<(String, usize)> {
@@ -561,9 +329,6 @@ pub(crate) fn architecture(root: &Path) -> Result<()> {
     let allowlist = load_architecture_allowlist(root)?;
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
-    warnings.extend(native_runtime_advisory_warnings(root)?);
-    warnings.extend(engine_test_advisory_warnings(root)?);
-    warnings.extend(xtask_module_advisory_warnings(root)?);
     let mut used_metric_allowlist = BTreeSet::new();
     let dispatch_dir =
         required_source_directory(root, "crates/sky_player/src/engine/worker/dispatch")?;
@@ -631,34 +396,6 @@ pub(crate) fn architecture(root: &Path) -> Result<()> {
                 .collect::<Vec<_>>();
             let clean = clean_lines(&source);
             let joined = clean.join("");
-            if LEGACY_DISPATCH_PATHS.contains(&relative.as_str()) {
-                architecture_record(
-                    &mut errors,
-                    &mut warnings,
-                    &allowlist,
-                    &relative,
-                    "legacy_dispatch_path",
-                    "legacy dispatch path must be removed",
-                );
-                continue;
-            }
-            if !is_engine_test_owner_path(&relative) {
-                let (rule, threshold) = if FACADES.contains(
-                    &absolute
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or(""),
-                ) {
-                    ("facade_lines", FACADE_ADVISORY_LIMIT)
-                } else {
-                    ("regular_module_lines", REGULAR_ADVISORY_LIMIT)
-                };
-                if let Some(warning) =
-                    module_line_advisory_warning(rule, &relative, &source, threshold)
-                {
-                    warnings.push(warning);
-                }
-            }
             if crate_name == "sky_player"
                 && relative == "crates/sky_player/src/engine/worker/orchestration.rs"
             {
@@ -751,7 +488,6 @@ pub(crate) fn architecture(root: &Path) -> Result<()> {
                     "test-support source is not cfg-gated",
                 );
             }
-            warnings.extend(context_advisory_warnings(&relative, &clean));
             if (relative == "crates/sky_player/src/engine.rs")
                 && clean.iter().enumerate().any(|(index, line)| {
                     line.trim() == "mod test_support;" && !line_is_gated(&clean, index)

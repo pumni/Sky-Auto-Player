@@ -119,16 +119,6 @@ pub(super) fn parse_architecture_allowlist(
             (_, Some(limit), Some(baseline), _) => {
                 return Err(format!("architecture allowlist {rule} baseline {baseline} must exceed hard limit {limit}").into());
             }
-            _ if matches!(
-                rule,
-                "regular_module_lines" | "facade_lines" | "context_fields"
-            ) =>
-            {
-                return Err(format!(
-                    "architecture allowlist rule {rule} is advisory and cannot be allowlisted"
-                )
-                .into());
-            }
             _ => return Err(format!("unknown architecture allowlist rule: {rule}").into()),
         }
         if path.trim() != path

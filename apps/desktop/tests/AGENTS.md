@@ -11,3 +11,7 @@
   create or observe the contract, and state that reason near the wait.
 - Keep test data and browser resources isolated. Preserve first-failure output
   and traces; do not change tolerances to make layout assertions pass.
+- Keep browser cases tied to current interaction, responsive, focus, race, or
+  accessibility behavior. Retire phase-only duplicates only after the owner
+  tests provide independent proof, and remove their discovery and documentation
+  references with them.

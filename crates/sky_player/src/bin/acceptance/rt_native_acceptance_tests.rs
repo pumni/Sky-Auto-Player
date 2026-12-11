@@ -1,6 +1,5 @@
 use super::{
     ACCEPTANCE_FRAME_US, ACCEPTANCE_TIMING_MARGIN_US, AdmissionVariantChoice,
-    background_resume_request_evidence,
     active_cleanup_resume_evidence_is_ordered, active_cleanup_resumed_down_identity,
     active_cleanup_resumed_down_sender_qpc_ticks,
     DRAIN_DEADLINE_MS, DrainClock, DrainMode, DrainResult, EVENT_SCHEMA_VERSION, EventRecord,
@@ -22,71 +21,6 @@ use super::generation_stress::{
     strict_physical_forensics_qualification, SHORT_UP_GAP_STRESS_MIN_HOLD_SAMPLES,
 };
 use sky_dispatch_core::{accounting::GenerationAccounting, model::MAX_KEYS};
-
-#[test]
-fn rust_background_resume_serializer_matches_wp4b_node_evidence_contract() {
-    use serde_json::json;
-    use std::process::Command;
-
-    const PROBE_HWND: isize = 8429112;
-    let request = background_resume_request_evidence(
-        Some(PROBE_HWND),
-        Some(PROBE_HWND),
-        true,
-        Some(1000),
-        Some(1001),
-        Some(1010),
-    );
-    let fixture = json!({
-        "details": {
-            "focus_gate_observed": true,
-            "background_resume_request": request,
-            "control_actions": {
-                "pause_observed": true,
-                "resume_requested": true,
-                "background_resume_request_foreground_hwnd": PROBE_HWND,
-                "resume_requested_qpc_ticks": 1000,
-                "resume_call_completed_qpc_ticks": 1001,
-                "resume_worker_commit_qpc_ticks": 1010,
-            },
-        },
-        "probeReady": { "hwnd": PROBE_HWND },
-    });
-
-    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|path| path.parent())
-        .expect("repo root")
-        .to_path_buf();
-    let reporter = repo_root.join("scripts/report_lean_playback_wp4b.mjs");
-    let temp_path = std::env::temp_dir().join(format!(
-        "sky-wp4b-resume-serializer-{}-{}.json",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos(),
-    ));
-    std::fs::write(&temp_path, serde_json::to_vec(&fixture).expect("serialize fixture"))
-        .expect("write serializer fixture");
-    let script = "import fs from 'node:fs'; import { pathToFileURL } from 'node:url'; const report = await import(pathToFileURL(process.argv[2])); const fixture = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')); report.validateBackgroundResumeEvidence(fixture.details, fixture.probeReady);";
-    let result = Command::new("node")
-        .arg("--input-type=module")
-        .arg("-e")
-        .arg(script)
-        .arg("wp4b-contract-test")
-        .arg(&reporter)
-        .arg(&temp_path)
-        .output()
-        .expect("run WP4B Node evidence contract");
-    let _ = std::fs::remove_file(&temp_path);
-    assert!(
-        result.status.success(),
-        "Rust serializer to Node evidence contract failed: stdout={} stderr={}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr),
-    );
-}
 
 #[test]
 fn active_cleanup_resume_ordering_uses_worker_commit_and_down_sender_qpc() {
@@ -1169,7 +1103,7 @@ fn validate_ready_record_rejects_game_target_or_class_mismatch() {
 }
 
 #[test]
-fn parse_args_defaults_to_control_a_and_fails_closed_on_retired_candidate_b_up_diagnostic() {
+fn parse_args_defaults_to_control_a_and_rejects_unsupported_admission_variants() {
     let default_args = base_arguments("canonical-single");
     let parsed = parse_args(default_args).expect("parse default args");
     match parsed {
@@ -1189,11 +1123,11 @@ fn parse_args_defaults_to_control_a_and_fails_closed_on_retired_candidate_b_up_d
         ParsedCommand::Help => panic!("expected run command"),
     }
 
-    let mut candidate_b_args = base_arguments("canonical-single");
-    candidate_b_args.extend(["--admission-variant".into(), "candidate-b-up-diagnostic".into()]);
-    let err = parse_args(candidate_b_args).expect_err("candidate-b-up-diagnostic must fail closed");
+    let mut unsupported_variant_args = base_arguments("canonical-single");
+    unsupported_variant_args.extend(["--admission-variant".into(), "unsupported".into()]);
+    let err = parse_args(unsupported_variant_args).expect_err("unsupported admission variants must fail closed");
     assert!(
-        err.contains("candidate-b-up-diagnostic has been retired following LAB4 evaluation"),
+        err.contains("--admission-variant must be control-a"),
         "unexpected error message: {err}"
     );
 }

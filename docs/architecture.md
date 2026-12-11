@@ -147,9 +147,8 @@ target and focus admission, pause and suspend, and timing.
 
 Rust module declarations and Cargo test discovery determine which modules are
 compiled and exercised; the directory layout is an organizational choice. The
-architecture audit reports module size and context-field counts as advisory
-warnings. Timing-sensitive worker and dispatch limits, dependency direction,
-dispatch topology, and safety boundaries remain enforced.
+architecture audit enforces timing-sensitive worker and dispatch limits,
+dependency direction, dispatch topology, and safety boundaries.
 
 ### Desktop frontend state and UI ownership
 
@@ -245,8 +244,7 @@ development toolchains.
 
 `cargo xtask` dispatches verification groups and hosts architecture, security,
 desktop-boundary, documentation, supply-chain, packaging, and release/trust
-checks. These checks enforce behavioral and security contracts; module-size
-and context-field diagnostics are advisory.
+checks. These checks enforce behavioral, architecture, and security contracts.
 
 Use the Rust repository tool for current verification groups:
 

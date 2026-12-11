@@ -1143,13 +1143,13 @@ fn require_source_contract(root: &Path) -> Result<()> {
     validate_source_contract(&dispatch, &admission)
 }
 
-fn report_dispatch_audit(root: &Path, assembly_argument: Option<&str>, alias: &str) -> Result<()> {
+fn report_dispatch_audit(root: &Path, assembly_argument: Option<&str>) -> Result<()> {
     let path = locate_assembly(root, assembly_argument, "sky_player")?;
     let lines = read_lines(&path)?;
     let shape = validate_production_dispatch_assembly(&lines)?;
     require_source_contract(root)?;
     println!("assembly={}", path.display());
-    println!("audit={alias}");
+    println!("audit=dispatch");
     println!("boundary=sky_player::engine::worker::dispatch_loop::dispatch_candidate");
     println!(
         "dispatch_lines={}-{}",
@@ -1363,15 +1363,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let operation = args
         .first()
         .map(String::as_str)
-        .ok_or("assembly audit requires dispatch, prepared-normal alias, or modifier-guard")?;
+        .ok_or("assembly audit requires dispatch or modifier-guard")?;
     match operation {
-        "dispatch" | "prepared-normal" => {
+        "dispatch" => {
             let options = parse_options(&args[1..], &["assembly-path"])?;
-            report_dispatch_audit(
-                root,
-                options.get("assembly-path").map(String::as_str),
-                operation,
-            )
+            report_dispatch_audit(root, options.get("assembly-path").map(String::as_str))
         }
         "modifier-guard" => {
             let options = parse_options(
@@ -1499,16 +1495,6 @@ mod tests {
 
         let diagnostic_only = valid_dispatch();
         assert!(validate_production_dispatch_assembly(&diagnostic_only).is_ok());
-    }
-
-    #[test]
-    fn dispatch_audit_does_not_require_retired_coordinator_or_prepared_symbols() {
-        let assembly = valid_dispatch();
-        let text = assembly.join("\n");
-        assert!(!text.contains("dispatch_due_from_plan"));
-        assert!(!text.contains("dispatch_prepared_normal_frame"));
-        assert!(!text.contains("recover_missed_down_boundary"));
-        assert!(validate_production_dispatch_assembly(&assembly).is_ok());
     }
 
     #[test]

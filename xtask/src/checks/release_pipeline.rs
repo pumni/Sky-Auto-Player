@@ -233,7 +233,6 @@ fn release_selftest_contract(release: &str, ci: &str) -> std::result::Result<(),
 
 fn rust_release_state_machine_contract(
     workflow: &str,
-    rehearsal: &str,
     rust: &str,
     main: &str,
     ci: &str,
@@ -246,9 +245,6 @@ fn rust_release_state_machine_contract(
         return Err(
             "production release workflow must expose workflow_dispatch as its only trigger".into(),
         );
-    }
-    if !rehearsal.trim().is_empty() {
-        return Err("the duplicate production rehearsal workflow must be retired".into());
     }
     for marker in [
         "name: V4 Release Pipeline",
@@ -303,9 +299,7 @@ fn rust_release_state_machine_contract(
     if workflow.contains("inputs:")
         || workflow.contains("inputs.")
         || workflow.contains("self-hosted")
-        || workflow.contains("rehearse-v4")
         || workflow.contains("V4_UPDATER_PRIVATE_KEY_PATH")
-        || workflow.contains("build-candidate")
     {
         return Err(
             "production workflow contains a retired dispatch, self-hosted, or combined-build path"
@@ -698,23 +692,6 @@ fn rust_release_state_machine_contract(
             "production updater secrets must never enter PR/general CI: {relative}"
         ));
     }
-    for old in [
-        "scripts/v4_release_pipeline.ps1",
-        "scripts/release_doctor.ps1",
-        "scripts/probe_v4_metadata_app_access.ps1",
-        "scripts/cleanup_v4_release_state.ps1",
-        "-State Preflight",
-        "-State BuildCandidate",
-        "-State PublishRelease",
-        "-State PromoteMetadata",
-        "-State FinalVerify",
-    ] {
-        if workflow.contains(old) {
-            return Err(format!(
-                "legacy PowerShell release authority is still called: {old}"
-            ));
-        }
-    }
     let attestation_verifier = rust
         .split_once("fn verify_attestations(")
         .and_then(|(_, body)| body.split_once("\nimpl CandidateManifest"))
@@ -890,10 +867,8 @@ fn rust_release_state_machine_contract(
     }
     if !main.contains("\"release-v4\" => release_v4::run")
         || !main.contains("release_v4::usage()")
-        || main.contains("build-candidate")
         || !main.contains("\"release-doctor\" =>")
         || !main.contains("release_v4::run(&repo::root(), &doctor_args)")
-        || main.contains("scripts/release_doctor.ps1")
     {
         return Err(
             "xtask CLI must route release-v4 and release-doctor to the native Rust owner".into(),
@@ -919,9 +894,6 @@ fn rust_release_state_machine_contract(
                 "release-v4 CLI help omits current command syntax: {command}"
             ));
         }
-    }
-    if release_help.contains("build-candidate") {
-        return Err("release-v4 CLI help advertises a retired command".into());
     }
     for marker in [
         "cargo xtask release-v4 self-test",
@@ -1019,18 +991,6 @@ fn rust_release_state_machine_contract(
     {
         return Err("release pipeline must disable build-time updater sidecars and keep build/sign as separate Rust phases".into());
     }
-    for obsolete in [
-        "scripts/test_v4_release_pipeline.ps1",
-        "scripts/test_v4_post_publication_transaction.ps1",
-        "scripts/test_ci_v4_release_latest_guard.ps1",
-        "scripts/test_ci_v4_release_latest_guard.ps1",
-    ] {
-        if ci.contains(obsolete) {
-            return Err(format!(
-                "CI still executes retired PowerShell release tests: {obsolete}"
-            ));
-        }
-    }
     Ok(())
 }
 
@@ -1104,7 +1064,6 @@ pub(super) fn v4_release_pipeline_contract(root: &Path) -> Result<()> {
         .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
     rust_release_state_machine_contract(
         &read(".github/workflows/release-v4.yml")?,
-        "",
         &read("xtask/src/release_v4.rs")?,
         &read("xtask/src/main.rs")?,
         &read(".github/workflows/ci.yml")?,
@@ -1217,7 +1176,7 @@ mod tests {
     #[test]
     fn hosted_release_contract_accepts_the_current_rust_pipeline() {
         let (workflow, rust, main, ci) = current_sources();
-        rust_release_state_machine_contract(&workflow, "", &rust, &main, &ci)
+        rust_release_state_machine_contract(&workflow, &rust, &main, &ci)
             .expect("current hosted release pipeline must satisfy its contracts");
     }
 
@@ -1225,14 +1184,14 @@ mod tests {
     fn hosted_release_contract_rejects_stale_sha_and_duplicate_build_paths() {
         let (workflow, rust, main, ci) = current_sources();
         let stale_gate = replace_fixture(&workflow, "head_sha=$GITHUB_SHA", "head_branch=main");
-        assert!(rust_release_state_machine_contract(&stale_gate, "", &rust, &main, &ci).is_err());
+        assert!(rust_release_state_machine_contract(&stale_gate, &rust, &main, &ci).is_err());
         let shared_probe_entrypoint = replace_fixture(
             &workflow,
             "release-v4 probe-verify-candidate --state-root",
             "release-v4 verify-candidate --state-root",
         );
         assert!(
-            rust_release_state_machine_contract(&shared_probe_entrypoint, "", &rust, &main, &ci)
+            rust_release_state_machine_contract(&shared_probe_entrypoint, &rust, &main, &ci)
                 .is_err()
         );
         let handoff_without_executables = replace_fixture(
@@ -1241,32 +1200,8 @@ mod tests {
             "unsigned-handoff/manifest.json",
         );
         assert!(
-            rust_release_state_machine_contract(
-                &handoff_without_executables,
-                "",
-                &rust,
-                &main,
-                &ci
-            )
-            .is_err()
-        );
-        assert!(
-            rust_release_state_machine_contract(&workflow, "retired rehearsal", &rust, &main, &ci)
+            rust_release_state_machine_contract(&handoff_without_executables, &rust, &main, &ci)
                 .is_err()
-        );
-        let legacy = replace_fixture(
-            &workflow,
-            "release-v4 sign-candidate",
-            "release-v4 build-candidate",
-        );
-        assert!(rust_release_state_machine_contract(&legacy, "", &rust, &main, &ci).is_err());
-        let stale_help = replace_fixture(
-            &rust,
-            "build-unsigned|sign-candidate",
-            "build-candidate|sign-candidate",
-        );
-        assert!(
-            rust_release_state_machine_contract(&workflow, "", &stale_help, &main, &ci).is_err()
         );
     }
 
@@ -1288,9 +1223,7 @@ mod tests {
             "TEMPORARY METADATA TOKEN STEP NAME",
             "Mint contents-scoped metadata App token",
         );
-        assert!(
-            rust_release_state_machine_contract(&swapped_names, "", &rust, &main, &ci).is_err()
-        );
+        assert!(rust_release_state_machine_contract(&swapped_names, &rust, &main, &ci).is_err());
 
         let metadata_suffix = workflow
             .split_once("  metadata_promote:")
@@ -1306,16 +1239,14 @@ mod tests {
             workflow.split_once("  metadata_promote:").unwrap().0,
             bad_permissions
         );
-        assert!(
-            rust_release_state_machine_contract(&bad_permissions, "", &rust, &main, &ci).is_err()
-        );
+        assert!(rust_release_state_machine_contract(&bad_permissions, &rust, &main, &ci).is_err());
 
         let wrong_token = replace_fixture_once(
             &workflow,
             "Verify published Latest policy with read-only token\n        env:\n          GH_TOKEN: ${{ github.token }}",
             "Verify published Latest policy with read-only token\n        env:\n          GH_TOKEN: ${{ steps.metadata-app-token.outputs.token }}",
         );
-        assert!(rust_release_state_machine_contract(&wrong_token, "", &rust, &main, &ci).is_err());
+        assert!(rust_release_state_machine_contract(&wrong_token, &rust, &main, &ci).is_err());
 
         let missing_write_boundary_recheck = replace_fixture_once(
             &rust,
@@ -1325,7 +1256,6 @@ mod tests {
         assert!(
             rust_release_state_machine_contract(
                 &workflow,
-                "",
                 &missing_write_boundary_recheck,
                 &main,
                 &ci
@@ -1413,7 +1343,7 @@ mod tests {
         ] {
             let mutated = replace_fixture(&workflow, missing_marker, "omitted-subject");
             assert!(
-                rust_release_state_machine_contract(&mutated, "", &rust, &main, &ci).is_err(),
+                rust_release_state_machine_contract(&mutated, &rust, &main, &ci).is_err(),
                 "missing attestation subject `{missing_marker}` must be rejected"
             );
         }
@@ -1423,7 +1353,7 @@ mod tests {
             "- name: Attest exact installer and updater signature\n        if: false\n        uses:",
         );
         assert!(
-            rust_release_state_machine_contract(&inactive_candidate_attest, "", &rust, &main, &ci)
+            rust_release_state_machine_contract(&inactive_candidate_attest, &rust, &main, &ci)
                 .is_err()
         );
         let inactive_sbom_attest = replace_fixture(
@@ -1432,8 +1362,7 @@ mod tests {
             "- name: Attest SPDX SBOM for exact installer\n        continue-on-error: true\n        uses:",
         );
         assert!(
-            rust_release_state_machine_contract(&inactive_sbom_attest, "", &rust, &main, &ci)
-                .is_err()
+            rust_release_state_machine_contract(&inactive_sbom_attest, &rust, &main, &ci).is_err()
         );
         for broken_rust in [
             replace_fixture(&rust, "fn verify_attestations", "fn skip_attestations"),
@@ -1452,8 +1381,7 @@ mod tests {
             ),
         ] {
             assert!(
-                rust_release_state_machine_contract(&workflow, "", &broken_rust, &main, &ci)
-                    .is_err()
+                rust_release_state_machine_contract(&workflow, &broken_rust, &main, &ci).is_err()
             );
         }
     }

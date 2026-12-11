@@ -876,24 +876,14 @@ fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
     for forbidden in [
         "bun run tauri build",
         "TAURI_SIGNING_PRIVATE_KEY",
-        "scripts/test_v4_authenticode_integrity.ps1",
-        "scripts/test_v4_production_signing_contract.ps1",
         "actions/attest@",
         "id-token: write",
         "attestations: write",
-        "name: Resolve GitHub CLI for artifact attestation verification",
         "tauri-update-fixture",
         "dangerousInsecureTransportProtocol",
         "127.0.0.1:17845",
         "CARGO_TARGET_DIR",
         "--features",
-        "cargo xtask dist",
-        "verify-dist",
-        "Sky-Auto-Player-v",
-        "Sky-Auto-Player-Updater.exe",
-        "MANIFEST.json",
-        "PORTABLE_ARTIFACT",
-        "portable",
     ] {
         if packaged.contains(forbidden) {
             return Err(format!(
@@ -1372,120 +1362,11 @@ pub(super) fn packaged_ci_contract(root: &Path) -> Result<()> {
     let path = root.join(".github/workflows/ci.yml");
     packaged_ci_contract_source(&fs::read_to_string(&path)?)
         .map_err(|error| format!("{}: {error}", path.display()))?;
-    let candidate = fs::read_to_string(root.join("xtask/src/ci_candidate.rs"))?;
-    for marker in [
-        "schema_version",
-        "source_sha",
-        "installer_sha256",
-        "updater_signature_sha256",
-        "updater_public_key_sha256",
-        "deny_unknown_fields",
-        "direct_files",
-        "sha256_file",
-        "validate_public_key",
-        "validate_safe_filename",
-        "candidate artifact must contain exactly four files",
-        "create_and_validate_preserve_candidate_v3_schema_and_exact_inventory",
-        "rejects_tampered_installer_signature_public_key_and_source_identity",
-        "rejects_traversal_and_unexpected_inventory",
-        "rejects_unknown_candidate_manifest_fields",
-        "public_key_and_safe_filename_rules_reject_private_material_and_paths",
-    ] {
-        if !candidate.contains(marker) {
-            return Err(format!(
-                "Rust current-candidate contract is missing its fail-closed marker: {marker}"
-            )
-            .into());
-        }
-    }
-    let bridge = fs::read_to_string(root.join("xtask/src/ci_bridge.rs"))?;
-    for marker in [
-        "schema_version",
-        "source_sha",
-        "installer_sha256",
-        "sentinel_id",
-        "sentinel_content_sha256",
-        "deny_unknown_fields",
-        "direct_files",
-        "PRIVATE KEY",
-        "bridge artifact must contain exactly two files",
-        "create_and_validate_preserve_bridge_v1_schema_and_exact_files",
-        "rejects_tampered_installer_wrong_source_and_expected_binding_mismatch",
-        "rejects_extra_private_material_signature_paths_and_unknown_json_fields",
-        "operation_options_reject_unknown_names_and_duplicates",
-    ] {
-        if !bridge.contains(marker) {
-            return Err(format!(
-                "Rust updater-bridge contract is missing its fail-closed marker: {marker}"
-            )
-            .into());
-        }
-    }
-    let artifacts = fs::read_to_string(root.join("xtask/src/ci_artifacts.rs"))?;
-    for marker in [
-        "validate_commit_sha",
-        "validate_digest",
-        "validate_safe_filename",
-        "is_reparse_point",
-        "direct_files",
-        "replace_file_with_rollback",
-        "replacement_restores_the_original_when_staging_rename_fails",
-        "staging_directory_is_removed_after_an_error",
-    ] {
-        if !artifacts.contains(marker) {
-            return Err(format!(
-                "Rust artifact primitives are missing their fail-closed marker: {marker}"
-            )
-            .into());
-        }
-    }
-    let startup_calibration = fs::read_to_string(root.join("xtask/src/startup_calibration.rs"))?;
-    for marker in [
-        "startup calibration project-evidence",
-        "canonical_projection_bytes",
-        "SHA256 {digest}",
-        "startup_projection_normalizes_line_endings_and_hashes_exact_utf8_bytes",
-        "startup_projection_rejects_empty_input_and_paths_without_file_names",
-    ] {
-        if !startup_calibration.contains(marker) {
-            return Err(format!(
-                "Rust startup calibration evidence projection is missing its contract marker: {marker}"
-            )
-            .into());
-        }
-    }
-    let xtask_main = fs::read_to_string(root.join("xtask/src/main.rs"))?;
-    for marker in [
-        "cargo xtask startup-calibration project-evidence",
-        "\"startup-calibration\" => startup_calibration::run(&args[1..])",
-    ] {
-        if !xtask_main.contains(marker) {
-            return Err(format!(
-                "Rust xtask help/dispatcher does not expose the live startup projection command: {marker}"
-            )
-            .into());
-        }
-    }
-    let classifier = fs::read_to_string(root.join("xtask/src/ci_classifier.rs"))?;
-    let classifier_tests = fs::read_to_string(root.join("xtask/src/ci_classifier/tests.rs"))?;
-    ci_classifier_source_contract(&classifier, &classifier_tests)?;
+    let updater_fixture = fs::read_to_string(root.join("xtask/src/updater_fixture.rs"))?;
+    updater_bridge_feature_contract(&updater_fixture)?;
     let process_tree =
         fs::read_to_string(root.join("crates/sky_windows_security/src/process_tree.rs"))?;
     process_tree_boundary_contract(&process_tree)?;
-    for script in [
-        "scripts/ci_classify.ps1",
-        "scripts/test_ci_classify.ps1",
-        "scripts/ci_validate_candidate.ps1",
-        "scripts/test_ci_validate_candidate.ps1",
-        "scripts/ci_validate_bridge.ps1",
-        "scripts/test_ci_validate_bridge.ps1",
-    ] {
-        if root.join(script).exists() {
-            return Err(
-                format!("migrated PowerShell CI implementation remains present: {script}").into(),
-            );
-        }
-    }
     println!("[xtask] canonical v4 packaged CI Tauri contract: PASS");
     Ok(())
 }
@@ -1621,17 +1502,6 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             );
         }
     }
-    for forbidden in [
-        "cargo run --manifest-path rust/tools",
-        "contains(steps.classify.outputs.classification_reason",
-    ] {
-        if ci.contains(forbidden) {
-            return Err(format!(
-                "CI control-plane contract contains retired classifier wiring: {forbidden}"
-            )
-            .into());
-        }
-    }
     ci_hardening_workflow_contract(&ci, root)
         .map_err(|error| format!("CI hardening contract: {error}"))?;
     website_pages_deploy_contract(&ci)
@@ -1677,9 +1547,6 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             "updater_bridge workflow must delegate its single build to the producer script".into(),
         );
     }
-    let updater_fixture = fs::read_to_string(root.join("xtask/src/updater_fixture.rs"))?;
-    let updater_tests = fs::read_to_string(root.join("xtask/src/updater_fixture/tests.rs"))?;
-    updater_bridge_source_contract(&updater_fixture, &updater_tests)?;
     let updater_contract = &ci[updater_contract_start..static_start];
     for marker in [
         "name: Updater key-rotation contract",
@@ -1842,14 +1709,6 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
         || dependency_check_position >= first_repository_check_position
     {
         return Err("Windows validation must cache dependencies before repository checks".into());
-    }
-    if validate.contains("cargo xtask calibration build")
-        || validate.contains("native_calibration.exe")
-        || validate.contains("Stage calibration resource")
-    {
-        return Err(
-            "Windows validation must not build or stage the retired calibration executable".into(),
-        );
     }
     if validate.contains(
         "        if: needs.changes.outputs.rust_required == 'true' || needs.changes.outputs.desktop_native_required == 'true'",
@@ -2043,9 +1902,6 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
     if release.contains("inputs:") || release.contains("inputs.") {
         return Err("production release workflow must have zero semantic dispatch inputs".into());
     }
-    if root.join(".github/workflows/rehearse-v4.yml").exists() {
-        return Err("duplicate production rehearsal workflow must be retired".into());
-    }
 
     println!("[xtask] CI/release control-plane contract: PASS");
     Ok(())
@@ -2068,195 +1924,21 @@ fn updater_bridge_feature_contract(source: &str) -> Result<()> {
         .map(|(args, _)| args)
         .ok_or("Rust updater bridge build arguments are not bounded")?;
     let feature_args = build_args.matches("\"--features\".to_owned()").count();
-    let product_features = "\"--features\".to_owned(),\n            \"desktop-runtime,packaged-assets,tauri-update-fixture\".to_owned(),";
-    if feature_args != 1
-        || !build_args.contains(product_features)
-        || build_args.contains("\"tauri-update-fixture\".to_owned()")
-    {
+    let feature_argument = build_args
+        .split_once("\"--features\".to_owned(),")
+        .and_then(|(_, remaining)| remaining.lines().find(|line| !line.trim().is_empty()))
+        .map(str::trim)
+        .and_then(|line| line.strip_prefix('\"'))
+        .and_then(|line| line.strip_suffix("\".to_owned(),"))
+        .ok_or("Rust updater bridge build must provide one explicit Cargo feature list")?;
+    let features = feature_argument
+        .split(',')
+        .map(str::trim)
+        .collect::<BTreeSet<_>>();
+    let required_features =
+        BTreeSet::from(["desktop-runtime", "packaged-assets", "tauri-update-fixture"]);
+    if feature_args != 1 || features != required_features {
         return Err("updater bridge build must explicitly enable the normal Tauri product features and its fixture feature".into());
-    }
-    Ok(())
-}
-
-fn updater_bridge_configuration_contract(source: &str) -> Result<()> {
-    let normalized_source = super::normalize_source_line_endings(source);
-    let source = normalized_source.as_str();
-    let builder = source
-        .split_once("fn build_bridge_internal(")
-        .and_then(|(_, remaining)| {
-            remaining.split_once("\n#[cfg(windows)]\nfn verified_ordinary_windows_path(")
-        })
-        .map(|(body, _)| body)
-        .ok_or("Rust updater bridge builder boundary is missing")?;
-    let prepare = builder
-        .find("prepare_bridge_tauri_config(&mut config, publisher)?;")
-        .ok_or("updater bridge must prepare its isolated Tauri bundle identity")?;
-    let persist = builder
-        .find("persist_bridge_tauri_config(&worktree, &config_source_path, &config, publisher)?;")
-        .ok_or(
-            "updater bridge must persist the validated config into its temporary Git worktree",
-        )?;
-    let build_args = builder
-        .find("let build_args = vec![")
-        .ok_or("updater bridge Tauri build arguments are missing")?;
-    let build = builder
-        .find("run_bun(\n            &desktop,\n            &build_args,")
-        .ok_or("updater bridge must run its bounded Tauri build")?;
-    if !(prepare < persist && persist < build_args && build_args < build) {
-        return Err(
-            "updater bridge must prepare and persist its scoped identity before invoking Tauri build"
-                .into(),
-        );
-    }
-
-    let preparation = source
-        .split_once("fn prepare_bridge_tauri_config(")
-        .and_then(|(_, remaining)| remaining.split_once("\nfn persist_bridge_tauri_config("))
-        .map(|(body, _)| body)
-        .ok_or("bridge Tauri configuration preparation helper is missing")?;
-    for marker in [
-        "get(\"windows\")",
-        "get(\"nsis\")",
-        "get(\"installerHooks\")",
-        "remove(\"installerHooks\")",
-        "CURRENT_NSIS_INSTALLER_HOOK",
-        "validate_bridge_tauri_config(config, publisher)",
-    ] {
-        if !preparation.contains(marker) {
-            return Err(format!(
-                "bridge config must validate the exact nested NSIS hook path: missing {marker}"
-            )
-            .into());
-        }
-    }
-
-    for marker in [
-        "assert_publisher_state(\n        &bridge.manifest.publisher,\n        &bridge.manifest.version,\n        &install_root,",
-        "details.bridge = serde_json::json!",
-        "\"installer_sha256\": &bridge.installer_sha256",
-        "\"Publisher\": &bridge_registry.publisher",
-        "\"DisplayVersion\": &bridge_registry.version",
-        "\"InstallLocation\": &bridge_registry.install_location_raw",
-        "\"InstallLocationNormalized\": &bridge_registry.install_root",
-        "\"UninstallString\": &bridge_registry.uninstall_string",
-    ] {
-        if !source.contains(marker) {
-            return Err(format!(
-                "hosted updater fixture must prove installed bridge identity from bridge.json: missing {marker}"
-            )
-            .into());
-        }
-    }
-    Ok(())
-}
-
-fn updater_bridge_source_contract(fixture: &str, tests: &str) -> Result<()> {
-    let normalized_fixture = super::normalize_source_line_endings(fixture);
-    let fixture = normalized_fixture.as_str();
-    let normalized_tests = super::normalize_source_line_endings(tests);
-    let tests = normalized_tests.as_str();
-    updater_bridge_feature_contract(fixture)?;
-    updater_bridge_configuration_contract(fixture)?;
-    for marker in [
-        "fn build_bridge_internal(",
-        "git",
-        "worktree",
-        "--detach",
-        "RUNNER_TEMP",
-        "tauri-update-fixture",
-        "run_bun(",
-        "crate::ci_bridge::create_bridge",
-        "crate::ci_bridge::read_bridge",
-        "source SHA must match the checked-out Git HEAD",
-        "BRIDGE_SIGNER_CHALLENGE",
-        "verify_signature_text_with_public_key",
-        "bridge Tauri signer key pair failed Rust Minisign verification",
-        "prepare_bridge_tauri_config",
-        "persist_bridge_tauri_config",
-        "validate_historical_bridge_manifest_identity",
-        "parse_windows_install_location",
-        "validate_registry_install_location",
-    ] {
-        if !fixture.contains(marker) {
-            return Err(format!(
-                "Rust updater bridge implementation is missing its required marker: {marker}"
-            )
-            .into());
-        }
-    }
-    for marker in [
-        "tauri_signer_pair_is_verified_by_rust_and_rejects_malformed_or_wrong_pair",
-        "bridge_tauri_config_persists_historical_identity_and_removes_nested_migration_hook",
-        "bridge_tauri_config_preserves_current_candidate_migration_hook",
-        "bridge_tauri_config_rejects_wrong_hook_path_and_mismatched_manifest_identity",
-        "windows_install_location_parser_accepts_absolute_nsis_paths_with_optional_quotes",
-        "windows_install_location_parser_rejects_relative_or_malformed_paths",
-        "registry_install_location_quotes_resolve_only_to_managed_fixture_root",
-    ] {
-        if !tests.contains(marker) {
-            return Err(format!(
-                "Rust updater bridge regression suite is missing selector: {marker}"
-            )
-            .into());
-        }
-    }
-    if fixture.contains("!private_key.contains(\"PRIVATE KEY\")") {
-        return Err(
-            "Rust updater bridge must validate the generated Tauri key through signing, not a PEM marker"
-                .into(),
-        );
-    }
-    if fixture.matches("bun run tauri build").count() != 0
-        || !fixture.contains("\"tauri\".to_owned(),\n            \"build\".to_owned()")
-    {
-        return Err("Rust updater bridge producer must own one isolated tauri-update-fixture build and typed contract validation".into());
-    }
-    Ok(())
-}
-
-fn ci_classifier_source_contract(classifier: &str, tests: &str) -> Result<()> {
-    for marker in [
-        "rust_required",
-        "desktop_e2e_required",
-        "classification_reason",
-        "fn changed_paths_from_git(",
-        "fn classify_git_paths(",
-        "fn decode_git_paths(",
-        "--depth=1",
-        "DiffMode",
-        "merge-base",
-        "SHALLOW_DEEPEN_STEPS",
-        "fn source_head_matches(",
-        "refs/pull/",
-        "--pr-number",
-        "--base-ref",
-        "empty changed-path diff requires full validation",
-    ] {
-        if !classifier.contains(marker) {
-            return Err(format!(
-                "Rust CI classifier implementation is missing its required marker: {marker}"
-            )
-            .into());
-        }
-    }
-    for marker in [
-        "git_paths_are_exact_and_malformed_names_fail_closed",
-        "git_path_decoding_preserves_trailing_space_and_rejects_invalid_utf8",
-        "preserves_exact_lane_output_shape_and_reason_golden",
-        "matches_positive_and_union_classifier_matrix",
-        "windows_tauri_integration_frontend_paths_select_package_qualification",
-        "production_tauri_runtime_imports_are_windows_package_qualified",
-        "unknown_or_malformed_paths_fail_closed_and_workflow_dispatch_is_full",
-        "pr_uses_merge_base_when_base_advances_and_diff_keeps_both_rename_paths",
-        "fork_head_uses_bounded_pull_request_ref_and_keeps_frontend_pr_narrow",
-        "shallow_history_without_a_merge_base_fails_closed_after_bounded_fetches",
-    ] {
-        if !tests.contains(marker) {
-            return Err(format!(
-                "Rust CI classifier regression suite is missing selector: {marker}"
-            )
-            .into());
-        }
     }
     Ok(())
 }
