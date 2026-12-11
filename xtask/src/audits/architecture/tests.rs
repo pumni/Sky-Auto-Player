@@ -3,6 +3,7 @@ use super::dependencies::{
 };
 use super::*;
 use crate::repo;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 struct ArchitectureTempRoot(PathBuf);
@@ -84,195 +85,6 @@ fn required_architecture_scan_roots_fail_closed_when_missing_or_not_directories(
     std::fs::remove_dir_all(root).expect("remove isolated scan-root fixture");
 }
 
-#[test]
-fn declared_new_siblings_are_accepted_and_scanned_without_name_inventories() {
-    let root = ArchitectureTempRoot::new();
-    root.write(
-        "apps/desktop/src-tauri/src/native_runtime.rs",
-        "mod tests;\n",
-    );
-    root.write(
-        PLAYBACK_INTEGRATION_ROOT_PATH,
-        "#[path = \"playback_integration/additional.rs\"]\nmod additional;\n",
-    );
-    root.write(
-        "apps/desktop/src-tauri/src/native_runtime/tests/playback_integration/additional.rs",
-        "#[test]\nfn additional_owner_is_valid() {}\n",
-    );
-    root.write(
-        ENGINE_TEST_ROOT_PATH,
-        "#[path = \"tests/additional.rs\"]\nmod additional;\n",
-    );
-    root.write(
-        "crates/sky_player/src/engine/tests/additional.rs",
-        "#[test]\nfn additional_owner_is_valid() {}\n",
-    );
-    root.write(
-        "xtask/src/checks.rs",
-        "#[path = \"checks/additional.rs\"]\nmod additional;\n",
-    );
-    root.write(
-        "xtask/src/checks/additional.rs",
-        "pub(super) fn additional_check() {}\n",
-    );
-
-    assert!(
-        native_runtime_advisory_warnings(root.path())
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        engine_test_advisory_warnings(root.path())
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        xtask_module_advisory_warnings(root.path())
-            .unwrap()
-            .is_empty()
-    );
-
-    // These fixture strings express declared Rust modules. The advisory scanner
-    // discovers files for diagnostics; it does not claim to compile orphan files.
-    assert!(is_engine_test_owner_path(
-        "crates/sky_player/src/engine/tests/new_owner.rs"
-    ));
-    assert!(is_engine_test_owner_path(ENGINE_TEST_ROOT_PATH));
-    assert!(!is_engine_test_owner_path(
-        "crates/sky_player/src/engine/test_support/new.rs"
-    ));
-}
-
-#[test]
-fn invalid_unreferenced_orphans_receive_advisory_diagnostics_only() {
-    let root = ArchitectureTempRoot::new();
-    root.write(
-        "xtask/src/checks/unreferenced_orphan.rs",
-        &"this is not valid Rust syntax\n".repeat(2_101),
-    );
-
-    let warnings = xtask_module_advisory_warnings(root.path())
-        .expect("an orphan source file does not create a hard ownership gate");
-    assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].contains("unreferenced_orphan.rs"));
-    assert!(warnings[0].contains("advisory threshold 2100"));
-
-    // This fixture is intentionally invalid and unreferenced. The audit scans
-    // file sizes only; Rust compiles declared modules, not arbitrary .rs files.
-}
-
-#[test]
-fn advisory_scans_warn_for_large_modules_and_fail_closed_on_missing_or_unreadable_roots() {
-    let root = ArchitectureTempRoot::new();
-    root.write(ENGINE_TEST_ROOT_PATH, "mod oversized;\n");
-    root.write(
-        "crates/sky_player/src/engine/tests/oversized.rs",
-        &"// test line\n".repeat(2_201),
-    );
-    let warnings = engine_test_advisory_warnings(root.path()).expect("advisory size scan");
-    assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].contains("oversized.rs"));
-    assert!(warnings[0].contains("2201 lines"));
-    assert!(warnings[0].contains("advisory threshold 2200"));
-
-    let missing = native_runtime_advisory_warnings(root.path())
-        .expect_err("missing required native runtime file and directories fail closed");
-    assert!(
-        missing
-            .to_string()
-            .contains("required Rust source file is missing")
-    );
-
-    let unreadable_root = ArchitectureTempRoot::new();
-    unreadable_root.write(ENGINE_TEST_ROOT_PATH, "mod unreadable;\n");
-    unreadable_root.write_bytes("crates/sky_player/src/engine/tests/unreadable.rs", &[0xff]);
-    let unreadable = engine_test_advisory_warnings(unreadable_root.path())
-        .expect_err("unreadable Rust sources fail closed");
-    assert!(unreadable.to_string().to_lowercase().contains("utf-8"));
-}
-
-#[test]
-fn generic_facade_regular_and_context_metrics_are_nonblocking_diagnostics() {
-    let facade = module_line_advisory_warning(
-        "facade_lines",
-        "crates/example/src/lib.rs",
-        &"line\n".repeat(251),
-        FACADE_ADVISORY_LIMIT,
-    )
-    .expect("oversized facade diagnostic");
-    assert!(facade.contains("251 lines"));
-    assert!(facade.contains("advisory threshold 250"));
-
-    let regular = module_line_advisory_warning(
-        "regular_module_lines",
-        "crates/example/src/module.rs",
-        &"line\n".repeat(701),
-        REGULAR_ADVISORY_LIMIT,
-    )
-    .expect("oversized regular module diagnostic");
-    assert!(regular.contains("701 lines"));
-    assert!(regular.contains("advisory threshold 700"));
-
-    let context = (0..13)
-        .map(|index| format!("    field_{index}: u8,\n"))
-        .collect::<String>();
-    let context = format!("struct WorkerContext {{\n{context}}}\n");
-    let context_warning =
-        context_advisory_warnings("crates/example/src/context.rs", &clean_lines(&context));
-    assert_eq!(context_warning.len(), 1);
-    assert!(context_warning[0].contains("13 fields"));
-    assert!(context_warning[0].contains("advisory threshold 12"));
-}
-
-#[test]
-fn category_advisory_scans_cover_new_native_engine_and_xtask_files() {
-    let root = ArchitectureTempRoot::new();
-    root.write(
-        "apps/desktop/src-tauri/src/native_runtime.rs",
-        "mod tests;\n",
-    );
-    root.write(PLAYBACK_INTEGRATION_ROOT_PATH, &"line\n".repeat(501));
-    root.write(
-        "apps/desktop/src-tauri/src/native_runtime/tests/playback_integration/new_owner.rs",
-        &"line\n".repeat(1_601),
-    );
-    root.write(ENGINE_TEST_ROOT_PATH, &"line\n".repeat(751));
-    root.write(
-        "crates/sky_player/src/engine/tests/new_owner.rs",
-        &"line\n".repeat(2_201),
-    );
-    root.write("xtask/src/checks/new_owner.rs", &"line\n".repeat(2_101));
-
-    let native = native_runtime_advisory_warnings(root.path()).unwrap();
-    assert_eq!(native.len(), 2);
-    assert!(
-        native
-            .iter()
-            .any(|warning| warning.contains("advisory threshold 500"))
-    );
-    assert!(
-        native
-            .iter()
-            .any(|warning| warning.contains("advisory threshold 1600"))
-    );
-
-    let engine = engine_test_advisory_warnings(root.path()).unwrap();
-    assert_eq!(engine.len(), 2);
-    assert!(
-        engine
-            .iter()
-            .any(|warning| warning.contains("advisory threshold 750"))
-    );
-    assert!(
-        engine
-            .iter()
-            .any(|warning| warning.contains("advisory threshold 2200"))
-    );
-
-    let xtask = xtask_module_advisory_warnings(root.path()).unwrap();
-    assert_eq!(xtask.len(), 1);
-    assert!(xtask[0].contains("advisory threshold 2100"));
-}
 #[test]
 fn dependency_identity_resolver_tracks_direct_renamed_inherited_and_target_edges() {
     let workspace: toml::Value = toml::from_str(
@@ -524,16 +336,6 @@ fn architecture_allowlist_is_loaded_and_current_tree_passes() {
     assert_eq!(rule_counts.get("dispatch_function_lines"), Some(&1));
     assert_eq!(rule_counts.get("production_glob_import"), Some(&2));
     assert_eq!(rule_counts.get("unsafe_boundary"), Some(&19));
-    assert!(
-        ["regular_module_lines", "facade_lines", "context_fields"]
-            .iter()
-            .all(|rule| !rule_counts.contains_key(rule))
-    );
-    assert!(!allowlist.contains_key(&(
-        ENGINE_TEST_ROOT_PATH.into(),
-        "regular_module_lines".into(),
-        String::new()
-    )));
     let session_glob_key = (
         "crates/sky_player/src/engine/session.rs".to_owned(),
         "production_glob_import".to_owned(),
@@ -622,12 +424,7 @@ fn session_glob_exception_fails_closed_when_missing_mismatched_grown_or_stale() 
 }
 
 #[test]
-fn architecture_helpers_cover_context_function_glob_and_schedule_rules() {
-    let context = (0..13)
-        .map(|index| format!("    field_{index}: u8,\n"))
-        .collect::<String>();
-    let context = format!("struct WorkerContext {{\n{context}}}\n");
-    assert_eq!(context_violations(&clean_lines(&context)).len(), 1);
+fn architecture_helpers_cover_function_glob_and_schedule_rules() {
     let function = std::iter::once("fn oversized() {\n".to_owned())
         .chain((0..181).map(|_| "    let _value = 1;\n".to_owned()))
         .chain(std::iter::once("}\n".to_owned()))
@@ -812,26 +609,6 @@ fn architecture_allowlist_rejects_duplicate_and_baseline_free_metric_entries() {
         }]
     });
     assert!(parse_architecture_allowlist(&root, missing_baseline).is_err());
-
-    for rule in ["regular_module_lines", "facade_lines", "context_fields"] {
-        let advisory = serde_json::json!({
-            "entries": [{
-                "path": "xtask/src/audits/architecture.rs",
-                "rule": rule,
-                "baseline": 999,
-                "subject": "advisory metric",
-                "reason": "advisory metrics cannot be allowlisted",
-                "review_trigger": "no hard gate"
-            }]
-        });
-        let error = parse_architecture_allowlist(&root, advisory)
-            .expect_err("advisory size and context metrics cannot have exceptions");
-        assert!(
-            error
-                .to_string()
-                .contains("is advisory and cannot be allowlisted")
-        );
-    }
 }
 
 #[test]

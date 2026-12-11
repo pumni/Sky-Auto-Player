@@ -46,7 +46,6 @@ pub(crate) const STATIC_LEAF_CHECKS: &[&str] = &[
     "hosted-signing",
     "release-pipeline",
     "packaged-ci",
-    "legacy-updater-retirement",
 ];
 
 pub(crate) const RUST_LEAF_CHECKS: &[&str] = &[
@@ -88,7 +87,6 @@ fn contract_pointer(check_name: &str) -> Option<&'static str> {
         "hosted-signing" => Some("docs/v4-release-authority.md"),
         "release-pipeline" => Some("docs/v4-release-authority.md"),
         "packaged-ci" => Some("docs/ci-validation-topology.md"),
-        "legacy-updater-retirement" => Some("docs/distribution-and-update.md"),
         "rust-fmt" => Some("rust-toolchain.toml"),
         "rust-clippy" => Some("rust-toolchain.toml"),
         "desktop-install" => Some(".bun-version"),
@@ -964,9 +962,6 @@ fn run_static_group(skip_supply_chain: bool, session: &mut CheckSession) -> Resu
     })?;
     record_step(session, "packaged-ci", || {
         ci_contracts::packaged_ci_contract(&root)
-    })?;
-    record_step(session, "legacy-updater-retirement", || {
-        tauri_metadata::v4_legacy_updater_retirement(&root)
     })?;
     Ok(())
 }

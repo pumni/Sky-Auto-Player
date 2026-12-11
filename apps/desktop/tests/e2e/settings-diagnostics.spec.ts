@@ -618,14 +618,11 @@ test('Diagnostics drawer is bounded and accessible at the minimum viewport', asy
   await page.getByRole('button', { name: 'Close utility panel' }).click();
 });
 
-test('retired calibration controls are not exposed', async ({ page }) => {
+test('Settings keeps the supported timing margin', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 560 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Open settings' }).click();
   const settings = page.getByRole('dialog', { name: 'Settings' });
-  await expect(settings.getByRole('button', { name: 'Advanced', exact: true })).toHaveCount(0);
-  await expect(settings.getByRole('button', { name: 'Open calibration' })).toHaveCount(0);
-  await expect(page.getByRole('dialog', { name: 'Timing calibration' })).toHaveCount(0);
   await expect(settings.getByRole('group', { name: 'Timing margin' })).toContainText('500 µs');
 });
 

@@ -723,7 +723,7 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
             ],
         ),
         (
-            "scripts/test_v4_authenticode.ps1",
+            "scripts/test_v4_authenticode_integrity.ps1",
             &[
                 "package_required",
                 "release_required",
@@ -731,17 +731,12 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
             ],
         ),
         (
-            "scripts/v4_nsis_smoke_boundary.ps1",
+            "scripts/test_v4_production_signing_contract.ps1",
             &[
-                "release_required",
                 "package_required",
+                "release_required",
                 "signing_proof_required",
             ],
-        ),
-        ("scripts/v4_release_pipeline.ps1", &["release_required"]),
-        (
-            "scripts/promote_v4_metadata.ps1",
-            &["updater_required", "release_required"],
         ),
     ];
     for (path, expected) in cases {
@@ -927,30 +922,25 @@ fn production_tauri_runtime_imports_are_windows_package_qualified() {
 }
 
 #[test]
-fn preserves_legacy_reason_and_mixed_path_regressions() {
+fn preserves_static_docs_reason_and_mixed_path_regressions() {
     assert!(
         classify_paths(["docs/releases/v4.0.2.md".to_owned()])
             .classification_reason
             .starts_with("static-only")
     );
 
-    for path in [
-        "scripts/v4_release_pipeline.ps1",
-        ".github/workflows/release-v4.yml",
-    ] {
-        let classification =
-            classify_paths(["docs/releases/v4.0.2.md".to_owned(), path.to_owned()]);
-        let expected = if path == ".github/workflows/release-v4.yml" {
-            &[
-                "release_required",
-                "signing_proof_required",
-                "site_security_required",
-            ][..]
-        } else {
-            &["release_required"][..]
-        };
-        assert_lanes(&classification, expected);
-    }
+    let classification = classify_paths([
+        "docs/releases/v4.0.2.md".to_owned(),
+        ".github/workflows/release-v4.yml".to_owned(),
+    ]);
+    assert_lanes(
+        &classification,
+        &[
+            "release_required",
+            "signing_proof_required",
+            "site_security_required",
+        ],
+    );
 
     let no_changes = classify_paths(std::iter::empty());
     assert_lanes(&no_changes, &[]);
@@ -1547,33 +1537,27 @@ fn empty_paths_are_static_and_path_normalization_matches_powershell_inputs() {
 }
 
 #[test]
-fn retired_release_and_script_paths_fail_closed_on_real_git_deletions_and_renames() {
-    for retired_path in [
-        "xtask/src/release_v4/malware.rs",
-        "xtask/src/checks/hosted_malware.rs",
-        "scripts/ci_bootstrap_clamav.sh",
-        "scripts/test_ci_bootstrap_clamav.sh",
-        "scripts/scan_v4_malware_exact.py",
-    ] {
-        let root = temp_dir("sky-xtask-classifier-retired-git");
+fn unknown_git_deletions_and_renames_fail_closed() {
+    for changed_path in ["future/release_owner.rs", "scripts/new_security_check.py"] {
+        let root = temp_dir("sky-xtask-classifier-unknown-git");
         git(&root, &["init", "--quiet"]);
         git(&root, &["config", "user.name", "Classifier Test"]);
         git(
             &root,
             &["config", "user.email", "classifier@example.invalid"],
         );
-        let full_path = root.join(retired_path);
+        let full_path = root.join(changed_path);
         fs::create_dir_all(full_path.parent().unwrap()).unwrap();
-        fs::write(&full_path, "// retired fixture\n").unwrap();
+        fs::write(&full_path, "// unknown fixture\n").unwrap();
         git(&root, &["add", "--all"]);
         git(
             &root,
-            &["commit", "--quiet", "-m", "base with retired file"],
+            &["commit", "--quiet", "-m", "base with changed path"],
         );
         let base = git_sha(&root);
 
-        git(&root, &["rm", "--quiet", retired_path]);
-        git(&root, &["commit", "--quiet", "-m", "delete retired file"]);
+        git(&root, &["rm", "--quiet", changed_path]);
+        git(&root, &["commit", "--quiet", "-m", "delete changed path"]);
         let deleted_head = git_sha(&root);
         let deleted =
             classify_git_range_with_refs(&root, DiffMode::Push, &base, &deleted_head, None);
@@ -1582,8 +1566,8 @@ fn retired_release_and_script_paths_fail_closed_on_real_git_deletions_and_rename
 
         git(&root, &["checkout", "--quiet", &base]);
         let renamed_target = "README.md";
-        git(&root, &["mv", retired_path, renamed_target]);
-        git(&root, &["commit", "--quiet", "-m", "rename retired file"]);
+        git(&root, &["mv", changed_path, renamed_target]);
+        git(&root, &["commit", "--quiet", "-m", "rename changed path"]);
         let renamed_head = git_sha(&root);
         let renamed =
             classify_git_range_with_refs(&root, DiffMode::Push, &base, &renamed_head, None);

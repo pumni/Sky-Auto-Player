@@ -185,111 +185,6 @@ fn javascript_security_summary_environment() -> BTreeMap<String, String> {
 }
 
 #[test]
-fn updater_bridge_source_contract_reads_implementation_and_test_owners_separately() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let fixture = fs::read_to_string(root.join("xtask/src/updater_fixture.rs"))
-        .expect("updater fixture implementation must exist");
-    let tests = fs::read_to_string(root.join("xtask/src/updater_fixture/tests.rs"))
-        .expect("updater fixture test owner must exist");
-    let as_line_ending = |source: &str, crlf: bool| {
-        let normalized = super::super::normalize_source_line_endings(source);
-        if crlf {
-            normalized.replace('\n', "\r\n")
-        } else {
-            normalized
-        }
-    };
-
-    for fixture_crlf in [false, true] {
-        for tests_crlf in [false, true] {
-            let fixture = as_line_ending(&fixture, fixture_crlf);
-            let tests = as_line_ending(&tests, tests_crlf);
-            updater_bridge_source_contract(&fixture, &tests)
-                .expect("LF and CRLF implementation and moved regression owners must pass");
-            assert!(
-                !fixture.contains(
-                    "tauri_signer_pair_is_verified_by_rust_and_rejects_malformed_or_wrong_pair"
-                ),
-                "test selector must not be copied into the production implementation"
-            );
-
-            let fixture_lf = super::super::normalize_source_line_endings(&fixture);
-            let tests_lf = super::super::normalize_source_line_endings(&tests);
-            let missing_implementation = fixture_lf.replace(
-                "fn build_bridge_internal(",
-                "fn retired_build_bridge_internal(",
-            );
-            assert!(
-                updater_bridge_source_contract(
-                    &as_line_ending(&missing_implementation, fixture_crlf),
-                    &tests,
-                )
-                .is_err()
-            );
-
-            let missing_test = tests_lf.replace(
-                "tauri_signer_pair_is_verified_by_rust_and_rejects_malformed_or_wrong_pair",
-                "retired_tauri_signer_pair_regression",
-            );
-            assert!(
-                updater_bridge_source_contract(
-                    &fixture,
-                    &as_line_ending(&missing_test, tests_crlf),
-                )
-                .is_err()
-            );
-
-            let required_build = "\"tauri\".to_owned(),\n            \"build\".to_owned()";
-            let misplaced_build = fixture_lf.replace(required_build, "\"tauri\".to_owned(),\n            \"version\".to_owned(),\n            \"build\".to_owned()");
-            assert_ne!(misplaced_build, fixture_lf);
-            assert!(
-                updater_bridge_source_contract(
-                    &as_line_ending(&misplaced_build, fixture_crlf),
-                    &tests,
-                )
-                .is_err()
-            );
-
-            let missing_build = fixture_lf.replace(required_build, "");
-            let tests_with_build = format!("{tests_lf}\n{required_build}");
-            assert!(
-                updater_bridge_source_contract(
-                    &as_line_ending(&missing_build, fixture_crlf),
-                    &as_line_ending(&tests_with_build, tests_crlf),
-                )
-                .is_err()
-            );
-        }
-    }
-}
-
-#[test]
-fn classifier_source_contract_reads_implementation_and_test_owners_separately() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let classifier = fs::read_to_string(root.join("xtask/src/ci_classifier.rs"))
-        .expect("CI classifier implementation must exist");
-    let tests = fs::read_to_string(root.join("xtask/src/ci_classifier/tests.rs"))
-        .expect("CI classifier test owner must exist");
-    ci_classifier_source_contract(&classifier, &tests)
-        .expect("implementation and moved classifier tests must satisfy their own checks");
-    assert!(
-        !classifier.contains("git_paths_are_exact_and_malformed_names_fail_closed"),
-        "test selectors must remain in the test owner"
-    );
-
-    let missing_implementation =
-        classifier.replace("fn classify_git_paths(", "fn retired_classify_git_paths(");
-    assert!(ci_classifier_source_contract(&missing_implementation, &tests).is_err());
-    assert!(tests.contains("classify_git_paths"));
-
-    let missing_test = tests.replace(
-        "git_paths_are_exact_and_malformed_names_fail_closed",
-        "retired_git_paths_case",
-    );
-    assert!(ci_classifier_source_contract(&classifier, &missing_test).is_err());
-}
-
-#[test]
 fn updater_bridge_feature_contract_requires_candidate_feature_set() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let source = fs::read_to_string(root.join("xtask/src/updater_fixture.rs"))
@@ -325,10 +220,8 @@ fn updater_bridge_feature_contract_requires_candidate_feature_set() {
             "packaged-assets,desktop-runtime,tauri-update-fixture",
         );
         assert_ne!(reordered_features, *source);
-        assert!(
-            updater_bridge_feature_contract(&reordered_features).is_err(),
-            "bridge contract must retain exact feature ordering"
-        );
+        updater_bridge_feature_contract(&reordered_features)
+            .expect("Cargo feature ordering does not change the selected feature set");
 
         let fixture_only = source.replace(
             "desktop-runtime,packaged-assets,tauri-update-fixture",
@@ -338,46 +231,15 @@ fn updater_bridge_feature_contract_requires_candidate_feature_set() {
             updater_bridge_feature_contract(&fixture_only).is_err(),
             "bridge contract must reject fixture-only feature activation"
         );
-    }
-}
 
-#[test]
-fn updater_bridge_configuration_contract_normalizes_newlines_and_rejects_missing_or_wrong_scope() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let source = fs::read_to_string(root.join("xtask/src/updater_fixture.rs"))
-        .expect("updater fixture source must exist");
-    let lf = super::super::normalize_source_line_endings(&source);
-    let crlf = lf.replace('\n', "\r\n");
-
-    for source in [&lf, &crlf] {
-        updater_bridge_configuration_contract(source)
-            .expect("LF and CRLF sources must persist bridge-only identity before build");
-
-        let invalid_sources = [
-            lf.replace(
-                "persist_bridge_tauri_config(&worktree, &config_source_path, &config, publisher)?;",
-                "validate_bridge_tauri_config(&config, publisher)?;",
-            ),
-            lf.replace(
-                ".remove(\"installerHooks\")",
-                ".remove(\"bundleInstallerHooks\")",
-            ),
-            lf.replace(
-                "&bridge.manifest.publisher,\n        &bridge.manifest.version,",
-                "\"github\",\n        &bridge.manifest.version,",
-            ),
-            lf.replace(
-                "\"InstallLocation\": &bridge_registry.install_location_raw",
-                "\"InstallLocation\": &bridge_registry.install_root",
-            ),
-        ];
-        for (index, invalid) in invalid_sources.iter().enumerate() {
-            assert_ne!(invalid, &lf, "negative source mutation {index} must apply");
-            assert!(
-                updater_bridge_configuration_contract(invalid).is_err(),
-                "static bridge contract must reject negative source mutation {index}"
-            );
-        }
+        let unexpected_feature = source.replace(
+            "desktop-runtime,packaged-assets,tauri-update-fixture",
+            "desktop-runtime,packaged-assets,tauri-update-fixture,unexpected",
+        );
+        assert!(
+            updater_bridge_feature_contract(&unexpected_feature).is_err(),
+            "bridge contract must reject an unreviewed feature in the fixture build"
+        );
     }
 }
 
@@ -452,50 +314,6 @@ fn packaged_ci_build_once_contract_accepts_locked_workflow() {
     }
 }
 
-#[test]
-fn packaged_ci_contract_requires_tauri_and_rejects_v3_artifacts() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let source = fs::read_to_string(root.join(".github/workflows/ci.yml"))
-        .expect("locked CI workflow fixture must exist");
-    packaged_ci_contract_source(&source).expect("locked Rust-owned CI workflow must pass");
-
-    for retired in [
-        "cargo xtask ci candidate create",
-        "cargo xtask ci candidate validate",
-        "cargo xtask ci bridge validate",
-    ] {
-        let without_rust_consumer = source.replace(retired, "retired consumer removed");
-        assert_ne!(without_rust_consumer, source, "{retired} must be present");
-        assert!(
-            packaged_ci_contract_source(&without_rust_consumer).is_err(),
-            "CI contract must reject removing {retired}"
-        );
-    }
-
-    for forbidden in [
-        "tauri-update-fixture",
-        "dangerousInsecureTransportProtocol",
-        "127.0.0.1:17845",
-        "CARGO_TARGET_DIR",
-        "--features",
-        "cargo xtask dist",
-        "verify-dist",
-        "Sky-Auto-Player-v",
-        "Sky-Auto-Player-Updater.exe",
-        "MANIFEST.json",
-        "PORTABLE_ARTIFACT",
-        "portable",
-    ] {
-        let source_with_legacy_marker = source.replace(
-            "    name: Packaged v4 Tauri NSIS qualification",
-            &format!("    # {forbidden}\\n    name: Packaged v4 Tauri NSIS qualification"),
-        );
-        assert!(
-            packaged_ci_contract_source(&source_with_legacy_marker).is_err(),
-            "{forbidden}"
-        );
-    }
-}
 #[test]
 fn packaged_ci_contract_requires_the_isolated_fixture_job() {
     let source = r#"

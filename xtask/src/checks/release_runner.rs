@@ -146,15 +146,11 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
     }
     for forbidden in [
         "GH_TOKEN:",
-        "scripts/test_v4_release_pipeline.ps1",
-        "scripts/test_v4_post_publication_transaction.ps1",
-        "scripts/test_ci_v4_release_latest_guard.ps1",
-        "scripts/ci_v4_release_latest_guard.ps1",
         "https://api.github.com/repos/pumni/Sky-Auto-Player/releases",
     ] {
         if release.contains(forbidden) {
             return Err(format!(
-                "release_contract must not call production release APIs or retired PowerShell tests: {forbidden}"
+                "release_contract must not expose production credentials or call production release APIs: {forbidden}"
             ));
         }
     }
@@ -350,7 +346,6 @@ pub(super) fn validate_release_runner_workflow(relative: &str, source: &str) -> 
     if source.contains("self-hosted")
         || source.contains("v4-release, single-tenant")
         || source.contains("V4_UPDATER_PRIVATE_KEY_PATH")
-        || source.contains("rehearse-v4")
         || !source.contains("test \"$GITHUB_REF\" = \"refs/heads/main\"")
         || !source
             .contains("EXPECTED_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}")

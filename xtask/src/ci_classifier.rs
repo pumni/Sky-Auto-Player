@@ -438,7 +438,6 @@ fn classify_path(
         "xtask/src/ci_artifacts.rs",
         "xtask/src/ci_candidate.rs",
         "xtask/src/ci_bridge.rs",
-        "xtask/src/startup_calibration.rs",
     ]
     .contains(&path)
     {
@@ -514,10 +513,6 @@ fn classify_path(
         return;
     }
 
-    if path == "scripts/promote_v4_metadata.ps1" {
-        classification.add_many(&["updater_required", "release_required"]);
-        return;
-    }
     if is_updater_script(path) {
         classification.add("updater_required");
         return;
@@ -528,18 +523,6 @@ fn classify_path(
             "release_required",
             "signing_proof_required",
         ]);
-        return;
-    }
-    if is_nsis_boundary_script(path) {
-        classification.add_many(&[
-            "release_required",
-            "package_required",
-            "signing_proof_required",
-        ]);
-        return;
-    }
-    if is_release_script(path) {
-        classification.add("release_required");
         return;
     }
     if path == "scripts/ci_classify.ps1" || path == "scripts/test_ci_classify.ps1" {
@@ -601,33 +584,10 @@ fn is_signing_script(path: &str) -> bool {
             "v4_authenticode_crypto.ps1",
             "setup_v4_test_signing.ps1",
             "cleanup_v4_test_signing.ps1",
-            "test_v4_authenticode.ps1",
+            "test_v4_authenticode_integrity.ps1",
             "test_v4_production_signing_contract.ps1",
         ]
         .contains(&name)
-}
-
-fn is_nsis_boundary_script(path: &str) -> bool {
-    [
-        "scripts/v4_nsis_smoke_boundary.ps1",
-        "scripts/test_v4_nsis_smoke_boundary.ps1",
-    ]
-    .contains(&path)
-}
-
-fn is_release_script(path: &str) -> bool {
-    let name = path.strip_prefix("scripts/").unwrap_or_default();
-    name.ends_with(".ps1")
-        && (name.starts_with("v4_release_")
-            || name.starts_with("test_v4_release_")
-            || [
-                "orchestrate_v4_production_release.ps1",
-                "verify_v4_release_runner.ps1",
-                "cleanup_v4_release_state.ps1",
-                "v4_release_draft_lookup.ps1",
-                "test_v4_production_orchestrator.ps1",
-            ]
-            .contains(&name))
 }
 
 fn classify_normalized_paths(paths: Vec<String>, mode: DiffMode) -> Classification {
