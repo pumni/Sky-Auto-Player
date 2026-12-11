@@ -46,17 +46,12 @@ fn measured_catalog(
     (catalog, all, liked, playlist)
 }
 
-fn preoptimization_search<R: FuzzyRanker>(
+fn preoptimization_search_order<R: FuzzyRanker>(
     catalog: &CatalogIndex,
     ranker: &R,
     query: &str,
-    offset: usize,
-    limit: usize,
-    generation: Option<u64>,
     allowed_song_ids: Option<&BTreeSet<String>>,
-) -> Result<CatalogPage, CatalogError> {
-    catalog.check_generation(generation)?;
-    validate_window(query, offset, limit)?;
+) -> Result<Vec<usize>, CatalogError> {
     let normalized = normalize_query(query)?;
     let candidates = catalog
         .entries
@@ -89,20 +84,81 @@ fn preoptimization_search<R: FuzzyRanker>(
         }
         ranked
     };
-    let total = indices.len();
+    Ok(indices)
+}
+
+fn preoptimization_page_from_validated_order(
+    catalog: &CatalogIndex,
+    indices: &[usize],
+    offset: usize,
+    limit: usize,
+) -> CatalogPage {
     let items = indices
-        .into_iter()
+        .iter()
         .skip(offset)
         .take(limit)
-        .map(|index| catalog.entries[index].row.clone())
+        .map(|index| catalog.entries[*index].row.clone())
         .collect();
-    Ok(CatalogPage {
+    CatalogPage {
         items,
         offset,
         limit,
-        total,
+        total: indices.len(),
         generation: catalog.generation,
-    })
+    }
+}
+
+fn preoptimization_search_order_for_page<R: FuzzyRanker>(
+    catalog: &CatalogIndex,
+    ranker: &R,
+    query: &str,
+    offset: usize,
+    limit: usize,
+    generation: Option<u64>,
+    allowed_song_ids: Option<&BTreeSet<String>>,
+) -> Result<Vec<usize>, CatalogError> {
+    catalog.check_generation(generation)?;
+    validate_window(query, offset, limit)?;
+    preoptimization_search_order(catalog, ranker, query, allowed_song_ids)
+}
+
+fn preoptimization_page_from_order(
+    catalog: &CatalogIndex,
+    query: &str,
+    indices: &[usize],
+    offset: usize,
+    limit: usize,
+    generation: Option<u64>,
+) -> Result<CatalogPage, CatalogError> {
+    catalog.check_generation(generation)?;
+    validate_window(query, offset, limit)?;
+    normalize_query(query)?;
+    Ok(preoptimization_page_from_validated_order(
+        catalog, indices, offset, limit,
+    ))
+}
+
+fn preoptimization_search<R: FuzzyRanker>(
+    catalog: &CatalogIndex,
+    ranker: &R,
+    query: &str,
+    offset: usize,
+    limit: usize,
+    generation: Option<u64>,
+    allowed_song_ids: Option<&BTreeSet<String>>,
+) -> Result<CatalogPage, CatalogError> {
+    let indices = preoptimization_search_order_for_page(
+        catalog,
+        ranker,
+        query,
+        offset,
+        limit,
+        generation,
+        allowed_song_ids,
+    )?;
+    Ok(preoptimization_page_from_validated_order(
+        catalog, &indices, offset, limit,
+    ))
 }
 
 fn assert_matches_preoptimization_search(
@@ -113,7 +169,7 @@ fn assert_matches_preoptimization_search(
     const PAGE_SIZE: usize = 8;
     let ranker = WRatioRanker;
     let generation = Some(catalog.generation());
-    let total = preoptimization_search(
+    let reference_order = preoptimization_search_order_for_page(
         catalog,
         &ranker,
         query,
@@ -122,8 +178,8 @@ fn assert_matches_preoptimization_search(
         generation,
         allowed_song_ids,
     )
-    .expect("reference probe")
-    .total;
+    .expect("reference probe");
+    let total = reference_order.len();
     let mut offsets = [
         0,
         total / 2,
@@ -135,14 +191,13 @@ fn assert_matches_preoptimization_search(
     offsets.sort_unstable();
     offsets.dedup();
     for offset in offsets {
-        let expected = preoptimization_search(
+        let expected = preoptimization_page_from_order(
             catalog,
-            &ranker,
             query,
+            &reference_order,
             offset,
             PAGE_SIZE,
             generation,
-            allowed_song_ids,
         )
         .expect("pre-optimization page");
         let actual = catalog
@@ -214,7 +269,7 @@ fn cached_search_orders_match_the_wratio_reference_across_scopes_and_pages() {
         for allowed_ids in [None, Some(&all), Some(&liked), Some(&playlist)] {
             for query in ["", "o", "  Moon Child  ", "Dawn R"] {
                 let generation = Some(catalog.generation());
-                let expected_total = preoptimization_search(
+                let expected_reference_order = preoptimization_search_order_for_page(
                     &catalog,
                     &ranker,
                     query,
@@ -223,8 +278,8 @@ fn cached_search_orders_match_the_wratio_reference_across_scopes_and_pages() {
                     generation,
                     allowed_ids,
                 )
-                .expect("reference search")
-                .total;
+                .expect("reference search");
+                let expected_total = expected_reference_order.len();
                 let order = catalog
                     .search_order_with_allowed_ids(&ranker, query, generation, allowed_ids)
                     .expect("exact search order");
@@ -236,14 +291,13 @@ fn cached_search_orders_match_the_wratio_reference_across_scopes_and_pages() {
                     expected_total,
                     expected_total.saturating_add(1),
                 ] {
-                    let expected = preoptimization_search(
+                    let expected = preoptimization_page_from_order(
                         &catalog,
-                        &ranker,
                         query,
+                        &expected_reference_order,
                         offset,
                         PAGE_SIZE,
                         generation,
-                        allowed_ids,
                     )
                     .expect("reference page");
                     let actual = catalog

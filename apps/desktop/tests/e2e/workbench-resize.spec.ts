@@ -95,11 +95,8 @@ for (const pane of ['utility', 'navigator'] as const) {
   });
 }
 
-test('all palettes preserve Inspector 388/389/388 geometry and persist once', async ({
-  page,
-}, info) => {
+test('all palettes preserve Inspector 388/389/388 geometry and persist once', async ({ page }) => {
   test.setTimeout(180_000);
-  const trace = [];
   for (const palette of ['graphite', 'aurora', 'minimalist', 'slate', 'cyberpunk', 'classic']) {
     await seed(page, 1024);
     expect(
@@ -130,30 +127,17 @@ test('all palettes preserve Inspector 388/389/388 geometry and persist once', as
     });
     await page.mouse.move(box.x + box.width / 2, box.y + 80);
     await page.mouse.down();
-    const paletteTrace = [];
     for (const offset of [0, -1, 0]) {
       await page.mouse.move(box.x + box.width / 2 + offset, box.y + 80);
       await expect
         .poll(() => bounds(page))
         .toEqual({ navigator: 200, tracks: 420, inspector: 388 });
-      paletteTrace.push({ requested: 388 - offset, ...(await bounds(page)) });
     }
     expect(await page.evaluate(() => Reflect.get(window, 'resizeWrites'))).toBe(0);
     await page.mouse.up();
     await expect(page.locator('body')).not.toHaveAttribute('data-resizing');
     expect(await page.evaluate(() => Reflect.get(window, 'resizeWrites'))).toBe(1);
-    trace.push({ palette, samples: paletteTrace });
-    if (palette === 'graphite' && process.env.WORKBENCH_RESIZE_CAPTURE === '1') {
-      await info.attach('inspector-clamped-1024', {
-        body: await page.screenshot(),
-        contentType: 'image/png',
-      });
-    }
   }
-  await info.attach('geometry-oracle', {
-    body: JSON.stringify(trace, null, 2),
-    contentType: 'application/json',
-  });
   const separator = page.getByRole('separator', { name: 'Resize utility pane' });
   await page.reload();
   await expect(separator).toBeVisible();

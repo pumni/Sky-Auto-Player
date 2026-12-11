@@ -598,8 +598,6 @@ test('Built-in Songs pages keep local row semantics and adapt to the browser con
   await expect(page.locator('[data-slot="builtin-pager-status"]')).toContainText('Page 1 of 5');
   await expect(page.locator('[data-slot="builtin-pager-range"]')).toHaveText('1–100 of 500 songs');
   await expect(page.locator('[data-slot="builtin-pager"]')).toHaveCSS('flex-wrap', 'nowrap');
-  const unforcedBrowserLayout = await readBrowserPanePagerLayout(page);
-
   await jumpToBuiltinPage(page, 3);
   const pageThree = page.getByRole('grid', { name: 'Built-in Songs, page 3' });
   await expect(pageThree).toHaveAttribute('aria-rowcount', '101');
@@ -714,11 +712,6 @@ test('Built-in Songs pages keep local row semantics and adapt to the browser con
   const browserAt440 = await waitForBrowserPaneWidth(page, 440);
   narrowPaneMeasurements.push({ path: 'utility pointer resize at 800px', ...browserAt440 });
 
-  console.info(
-    '[Browser pane pager layout diagnostic]',
-    JSON.stringify({ unforcedBrowserLayout, narrowPaneMeasurements }),
-  );
-
   for (const width of [520, 440]) {
     await jumpToBuiltinPage(page, 3);
     const paneLayout = width === 520 ? browserAt520 : browserAt440;
@@ -779,7 +772,7 @@ test('Built-in Songs pages keep local row semantics and adapt to the browser con
 
 test('F3.6 pager chevrons stay quiet, accessible, and grouped across navigation', async ({
   page,
-}, testInfo) => {
+}) => {
   await page.setViewportSize({ width: 995, height: 706 });
   await page.goto('/?mockCatalogCount=106');
   await expect(page.getByRole('grid', { name: 'Built-in Songs, page 1' })).toBeVisible();
@@ -863,19 +856,6 @@ test('F3.6 pager chevrons stay quiet, accessible, and grouped across navigation'
     .toBe(previousHoverBeforeTransition.hoverColor);
   const previousHover = await readControlSurface(previous);
   expect(previousHover.background).toBe(previousHover.hoverColor);
-  await testInfo.attach('f3.6-pager-control-surfaces.json', {
-    body: JSON.stringify(
-      { initialGeometry, previousRest, nextRest, nextHover, previousHover },
-      null,
-      2,
-    ),
-    contentType: 'application/json',
-  });
-  console.info(
-    '[F3.6 quiet pager controls]',
-    JSON.stringify({ initialGeometry, previousRest, nextRest, nextHover, previousHover }),
-  );
-
   await page.goto('/?mockCatalogCount=10000');
   await expect(page.getByRole('grid', { name: 'Built-in Songs, page 1' })).toBeVisible();
   const largeCatalogIndicator = page.getByRole('button', {
@@ -887,14 +867,12 @@ test('F3.6 pager chevrons stay quiet, accessible, and grouped across navigation'
   expect(largeCatalogEditor.pageCountFits).toBe(true);
   expect(largeCatalogEditor.confirm.width).toBeGreaterThanOrEqual(32);
   expect(largeCatalogEditor.confirm.height).toBeGreaterThanOrEqual(32);
-  console.info('[F3.6 100-page editor geometry]', JSON.stringify(largeCatalogEditor));
 });
 
 test('page indicator switches between compact view and full-width editing without moving its outer geometry', async ({
   page,
-}, testInfo) => {
+}) => {
   await page.setViewportSize({ width: 995, height: 706 });
-  const measurements: Array<Record<string, unknown>> = [];
 
   for (const total of [106, 500, 501, 2438, 10_000]) {
     const delay = total === 106 ? '&mockSearchDelayMs=1000' : '';
@@ -905,10 +883,6 @@ test('page indicator switches between compact view and full-width editing withou
     const indicator = page.getByRole('button', { name: builtinPageTriggerName(1, pageCount) });
     const before = await readBuiltinPagerGeometry(page);
     const viewGlyphs = await readBuiltinPagerGlyphGeometry(page);
-    console.info(
-      '[Pager view geometry measurement]',
-      JSON.stringify({ total, pageCount, before, viewGlyphs }),
-    );
     await expect(pager).toHaveAttribute('data-editing', 'false');
     await expect(pager.locator('button')).toHaveCount(3);
     expectBuiltinPagerIndicatorFitsCompactly(viewGlyphs);
@@ -921,15 +895,6 @@ test('page indicator switches between compact view and full-width editing withou
     ).toBeLessThanOrEqual(1);
     expect(before.previous?.width).toBe(32);
     expect(before.next?.width).toBe(32);
-    if (total === 106) {
-      const viewScreenshot = testInfo.outputPath('f3.7-view-mode-995x706.png');
-      await page.screenshot({ path: viewScreenshot, animations: 'disabled' });
-      await testInfo.attach('f3.7-view-mode-995x706.png', {
-        path: viewScreenshot,
-        contentType: 'image/png',
-      });
-    }
-
     if (total === 106) {
       await indicator.focus();
       await page.keyboard.press('Enter');
@@ -946,18 +911,9 @@ test('page indicator switches between compact view and full-width editing withou
       })),
     ).toEqual({ start: 0, end: 1 });
     expectBuiltinPagerGeometryStable(before, await readBuiltinPagerGeometry(page));
-    const editor = await expectBuiltinPagerEditingControls(page, pageCount);
+    await expectBuiltinPagerEditingControls(page, pageCount);
     const duringEdit = await readBuiltinPagerGeometry(page);
     expectBuiltinPagerGeometryStable(before, duringEdit);
-    if (total === 106) {
-      const editScreenshot = testInfo.outputPath('f3.7-edit-mode-995x706.png');
-      await page.screenshot({ path: editScreenshot, animations: 'disabled' });
-      await testInfo.attach('f3.7-edit-mode-995x706.png', {
-        path: editScreenshot,
-        contentType: 'image/png',
-      });
-    }
-
     if (total === 106) {
       await input.press('Escape');
       await expect(indicator).toBeFocused();
@@ -1021,34 +977,20 @@ test('page indicator switches between compact view and full-width editing withou
       await expect(indicator).toBeFocused();
       expectBuiltinPagerGeometryStable(before, await readBuiltinPagerGeometry(page));
     }
-
-    measurements.push({ total, pageCount, view: before, viewGlyphs, edit: duringEdit, editor });
   }
-
-  await testInfo.attach('f3.7-two-mode-pager-geometry.json', {
-    body: JSON.stringify(measurements, null, 2),
-    contentType: 'application/json',
-  });
-  console.info('[Two-mode pager geometry]', JSON.stringify(measurements));
 });
 
 test('F3.1 heading typography and pager alignment stay clear at desktop and compact widths', async ({
   page,
-}, testInfo) => {
+}) => {
   await page.setViewportSize({ width: 995, height: 706 });
   await page.goto('/?mockCatalogCount=106');
   await expect(page.getByRole('heading', { name: 'Built-in Songs' })).toBeVisible();
   await expect(page.locator('[data-slot="track-browser-count"]')).toHaveText('106 songs');
   await expect(page.getByRole('grid', { name: 'Built-in Songs, page 1' })).toBeVisible();
-  const visualMeasurements: Array<{
-    label: string;
-    metrics: Awaited<ReturnType<typeof readTrackBrowserVisualGeometry>>;
-  }> = [];
-
   const assertVisualContract = async (label: string) => {
     await page.mouse.move(0, 0);
     const metrics = await readTrackBrowserVisualGeometry(page);
-    visualMeasurements.push({ label, metrics });
     const pager = metrics.pager;
     if (!pager) throw new Error(`${label}: pager geometry is required`);
     const baselineDelta = Math.abs(metrics.titleTextBaseline - metrics.countTextBaseline);
@@ -1126,8 +1068,6 @@ test('F3.1 heading typography and pager alignment stay clear at desktop and comp
     { width: 800, height: 560, label: 'compact 800x560' },
     { width: 640, height: 448, label: 'compact 640x448' },
   ];
-  const pagerGlyphMeasurements: Array<Record<string, unknown>> = [];
-
   for (const viewport of viewportCases) {
     await page.setViewportSize(viewport);
     await expect(page.locator('[data-slot="workbench"]')).toHaveAttribute(
@@ -1182,11 +1122,6 @@ test('F3.1 heading typography and pager alignment stay clear at desktop and comp
     expect(
       Math.abs(pageTwoGlyphGeometry.rightGlyphGap - pageOneGlyphGeometry.rightGlyphGap),
     ).toBeLessThanOrEqual(1);
-    pagerGlyphMeasurements.push({
-      viewport: viewport.label,
-      pageOne: pageOneGlyphGeometry,
-      pageTwo: pageTwoGlyphGeometry,
-    });
     const previous = page.getByRole('button', { name: 'Previous page' });
     const pageTwoTrigger = page.getByRole('button', { name: builtinPageTriggerName(2, 2) });
     await pageTwoTrigger.focus();
@@ -1221,15 +1156,12 @@ test('F3.1 heading typography and pager alignment stay clear at desktop and comp
     expectBuiltinPagerIndicatorFitsCompactly(constrainedGlyphGeometry);
     expect(constrainedGlyphGeometry.leftGlyphGap).toBeLessThanOrEqual(50);
     expect(constrainedGlyphGeometry.rightGlyphGap).toBeLessThanOrEqual(50);
-    pagerGlyphMeasurements.push({ paneWidth: width, pageOne: constrainedGlyphGeometry });
   }
-  console.info('[Built-in pager viewport gaps]', JSON.stringify(pagerGlyphMeasurements));
   await page.locator('[data-pane="browser"]').evaluate((element) => {
     element.style.removeProperty('flex');
     element.style.removeProperty('min-width');
   });
 
-  const zoomMeasurements: Array<Record<string, unknown>> = [];
   for (const zoom of [1.25, 1.5]) {
     await page.evaluate((scale) => {
       document.documentElement.style.zoom = String(scale);
@@ -1250,14 +1182,11 @@ test('F3.1 heading typography and pager alignment stay clear at desktop and comp
     expect(zoomEditorGeometry.confirm.height).toBeGreaterThanOrEqual(32 * zoom);
     expect(zoomEditorGeometry.pageCountFits).toBe(true);
     expect(zoomEditorGeometry.receivesPointer).toBe(true);
-    zoomMeasurements.push({ zoom, pager: zoomGlyphGeometry, editor: zoomEditorGeometry });
     await page.keyboard.press('Escape');
     await page.evaluate(() => {
       document.documentElement.style.removeProperty('zoom');
     });
   }
-  console.info('[Built-in pager font zoom geometry]', JSON.stringify(zoomMeasurements));
-
   await page.setViewportSize({ width: 640, height: 448 });
   const mixedPlaylistTitle =
     'Bản tình ca của Nguyễn Ánh — The Long Evening Song Collection for Practice';
@@ -1270,10 +1199,6 @@ test('F3.1 heading typography and pager alignment stay clear at desktop and comp
   await expect(mixedHeading).toBeVisible();
   await expect(mixedHeading).toHaveAttribute('title', mixedPlaylistTitle);
   const playlistMetrics = await readTrackBrowserVisualGeometry(page, false);
-  visualMeasurements.push({
-    label: 'mixed Vietnamese playlist at 640x448',
-    metrics: playlistMetrics,
-  });
   expect(playlistMetrics.titleLineHeight).toBeGreaterThanOrEqual(
     playlistMetrics.titleFontSize * 1.375,
   );
@@ -1286,20 +1211,6 @@ test('F3.1 heading typography and pager alignment stay clear at desktop and comp
   await page.setViewportSize({ width: 995, height: 706 });
   await page.goto('/?mockCatalogCount=106');
   await expect(page.getByRole('grid', { name: 'Built-in Songs, page 1' })).toBeVisible();
-  await page.screenshot({
-    path: testInfo.outputPath('f3.1-after-995x706.png'),
-    animations: 'disabled',
-  });
-  visualMeasurements.push({
-    label: 'after screenshot 995x706',
-    metrics: await readTrackBrowserVisualGeometry(page),
-  });
-  await import('node:fs/promises').then(({ writeFile }) =>
-    writeFile(
-      testInfo.outputPath('f3.1-geometry-report.json'),
-      `${JSON.stringify(visualMeasurements, null, 2)}\n`,
-    ),
-  );
 });
 
 test('Built-in pager handles the approved result-count boundaries', async ({ page }) => {
@@ -2515,7 +2426,7 @@ test('long sheet titles remain contained in the Track Browser, Utility, and Play
 
 test('F3.2 custom scrollbar and grid geometry stays stable across Built-in page 1 and page 2', async ({
   page,
-}, testInfo) => {
+}) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/?mockCatalogCount=106');
   await expect(page.getByRole('grid', { name: 'Built-in Songs, page 1' })).toBeVisible();
@@ -2563,7 +2474,6 @@ test('F3.2 custom scrollbar and grid geometry stays stable across Built-in page 
       };
     });
 
-  const measurements: Array<Record<string, unknown>> = [];
   for (const viewport of [
     { width: 1366, height: 768 },
     { width: 995, height: 706 },
@@ -2616,16 +2526,10 @@ test('F3.2 custom scrollbar and grid geometry stays stable across Built-in page 
       expect(Math.abs(cell.x - pageOne.firstRow.columns[index]!.x)).toBeLessThanOrEqual(1);
       expect(Math.abs(cell.right - pageOne.firstRow.columns[index]!.right)).toBeLessThanOrEqual(1);
     }
-    measurements.push({ viewport, pageOne, pageTwo });
     await page.getByRole('button', { name: 'Previous page' }).click();
     await expect(page.getByRole('grid', { name: 'Built-in Songs, page 1' })).toBeVisible();
     expect(await readColumns()).toEqual(pageOne);
   }
-  await testInfo.attach('f3.2-base-ui-scroll-area-page-geometry.json', {
-    body: JSON.stringify(measurements, null, 2),
-    contentType: 'application/json',
-  });
-  console.info('[F3.2 Base UI ScrollArea geometry]', JSON.stringify(measurements));
 });
 
 test('F3.2 stable track gutter covers 106, 500, 10000 songs and a one-row search', async ({
@@ -2698,7 +2602,7 @@ test('F3.2 stable track gutter covers 106, 500, 10000 songs and a one-row search
 
 test('F3.3 collapsed rail directly lists playlists and scrolls only its playlist region', async ({
   page,
-}, testInfo) => {
+}) => {
   await page.setViewportSize({ width: 995, height: 706 });
   const preferenceKey = 'sky.ui.workbench.v5';
   await page.addInitScript((key) => {
@@ -2869,21 +2773,10 @@ test('F3.3 collapsed rail directly lists playlists and scrolls only its playlist
     compactGeometry.scroller.clientHeight,
   );
   expect(compactGeometry.documentWidth).toBeLessThanOrEqual(640);
-  await testInfo.attach('f3.3-collapsed-playlist-rail-geometry.json', {
-    body: JSON.stringify({ beforeScroll, afterSelection, compactGeometry }, null, 2),
-    contentType: 'application/json',
-  });
-  console.info(
-    '[F3.3 collapsed playlist rail geometry]',
-    JSON.stringify({ beforeScroll, afterSelection, compactGeometry }),
-  );
   await expectNoSeriousAccessibilityViolations(page);
 });
 
-test('F3.4 page indicator opens an inline editor at every multi-page count', async ({
-  page,
-}, testInfo) => {
-  const measurements: Array<Record<string, unknown>> = [];
+test('F3.4 page indicator opens an inline editor at every multi-page count', async ({ page }) => {
   for (const total of [106, 500]) {
     await page.setViewportSize({ width: 995, height: 706 });
     await page.goto(`/?mockCatalogCount=${total}`);
@@ -2922,14 +2815,6 @@ test('F3.4 page indicator opens an inline editor at every multi-page count', asy
       `${(pageCount - 1) * 100 + 1}–${total} of ${total} songs`,
     );
     expectBuiltinPagerGeometryStable(before, await readBuiltinPagerGeometry(page));
-    measurements.push({
-      total,
-      pageCount,
-      before,
-      editing,
-      afterGlyphs,
-      after: await readBuiltinPagerGeometry(page),
-    });
   }
 
   await page.setViewportSize({ width: 995, height: 706 });
@@ -2971,13 +2856,6 @@ test('F3.4 page indicator opens an inline editor at every multi-page count', asy
   });
   await expect(sixPageTriggerAfter).toBeFocused();
   expectBuiltinPagerGeometryStable(beforeEdit, await readBuiltinPagerGeometry(page));
-  measurements.push({
-    total: 501,
-    pageCount: 6,
-    beforeEdit,
-    error: { errorGeometry, slotGeometry },
-    afterCommit: await readBuiltinPagerGeometry(page),
-  });
   await expectNoSeriousAccessibilityViolations(page);
 
   await page.goto('/?mockCatalogCount=2438');
@@ -3039,7 +2917,6 @@ test('F3.4 page indicator opens an inline editor at every multi-page count', asy
   const hundredPageGlyphs = await readBuiltinPagerGlyphGeometry(page);
   expectBuiltinPagerIndicatorFitsCompactly(hundredPageGlyphs);
   expectBuiltinPagerGeometryStable(beforeHundred, await readBuiltinPagerGeometry(page));
-  const hundredPageZoomMeasurements: Array<Record<string, unknown>> = [];
   for (const zoom of [1.25, 1.5]) {
     await page.evaluate((scale) => {
       document.documentElement.style.zoom = String(scale);
@@ -3048,19 +2925,6 @@ test('F3.4 page indicator opens an inline editor at every multi-page count', asy
     const view = await readBuiltinPagerGeometry(page);
     const glyphs = await readBuiltinPagerGlyphGeometry(page);
     expectBuiltinPagerIndicatorFitsCompactly(glyphs, zoom);
-    const zoomViewPosition = await page.evaluate(() => {
-      const workbench = document.querySelector<HTMLElement>('[data-slot="workbench"]');
-      const player = document.querySelector<HTMLElement>('[data-slot="player-dock"]');
-      return {
-        scrollY: window.scrollY,
-        visualOffsetTop: window.visualViewport?.offsetTop,
-        rootZoom: getComputedStyle(document.documentElement).zoom,
-        appShellScrollTop: document.querySelector<HTMLElement>('[data-app-shell]')?.scrollTop,
-        workbenchY: workbench?.getBoundingClientRect().y,
-        playerY: player?.getBoundingClientRect().y,
-      };
-    });
-
     const trigger = page.getByRole('button', {
       name: '100 / 100, Page 100 of 100. Jump to page',
     });
@@ -3069,35 +2933,6 @@ test('F3.4 page indicator opens an inline editor at every multi-page count', asy
     const input = page.getByRole('textbox', { name: 'Page number, from 1 to 100' });
     await expect(input).toBeFocused();
     const editing = await readBuiltinPagerGeometry(page);
-    const zoomEditPosition = await page.evaluate(() => {
-      const workbench = document.querySelector<HTMLElement>('[data-slot="workbench"]');
-      const player = document.querySelector<HTMLElement>('[data-slot="player-dock"]');
-      return {
-        scrollY: window.scrollY,
-        visualOffsetTop: window.visualViewport?.offsetTop,
-        rootZoom: getComputedStyle(document.documentElement).zoom,
-        appShellScrollTop: document.querySelector<HTMLElement>('[data-app-shell]')?.scrollTop,
-        workbenchY: workbench?.getBoundingClientRect().y,
-        playerY: player?.getBoundingClientRect().y,
-      };
-    });
-    console.info(
-      '[F3.4 hundred-page zoom geometry]',
-      JSON.stringify({
-        zoom,
-        zoomViewPosition,
-        zoomEditPosition,
-        indicator: {
-          slotWidth: view.indicator.width,
-          textWidth: glyphs.pageText.width,
-          leftGap: glyphs.internalLeftSpace,
-          rightGap: glyphs.internalRightSpace,
-        },
-        viewFooterOffset: view.toolbar.y - view.player.y,
-        editFooterOffset: editing.toolbar.y - editing.player.y,
-        editToolbar: editing.toolbar,
-      }),
-    );
     expectBuiltinPagerLayoutStableDuringZoomedFocus(view, editing);
     const editor = await readBuiltinPagerEditorGeometry(page);
     expect(editor.input.width).toBeGreaterThanOrEqual(20 * zoom);
@@ -3111,20 +2946,9 @@ test('F3.4 page indicator opens an inline editor at every multi-page count', asy
     await input.press('Escape');
     await expect(trigger).toBeFocused();
     expectBuiltinPagerLayoutStableDuringZoomedFocus(view, await readBuiltinPagerGeometry(page));
-    hundredPageZoomMeasurements.push({ zoom, glyphs, editor });
     await page.evaluate(() => document.documentElement.style.removeProperty('zoom'));
     await waitForBrowserLayoutFrames(page);
   }
-  console.info('[F3.4 hundred-page zoom geometry]', JSON.stringify(hundredPageZoomMeasurements));
-  measurements.push({
-    total: 10_000,
-    before: beforeHundred,
-    editing: editingHundred,
-    editor: editorHundredGeometry,
-    afterGlyphs: hundredPageGlyphs,
-    zoom: hundredPageZoomMeasurements,
-    after: await readBuiltinPagerGeometry(page),
-  });
 
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/?mockCatalogCount=10000');
@@ -3162,7 +2986,6 @@ test('F3.4 page indicator opens an inline editor at every multi-page count', asy
         element.querySelector('[data-slot="builtin-pager"]')?.getBoundingClientRect().width ?? 0,
     }));
     expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.width);
-    measurements.push({ paneWidth: width, before, during, geometry });
     await field.press('Escape');
     await expect(trigger).toBeFocused();
   }
@@ -3170,9 +2993,4 @@ test('F3.4 page indicator opens an inline editor at every multi-page count', asy
     element.style.removeProperty('flex');
     element.style.removeProperty('min-width');
   });
-  await testInfo.attach('f3.4-inline-page-editor-geometry.json', {
-    body: JSON.stringify(measurements, null, 2),
-    contentType: 'application/json',
-  });
-  console.info('[F3.4 inline pager geometry]', JSON.stringify(measurements));
 });

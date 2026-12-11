@@ -435,29 +435,12 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       tabTextAlignment[state] = await readInspectorTabTextAlignment(page);
     };
     await record('empty');
-    if (process.env.WORKBENCH_INSPECTOR_CAPTURE === '1' && viewport.width === 1366) {
-      await page.screenshot({
-        path: 'test-results/final-polish-k-inspector-empty-1366x768.png',
-        animations: 'disabled',
-      });
-    } else if (process.env.WORKBENCH_INSPECTOR_CAPTURE === '1') {
-      await page.screenshot({
-        path: 'test-results/frozen-spec-inspector-compact-640x448.png',
-        animations: 'disabled',
-      });
-    }
 
     const selectedRow = page.getByRole('row', { name: /Blue Bird/ });
     await selectedRow.locator('[data-track-title]').click();
     await expect(inspector.getByRole('heading', { name: 'Blue Bird' })).toBeVisible();
     await expectInspectorGeometry(page, presentation);
     await record('selected');
-    if (process.env.WORKBENCH_INSPECTOR_CAPTURE === '1' && viewport.width === 1366) {
-      await page.screenshot({
-        path: 'test-results/final-polish-k-inspector-selected-1366x768.png',
-        animations: 'disabled',
-      });
-    }
 
     await page.getByRole('searchbox', { name: 'Search Built-in Songs' }).fill('Moonlit');
     await expect(page.getByText('Select a song to view details.')).toBeVisible();
@@ -587,58 +570,6 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       }),
     );
     expect(widthOverflow.every(Boolean)).toBe(true);
-
-    const measuredSelectors = [
-      '[data-pane="inspector"]',
-      '[role="region"][aria-label^="Utility:"]',
-      '[data-slot="tabs-list"]',
-      '[data-slot="utility-header"]',
-      '[data-slot="utility-header"] > button',
-      '[data-slot="utility-header"] > button svg',
-      '[role="tablist"][aria-label="Utility views"]',
-      '[data-slot="tabs-content"]',
-    ];
-    const measuredBounds = Object.fromEntries(
-      Object.entries(measurements).map(([state, elements]) => [
-        state,
-        Object.fromEntries(
-          measuredSelectors.map((selector) => {
-            const element = elements?.[selector];
-            return [
-              selector,
-              element && {
-                x: element.x,
-                right: element.right,
-                y: element.y,
-                height: element.height,
-                width: element.width,
-              },
-            ];
-          }),
-        ),
-      ]),
-    );
-    const computedStyles = Object.fromEntries(
-      measuredSelectors.map((selector) => {
-        const element = measurements.empty?.[selector];
-        return [
-          selector,
-          element && {
-            alignSelf: element.alignSelf,
-            display: element.display,
-            width: element.widthStyle,
-            minWidth: element.minWidth,
-            boxSizing: element.boxSizing,
-            flex: element.flex,
-            gridTemplateColumns: element.gridTemplateColumns,
-            paddingInline: element.paddingInline,
-          },
-        ];
-      }),
-    );
-    console.info(
-      `INSPECTOR_METRICS ${viewport.width}x${viewport.height} ${JSON.stringify({ measuredBounds, computedStyles })}`,
-    );
 
     if (presentation === 'overlay') {
       await expect(inspector).not.toHaveAttribute('aria-modal');

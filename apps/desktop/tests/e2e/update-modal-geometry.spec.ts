@@ -99,9 +99,7 @@ test('release notes reveal their scrollbar on hover before scrolling', async ({ 
   await expect(scrollbar).toHaveCSS('pointer-events', 'none');
 });
 
-test('update modal adapts to release-note length and viewport geometry', async ({
-  page,
-}, testInfo) => {
+test('update modal adapts to release-note length and viewport geometry', async ({ page }) => {
   test.setTimeout(120_000);
 
   for (const viewport of viewports) {
@@ -270,25 +268,6 @@ test('update modal adapts to release-note length and viewport geometry', async (
         }
 
         if (fixture.name === 'maximum') {
-          if (viewport.width === 995 || viewport.width === 640) {
-            console.log(
-              `UPDATE_MODAL_AFTER_GEOMETRY ${JSON.stringify({
-                viewport,
-                fixture: fixture.name,
-                dialog: geometry?.dialog,
-                notesRegion: geometry?.notesRegion,
-                footer: geometry?.footer,
-              })}`,
-            );
-          }
-          if (viewport.width === 995 || viewport.width === 640) {
-            await page.screenshot({
-              path: testInfo.outputPath(
-                `update-modal-after-${viewport.width}x${viewport.height}.png`,
-              ),
-            });
-          }
-
           await notesRegion.evaluate((element) => {
             element.scrollTop = 0;
           });
@@ -312,15 +291,6 @@ test('update modal adapts to release-note length and viewport geometry', async (
 
           await notesRegion.focus();
           await expect(notesRegion).toBeFocused();
-          console.info(
-            '[Update modal keyboard End before]',
-            JSON.stringify({
-              viewport,
-              fixture: fixture.name,
-              firstLine,
-              state: await readReleaseNotesScrollState(notesRegion),
-            }),
-          );
           await page.keyboard.press('End');
           await expect
             .poll(() => readReleaseNotesScrollState(notesRegion))
@@ -329,14 +299,6 @@ test('update modal adapts to release-note length and viewport geometry', async (
               atBottom: true,
               finalLineVisible: true,
             });
-          console.info(
-            '[Update modal keyboard End after]',
-            JSON.stringify({
-              viewport,
-              fixture: fixture.name,
-              state: await readReleaseNotesScrollState(notesRegion),
-            }),
-          );
         }
       }
     }
