@@ -353,7 +353,7 @@ jobs:
       - name: Test process session lifecycle (Linux)
         run: node --test scripts/process-session.test.mjs
 
-      - name: Run Rust-native CI, candidate, bridge, and calibration self-tests
+      - name: Run Rust-native CI, candidate, bridge, and release self-tests
         run: cargo test --locked --manifest-path xtask/Cargo.toml
 
       - name: Repository verification — static
@@ -414,9 +414,6 @@ jobs:
 
       - name: V4 Rust release state-machine mock self-test
         run: cargo xtask release-v4 self-test
-
-      - name: V4 Rust release state-machine regression tests
-        run: cargo test --locked --manifest-path xtask/Cargo.toml release_v4::tests
 
       - name: Run V4 updater private-key verifier secret-output regression
         run: pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/test_v4_updater_private_key.ps1
@@ -544,6 +541,7 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Run Rust tests on Linux
+        if: needs.changes.outputs.static_required != 'true'
         run: cargo test --locked --manifest-path xtask/Cargo.toml
 
       - name: Build non-test Linux release binary

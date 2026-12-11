@@ -525,7 +525,7 @@ fn classify_path(
         ]);
         return;
     }
-    if path == "scripts/ci_classify.ps1" || path == "scripts/test_ci_classify.ps1" {
+    if path.starts_with("scripts/ci_") || path.starts_with("scripts/test_ci_") {
         unknown.push(path.to_owned());
         return;
     }
@@ -567,10 +567,7 @@ fn is_windows_integration_frontend_path(path: &str) -> bool {
 fn is_updater_script(path: &str) -> bool {
     let name = path.strip_prefix("scripts/").unwrap_or_default();
     name.ends_with(".ps1")
-        && (name == "ci_tauri_update_e2e.ps1"
-            || name == "ci_tauri_update_e2e_core.ps1"
-            || name == "ci_build_updater_bridge.ps1"
-            || name.starts_with("test_v4_updater_")
+        && (name.starts_with("test_v4_updater_")
             || name.starts_with("verify_v4_updater_")
             || name.starts_with("updater_"))
 }

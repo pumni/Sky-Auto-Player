@@ -42,11 +42,13 @@ Windows 11 Tauri 2/React desktop with Rust-native sheet playback for Sky.
 - Own the requested outcome through investigation, implementation, relevant
   checks and correction of introduced failures. Choose planning and delegation
   depth to fit the task; no mandatory handoff or planning ceremony.
-- Use focused checks while iterating. For merge readiness, run pinned
-  `cargo xtask check all` on final relevant source and verify required CI at
-  exact PR HEAD. See [CI contract](docs/ci-validation-topology.md) for scope.
-  Report actual commands, source identity, outcomes, skips and limits; never
-  count an unrun check as passed or rerun unchanged gates without reason.
+- Use focused pinned checks proportionate to the changed source. `cargo xtask
+  check all` covers the local static, Rust, and desktop groups; it does not run
+  every hosted platform, security, package, signing, or release job. For merge
+  readiness, verify required hosted CI at the exact PR HEAD. See [CI
+  contract](docs/ci-validation-topology.md) for scope. Report actual commands,
+  source identity, outcomes, skips and limits; never count an unrun check as
+  passed or rerun unchanged gates without reason.
 - Migrate callers and remove replaced mechanisms; update the owning contract.
   Do not weaken gates, assertions or independent oracles to obtain green checks.
   [CONTRIBUTING.md](CONTRIBUTING.md) defines contribution and evidence practice.

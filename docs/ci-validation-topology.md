@@ -112,6 +112,27 @@ Unknown paths, classifier failures, and explicit full validation set every
 lane to true. Security jobs are independent and never consume the candidate
 artifact as a substitute for a dependency proof.
 
+## Rust test execution across hosted jobs
+
+The Ubuntu `static` job runs the default xtask test suite from the repository
+root with the pinned Rust toolchain. The Ubuntu `linux_process_runtime` job has
+the same runner platform, command, working directory, default feature set, and
+test environment. It runs that suite only when `static_required` is false;
+when the static suite is selected, Linux runtime keeps its distinct release
+build and production subprocess/recovery smoke test. Both jobs remain selected
+and independently required by the aggregate gate when their selectors are
+true.
+
+The Windows `release_contract` job keeps the release mock self-test, the
+private-key verifier regression, the complete default xtask suite, and the
+`sky_windows_security` registry/process tests. The complete suite covers the
+release-module tests in that same job. The ignored signing readback test
+remains explicitly invoked by `signing_proof`. Windows workspace validation
+also remains separate: it covers the production feature matrix and runs only
+when its own Rust or native selector is selected. Linux production process
+qualification, Windows registry/process behavior, and release artifact,
+security, package, and signing jobs remain independent coverage.
+
 The aggregate status remains exactly `Sky Auto Player — required CI gate`.
 It requires every selected validation lane to succeed and permits an unselected
 lane only when its classifier output requires that lane to be skipped. A
@@ -237,9 +258,15 @@ authorization.
 
 ## Local command roots
 
-- At the repository root, run `cargo xtask check all`
-  for the canonical final static, Rust, and desktop gate. Rustup selects the pinned
-  compiler from `rust-toolchain.toml` (see [Rust toolchain policy](rust-toolchain-policy.md)). `cargo xtask check desktop-native`
+- At the repository root, choose the pinned local group covering the changed
+  source: `cargo xtask check static`, `cargo xtask check rust`, or
+  `cargo xtask check desktop`. `cargo xtask check all` runs these local static,
+  Rust, and desktop groups in order and stops at the first failure. It does not
+  replace required hosted CI, which includes separately selected operating
+  system, security, package, signing, updater, and release jobs. Verify those
+  jobs at the exact PR HEAD before claiming merge readiness. Rustup selects the
+  pinned compiler from `rust-toolchain.toml` (see [Rust toolchain
+  policy](rust-toolchain-policy.md)). `cargo xtask check desktop-native`
   runs warning-denying native Tauri production lint, all-feature checking,
   and generated binding comparison. `cargo xtask check rust` also lints each
   first-party library separately without test features, in the `dist` profile,

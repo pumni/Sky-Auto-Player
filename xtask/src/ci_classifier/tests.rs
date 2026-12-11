@@ -483,7 +483,7 @@ fn matches_positive_and_union_classifier_matrix() {
     let lanes = classify_paths([
         "apps/desktop/src-tauri/tauri.conf.json".to_owned(),
         "xtask/src/ci_candidate.rs".to_owned(),
-        "scripts/ci_build_updater_bridge.ps1".to_owned(),
+        "scripts/test_v4_updater_private_key.ps1".to_owned(),
     ]);
     assert_lanes(
         &lanes,
@@ -497,7 +497,7 @@ fn matches_positive_and_union_classifier_matrix() {
         ],
     );
     assert_lanes(
-        &classify_paths(["scripts/ci_build_updater_bridge.ps1".to_owned()]),
+        &classify_paths(["scripts/test_v4_updater_private_key.ps1".to_owned()]),
         &["updater_required"],
     );
 
@@ -703,6 +703,14 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
             ],
         ),
         (
+            "scripts/prepare_lean_playback_wp1_v1.ps1",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+            ],
+        ),
+        (
             "xtask/src/release_signing.rs",
             &[
                 "rust_required",
@@ -713,7 +721,10 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
             ],
         ),
         ("xtask/src/checks/hosted_signing.rs", &LANES),
-        ("scripts/ci_build_updater_bridge.ps1", &["updater_required"]),
+        (
+            "scripts/test_v4_updater_private_key.ps1",
+            &["updater_required"],
+        ),
         (
             "scripts/sign_v4_authenticode.ps1",
             &[
@@ -998,17 +1009,18 @@ fn git_path_decoding_preserves_trailing_space_and_rejects_invalid_utf8() {
 fn unknown_or_malformed_paths_fail_closed_and_workflow_dispatch_is_full() {
     for path in [
         "unclassified/file.txt",
-        "desktop/src/App.tsx",
-        "desktop/src-tauri/Cargo.toml",
-        "site/package.json",
-        "site/src/pages/index.astro",
+        "legacy-ui-root/src/App.tsx",
+        "legacy-native-root/Cargo.toml",
+        "legacy-web-root/package.json",
+        "legacy-web-root/src/index.astro",
         ".github/workflows/unknown.yml",
         ".github/actions/unknown/action.yml",
         "xtask/src/ci_classifier.rs",
         "xtask/src/ci.rs",
         "xtask/src/main.rs",
-        "scripts/ci_classify.ps1",
-        "scripts/test_ci_classify.ps1",
+        "scripts/ci_metrics.mjs",
+        "scripts/ci_unknown_control.ps1",
+        "scripts/test_ci_unknown_control.ps1",
     ] {
         let classification = classify_paths([path.to_owned()]);
         assert_lanes(&classification, &LANES);
@@ -1018,6 +1030,16 @@ fn unknown_or_malformed_paths_fail_closed_and_workflow_dispatch_is_full() {
                 .starts_with("unknown path")
         );
     }
+    assert_lanes(
+        &classify_paths(["scripts/test_v4_updater_private_key.ps1".to_owned()]),
+        &["updater_required"],
+    );
+    let control_plane_union = classify_paths([
+        "scripts/ci_metrics.mjs".to_owned(),
+        "apps/website/src/pages/index.astro".to_owned(),
+    ]);
+    assert_lanes(&control_plane_union, &LANES);
+    assert_static(&control_plane_union, true);
     let malformed = classify_paths(["apps/desktop/src/a\nfile.tsx".to_owned()]);
     assert_lanes(&malformed, &LANES);
     assert!(
