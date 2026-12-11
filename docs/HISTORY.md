@@ -47,6 +47,31 @@ Authenticode CMS/SPC verifier remain live pending Leader-approved migration
 contracts. No physical input or ReceiveOnly qualification was performed;
 native qualification remains **NOT RUN** and G3 remains **OPEN**.
 
+## PR #718 Rust-first tooling WP5 archive
+
+WP5 removed the historical campaign leaf families and the PowerShell lifecycle
+producer/validator after migrating current offline schema v4 lifecycle
+ownership to the approved Rust `xtask qualification` commands. Immutable source
+[`13ad7b0e8ceb136633cbc16bc7824c167af9414d`](https://github.com/pumni/Sky-Auto-Player/tree/13ad7b0e8ceb136633cbc16bc7824c167af9414d)
+is the accepted pre-removal WP4 HEAD. Links below preserve original source for
+inspection and reproducibility in disposable historical checkouts. They grant
+no current execution authority; original campaign reports keep their original
+blocked, incomplete, and NOT RUN outcomes. External artifacts or branch tips
+must not be substituted for the exact historical source, lock, and manifest.
+
+| Archived leaf at immutable source `13ad7b0` |
+| --- |
+| WP1 runner, preparation, contract test, offline report, and Rust report fixture: [runner](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_playback_wp1.ps1), [preparation](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/prepare_lean_playback_wp1_v1.ps1), [contract test](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/test_lean_playback_wp1_contracts.ps1), [reporter](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/report_lean_playback_wp1.mjs), [Rust report fixture test](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/test_wp1_rust_report.mjs), [minimal receiver validator](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_receive_only_v1.mjs), [WP1 receiver/reporter test](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_receive_only_v1.test.mjs) |
+| WP4A preparation and fixture: [preparation](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/prepare_lean_playback_wp4a_v1.ps1), [fixture](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/fixtures/lean-native-playback-wp4a-v1.json) |
+| WP4B campaign runner, adapter, preparation, contracts, report, tests, and fixture: [campaign runner](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/run_lean_playback_wp4b_campaign.ps1), [case adapter](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_playback_wp4b.ps1), [adapter module](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lib/lean_native_playback_wp4b.psm1), [preparation](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/prepare_lean_playback_wp4b_v1.ps1), [contracts](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/test_lean_playback_wp4b_contracts.ps1), [reporter](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/report_lean_playback_wp4b.mjs), [Node contracts](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_playback_wp4b.test.mjs), [fixture](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/fixtures/lean-native-playback-wp4b-v1.json) |
+| ChordWidthPilot preparation and preflight contract test: [preparation](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/prepare_chord_width_pilot_v1.ps1), [contract test](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/test_chord_width_pilot_v1_preflight.ps1) |
+| PowerShell dispatch lifecycle producer and schema v4 validator: [producer](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/run_dispatch_lifecycle_evidence.ps1), [validator](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lib/dispatch_lifecycle_report_contract.ps1) |
+
+The independent Rust lifecycle fixture and its mutation tests remain at current
+source. The Rust scenario plan, production native safety proofs, telemetry
+compatibility, WinForms observer, and minimal receiver implementation remain
+live; only their obsolete campaign callers and private campaign formats were
+retired. The current runbook is [playback-verification.md](playback-verification.md).
 ## PR #718 lean verification WP1 source archive
 
 The historical startup-calibration evidence exporter, prepared-normal audit

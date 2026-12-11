@@ -541,11 +541,18 @@ if (-not $wrongFrameHashRejected) { throw 'FrameSnapshot accepted a baseline sou
 
 $frameBuilderSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build_dispatch_core_harness.ps1') -Raw
 $m3ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3'\)"
-$m3V4ProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4'\)"
-$caseRunnerProfileSet = "ValidateSet\('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4', 'ChordWidthPilotV1', 'LeanNativePlaybackWp1V1'\)"
-if ($frameBuilderSource -notmatch $m3V4ProfileSet -or
-    $acceptanceSource -notmatch $caseRunnerProfileSet) {
+if ($frameBuilderSource -notmatch $m3ProfileSet -or
+    $acceptanceSource -notmatch $m3ProfileSet) {
     throw 'FrameSnapshot profile is missing from an immutable build or case-runner boundary'
+}
+$unsupportedProfileOutputRoot = Join-Path ([IO.Path]::GetTempPath()) ('sky-unsupported-profile-' + [guid]::NewGuid().ToString('N'))
+$unsupportedProfileOutput = @(& pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'run_native_acceptance_case.ps1') `
+    -QualificationProfile 'synthetic-unsupported-profile' -Scenario canonical-single -TimingMarginUs 500 -OutputRoot $unsupportedProfileOutputRoot 2>&1)
+$unsupportedProfileExitCode = $LASTEXITCODE
+if ($unsupportedProfileExitCode -eq 0 -or
+    -not (($unsupportedProfileOutput -join "`n").Contains('ValidateSet')) -or
+    (Test-Path -LiteralPath $unsupportedProfileOutputRoot)) {
+    throw 'case runner must reject an unsupported synthetic profile during effect-free parameter binding'
 }
 $qualifierSource = Get-Content -LiteralPath $runnerPath -Raw
 if ($qualifierSource -notmatch $m3ProfileSet) {
@@ -586,7 +593,6 @@ $reportSchemaSelectionFixtures = @(
     @{ Profile = 'PlaybackCoreLifecycle'; Expected = 2 },
     @{ Profile = 'PlaybackCoreLifecycleV2'; Expected = 2 },
     @{ Profile = 'PlaybackCoreLifecycleV3'; Expected = 2 },
-    @{ Profile = 'PlaybackCoreLifecycleV4'; Expected = 2 },
     @{ Profile = 'DispatchCore'; Expected = 1 },
     @{ Profile = 'Scheduler'; Expected = 1 }
 )
@@ -603,7 +609,6 @@ if ($successReportSchemaFixture.DispatchCleanupM3 -ne 2 -or
     $successReportSchemaFixture.PlaybackCoreLifecycle -ne 2 -or
     $successReportSchemaFixture.PlaybackCoreLifecycleV2 -ne 2 -or
     $successReportSchemaFixture.PlaybackCoreLifecycleV3 -ne 2 -or
-    $successReportSchemaFixture.PlaybackCoreLifecycleV4 -ne 2 -or
     -not $qualifierSource.Contains('$qualificationReportSchemaVersion = Get-QualificationReportSchemaVersion -Profile $QualificationProfile') -or
     -not $qualifierSource.Contains('schema_version = $qualificationReportSchemaVersion')) {
     throw 'shared current report projection schema v2 boundary changed or leaked into unrelated profiles'
@@ -1764,10 +1769,6 @@ if (-not $playbackCoreCaseRunnerSource.Contains('[switch]$PreflightOnly') -or
     -not $playbackCoreCaseRunnerSource.Contains('$harnessManifest.qualification_profile -ne $QualificationProfile') -or
     -not $playbackCoreCaseRunnerSource.Contains('if ($PreflightOnly -and $OwnerApprovedReceiveOnlyRun)') -or
     -not $playbackCoreCaseRunnerSource.Contains('if ($isPlaybackCoreLifecycle -and -not $OwnerApprovedReceiveOnlyRun -and -not $PreflightOnly)') -or
-    -not $playbackCoreCaseRunnerSource.Contains("if (`$isPlaybackCoreLifecycleV4 -and -not `$PreflightOnly)") -or
-    -not $playbackCoreCaseRunnerSource.Contains('$expectedObserverMode = if ($TimingObserverForQualification -or $isPlaybackCoreLifecycleV4) { ''qualification-on'' } else { ''off'' }') -or
-    -not $playbackCoreCaseRunnerSource.Contains("`$harnessArgs += '--operator-foreground-only'") -or
-    -not $playbackCoreCaseRunnerSource.Contains("if (`$isManualForegroundOnly) { `$sinkArgv += '-ManualFocusOnly' }") -or
     $playbackCoreCaseRunnerSource.Contains("this run\x27s ReceiveOnly") -or
     $caseRunnerPreflightIndex -lt 0 -or $caseRunnerSinkStartIndex -lt $caseRunnerPreflightIndex -or
     $caseRunnerHarnessStartIndex -lt $caseRunnerPreflightIndex -or $caseRunnerOutputCreateIndex -lt $caseRunnerPreflightIndex) {
@@ -1803,7 +1804,6 @@ if (-not $playbackCoreProfileSource.Contains("Name = switch (`$Version)") -or
     -not $playbackCoreProfileSource.Contains("LineageAnchorRevision = if (`$Version -eq 3)") -or
     -not $playbackCoreProfileSource.Contains('Assert-PlaybackCoreLifecycleV3BaselineSuccessor') -or
     -not $playbackCoreProfileSource.Contains('Assert-PlaybackCoreLifecycleV3LockfileBytes') -or
-    -not $playbackCoreProfileSource.Contains("CandidateLineageBranch = if (`$Version -eq 1) { 'refactor/playback-core-lifecycle' } elseif (`$Version -eq 4) { 'refactor/lean-native-playback-core' } else { 'refactor/playback-remove-release-gap' }") -or
     -not $playbackCoreProfileSource.Contains("'near-minimum-retrigger'") -or
     -not $playbackCoreBuilderSource.Contains('Assert-PlaybackCoreLifecycleSourceCheckout') -or
     -not $playbackCoreBuilderSource.Contains("['qualification_plan'] = [ordered]@{") -or
@@ -1853,7 +1853,6 @@ if (-not $playbackCoreProfileSource.Contains("Name = switch (`$Version)") -or
 $pclV1Profile = Get-PlaybackCoreLifecycleProfile
 $pclV2Profile = Get-PlaybackCoreLifecycleProfile -Version 2
 $pclV3Profile = Get-PlaybackCoreLifecycleProfile -Version 3
-$pclV4Profile = Get-PlaybackCoreLifecycleProfile -Version 4
 if ($pclV1Profile.Name -ne 'PlaybackCoreLifecycle' -or
     $pclV1Profile.BaselineRevision -ne '2544daa13eb23fdf03bd922e65b96fcffaba421c' -or
     $pclV1Profile.CandidateLineageBranch -ne 'refactor/playback-core-lifecycle' -or
@@ -1878,66 +1877,8 @@ if ($pclV1Profile.Name -ne 'PlaybackCoreLifecycle' -or
     $pclV3Profile.BaselineSuccessorLockSha256 -ne 'baaf6e57419a1f28d9a880d655a48863676fe2fe0ddcd9a1467153912af13b68' -or
     $pclV3Profile.AuthoredPrefixParityContract -ne $pclV2Profile.AuthoredPrefixParityContract -or
     $pclV3Profile.SafetyScenarios.Count -ne $pclV2Profile.SafetyScenarios.Count -or
-    (Get-PlaybackCoreLifecycleProfileForName -Name 'PlaybackCoreLifecycleV3').Version -ne 3 -or
-    $pclV4Profile.Name -ne 'PlaybackCoreLifecycleV4' -or
-    $pclV4Profile.WorkloadVersion -ne 'lean-native-playback-wp4-explicit-resume-v1' -or
-    $pclV4Profile.HarnessManifestSchemaVersion -ne 5 -or
-    $pclV4Profile.BaselineRevision -ne '7eacf87d01220a11efec14bc22fcd0bd652c99bb' -or
-    $pclV4Profile.BaselineTree -ne '2d4e5868f606b14a0424ce9f9a224f95353e184b' -or
-    $pclV4Profile.CandidateLineageBranch -ne 'refactor/lean-native-playback-core' -or
-    $pclV4Profile.PairCount -ne 3 -or
-    ($pclV4Profile.CharacterizationWidths -join ',') -ne '1,5,15' -or
-    $pclV4Profile.CharacterizationRunsPerWidth -ne 3 -or
-    $pclV4Profile.CharacterizationOnsetCount -ne 150 -or
-    $pclV4Profile.CharacterizationCadenceUs -ne 100000 -or
-    $pclV4Profile.TimingReceiver -ne 'lean-receive-only-v1' -or
-    -not $pclV4Profile.PreflightOnly -or
-    $pclV4Profile.SafetyScenarios.Count -ne 23 -or
-    (Get-PlaybackCoreLifecycleProfileForName -Name 'PlaybackCoreLifecycleV4').Version -ne 4) {
-    throw 'Historical PlaybackCoreLifecycle profiles drifted or the WP4 V4 profile is not pinned to the accepted WP3 source and finite plan'
-}
-
-$wp4FixturePath = Join-Path $PSScriptRoot 'fixtures/lean-native-playback-wp4a-v1.json'
-$wp4PreparePath = Join-Path $PSScriptRoot 'prepare_lean_playback_wp4a_v1.ps1'
-$wp4Fixture = Get-Content -LiteralPath $wp4FixturePath -Raw | ConvertFrom-Json
-$wp4PrepareText = [IO.File]::ReadAllText($wp4PreparePath)
-if ($wp4Fixture.schema_version -ne 1 -or
-    $wp4Fixture.profile -ne $pclV4Profile.Name -or
-    $wp4Fixture.timing_workload.rows.Count -ne 9 -or
-    $wp4Fixture.native_lifecycle_scenarios.Count -ne $pclV4Profile.SafetyScenarios.Count -or
-    $wp4Fixture.execution.physical_execution -ne 'NOT_AUTHORIZED' -or
-    $wp4Fixture.owner_scope.status -ne 'NOT_AUTHORIZED_IN_WP4A' -or
-    -not (Test-Path -LiteralPath $wp4PreparePath -PathType Leaf) -or
-    -not $pclV4Profile.RunnerProvenancePaths.Contains('scripts/prepare_lean_playback_wp4a_v1.ps1') -or
-    -not $pclV4Profile.RunnerProvenancePaths.Contains('scripts/fixtures/lean-native-playback-wp4a-v1.json') -or
-    -not $playbackCoreManifestSource.Contains('$expected[''lean-receive-only.exe'']') -or
-    -not $playbackCoreManifestSource.Contains('$expected[''minimal-receiver-build.log'']') -or
-    -not $wp4PrepareText.Contains('build.runner_provenance[].sha256 for every enumerated path')) {
-    throw 'PlaybackCoreLifecycleV4 finite fixture, preflight-only boundary or immutable provenance inventory is invalid'
-}
-$wp4FixtureScenarios = @($wp4Fixture.native_lifecycle_scenarios | ForEach-Object { [string]$_.scenario } | Select-Object -Unique)
-if ($wp4FixtureScenarios.Count -ne $pclV4Profile.SafetyScenarios.Count -or
-    (@(Compare-Object -ReferenceObject @($pclV4Profile.SafetyScenarios) -DifferenceObject $wp4FixtureScenarios -SyncWindow 0)).Count -ne 0) {
-    throw 'PlaybackCoreLifecycleV4 fixture scenarios differ from the exact profile matrix'
-}
-$wp4RunSequences = @(
-    (@($wp4Fixture.timing_workload.rows | Where-Object block -eq 1 | ForEach-Object width) -join ','),
-    (@($wp4Fixture.timing_workload.rows | Where-Object block -eq 2 | ForEach-Object width) -join ','),
-    (@($wp4Fixture.timing_workload.rows | Where-Object block -eq 3 | ForEach-Object width) -join ',')
-)
-if (($wp4RunSequences -join '|') -ne '1,5,15|5,15,1|15,1,5' -or
-    $wp4Fixture.timing_workload.receiver -ne 'lean-receive-only-v1' -or
-    $wp4Fixture.timing_workload.game_fps -ne 60 -or
-    $wp4Fixture.timing_workload.timing_margin_us -ne 500 -or
-    $wp4Fixture.timing_workload.effective_hold_us -ne 17167 -or
-    $wp4Fixture.timing_workload.cadence_us -ne 100000 -or
-    $wp4Fixture.timing_workload.onsets_per_run -ne 150 -or
-    $wp4Fixture.timing_workload.sample_seconds -ne 15 -or
-    $wp4Fixture.timing_workload.load -ne 'quiet' -or
-    $wp4Fixture.timing_workload.power -ne 'AC' -or
-    $wp4Fixture.fixed_runtime_policy.spin_threshold_us -ne 1000 -or
-    $wp4Fixture.fixed_runtime_policy.preroll_ms -ne 50) {
-    throw 'PlaybackCoreLifecycleV4 counterbalanced workload or unchanged runtime policy is invalid'
+    (Get-PlaybackCoreLifecycleProfileForName -Name 'PlaybackCoreLifecycleV3').Version -ne 3) {
+    throw 'Historical PlaybackCoreLifecycle V1/V2/V3 profiles drifted from their pinned source identity and contracts'
 }
 
 $pclV3BaselineSuccessor = Assert-PlaybackCoreLifecycleV3BaselineSuccessor -RepositoryRoot $playbackCoreRepoRoot

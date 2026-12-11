@@ -126,9 +126,7 @@ lifecycle wait path. The test-support `MODIFIER_QUERY_INCONCLUSIVE` export
 remains because `modifier_replan.rs` uses it as an independent safety oracle.
 `wait_for_hint` remains because desktop retirement consumes it. Frozen config
 parsing/adaptive-mode rejection and the accepted historical evidence remain
-unchanged. The `test_wp1_rust_report.mjs` fixture remains an active acceptance
-report regression oracle; its rejected non-production spin label was updated
-to `legacy_test_wide_spin` after the campaign-only override label was deleted.
+unchanged. At the historical WP1 source, `test_wp1_rust_report.mjs` was an active acceptance contract; WP5 retired that campaign-only fixture and its reporter. Its source remains available at immutable [WP4 source](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/test_wp1_rust_report.mjs). Current schema-3 observer compatibility remains covered by the Rust reader tests.
 
 ## Corrected paired evidence
 

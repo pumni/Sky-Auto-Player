@@ -728,14 +728,6 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
             ],
         ),
         (
-            "scripts/prepare_lean_playback_wp1_v1.ps1",
-            &[
-                "rust_required",
-                "desktop_required",
-                "desktop_native_required",
-            ],
-        ),
-        (
             "xtask/src/release_signing.rs",
             &[
                 "rust_required",

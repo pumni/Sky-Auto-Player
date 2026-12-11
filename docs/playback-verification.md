@@ -133,23 +133,23 @@ the website package:
 
 ## Revision-bound qualification campaigns
 
-The PlaybackCoreLifecycle V1/V2/V3 profiles, WP1/WP4A/WP4B preparation
-campaigns, CompletionAnchoredPulseV1, and ChordWidthPilotV1 instructions were
-bound to earlier source branches, lockfiles, and exact runner revisions. They
-are historical reproducibility records, not instructions for qualifying the
-current checkout. Their source, caller graph, evidence scope, and disposition
-are indexed in [HISTORY.md](HISTORY.md#pr-718-rust-first-tooling-wp4-archive) at
-immutable source [`ced80f115e24fbd9871c9c07c3df73268091f305`](https://github.com/pumni/Sky-Auto-Player/tree/ced80f115e24fbd9871c9c07c3df73268091f305).
-Existing raw evidence under `docs/evidence/lean-native-playback/` is retained
-with its original provenance; it does not transfer to the current source.
+The PlaybackCoreLifecycle V1/V2/V3 profiles and the WP1, WP4A, WP4B,
+CompletionAnchoredPulseV1, and ChordWidthPilot campaign procedures were bound
+to earlier source branches, lockfiles, and exact runner revisions. Their
+campaign-specific entrypoints, preparation tools, fixtures, and private
+reporters are historical only. The deleted source is indexed in
+[HISTORY.md](HISTORY.md#pr-718-rust-first-tooling-wp5-archive) at immutable
+source [`13ad7b0e8ceb136633cbc16bc7824c167af9414d`](https://github.com/pumni/Sky-Auto-Player/tree/13ad7b0e8ceb136633cbc16bc7824c167af9414d).
+Raw evidence under `docs/evidence/lean-native-playback/` retains its original
+blocked, incomplete, and NOT RUN statuses; it is not current-source evidence
+or authorization.
 
-The shared native case runner, qualification profile and manifest modules,
-WinForms reference observer, and current general qualification entry remain
-owned by the checked-in scripts. Any profile retirement or migration into the
-Rust tooling requires an approved capability map and exact entry contract.
-This runbook does not authorize physical SendInput or ReceiveOnly execution;
-G3 remains **OPEN**, and native qualification remains **NOT RUN** for this
-work.
+The shared native case runner, retained profile and manifest modules, general
+native entry, WinForms reference observer, and Rust minimal receiver remain the
+owners of surviving native safety and compatibility obligations. Historical
+campaign retirement does not authorize physical SendInput or ReceiveOnly
+execution. G3 remains **OPEN**, and native qualification remains **NOT RUN**.
+
 ## Current offline lifecycle evidence
 
 The current `dispatch_lifecycle` evidence format is schema v4. The Rust example
@@ -162,16 +162,26 @@ the Resume control commits. Its timing object records FPS, frame interval, hold
 frames, Timing Margin, H, and QPC frequency; it has no cleanup-delay or
 resume-barrier fields.
 
-The evidence contract accepts only lifecycle report schema v4; schemas v1, v2,
-and v3 have no current reader. Native telemetry schema 28 is current; schema
-25–27 key fixtures remain pinned compatibility evidence. Check the report and
-publication contracts with:
+Use the offline Rust commands with an absolute path outside the repository. The
+lifecycle command requires a new destination and writes only complete schema v4
+mock evidence. The validator reads an existing report and never runs the
+producer or writes files:
 
-    pwsh -NoProfile -File scripts/test_evidence_contracts.ps1
+    cargo xtask qualification lifecycle --output <absolute-external-new-json-path>
+    cargo xtask qualification validate --report <absolute-json-path>
+
+Both commands require a clean checkout and derive source identity from Git.
+The lifecycle producer uses the pinned Cargo example with `test-support` only;
+these operations do not build or launch the physical acceptance runner, launch
+a receiver, or publish evidence. Validation rejects malformed, incomplete,
+wrong-source, unsupported, or non-v4 reports. Schema v4 is the only current
+lifecycle report reader; schemas v1–v3 have no current reader. Native telemetry
+schema 28 is current; schemas 25–27 remain pinned key-fixture compatibility
+evidence. `scripts/test_evidence_contracts.ps1` now covers publication metadata
+and pair-screen behavior only.
 
 These mock and contract checks do not run native input. Native ReceiveOnly and
 gameplay evidence remain subject to the authorization and runbook above.
-
 Raw Up syscall count sums
 `TerminalSendAttemptEvidence.raw_calls` for the worker terminal cleanup. It
 does not use `ReleaseAllOutcome.attempts`, which counts admitted cleanup

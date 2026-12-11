@@ -45,13 +45,13 @@ function Get-QualificationReportRowLabel {
 function Get-QualificationReportSchemaVersion {
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')]
+        [ValidateSet('DispatchCore', 'Scheduler', 'FrameSnapshot', 'DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')]
         [string]$Profile
     )
     # Schema v2 removes the retired post-cleanup delay fields from the shared
     # qualification report projection. All profiles using that projection must
     # advertise the same report schema, independently of their manifest schema.
-    if ($Profile -in @('DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3', 'PlaybackCoreLifecycleV4')) { return 2 }
+    if ($Profile -in @('DispatchCleanupM3', 'DispatchSessionRedesignM3', 'PlaybackCoreLifecycle', 'PlaybackCoreLifecycleV2', 'PlaybackCoreLifecycleV3')) { return 2 }
     1
 }
 
@@ -132,12 +132,11 @@ function Assert-PlaybackCoreLifecycleSessionIdentity {
         [Parameter(Mandatory)] [ValidateScript({ $_ -eq 500 })] [int]$TimingMarginUs,
         [Parameter(Mandatory)] [ValidateSet(60)] [int]$GameFps,
         [int]$SampleSeconds,
-        [ValidateSet(1, 2, 3, 4)] [int]$ProfileVersion = 1
+        [ValidateSet(1, 2, 3)] [int]$ProfileVersion = 1
     )
     $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
     $performance = $Workload -in $profile.PerformanceWorkloads -and
-        $Scenario -eq $Workload -and $SampleSeconds -eq 15 -and
-        ($ProfileVersion -ne 4 -or $Workload -eq 'chord-width-pilot-v1')
+        $Scenario -eq $Workload -and $SampleSeconds -eq 15
     $safety = $Workload -eq 'safety-smoke' -and
         $Scenario -in $profile.SafetyScenarios -and $SampleSeconds -eq 0
     if (-not ($performance -or $safety)) {
@@ -500,7 +499,7 @@ function Get-PlaybackCoreLifecycleStageSummary {
         [string[]]$SafetyScenarios = @(),
         [string[]]$PerformanceWorkloads = @(),
         [string[]]$LoadCells = @(),
-        [ValidateSet(1, 2, 3, 4)] [int]$ProfileVersion = 1
+        [ValidateSet(1, 2, 3)] [int]$ProfileVersion = 1
     )
     $profile = Get-PlaybackCoreLifecycleProfile -Version $ProfileVersion
     $expectedSafetyScenarios = @(

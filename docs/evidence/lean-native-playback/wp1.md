@@ -1,5 +1,7 @@
 # WP1 measurement preparation and final campaign record
 
+> **Historical archive:** This report is bound to its original source and preserves its recorded status. Its campaign scripts were removed from the active checkout; inspect them only at immutable pre-removal source [`13ad7b0e8ceb136633cbc16bc7824c167af9414d`](https://github.com/pumni/Sky-Auto-Player/tree/13ad7b0e8ceb136633cbc16bc7824c167af9414d). This archive does not authorize campaign execution. Current native input and ReceiveOnly remain **NOT RUN**; G3 remains **OPEN**.
+
 ## Final adjudication — INCOMPLETE, permanently closed
 
 Leader accepted the partial characterization with limitations and authorized
@@ -77,21 +79,17 @@ production mechanism or consumer.
 
 ## Build and preflight
 
-Use the clean, pushed WP1 branch and fresh external artifact and evidence
-roots. The preparation command builds both dist executables with locked
+The original procedure used the clean WP1 branch and fresh external artifact and evidence roots. Its preparation and execution sources are preserved at immutable source [`13ad7b0`](https://github.com/pumni/Sky-Auto-Player/tree/13ad7b0e8ceb136633cbc16bc7824c167af9414d). The preparation command builds both dist executables with locked
 Rust 1.99.1, hashes the executable artifacts and controlling scripts, binds
 the plan to the machine, boot, Windows session and QPC frequency, and runs
 all 36 case preflights. The evidence root must remain absent. PlanOnly cannot
 execute a sample and its manifest does not establish consent.
 
-```powershell
-pwsh -NoProfile -File scripts/prepare_lean_playback_wp1_v1.ps1 -Mode PlanOnly -ArtifactRoot <fresh-artifact-dir> -OutputRoot <fresh-evidence-dir>
-pwsh -NoProfile -File scripts/test_lean_playback_wp1_contracts.ps1 -ArtifactRoot <artifact-dir>
-```
+Archived sources: [WP1 preparation](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/prepare_lean_playback_wp1_v1.ps1) and [historical PowerShell contract test](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/test_lean_playback_wp1_contracts.ps1).
 
 ## Owner authorization and execution
 
-Request explicit approval for this plan on the exact Windows host and boot
+The original procedure requested explicit approval for this plan on the exact Windows host and boot
 identified in the manifest. The scope is 36 sessions, six balanced WinForms
 and minimal ReceiveOnly pairs at each width of 1, 5 and 15. Use the same
 fresh dist sender, 60 FPS, 500 µs timing margin, 17,167 µs hold, 100 ms cadence,
@@ -120,9 +118,7 @@ host path and executable hash through the approval record. Use independently
 supplied approved values in the execution command. Do not derive the expected
 values from the plan and manifest files at launch.
 
-```powershell
-pwsh -NoProfile -File scripts/run_native_acceptance_case.ps1 -QualificationProfile LeanNativePlaybackWp1V1 -Scenario chord-width-pilot-v1 -Workload chord-width-pilot-v1 -PilotChordWidth <width> -GameFps 60 -TimingMarginUs 500 -SampleSeconds 15 -TimingObserverForQualification -Wp1Row <row-id> -OutputRoot <approved-evidence-dir> -HarnessManifestPath <approved-manifest-path> -ApprovedPreflightPlanPath <approved-plan-path> -ExpectedApprovedSourceRevision <approved-source> -ExpectedApprovedSourceTree <approved-tree> -ExpectedApprovedManifestSha256 <approved-manifest-hash> -ExpectedApprovedPreflightPlanSha256 <approved-plan-hash> -ExpectedApprovedBinarySha256 <approved-sender-hash> -ExpectedApprovedMinimalReceiverSha256 <approved-minimal-hash> -ExpectedApprovedWinFormsScriptSha256 <approved-winforms-script-hash> -ExpectedApprovedWinFormsHostSha256 <approved-host-hash> -OwnerApprovedReceiveOnlyRun -ConfirmedImeState non-composition
-```
+Archived historical per-row runner: [run_native_acceptance_case.ps1](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/run_native_acceptance_case.ps1). Its profile and approval parameters are preserved only as revision-bound provenance.
 
 Run rows in the approved order. The case runner stops on an invalid attempt
 and refuses a second attempt at an owned row. Preserve every attempt and the
@@ -132,9 +128,7 @@ an atomically published capture followed by receiver exit. The receiver records
 only messages delivered to its own window. Its handler does not translate key
 messages or sample per-event foreground or owner identity.
 
-```powershell
-node scripts/report_lean_playback_wp1.mjs paired <approved-plan-path> <approved-plan-hash> <approved-manifest-path> <approved-manifest-hash> <approved-evidence-dir>
-```
+Archived offline report source: [report_lean_playback_wp1.mjs](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/report_lean_playback_wp1.mjs).
 
 The report lists every run and all 18 pairs. It compares per-run nearest-rank
 p50/p95/p99 and max in each width without mixing arms or widths and retains
@@ -177,10 +171,10 @@ was excluded from aggregation and the original row remains FAIL.
 | Sender envelope and policy | Acceptance `write_report`, `snapshot_json`, worker timing boot | Run ID, scenario, Control A, FPS, margin and sample duration come from `RunArgs`. Numeric hold and spin are microseconds. `spin_threshold_source` identifies production policy. Cleanup masks/counts are integers, terminal errors are null on success, release proof and anomaly fields are booleans. CPU is optional microseconds. |
 | Geometry and join | Acceptance `attach_pilot_geometry`, `lifecycle_identity`, case reconciliation | Width, cadence in microseconds, 150 onsets, observer state and all three exact receiver counts. Lifecycle schema 2 binds the run and scenario, QPC in Hz and integer arm/join ticks in the same domain. Last send completion precedes or equals join. |
 | Packet and Up-slot trace | Worker telemetry and `observer_trace.rs` | Schema 28, complete counters, 300 ordered packets, width-sized scan masks in alternating Down/Up packets, no recovery or transport errors, and exact confirmed Up sidecars for every key. Absolute QPC at pre-call/completion and optional wake/wait boundaries is in ticks. Authored offsets and release floors are recomputed in ticks using checked ceil from the fixed hold and cadence. |
-| Attempt and invocation | `lean_playback_wp1.ps1` | Row, nonce, source revision/tree, manifest/plan and sender/arm hashes, exit and stream verdict, fixed workload, ENG-US HKL and operator non-composition assertion. These are independent of the raw snapshot policy. |
+| Attempt and invocation | [`lean_playback_wp1.ps1`](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/lean_playback_wp1.ps1) | Row, nonce, source revision/tree, manifest/plan and sender/arm hashes, exit and stream verdict, fixed workload, ENG-US HKL and operator non-composition assertion. These are independent of the raw snapshot policy. |
 | WinForms ready, stream and summary | Unchanged `native_acceptance_sink.ps1` and runner live identity check | Compat3 ready and event schema 3, summary schema 1. Exact FILETIME is preserved across source JSON and invocation, with PID/HWND, stream ID, sequence and per-event foreground identity. Final queue counts must reconcile. Handler percentiles are optional microseconds. |
 | Minimal ready, proof and capture | Test-only `lean_receive_only`, retained harness receiver binding and completion event | Schema 1 binds binary hashes, nonce, live PID/HWND/FILETIME, QPC frequency and width-derived count. The receiver validates `joined.proof` before settling. Offline analysis verifies the raw header and captured join/settle ticks against the independently observed live identity and sender lifecycle. Event scan/VK/direction, sequence and QPC are validated. This arm omits per-event foreground identity. |
-| Offline report and pairs | `report_lean_playback_wp1.mjs`, shared analyzer | Plan and manifest bytes bind the canonical schedule and fixture names. The analyzer emits Down-only onset latency and receiver-minus-completion, 300 sender envelopes, 150 each of Down and Up skew/common hold, and per-key hold. The reporter computes differences only for matched populations within a width and excludes a row with `failure.json` from pairing. |
+| Offline report and pairs | [`report_lean_playback_wp1.mjs`](https://github.com/pumni/Sky-Auto-Player/blob/13ad7b0e8ceb136633cbc16bc7824c167af9414d/scripts/report_lean_playback_wp1.mjs), shared analyzer | Plan and manifest bytes bind the canonical schedule and fixture names. The analyzer emits Down-only onset latency and receiver-minus-completion, 300 sender envelopes, 150 each of Down and Up skew/common hold, and per-key hold. The reporter computes differences only for matched populations within a width and excludes a row with `failure.json` from pairing. |
 
 For retrospective diagnosis, the reporter accepts `diagnostic` in place
 of `case`, with the original plan and manifest paths and hashes, original
