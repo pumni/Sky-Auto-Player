@@ -40,28 +40,11 @@ async function readReleaseNotesScrollState(notesRegion: Locator) {
     }));
     const port = region.getBoundingClientRect();
     const maxScroll = Math.max(0, region.scrollHeight - region.clientHeight);
-    const style = getComputedStyle(region);
     return {
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      zoom: getComputedStyle(document.documentElement).zoom,
       activeElement: document.activeElement === region,
-      focusedElement: document.activeElement
-        ? `${document.activeElement.tagName.toLowerCase()}.${(document.activeElement as HTMLElement).className}`
-        : null,
-      computedCss: {
-        display: style.display,
-        flex: style.flex,
-        minHeight: style.minHeight,
-        overflowY: style.overflowY,
-        overscrollBehavior: style.overscrollBehavior,
-        scrollbarGutter: style.scrollbarGutter,
-      },
       scrollTop: region.scrollTop,
-      scrollHeight: region.scrollHeight,
-      clientHeight: region.clientHeight,
       maxScroll,
       atBottom: region.scrollTop >= maxScroll - 1,
-      windowScrollY: window.scrollY,
       port: { top: port.top, bottom: port.bottom },
       finalMarkerFragments,
       finalLineVisible:
@@ -69,7 +52,6 @@ async function readReleaseNotesScrollState(notesRegion: Locator) {
         finalMarkerFragments.every(
           (fragment) => fragment.top >= port.top - 1 && fragment.bottom <= port.bottom + 1,
         ),
-      lastFragment: finalMarkerFragments[finalMarkerFragments.length - 1] ?? null,
     };
   }, finalNoteLine);
 }
@@ -123,39 +105,17 @@ test('update modal adapts to release-note length and viewport geometry', async (
       await expect(dialog.getByRole('status')).toHaveCount(1);
 
       const geometry = await dialog.evaluate((element) => {
-        const rect = (node: Element) => {
-          const { x, y, width, height } = node.getBoundingClientRect();
-          return { x, y, width, height };
-        };
-        const header = element.querySelector<HTMLElement>('[data-slot="update-dialog-header"]');
-        const footer = element.querySelector<HTMLElement>('[data-slot="update-dialog-actions"]');
         const notesRegion = element.querySelector<HTMLElement>('[data-slot="update-notes-region"]');
         const notes = element.querySelector<HTMLElement>('[data-slot="update-release-notes"]');
         const backdrop = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]');
-        if (!header || !footer || !backdrop) return null;
-        const notesStyle = notesRegion ? getComputedStyle(notesRegion) : null;
+        if (!backdrop) return null;
         return {
-          viewport: { width: window.innerWidth, height: window.innerHeight },
-          zoom: getComputedStyle(document.documentElement).zoom,
-          activeElement: document.activeElement
-            ? `${document.activeElement.tagName.toLowerCase()}.${(document.activeElement as HTMLElement).className}`
-            : null,
-          dialog: rect(element),
-          header: rect(header),
-          footer: rect(footer),
           notesRegion: notesRegion
             ? {
-                rect: rect(notesRegion),
-                overflowY: notesStyle?.overflowY,
-                display: notesStyle?.display,
-                flex: notesStyle?.flex,
-                minHeight: notesStyle?.minHeight,
-                scrollTop: notesRegion.scrollTop,
                 clientWidth: notesRegion.clientWidth,
                 scrollWidth: notesRegion.scrollWidth,
                 clientHeight: notesRegion.clientHeight,
                 scrollHeight: notesRegion.scrollHeight,
-                maxScroll: Math.max(0, notesRegion.scrollHeight - notesRegion.clientHeight),
               }
             : null,
           // biome-ignore lint/performance/useDomNodeTextContent: Verify rendered block and line-break whitespace.

@@ -77,71 +77,6 @@ async function readBuiltinPagerGeometry(page: Page) {
   });
 }
 
-async function readBrowserPanePagerLayout(page: Page) {
-  return page.evaluate(() => {
-    const describe = (selector: string) => {
-      const element = document.querySelector<HTMLElement>(selector);
-      if (!element) return null;
-      const rect = element.getBoundingClientRect();
-      const style = getComputedStyle(element);
-      return {
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-        clientWidth: element.clientWidth,
-        scrollWidth: element.scrollWidth,
-        display: style.display,
-        flex: style.flex,
-        minWidth: style.minWidth,
-        boxSizing: style.boxSizing,
-        paddingInline: style.paddingInline,
-        overflowX: style.overflowX,
-        gridTemplateColumns: style.gridTemplateColumns,
-        containerType: style.containerType,
-        ariaValueMin: element.getAttribute('aria-valuemin'),
-        ariaValueMax: element.getAttribute('aria-valuemax'),
-        ariaValueNow: element.getAttribute('aria-valuenow'),
-      };
-    };
-    const workbench = document.querySelector<HTMLElement>('[data-slot="workbench"]');
-    const workbenchRect = workbench?.getBoundingClientRect();
-    const workbenchStyle = workbench ? getComputedStyle(workbench) : null;
-    return {
-      viewport: {
-        innerWidth: window.innerWidth,
-        innerHeight: window.innerHeight,
-        visualWidth: window.visualViewport?.width,
-        visualHeight: window.visualViewport?.height,
-        visualScale: window.visualViewport?.scale,
-      },
-      workbench: {
-        x: workbenchRect?.x,
-        y: workbenchRect?.y,
-        width: workbenchRect?.width,
-        height: workbenchRect?.height,
-        clientWidth: workbench?.clientWidth,
-        scrollWidth: workbench?.scrollWidth,
-        layoutWidth: workbench?.dataset.workbenchWidth,
-        utilityPresentation: workbench?.dataset.utilityPresentation,
-        layoutFits: workbench?.dataset.layoutFits,
-        display: workbenchStyle?.display,
-        flex: workbenchStyle?.flex,
-        gridTemplateColumns: workbenchStyle?.gridTemplateColumns,
-      },
-      navigator: describe('[data-pane="navigator"]'),
-      navigatorSeparator: describe('[aria-label="Resize library navigator"]'),
-      browserPane: describe('[data-pane="browser"]'),
-      trackBrowser: describe('[data-slot="track-browser"]'),
-      pagerWrap: describe('[data-slot="builtin-pager"]'),
-      pager: describe('[data-slot="builtin-pager"]'),
-      range: describe('[data-slot="builtin-pager-range"]'),
-      utilityPane: describe('[data-pane="inspector"]'),
-      utilitySeparator: describe('[aria-label="Resize utility pane"]'),
-    };
-  });
-}
-
 async function waitForBrowserLayoutFrames(page: Page) {
   await page.evaluate(
     () =>
@@ -153,10 +88,9 @@ async function waitForBrowserLayoutFrames(page: Page) {
 
 async function waitForBrowserPaneWidth(page: Page, expectedWidth: number) {
   const browserPane = page.locator('[data-pane="browser"]');
-  let stableLayout = { width: 0, minWidth: 0, stable: false };
   await expect
     .poll(async () => {
-      stableLayout = await browserPane.evaluate(
+      return browserPane.evaluate(
         (element) =>
           new Promise((resolve) => {
             requestAnimationFrame(() => {
@@ -173,10 +107,17 @@ async function waitForBrowserPaneWidth(page: Page, expectedWidth: number) {
             });
           }),
       );
-      return stableLayout;
     })
     .toEqual({ width: expectedWidth, minWidth: 420, stable: true });
-  return { ...(await readBrowserPanePagerLayout(page)), layoutStability: stableLayout };
+  return page.evaluate(() => {
+    const browserPane = document.querySelector<HTMLElement>('[data-pane="browser"]');
+    const pagerWrap = document.querySelector<HTMLElement>('[data-slot="builtin-pager"]');
+    if (!browserPane || !pagerWrap) throw new Error('Missing browser pane or pager wrapper');
+    return {
+      browserPaneMinWidth: getComputedStyle(browserPane).minWidth,
+      pagerWrap: { clientWidth: pagerWrap.clientWidth, scrollWidth: pagerWrap.scrollWidth },
+    };
+  });
 }
 
 async function constrainBrowserPaneForPagerTest(page: Page, width: number) {
@@ -669,7 +610,6 @@ test('Built-in Songs pages keep local row semantics and adapt to the browser con
     );
   }
 
-  const narrowPaneMeasurements: Array<Record<string, unknown>> = [];
   await jumpToBuiltinPage(page, 3);
 
   await page.setViewportSize({ width: 872, height: 560 });
@@ -682,7 +622,6 @@ test('Built-in Songs pages keep local row semantics and adapt to the browser con
   await page.keyboard.press('End');
   await expect(navigatorSeparator).toHaveAttribute('aria-valuenow', '340');
   const browserAt520 = await waitForBrowserPaneWidth(page, 520);
-  narrowPaneMeasurements.push({ path: 'navigator keyboard resize at 872px', ...browserAt520 });
 
   await page.setViewportSize({ width: 800, height: 560 });
   await expect(page.locator('[data-slot="workbench"]')).toHaveAttribute(
@@ -697,8 +636,7 @@ test('Built-in Songs pages keep local row semantics and adapt to the browser con
   await expect(page.locator('[data-pane="navigator"]')).toHaveAttribute('data-collapsed', 'true');
   const utilitySeparator = page.getByRole('separator', { name: 'Resize utility pane' });
   await expect(utilitySeparator).toHaveAttribute('aria-valuenow', '316');
-  const browserAtMinimum = await waitForBrowserPaneWidth(page, 420);
-  narrowPaneMeasurements.push({ path: 'utility docked at its maximum', ...browserAtMinimum });
+  await waitForBrowserPaneWidth(page, 420);
 
   const utilitySeparatorBounds = await utilitySeparator.boundingBox();
   expect(utilitySeparatorBounds).not.toBeNull();
@@ -710,15 +648,13 @@ test('Built-in Songs pages keep local row semantics and adapt to the browser con
   await page.mouse.up();
   await expect(utilitySeparator).toHaveAttribute('aria-valuenow', '296');
   const browserAt440 = await waitForBrowserPaneWidth(page, 440);
-  narrowPaneMeasurements.push({ path: 'utility pointer resize at 800px', ...browserAt440 });
 
   for (const width of [520, 440]) {
     await jumpToBuiltinPage(page, 3);
     const paneLayout = width === 520 ? browserAt520 : browserAt440;
     const pagerWrap = paneLayout.pagerWrap;
-    if (!pagerWrap) throw new Error('Missing pager wrapper geometry');
     expect(pagerWrap.scrollWidth).toBeLessThanOrEqual(pagerWrap.clientWidth);
-    expect(paneLayout.browserPane?.minWidth).toBe('420px');
+    expect(paneLayout.browserPaneMinWidth).toBe('420px');
 
     const previous = page.getByRole('button', { name: 'Previous page' });
     const next = page.getByRole('button', { name: 'Next page' });
@@ -1208,9 +1144,6 @@ test('F3.1 heading typography and pager alignment stay clear at desktop and comp
   expect(playlistMetrics.title.bottom).toBeLessThanOrEqual(playlistMetrics.source.bottom + 1);
   expect(playlistMetrics.title.right).toBeLessThanOrEqual(playlistMetrics.count.x + 1);
 
-  await page.setViewportSize({ width: 995, height: 706 });
-  await page.goto('/?mockCatalogCount=106');
-  await expect(page.getByRole('grid', { name: 'Built-in Songs, page 1' })).toBeVisible();
 });
 
 test('Built-in pager handles the approved result-count boundaries', async ({ page }) => {

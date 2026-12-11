@@ -10,17 +10,8 @@ type InspectorHeaderElementGeometry = {
   y: number;
   height: number;
   width: number;
-  alignSelf: string;
-  display: string;
-  widthStyle: string;
-  minWidth: string;
-  boxSizing: string;
   flex: string;
-  gridTemplateColumns: string;
-  paddingInline: string;
-  backgroundColor: string;
   color: string;
-  borderRadius: string;
   borderTopWidth: string;
   borderTopColor: string;
   borderBottomWidth: string;
@@ -89,14 +80,12 @@ async function readInspectorHeaderGeometry(page: Page) {
     const selectors = [
       '[data-pane="inspector"]',
       '[role="region"][aria-label^="Utility:"]',
-      '[data-slot="tabs-list"]',
       '[data-slot="utility-header"]',
       '[data-slot="utility-header"] > button',
       '[data-slot="utility-header"] > button svg',
       '[role="tablist"][aria-label="Utility views"]',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(1)',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(2)',
-      '[data-slot="tabs-content"]',
       '[data-slot="scroll-area-viewport"][aria-label="Song details"] p',
       '#song-details-title',
     ];
@@ -114,17 +103,8 @@ async function readInspectorHeaderGeometry(page: Page) {
             y: rect.y,
             height: rect.height,
             width: rect.width,
-            alignSelf: style.alignSelf,
-            display: style.display,
-            widthStyle: style.width,
-            minWidth: style.minWidth,
-            boxSizing: style.boxSizing,
             flex: style.flex,
-            gridTemplateColumns: style.gridTemplateColumns,
-            paddingInline: `${style.paddingLeft} ${style.paddingRight}`,
-            backgroundColor: style.backgroundColor,
             color: style.color,
-            borderRadius: style.borderRadius,
             borderTopWidth: style.borderTopWidth,
             borderTopColor: style.borderTopColor,
             borderBottomWidth: style.borderBottomWidth,
