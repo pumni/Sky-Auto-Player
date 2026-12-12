@@ -136,6 +136,21 @@ fn require_step_line(step: &str, marker: &str, label: &str) -> Result<()> {
     }
 }
 
+fn require_step_action_pin(step: &str, action: &str, sha: &str, label: &str) -> Result<()> {
+    let expected = format!("uses: {action}@{sha}");
+    if step.lines().any(|line| {
+        let line = line.trim();
+        line == expected
+            || line
+                .strip_prefix(&expected)
+                .is_some_and(|comment| comment.starts_with(" #"))
+    }) {
+        Ok(())
+    } else {
+        Err(format!("CI {label} step is missing required action pin: {action}@{sha}").into())
+    }
+}
+
 fn classifier_selector_contract(changes: &str) -> Result<()> {
     let step = workflow_named_step(changes, "Validate classifier selector outputs")?;
     require_step_line(
@@ -520,7 +535,7 @@ fn aggregate_gate_contract(status: &str) -> Result<()> {
     }
     for (selector, variable) in SELECTORS.iter().chain(DERIVED) {
         let validation = format!("validate_selector {selector} \"${{{variable}-}}\"");
-        if !gate.contains(&validation) {
+        if !script_line_is_exact(gate, &validation) {
             return Err(format!("required CI gate does not strictly validate {selector}").into());
         }
     }
@@ -528,7 +543,10 @@ fn aggregate_gate_contract(status: &str) -> Result<()> {
     if !script.contains("Classifier job result must be success")
         || !script.contains("actual=%q")
         || script.contains("${{")
-        || !script.contains("validate_selector validate_required \"$validate_required\"")
+        || !script_line_is_exact(
+            &script,
+            "validate_selector validate_required \"$validate_required\"",
+        )
     {
         return Err(
             "required CI gate must fail closed with bounded diagnostics and env mappings".into(),
@@ -566,7 +584,7 @@ fn aggregate_gate_contract(status: &str) -> Result<()> {
         "require_job_result rust_security \"$RUST_SECURITY_REQUIRED\" \"${RUST_SECURITY_RESULT-}\"",
         "require_job_result desktop_security \"$DESKTOP_SECURITY_REQUIRED\" \"${DESKTOP_SECURITY_RESULT-}\"",
         "require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"",
-        "if [[ \"$RUST_REQUIRED\" == \"true\" || \"$DESKTOP_NATIVE_REQUIRED\" == \"true\" ]]",
+        "if [[ \"$RUST_REQUIRED\" == \"true\" || \"$DESKTOP_NATIVE_REQUIRED\" == \"true\" ]]; then",
         "require_job_result validate \"$validate_required\" \"${VALIDATE_RESULT-}\"",
         "require_job_result desktop_web \"$DESKTOP_WEB_REQUIRED\" \"${DESKTOP_WEB_RESULT-}\"",
         "require_job_result candidate \"$CANDIDATE_REQUIRED\" \"${CANDIDATE_RESULT-}\"",
@@ -577,13 +595,17 @@ fn aggregate_gate_contract(status: &str) -> Result<()> {
         "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
         "require_job_result signing_proof \"$SIGNING_PROOF_REQUIRED\" \"${SIGNING_PROOF_RESULT-}\"",
     ] {
-        if !script.contains(marker) {
+        if !script_line_is_exact(&script, marker) {
             return Err(
                 format!("required CI gate is missing exact job result mapping: {marker}").into(),
             );
         }
     }
     Ok(())
+}
+
+fn script_line_is_exact(script: &str, expected: &str) -> bool {
+    script.lines().any(|line| line.trim() == expected)
 }
 
 fn desktop_browser_artifact_contract(desktop_web: &str, playwright: &str) -> Result<()> {
@@ -1330,23 +1352,32 @@ fn website_pages_deploy_contract(ci: &str) -> Result<()> {
         }
     }
     let configure = workflow_named_step(deploy, "Configure Pages")?;
-    require_step_line(
+    require_step_action_pin(
         configure,
-        "uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0",
+        "actions/configure-pages",
+        "45bfe0192ca1faeb007ade9deae92b16b8254a0d",
         "Pages configuration",
     )?;
     let deployment = workflow_named_step(deploy, "Deploy to GitHub Pages")?;
     require_step_line(deployment, "id: deployment", "Pages deployment")?;
-    require_step_line(
+    require_step_action_pin(
         deployment,
-        "uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1",
+        "actions/deploy-pages",
+        "368f82528645a54fb793d4d04e342629a3f51346",
         "Pages deployment",
     )?;
-    if deploy.contains("actions/checkout@")
-        || deploy.contains("actions/upload-pages-artifact@")
-        || deploy.contains("bun run build")
-    {
-        return Err("automatic Pages deployment must consume the artifact uploaded by the exact-source validated site job".into());
+    for forbidden in [
+        "actions/checkout@",
+        "actions/upload-pages-artifact@",
+        "bun run build",
+        "oven-sh/setup-bun",
+        "bun install",
+        "site-validate",
+        "actions/download-artifact@",
+    ] {
+        if deploy.contains(forbidden) {
+            return Err("automatic Pages deployment must consume the artifact uploaded by the exact-source validated site job".into());
+        }
     }
     Ok(())
 }
