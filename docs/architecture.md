@@ -146,9 +146,10 @@ preparation and dispatch, release and cleanup, native send paths, telemetry,
 target and focus admission, pause and suspend, and timing.
 
 Rust module declarations and Cargo test discovery determine which modules are
-compiled and exercised; the directory layout is an organizational choice. The
-architecture audit enforces timing-sensitive worker and dispatch limits,
-dependency direction, dispatch topology, and safety boundaries.
+compiled and exercised; the directory layout, function size, and import style
+are reviewed conventions. The architecture audit enforces dependency direction,
+test-support feature gating, production emitter and schedule-clone boundaries,
+and the documented production unsafe boundaries.
 
 ### Desktop frontend state and UI ownership
 

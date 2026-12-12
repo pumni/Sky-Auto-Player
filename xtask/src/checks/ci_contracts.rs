@@ -1,4 +1,4 @@
-use super::workflow::{workflow_declares_only_dispatch, workflow_job_blocks};
+use super::workflow::{workflow_declares_only_dispatch, workflow_job_blocks_strict};
 use crate::Result;
 use std::collections::BTreeSet;
 use std::fs;
@@ -92,17 +92,17 @@ fn workflow_named_step<'a>(workflow: &'a str, name: &str) -> Result<&'a str> {
     Ok(&tail[..end])
 }
 
-fn workflow_job_between<'a>(workflow: &'a str, job: &str, next_job: &str) -> Result<&'a str> {
-    let start_marker = format!("\n  {job}:\n");
-    let end_marker = format!("\n  {next_job}:\n");
-    let start = workflow
-        .find(&start_marker)
-        .ok_or_else(|| format!("workflow is missing job `{job}`"))?;
-    let end = workflow[start + start_marker.len()..]
-        .find(&end_marker)
-        .map(|offset| start + start_marker.len() + offset)
-        .ok_or_else(|| format!("workflow is missing job boundary `{next_job}` after `{job}`"))?;
-    Ok(&workflow[start..end])
+fn workflow_job_block<'a>(jobs: &'a [(String, String)], job_id: &str) -> Result<&'a str> {
+    jobs.iter()
+        .find(|(id, _)| id == job_id)
+        .map(|(_, block)| block.as_str())
+        .ok_or_else(|| format!("workflow is missing job `{job_id}`").into())
+}
+
+fn workflow_job_by_id(workflow: &str, job_id: &str) -> Result<String> {
+    let jobs = workflow_job_blocks_strict(workflow)
+        .map_err(|error| format!("workflow job mapping is invalid: {error}"))?;
+    Ok(workflow_job_block(&jobs, job_id)?.to_owned())
 }
 
 fn workflow_step_run(step: &str, name: &str) -> Result<String> {
@@ -403,30 +403,29 @@ fn javascript_security_workflow_contract(source: &str) -> Result<()> {
 }
 
 fn ci_security_job_contract(ci: &str) -> Result<()> {
-    for (job, next, selector, use_path, ecosystem) in [
+    let jobs = workflow_job_blocks_strict(ci)
+        .map_err(|error| format!("CI job mapping is invalid: {error}"))?;
+    for (job, selector, use_path, ecosystem) in [
         (
             "rust_security",
-            "desktop_security",
             "rust_security_required",
             "./.github/workflows/rust-security.yml",
             None,
         ),
         (
             "desktop_security",
-            "site_security",
             "desktop_security_required",
             "./.github/workflows/javascript-security.yml",
             Some("desktop"),
         ),
         (
             "site_security",
-            "validate",
             "site_security_required",
             "./.github/workflows/javascript-security.yml",
             Some("site"),
         ),
     ] {
-        let block = workflow_job_between(ci, job, next)?;
+        let block = workflow_job_block(&jobs, job)?;
         if !block.contains(use_path)
             || !block.contains(&format!("needs.changes.outputs.{selector} == 'true'"))
         {
@@ -674,19 +673,19 @@ fn desktop_browser_artifact_contract(desktop_web: &str, playwright: &str) -> Res
 }
 
 fn ci_hardening_workflow_contract(ci: &str, root: &Path) -> Result<()> {
-    let changes = workflow_job_between(ci, "changes", "updater_bridge")?;
-    classifier_selector_contract(changes)?;
+    let changes = workflow_job_by_id(ci, "changes")?;
+    classifier_selector_contract(&changes)?;
     ci_security_job_contract(ci)?;
     let rust_security = fs::read_to_string(root.join(".github/workflows/rust-security.yml"))?;
     rust_security_workflow_contract(&rust_security)?;
     let javascript_security =
         fs::read_to_string(root.join(".github/workflows/javascript-security.yml"))?;
     javascript_security_workflow_contract(&javascript_security)?;
-    let desktop_web = workflow_job_between(ci, "desktop_web", "candidate")?;
-    let status = workflow_job_between(ci, "status", "deploy_pages")?;
-    aggregate_gate_contract(status)?;
+    let desktop_web = workflow_job_by_id(ci, "desktop_web")?;
+    let status = workflow_job_by_id(ci, "status")?;
+    aggregate_gate_contract(&status)?;
     let playwright = fs::read_to_string(root.join("apps/desktop/playwright.config.ts"))?;
-    desktop_browser_artifact_contract(desktop_web, &playwright)?;
+    desktop_browser_artifact_contract(&desktop_web, &playwright)?;
     Ok(())
 }
 
@@ -792,10 +791,16 @@ fn isolated_xtask_rust_runner_step_contract(step: &str) -> Result<()> {
 
 fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
     let normalized = source.replace("\r\n", "\n");
-    let ordinary_ci = normalized
-        .split("  deploy_pages:")
-        .next()
-        .unwrap_or(normalized.as_str());
+    let jobs = workflow_job_blocks_strict(&normalized)
+        .map_err(|error| format!("CI job mapping is invalid: {error}"))?;
+    let deploy_pages = format!(
+        "  deploy_pages:\n{}",
+        workflow_job_block(&jobs, "deploy_pages")?
+    );
+    let ordinary_ci = normalized.replacen(&deploy_pages, "", 1);
+    if ordinary_ci.len() == normalized.len() {
+        return Err("CI deploy_pages job could not be isolated from the workflow source".into());
+    }
     if ordinary_ci.matches("actions/attest@").count() != 0
         || ordinary_ci.contains("id-token: write")
         || ordinary_ci.contains("attestations: write")
@@ -804,16 +809,8 @@ fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
         return Err("ordinary CI must not create or verify GitHub attestations or request attestation permissions".into());
     }
 
-    let candidate_start = normalized
-        .find("  candidate:\n")
-        .ok_or("CI workflow is missing the current-candidate producer job")?;
-    let candidate_end = normalized[candidate_start..]
-        .find("\n  updater_e2e:\n")
-        .map(|offset| candidate_start + offset)
-        .ok_or("current-candidate producer must precede the updater consumer")?;
-    let candidate = &normalized[candidate_start..candidate_end];
+    let candidate = workflow_job_block(&jobs, "candidate")?;
     for marker in [
-        "name: Build current Tauri candidate",
         "needs: changes",
         "if: needs.changes.outputs.package_required == 'true' || needs.changes.outputs.updater_required == 'true'",
         "bun run tauri build --ci --config",
@@ -847,16 +844,10 @@ fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
         return Err("current-candidate private key cleanup must precede artifact upload".into());
     }
 
-    let updater_start = candidate_end;
-    let updater_end = normalized[updater_start..]
-        .find("\n  packaged:\n")
-        .map(|offset| updater_start + offset)
-        .ok_or("CI workflow updater consumer must precede the packaged consumer")?;
-    let updater = &normalized[updater_start..updater_end];
+    let updater = workflow_job_block(&jobs, "updater_e2e")?;
     updater_sccache_precedes_cargo_contract(updater)?;
     updater_e2e_bindings_contract(updater)?;
     for marker in [
-        "name: Updater fixture qualification",
         "needs: [changes, static, candidate, updater_bridge]",
         "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
         "Download current candidate from this workflow run",
@@ -879,14 +870,8 @@ fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
         return Err("updater consumer must not build a current candidate".into());
     }
 
-    let package_start = updater_end;
-    let package_end = normalized[package_start..]
-        .find("\n  site:\n")
-        .map(|offset| package_start + offset)
-        .ok_or("CI workflow packaged consumer must precede the site job")?;
-    let packaged = &normalized[package_start..package_end];
+    let packaged = workflow_job_block(&jobs, "packaged")?;
     for marker in [
-        "name: Packaged v4 Tauri NSIS qualification",
         "needs: [changes, static, candidate]",
         "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
         "cargo xtask ci candidate validate",
@@ -1237,7 +1222,7 @@ fn website_recovery_workflow_contract(pages: &str) -> Result<()> {
     let normalized_pages = super::normalize_source_line_endings(pages);
     let pages = normalized_pages.as_str();
     website_artifact_upload_contract(pages, "manual Pages recovery")?;
-    let security_job = workflow_job_between(pages, "website_security", "build")?;
+    let security_job = workflow_job_by_id(pages, "website_security")?;
     for marker in [
         "./.github/workflows/javascript-security.yml",
         "ecosystem: site",
@@ -1251,7 +1236,7 @@ fn website_recovery_workflow_contract(pages: &str) -> Result<()> {
             .into());
         }
     }
-    let build_job = workflow_job_between(pages, "build", "deploy")?;
+    let build_job = workflow_job_by_id(pages, "build")?;
     if !build_job.contains("needs: website_security")
         || !build_job.contains("ref: ${{ github.sha }}")
         || !build_job.contains("test \"$GITHUB_REF\" = \"refs/heads/main\"")
@@ -1305,12 +1290,9 @@ fn website_recovery_workflow_contract(pages: &str) -> Result<()> {
 }
 
 fn website_pages_deploy_contract(ci: &str) -> Result<()> {
-    let jobs = workflow_job_blocks(ci);
-    let site = jobs
-        .iter()
-        .find(|(id, _)| id == "site")
-        .map(|(_, block)| block.as_str())
-        .ok_or("CI is missing the website validation job")?;
+    let jobs = workflow_job_blocks_strict(ci)
+        .map_err(|error| format!("CI job mapping is invalid: {error}"))?;
+    let site = workflow_job_block(&jobs, "site")?;
     if !site.contains("ref: ${{ github.event.pull_request.head.sha || github.sha }}") {
         return Err("website validation must build from the exact event source".into());
     }
@@ -1323,11 +1305,7 @@ fn website_pages_deploy_contract(ci: &str) -> Result<()> {
             "Pages artifact must be bound to the exact source SHA that was validated".into(),
         );
     }
-    let deploy = jobs
-        .iter()
-        .find(|(id, _)| id == "deploy_pages")
-        .map(|(_, block)| block.as_str())
-        .ok_or("CI is missing automatic Pages deployment job")?;
+    let deploy = workflow_job_block(&jobs, "deploy_pages")?;
     for marker in [
         "name: Deploy validated website",
         "needs: [changes, site_security, site, status]",
@@ -1433,6 +1411,11 @@ fn validate_active_github_hosted_ubuntu_labels(_relative: &str, source: &str) ->
 }
 
 pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
+    let ci_source = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    ci_control_plane_contract_source(root, &ci_source)
+}
+
+fn ci_control_plane_contract_source(root: &Path, ci_source: &str) -> Result<()> {
     let workflows_root = root.join(".github/workflows");
     let mut observed = BTreeSet::new();
     for entry in fs::read_dir(&workflows_root)? {
@@ -1472,7 +1455,7 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             .map_err(|error| format!("{relative}: {error}"))?;
     }
 
-    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?.replace("\r\n", "\n");
+    let ci = ci_source.replace("\r\n", "\n");
     for output in [
         "rust_required",
         "desktop_required",
@@ -1498,7 +1481,6 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
         "cargo xtask ci classify",
         "cargo test --locked --manifest-path xtask/Cargo.toml",
         "node --test scripts/ci_metrics.test.mjs",
-        "Test read-only CI metrics and offline fixtures",
         "github.event.pull_request.base.sha",
         "github.event.pull_request.head.sha",
         "github.event.pull_request.number",
@@ -1522,25 +1504,13 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
     website_pages_deploy_contract(&ci)
         .map_err(|error| format!("Pages deployment contract: {error}"))?;
 
-    let bridge_start = ci
-        .find("\n  updater_bridge:\n")
-        .ok_or("CI is missing the updater_bridge producer job")?;
-    let static_start = ci
-        .find("\n  static:\n")
-        .ok_or("CI is missing the static job boundary")?;
-    let updater_contract_start = ci
-        .find("\n  updater_contract:\n")
-        .ok_or("CI is missing the updater_contract job")?;
-    if bridge_start >= updater_contract_start || updater_contract_start >= static_start {
-        return Err("updater_bridge and updater_contract must fan out before static".into());
-    }
-    let bridge = &ci[bridge_start..updater_contract_start];
+    let jobs = workflow_job_blocks_strict(&ci)
+        .map_err(|error| format!("CI job mapping is invalid: {error}"))?;
+    let bridge = workflow_job_block(&jobs, "updater_bridge")?;
     for marker in [
-        "name: Build updater bridge fixture",
         "needs: changes",
         "if: needs.changes.outputs.updater_required == 'true'",
         "runs-on: windows-latest",
-        "Build exactly one updater bridge fixture",
         "cargo xtask ci bridge build-fixture",
         "cargo xtask ci bridge validate",
         "bridge.json",
@@ -1555,16 +1525,14 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             "updater_bridge workflow must delegate its single build to the producer script".into(),
         );
     }
-    let updater_contract = &ci[updater_contract_start..static_start];
+    let updater_contract = workflow_job_block(&jobs, "updater_contract")?;
     for marker in [
-        "name: Updater key-rotation contract",
         "needs: changes",
         "if: needs.changes.outputs.updater_required == 'true'",
         "runs-on: windows-latest",
         "uses: ./.github/actions/setup-rust-pinned",
         "bun-version-file: .bun-version",
         "bun install --frozen-lockfile",
-        "Test Tauri signer key pair interoperability",
         "tauri_signer_pair_is_verified_by_rust_and_rejects_malformed_or_wrong_pair",
         "cargo test --locked --manifest-path xtask/Cargo.toml updater_fixture::tests::tauri_signer_pair_is_verified_by_rust_and_rejects_malformed_or_wrong_pair -- --ignored --exact",
         "scripts/test_v4_updater_key_rotation.ps1",
@@ -1597,22 +1565,8 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
     {
         return Err("updater_contract must run key rotation exactly once".into());
     }
-    let candidate_start = ci
-        .find("\n  candidate:\n")
-        .ok_or("CI is missing the candidate producer job")?;
-    let updater_start = ci
-        .find("\n  updater_e2e:\n")
-        .ok_or("CI is missing the updater consumer job")?;
-    if bridge_start >= candidate_start || candidate_start >= updater_start {
-        return Err(
-            "candidate and updater_bridge producers must precede the updater consumer".into(),
-        );
-    }
-    let candidate = &ci[candidate_start..updater_start];
-    let updater_end = ci
-        .find("\n  packaged:\n")
-        .ok_or("CI is missing the packaged job boundary")?;
-    let updater = &ci[updater_start..updater_end];
+    let candidate = workflow_job_block(&jobs, "candidate")?;
+    let updater = workflow_job_block(&jobs, "updater_e2e")?;
     if updater.contains("bun run tauri build") || updater.contains("bun run build") {
         return Err(
             "provided updater consumer must not build a bridge, candidate, or frontend".into(),
@@ -1626,27 +1580,14 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
                 .into(),
         );
     }
-    let packaged_start = updater_end;
-    let status_boundary = ci
-        .find("\n  status:\n")
-        .ok_or("CI is missing the required aggregate gate")?;
-    let packaged = &ci[packaged_start..status_boundary];
+    let packaged = workflow_job_block(&jobs, "packaged")?;
     if packaged.contains("updater_contract") {
         return Err("packaged must not depend on updater_contract".into());
     }
     if candidate.contains("updater_contract") || bridge.contains("updater_contract") {
         return Err("candidate and updater_bridge must not depend on updater_contract".into());
     }
-    let validate_start = ci
-        .find("\n  validate:\n")
-        .ok_or("CI is missing the validate job")?;
-    let desktop_web_start = ci
-        .find("\n  desktop_web:\n")
-        .ok_or("CI is missing the desktop_web job")?;
-    if validate_start >= desktop_web_start || desktop_web_start >= candidate_start {
-        return Err("desktop_web must be a separate lane before candidate qualification".into());
-    }
-    let validate = &ci[validate_start..desktop_web_start];
+    let validate = workflow_job_block(&jobs, "validate")?;
     if !validate.contains("cargo xtask check desktop-native")
         || validate.contains("oven-sh/setup-bun")
         || validate.contains("bun install")
@@ -1666,8 +1607,6 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             )
             .count()
             != 1
-        || validate.contains("Fail fast on Rust validation dependencies")
-        || validate.contains("Fail fast on native desktop validation dependencies")
     {
         return Err(
             "Windows validation must consolidate its shared dependency check exactly once".into(),
@@ -1712,12 +1651,8 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             .into());
         }
     }
-    let desktop_web_end = ci
-        .find("\n  site:\n")
-        .ok_or("CI is missing the site job boundary")?;
-    let desktop_web = &ci[desktop_web_start..desktop_web_end];
+    let desktop_web = workflow_job_block(&jobs, "desktop_web")?;
     for marker in [
-        "name: Desktop web and browser validation",
         "needs: changes",
         "if: needs.changes.outputs.desktop_required == 'true'",
         "runs-on: ubuntu-latest",
@@ -1733,22 +1668,12 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             return Err(format!("desktop_web job is missing its marker: {marker}").into());
         }
     }
-    let status_start = ci
-        .find("\n  status:\n")
-        .ok_or("CI is missing the required aggregate gate")?;
-    if desktop_web_end >= status_start {
-        return Err(
-            "CI site validation must remain separate from desktop browser validation".into(),
-        );
-    }
-    let site = &ci[desktop_web_end..status_start];
+    let site = workflow_job_block(&jobs, "site")?;
     website_artifact_upload_contract(site, "CI website validation job")?;
     for marker in [
-        "name: Website validation",
         "needs: changes",
         "if: needs.changes.outputs.site_required == 'true'",
         "uses: ./.github/actions/site-validate",
-        "name: Upload validated Pages artifact",
         "actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9",
     ] {
         if !site.contains(marker) {

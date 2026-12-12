@@ -11,6 +11,9 @@ Use the actual source, direct tests and configuration at the checkout's revision
 records are provenance rather than current qualification. Update the owning
 contract with behavior changes, not a second instruction or summary layer.
 
+Follow the root guide for implementation choices and test selection; this file
+covers contributor workflow, toolchains, and evidence.
+
 Prefer names that describe current responsibility. Old phase, sprint and
 work-order labels are historical; retain real version/schema identifiers and
 immutable external identifiers with live consumers. Migrate callers and remove
@@ -56,12 +59,10 @@ product/development toolchains.
 
 1. Branch from main or use the authorized existing branch; an issue or
    intermediate handoff is useful for material decisions, not required ceremony.
-2. Iterate with focused tests and relevant format/lint. Demonstrate the
+2. Iterate with focused tests and relevant format/lint. Apply the root guide's
+   T1–T5 when selecting a test layer or replacing a proof. Demonstrate the
    production path for production behavior claims; explicitly bound simulation,
    browser and native evidence. See [playback verification](docs/playback-verification.md).
-   Keep tests tied to live behavior, compatibility, explicit invariants, or
-   actionable failures; use an independent expected result and the smallest
-   layer that exercises the contract.
 3. Run pinned local checks that cover the changed source and verify required
    hosted CI at the exact PR HEAD before claiming merge readiness. `check all`
    covers local static, Rust, and desktop groups; hosted security, platform,
@@ -79,10 +80,8 @@ product/development toolchains.
 6. Keep secrets and `.env` out of commits. Never bypass required CI or weaken
    security/release checks. Changes to assertions, goldens, skips and tolerances
    require independent behavioral justification. Turn repeatable failures into
-   regression tests or improvements to the owning tool. Remove replaced tests,
-   fixtures, callers, registrations, documentation and exceptions together;
-   retain a live assertion only when it protects a distinct contract or lacks
-   equivalent independent proof.
+   regression tests or improvements to the owning tool. Apply root guide T4
+   when retiring a mechanism.
 
 ## Commits and license
 

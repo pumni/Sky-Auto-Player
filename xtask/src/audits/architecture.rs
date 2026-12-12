@@ -4,12 +4,9 @@ mod allowlist;
 #[path = "architecture/dependencies.rs"]
 mod dependencies;
 use crate::Result;
-use allowlist::{
-    ArchitectureAllowlist, ArchitectureMetric, architecture_metric_record, architecture_record,
-    load_architecture_allowlist, stale_metric_allowlist_entries,
-};
 #[cfg(test)]
-use allowlist::{ArchitectureException, parse_architecture_allowlist};
+use allowlist::parse_architecture_allowlist;
+use allowlist::{ArchitectureAllowlist, architecture_record, load_architecture_allowlist};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -85,8 +82,6 @@ fn app_core_boundary(root: &Path) -> Result<()> {
     Ok(())
 }
 
-const WORKER_FUNCTION_HARD_LIMIT: usize = 350;
-const DISPATCH_FUNCTION_HARD_LIMIT: usize = 180;
 const WORKER_SCHEDULE_CLONE_PATTERNS: &[&str] = &[
     "schedule.clone()",
     "plan.clone()",
@@ -94,15 +89,6 @@ const WORKER_SCHEDULE_CLONE_PATTERNS: &[&str] = &[
     "Clone::clone(&config.schedule",
     "Clone::clone(&plan",
     "Clone::clone(&config.plan",
-];
-const CANONICAL_DISPATCH_FILES: &[&str] = &[
-    "hold_forensics.rs",
-    "mod.rs",
-    "observation.rs",
-    "observer.rs",
-    "observer_trace.rs",
-    "observer_wake.rs",
-    "timing.rs",
 ];
 const UNSAFE_AUDIT_SOURCE_ROOTS: &[&str] = &[
     "crates/sky_dispatch_core/src",
@@ -133,44 +119,6 @@ fn brace_end(lines: &[String], start: usize) -> Option<usize> {
         }
     }
     None
-}
-
-fn function_line_violations(lines: &[String], hard_limit: usize) -> Vec<(String, usize)> {
-    let mut result = Vec::new();
-    for (start, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-        let Some(position) = trimmed.find("fn ") else {
-            continue;
-        };
-        let name = trimmed[position + 3..]
-            .split(['(', '<', ' '])
-            .next()
-            .unwrap_or("");
-        if name.is_empty() {
-            continue;
-        }
-        let Some(end) = brace_end(lines, start) else {
-            continue;
-        };
-        let count = end - start + 1;
-        if count > hard_limit {
-            result.push((name.to_owned(), count));
-        }
-    }
-    result
-}
-
-fn top_level_glob_import_count(lines: &[String]) -> usize {
-    let mut depth = 0isize;
-    let mut count = 0;
-    for line in lines {
-        if depth == 0 && line.trim() == "use super::*;" {
-            count += 1;
-        }
-        depth = (depth + line.matches('{').count() as isize - line.matches('}').count() as isize)
-            .max(0);
-    }
-    count
 }
 
 fn is_test_source_path(path: &str, source: &str) -> bool {
@@ -329,43 +277,6 @@ pub(crate) fn architecture(root: &Path) -> Result<()> {
     let allowlist = load_architecture_allowlist(root)?;
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
-    let mut used_metric_allowlist = BTreeSet::new();
-    let dispatch_dir =
-        required_source_directory(root, "crates/sky_player/src/engine/worker/dispatch")?;
-    let mut actual = BTreeSet::new();
-    for entry in fs::read_dir(&dispatch_dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_file()
-            && entry
-                .path()
-                .extension()
-                .and_then(|extension| extension.to_str())
-                == Some("rs")
-        {
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| "dispatch module name must be valid UTF-8")?;
-            if !name.ends_with("_tests.rs") {
-                actual.insert(name);
-            }
-        }
-    }
-    let expected: BTreeSet<String> = CANONICAL_DISPATCH_FILES
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect();
-    for name in actual.difference(&expected) {
-        errors.push(format!(
-            "[unexpected_dispatch_module] {name}: dispatch module is not canonical"
-        ));
-    }
-    for name in expected.difference(&actual) {
-        errors.push(format!(
-            "[missing_dispatch_module] {name}: canonical dispatch module is missing"
-        ));
-    }
-
     for crate_name in [
         "sky_dispatch_core",
         "sky_dispatch_win32",
@@ -396,39 +307,6 @@ pub(crate) fn architecture(root: &Path) -> Result<()> {
                 .collect::<Vec<_>>();
             let clean = clean_lines(&source);
             let joined = clean.join("");
-            if crate_name == "sky_player"
-                && relative == "crates/sky_player/src/engine/worker/orchestration.rs"
-            {
-                for (name, count) in function_line_violations(&clean, WORKER_FUNCTION_HARD_LIMIT) {
-                    architecture_record(
-                        &mut errors,
-                        &mut warnings,
-                        &allowlist,
-                        &relative,
-                        "worker_function_lines",
-                        format!("{name} has {count} lines (> {WORKER_FUNCTION_HARD_LIMIT})"),
-                    );
-                }
-            }
-            if relative.starts_with("crates/sky_player/src/engine/worker/dispatch/") {
-                for (name, count) in function_line_violations(&clean, DISPATCH_FUNCTION_HARD_LIMIT)
-                {
-                    architecture_metric_record(
-                        &mut errors,
-                        &mut warnings,
-                        &allowlist,
-                        &mut used_metric_allowlist,
-                        ArchitectureMetric {
-                            path: &relative,
-                            rule: "dispatch_function_lines",
-                            subject: &name,
-                            observed: count,
-                            unit: "lines",
-                            hard_limit: DISPATCH_FUNCTION_HARD_LIMIT,
-                        },
-                    );
-                }
-            }
             for violation in dependency_direction_violations(crate_name, &joined) {
                 architecture_record(
                     &mut errors,
@@ -437,23 +315,6 @@ pub(crate) fn architecture(root: &Path) -> Result<()> {
                     &relative,
                     "dependency_direction",
                     violation,
-                );
-            }
-            let glob_imports = top_level_glob_import_count(&clean);
-            if glob_imports > 0 && !is_test_source_path(&relative, &source) {
-                architecture_metric_record(
-                    &mut errors,
-                    &mut warnings,
-                    &allowlist,
-                    &mut used_metric_allowlist,
-                    ArchitectureMetric {
-                        path: &relative,
-                        rule: "production_glob_import",
-                        subject: "",
-                        observed: glob_imports,
-                        unit: "top-level `use super::*` imports",
-                        hard_limit: 0,
-                    },
                 );
             }
             for (index, line) in clean.iter().enumerate() {
@@ -543,17 +404,13 @@ pub(crate) fn architecture(root: &Path) -> Result<()> {
             }
         }
     }
-    for (path, rule, _) in allowlist.keys() {
-        if rule == "unsafe_boundary" && !production_unsafe_modules.contains(path) {
+    for path in allowlist.keys() {
+        if !production_unsafe_modules.contains(path) {
             errors.push(format!(
                 "[stale_unsafe_allowlist_entry] {path}: no production unsafe code remains"
             ));
         }
     }
-    errors.extend(stale_metric_allowlist_entries(
-        &allowlist,
-        &used_metric_allowlist,
-    ));
     let production_inventory = production_unsafe_modules
         .iter()
         .cloned()

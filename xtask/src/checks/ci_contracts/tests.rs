@@ -120,13 +120,27 @@ fn run_bash(
         .expect("Bash must be available when the behavior fixture is run")
 }
 
-fn workflow_shell(root: &Path, job: &str, next_job: &str, step_name: &str) -> String {
+fn workflow_shell(root: &Path, job_id: &str, step_name: &str) -> String {
     let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .expect("CI workflow fixture must exist")
         .replace("\r\n", "\n");
-    let job = workflow_job_between(&ci, job, next_job).expect("workflow job boundary");
-    let step = workflow_named_step(job, step_name).expect("workflow step");
+    let job = workflow_job_by_id(&ci, job_id).expect("workflow job");
+    let step = workflow_named_step(&job, step_name).expect("workflow step");
     workflow_step_run(step, step_name).expect("workflow inline Bash guard")
+}
+
+fn reverse_workflow_job_blocks(workflow: &str) -> String {
+    let normalized = workflow.replace("\r\n", "\n");
+    let (prefix, _) = normalized
+        .split_once("\njobs:\n")
+        .expect("workflow fixture has a jobs mapping");
+    let jobs = workflow_job_blocks_strict(&normalized).expect("workflow jobs are well formed");
+    let reversed = jobs
+        .into_iter()
+        .rev()
+        .map(|(id, block)| format!("  {id}:\n{block}"))
+        .collect::<String>();
+    format!("{prefix}\njobs:\n{reversed}")
 }
 
 fn workflow_file_shell(root: &Path, relative: &str, step_name: &str) -> String {
@@ -244,6 +258,66 @@ fn updater_bridge_feature_contract_requires_candidate_feature_set() {
 }
 
 #[test]
+fn ci_control_plane_uses_job_ids_and_rejects_a_missing_scoped_proof() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let source = fs::read_to_string(root.join(".github/workflows/ci.yml"))
+        .expect("CI workflow fixture must exist");
+    let reordered = reverse_workflow_job_blocks(&source);
+    assert_ne!(reordered, source);
+    ci_control_plane_contract_source(&root, &reordered)
+        .expect("valid workflow job declaration order must not affect the contract");
+    packaged_ci_build_once_contract_source(&reordered)
+        .expect("candidate, updater, and packaged contracts must follow job IDs");
+
+    let permissions_after_jobs = reordered.replacen("permissions:\n  contents: read\n", "", 1)
+        + "\npermissions:\n  contents: read\n";
+    assert_ne!(permissions_after_jobs, reordered);
+    packaged_ci_build_once_contract_source(&permissions_after_jobs)
+        .expect("ordinary CI must retain and accept root permissions after jobs");
+
+    let missing_candidate_creation = reordered.replace(
+        "cargo xtask ci candidate create",
+        "cargo xtask ci candidate inspect",
+    );
+    assert_ne!(missing_candidate_creation, reordered);
+    let error = packaged_ci_build_once_contract_source(&missing_candidate_creation)
+        .expect_err("the candidate producer must retain its source-bound creation command");
+    assert!(
+        error
+            .to_string()
+            .contains("current-candidate producer is missing its required marker: cargo xtask ci candidate create"),
+        "unexpected diagnostic: {error}"
+    );
+
+    let widened_permissions = permissions_after_jobs.replacen(
+        "permissions:\n  contents: read\n",
+        "permissions:\n  contents: read\n  attestations: write\n",
+        1,
+    );
+    assert_ne!(widened_permissions, permissions_after_jobs);
+    assert!(
+        packaged_ci_build_once_contract_source(&widened_permissions)
+            .expect_err("ordinary CI attestation permissions must remain forbidden")
+            .to_string()
+            .contains("ordinary CI must not create or verify GitHub attestations")
+    );
+
+    let missing_bridge_validation = reordered.replace(
+        "cargo xtask ci bridge validate",
+        "cargo xtask ci bridge inspect",
+    );
+    assert_ne!(missing_bridge_validation, reordered);
+    let error = ci_control_plane_contract_source(&root, &missing_bridge_validation)
+        .expect_err("the updater bridge must retain its validating command");
+    assert!(
+        error.to_string().contains(
+            "updater_bridge producer is missing its marker: cargo xtask ci bridge validate"
+        ),
+        "unexpected diagnostic: {error}"
+    );
+}
+
+#[test]
 fn process_tree_boundary_contract_normalizes_line_endings_and_keeps_negative_checks() {
     let lf = "#[cfg(not(windows))]\n    pub fn terminate() {}\nWindows process-tree termination is unavailable\n";
     let crlf = lf.replace('\n', "\r\n");
@@ -339,11 +413,14 @@ fn packaged_ci_build_once_contract_accepts_locked_workflow() {
 #[test]
 fn packaged_ci_contract_requires_the_isolated_fixture_job() {
     let source = r#"
+name: CI
+on:
+  push:
+    branches: [main]
+jobs:
   candidate:
-    name: Build current Tauri candidate
     needs: changes
   packaged:
-    name: Packaged v4 Tauri NSIS qualification
     needs: [changes, static, candidate]
 "#;
     assert!(packaged_ci_contract_source(source).is_err());
@@ -702,12 +779,7 @@ fn classifier_bash_guard_rejects_missing_empty_uppercase_and_malformed_raw_selec
         return;
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let script = workflow_shell(
-        &root,
-        "changes",
-        "updater_bridge",
-        "Validate classifier selector outputs",
-    );
+    let script = workflow_shell(&root, "changes", "Validate classifier selector outputs");
     let valid = classifier_environment();
     let valid_output = run_bash(&script, &valid, CLASSIFIER_SELECTOR_ENV);
     assert!(
@@ -762,12 +834,7 @@ fn aggregate_bash_guard_requires_exact_selectors_and_job_results() {
         return;
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let script = workflow_shell(
-        &root,
-        "status",
-        "deploy_pages",
-        "Require relevant gates to pass",
-    );
+    let script = workflow_shell(&root, "status", "Require relevant gates to pass");
     let mut base = aggregate_environment();
     let baseline = run_bash(
         &script,

@@ -8,13 +8,13 @@ changed behavior; follow its source/test references only as needed.
 | Module ownership, IPC/native boundaries | [Architecture](architecture.md) |
 | Native scheduling, admission, timing, cleanup, retirement | [Playback engine](playback-engine.md) |
 | Windows tests, timing evidence and authorization | [Playback verification](playback-verification.md) |
-| Native input engine closeout evidence | [Dispatch 05](evidence/lean-native-input-engine/Dispatch05.md), [Dispatch 06](evidence/lean-native-input-engine/Dispatch06.md), [Dispatch 07](evidence/lean-native-input-engine/Dispatch07.md) |
+| Native input engine closeout evidence | [Immutable archive links](HISTORY.md#lean-native-input-engine-evidence-archive); current requirements remain in [Playback verification](playback-verification.md) |
 | Desktop behavior, layout and preparation UI | [Workbench](desktop-workbench.md) |
 | Desktop frontend stack and type boundary | [Type boundary](desktop-type-boundary.md) |
 | App commands, browser runners and worktree isolation | [JavaScript tooling](desktop-tooling.md) |
 | Visual UI work | [Visual reference](ui/README.md) (check capture SHA) |
 | Library identity and membership | [Library V1](library-v1-contract.md) |
-| Built-in songs and provenance | [Manifest](../builtin-songs/manifest.json), [curation](song-curation/README.md) |
+| Built-in songs and provenance | [Manifest](../builtin-songs/manifest.json), [audit and candidate review](library-v1-contract.md#song-audit-and-candidate-review) |
 | Sheet parsing, source compatibility | [Source decoding](song-source-decoding.md) |
 | Pitch mapping, tempo, schedule and risk | [Song planning](song-planning.md) |
 | Security and forbidden capabilities | [Security policy](../SECURITY.md) |

@@ -66,15 +66,15 @@ const desktopTreeSha = git(['rev-parse', 'HEAD:apps/desktop']);
 const dirty = git([
   'status',
   '--porcelain',
-  '--untracked-files=no',
+  '--untracked-files=normal',
   '--',
-  'apps/desktop/src',
-  'apps/desktop/tests',
-  'rust',
+  'apps/desktop',
+  'scripts/process-session.mjs',
+  '.bun-version',
 ]);
 if (dirty)
   throw new Error(
-    'UI source/tests are dirty. Commit changes before refreshing the canonical UI capture.',
+    'Desktop source/build/test inputs are dirty. Commit changes before refreshing the canonical UI capture.',
   );
 
 await rm(captureDir, { recursive: true, force: true });

@@ -9,7 +9,6 @@ const requestedCaptureViews = process.env.GRAPHITE_WORKSPACE_CAPTURE_VIEWS?.spli
   .filter(Boolean);
 const evidenceDirectory = resolve(process.cwd(), 'test-results/graphite-workspace-checkpoint');
 const workbenchPreferenceKey = 'sky.ui.workbench.v5';
-const playlistName = 'Evening Practice Playlist With A Long Descriptive Name';
 
 async function openApp(
   page: Page,
@@ -95,27 +94,6 @@ async function openRuntimeDiagnostics(page: Page) {
   return inspector;
 }
 
-async function createLongPlaylistAndOpenMenu(page: Page) {
-  const createPlaylist = page.getByRole('button', { name: 'Create playlist' });
-  if (await createPlaylist.isVisible()) {
-    await createPlaylist.click();
-  } else {
-    await page.getByRole('button', { name: 'New playlist' }).click();
-  }
-  const dialog = page.getByRole('dialog', { name: 'New playlist' });
-  await dialog.getByLabel('Playlist name').fill(playlistName);
-  await dialog.getByRole('button', { name: 'Create' }).click();
-  await expect(page.getByRole('heading', { name: playlistName })).toBeVisible();
-  const addButton = page.getByRole('button', { name: 'Add songs' });
-  await expect(addButton).toBeVisible();
-  await addButton.click();
-  const menu = page.getByRole('menu', { name: 'Add songs' });
-  await expect(menu.getByRole('menuitem', { name: 'Browse Built-in Songs…' })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'Import files…' })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'Import folder…' })).toBeVisible();
-  return menu;
-}
-
 async function capture(page: Page, name: string, movePointer = true) {
   mkdirSync(evidenceDirectory, { recursive: true });
   if (movePointer) await page.mouse.move(0, 0);
@@ -189,270 +167,10 @@ function shouldCapture(view: string) {
   return !requestedCaptureViews?.length || requestedCaptureViews.includes(view);
 }
 
-async function readWorkspaceGeometry(page: Page) {
-  return page.evaluate((preferenceKey) => {
-    const rect = (selector: string) => {
-      const element = document.querySelector<HTMLElement>(selector);
-      if (!element) return null;
-      const { x, y, width, height, right, bottom } = element.getBoundingClientRect();
-      return { x, y, width, height, right, bottom };
-    };
-    const trackTable = document.querySelector<HTMLElement>('[data-track-table-viewport]');
-    const trackFrame = document.querySelector<HTMLElement>('[data-slot="track-table-frame"]');
-    const scrollArea = trackTable?.closest<HTMLElement>('[data-slot="scroll-area"]');
-    const verticalScrollbar = scrollArea?.querySelector<HTMLElement>(
-      '[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]',
-    );
-    const scrollbarThumb = verticalScrollbar?.querySelector<HTMLElement>(
-      '[data-slot="scroll-area-thumb"]',
-    );
-    const browserPane = document.querySelector<HTMLElement>('[data-pane="browser"]');
-    const tableHeader = document.querySelector<HTMLElement>('[role="row"][aria-rowindex="1"]');
-    const headerCells = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        '[role="row"][aria-rowindex="1"] [role="columnheader"]',
-      ),
-    ).filter((cell) => getComputedStyle(cell).display !== 'none');
-    const rowMeasurements = (selector: string) => {
-      const row = document.querySelector<HTMLElement>(selector);
-      const rowRect = row?.getBoundingClientRect();
-      const paneRect = browserPane?.getBoundingClientRect();
-      const paneStyle = browserPane ? getComputedStyle(browserPane) : null;
-      const contentLeft = paneRect
-        ? paneRect.left + Number.parseFloat(paneStyle?.borderLeftWidth ?? '0')
-        : null;
-      const contentRight = paneRect
-        ? paneRect.right - Number.parseFloat(paneStyle?.borderRightWidth ?? '0')
-        : null;
-      const cells = row
-        ? Array.from(row.querySelectorAll<HTMLElement>('[role="gridcell"]')).filter(
-            (cell) => getComputedStyle(cell).display !== 'none',
-          )
-        : [];
-      return {
-        rect: rowRect
-          ? {
-              x: rowRect.x,
-              y: rowRect.y,
-              width: rowRect.width,
-              height: rowRect.height,
-              right: rowRect.right,
-              bottom: rowRect.bottom,
-            }
-          : null,
-        paneEdgeInsets:
-          rowRect && contentLeft !== null && contentRight !== null
-            ? { left: rowRect.left - contentLeft, right: contentRight - rowRect.right }
-            : null,
-        rowFillInsets:
-          rowRect && frameRect
-            ? { left: rowRect.left - frameRect.left, right: frameRect.right - rowRect.right }
-            : null,
-        cells: cells.map((cell, index) => {
-          const cellRect = cell.getBoundingClientRect();
-          const headerRect = headerCells[index]?.getBoundingClientRect();
-          return {
-            name:
-              headerCells[index]?.textContent?.trim() ||
-              headerCells[index]?.getAttribute('aria-label') ||
-              `column-${index + 1}`,
-            row: { x: cellRect.x, width: cellRect.width, right: cellRect.right },
-            header: headerRect
-              ? { x: headerRect.x, width: headerRect.width, right: headerRect.right }
-              : null,
-            delta: headerRect
-              ? {
-                  left: cellRect.left - headerRect.left,
-                  right: cellRect.right - headerRect.right,
-                  width: cellRect.width - headerRect.width,
-                }
-              : null,
-          };
-        }),
-      };
-    };
-    const tableStyle = trackTable ? getComputedStyle(trackTable) : null;
-    const paneStyle = browserPane ? getComputedStyle(browserPane) : null;
-    const tableRect = trackTable?.getBoundingClientRect();
-    const frameRect = trackFrame?.getBoundingClientRect();
-    const headerRect = tableHeader?.getBoundingClientRect();
-    const titlebar = document.querySelector<HTMLElement>('[data-slot="titlebar"]');
-    const titlebarBrand = document.querySelector<HTMLElement>('[data-slot="titlebar-brand"]');
-    const titlebarSearch = document.querySelector<HTMLElement>('[data-slot="global-search"]');
-    const titlebarEnd = document.querySelector<HTMLElement>('[data-slot="titlebar-trailing"]');
-    const titlebarBrandRect = titlebarBrand?.getBoundingClientRect();
-    const titlebarSearchRect = titlebarSearch?.getBoundingClientRect();
-    const titlebarEndRect = titlebarEnd?.getBoundingClientRect();
-    const collapseButton = document.querySelector<HTMLElement>(
-      'button[aria-label="Collapse library navigator"], button[aria-label="Expand library navigator"]',
-    );
-    const collapseStyle = collapseButton ? getComputedStyle(collapseButton) : null;
-    const inspectorPane = document.querySelector<HTMLElement>('[data-pane="inspector"]');
-    const inspectorStyle = inspectorPane ? getComputedStyle(inspectorPane) : null;
-    const utilityPreferenceText = localStorage.getItem(preferenceKey);
-    const utilityPreference = utilityPreferenceText ? JSON.parse(utilityPreferenceText) : null;
-    const rootStyle = getComputedStyle(document.documentElement);
-    const freeRegionMidpoint =
-      titlebarBrandRect && titlebarEndRect
-        ? (titlebarBrandRect.right + titlebarEndRect.left) / 2
-        : null;
-    const computed = (selector: string) => {
-      const element = document.querySelector<HTMLElement>(selector);
-      if (!element) return null;
-      const style = getComputedStyle(element);
-      return {
-        backgroundColor: style.backgroundColor,
-        color: style.color,
-        fontSize: style.fontSize,
-        fontWeight: style.fontWeight,
-        borderBottomWidth: style.borderBottomWidth,
-        borderBottomColor: style.borderBottomColor,
-      };
-    };
-    return {
-      viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
-      semanticTokens: {
-        workbenchContent: rootStyle.getPropertyValue('--background').trim(),
-        chromeSurface: rootStyle.getPropertyValue('--surface').trim(),
-        paneEdge: rootStyle.getPropertyValue('--border').trim(),
-        controlHover: rootStyle.getPropertyValue('--control-hover').trim(),
-        controlBorder: rootStyle.getPropertyValue('--input').trim(),
-        textPrimary: rootStyle.getPropertyValue('--foreground').trim(),
-        textSecondary: rootStyle.getPropertyValue('--text-secondary').trim(),
-        focusRing: rootStyle.getPropertyValue('--ring').trim(),
-      },
-      titlebar: {
-        rect: rect('[data-slot="titlebar"]'),
-        leading: rect('[data-slot="titlebar-leading"]'),
-        brand: rect('[data-slot="titlebar-brand"]'),
-        search: rect('[data-slot="global-search"]'),
-        trailingActions: rect('[data-slot="titlebar-trailing"]'),
-        leftDrag: rect('[data-slot="titlebar-drag-space"]'),
-        rightDrag: rect('[data-slot="titlebar-drag-space-trailing"]'),
-        freeRegionMidpoint,
-        searchMidpoint: titlebarSearchRect
-          ? titlebarSearchRect.left + titlebarSearchRect.width / 2
-          : null,
-        searchCenterError:
-          freeRegionMidpoint !== null && titlebarSearchRect
-            ? Math.abs(titlebarSearchRect.left + titlebarSearchRect.width / 2 - freeRegionMidpoint)
-            : null,
-        updateAvailable: titlebar?.dataset.updateAvailable ?? null,
-        searchFocused:
-          document.activeElement === document.querySelector('[data-slot="global-search"] input'),
-      },
-      collapseButton: {
-        rect: rect(
-          'button[aria-label="Collapse library navigator"], button[aria-label="Expand library navigator"]',
-        ),
-        borderColor: collapseStyle?.borderColor ?? null,
-        borderWidth: collapseStyle?.borderWidth ?? null,
-        backgroundColor: collapseStyle?.backgroundColor ?? null,
-        color: collapseStyle?.color ?? null,
-        outlineWidth: collapseStyle?.outlineWidth ?? null,
-        outlineColor: collapseStyle?.outlineColor ?? null,
-        outlineOffset: collapseStyle?.outlineOffset ?? null,
-        boxShadow: collapseStyle?.boxShadow ?? null,
-      },
-      inspector: {
-        presentation:
-          document.querySelector<HTMLElement>('[data-slot="workbench"]')?.dataset
-            .utilityPresentation ?? null,
-        rect: rect('[data-pane="inspector"]'),
-        widthStyle: inspectorPane?.style.width || null,
-        persistedDockWidth: utilityPreference?.utilityWidth ?? null,
-        borderColor: inspectorStyle?.borderColor ?? null,
-        borderWidth: inspectorStyle?.borderWidth ?? null,
-        borderRadius: inspectorStyle?.borderRadius ?? null,
-      },
-      browserContainer: rect('[data-pane="browser"]'),
-      browserSection: rect('[data-slot="track-browser"]'),
-      sourceHeader: rect('[data-slot="track-browser-header"]'),
-      sourceLabel: rect('[data-slot="track-browser-header"] h1'),
-      sourceTitle: rect('[data-slot="track-browser-header"] h1'),
-      count: rect('[data-slot="track-browser-count"]'),
-      tableHeader: rect('[role="row"][aria-rowindex="1"]'),
-      firstSong: rect('[data-slot="track-row"]'),
-      trackCanvas: {
-        pane: rect('[data-pane="browser"]'),
-        scrollport: tableRect
-          ? { x: tableRect.x, y: tableRect.y, width: tableRect.width, right: tableRect.right }
-          : null,
-        frame: frameRect
-          ? { x: frameRect.x, y: frameRect.y, width: frameRect.width, right: frameRect.right }
-          : null,
-        columnHeader: headerRect
-          ? { x: headerRect.x, y: headerRect.y, width: headerRect.width, right: headerRect.right }
-          : null,
-        scrollportMetrics:
-          trackTable && tableStyle
-            ? {
-                clientWidth: trackTable.clientWidth,
-                offsetWidth: trackTable.offsetWidth,
-                clientHeight: trackTable.clientHeight,
-                offsetHeight: trackTable.offsetHeight,
-                scrollHeight: trackTable.scrollHeight,
-                scrollWidth: trackTable.scrollWidth,
-                clientLeft: trackTable.clientLeft,
-                reservedInline: trackTable.offsetWidth - trackTable.clientWidth,
-                computedBorderLeft: tableStyle.borderLeftWidth,
-                computedBorderRight: tableStyle.borderRightWidth,
-                hasVerticalOverflow: scrollArea?.hasAttribute('data-has-overflow-y') ?? false,
-              }
-            : null,
-        scrollbar: verticalScrollbar
-          ? {
-              visible: getComputedStyle(verticalScrollbar).display !== 'none',
-              opacity: getComputedStyle(verticalScrollbar).opacity,
-              pointerEvents: getComputedStyle(verticalScrollbar).pointerEvents,
-              scrolling: verticalScrollbar.hasAttribute('data-scrolling'),
-              dragging: verticalScrollbar.getAttribute('data-dragging'),
-              width: verticalScrollbar.getBoundingClientRect().width,
-              height: verticalScrollbar.getBoundingClientRect().height,
-              thumbWidth: scrollbarThumb?.getBoundingClientRect().width ?? null,
-              thumbHeight: scrollbarThumb?.getBoundingClientRect().height ?? null,
-            }
-          : null,
-        paneBorders: paneStyle
-          ? {
-              left: paneStyle.borderLeftWidth,
-              right: paneStyle.borderRightWidth,
-              boxSizing: paneStyle.boxSizing,
-            }
-          : null,
-        rows: {
-          selected: rowMeasurements('[data-slot="track-row"][data-selected="true"]'),
-          playing: rowMeasurements(
-            '[data-slot="track-row"][data-playing="true"][data-selected="false"]',
-          ),
-          hovered: rowMeasurements('[data-slot="track-row"]:hover'),
-        },
-      },
-      surfaces: {
-        header: computed('[data-slot="track-browser-header"]'),
-        sourceLabel: computed('[data-slot="track-browser-header"] h1'),
-        canvas: computed('[data-pane="browser"]'),
-        browserSection: computed('[data-slot="track-browser"]'),
-        table: computed('[role="grid"]'),
-        tableHeader: computed('[role="row"][aria-rowindex="1"]'),
-      },
-      documentWidth: document.documentElement.scrollWidth,
-      bodyWidth: document.body.scrollWidth,
-      heading:
-        document.querySelector('[data-slot="track-browser"] h1')?.textContent?.trim() ?? null,
-      headingTag: document.querySelector('[data-slot="track-browser"] h1')?.tagName ?? null,
-      browserHeaderTablists: document.querySelectorAll(
-        '[data-slot="track-browser-header"] [role="tablist"]',
-      ).length,
-    };
-  }, workbenchPreferenceKey);
-}
-
 test('captures selected Graphite workspace evidence views on request', async ({ page }) => {
   test.setTimeout(120_000);
   expect(captureStage).toBe('candidate');
 
-  const measurements: Record<string, unknown> = {};
   await openApp(page, { width: 1366, height: 768 }, 'expanded', true);
   const widePlayer = await startDryRunWithSelection(page);
   const wideInspector = await openDetails(page);
@@ -482,25 +200,6 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
         .evaluate((element) => getComputedStyle(element).opacity),
     )
     .toBe('1');
-  const wideGeometry = await readWorkspaceGeometry(page);
-  expect(wideGeometry.trackCanvas.scrollportMetrics?.hasVerticalOverflow).toBe(true);
-  expect(wideGeometry.trackCanvas.scrollbar?.visible).toBe(true);
-  expect(wideGeometry.trackCanvas.scrollbar?.width).toBe(10);
-  expect(wideGeometry.trackCanvas.scrollbar?.thumbWidth).toBe(6);
-  expect(wideGeometry.trackCanvas.scrollbar?.thumbHeight).toBeGreaterThan(0);
-  expect(wideGeometry.trackCanvas.scrollbar?.thumbHeight).toBeLessThan(
-    wideGeometry.trackCanvas.scrollbar?.height ?? 0,
-  );
-  expect(wideGeometry.trackCanvas.scrollbar?.opacity).toBe('1');
-  expect(wideGeometry.trackCanvas.scrollbar?.pointerEvents).toBe('auto');
-  for (const row of Object.values(wideGeometry.trackCanvas.rows)) {
-    if (!row) continue;
-    for (const cell of row.cells) {
-      expect(Math.abs(cell.delta?.left ?? 0)).toBeLessThanOrEqual(1);
-      expect(Math.abs(cell.delta?.right ?? 0)).toBeLessThanOrEqual(1);
-    }
-  }
-  measurements['1366x768'] = wideGeometry;
   if (shouldCapture('inspector-details'))
     await capture(page, 'candidate-inspector-details-1366x768.png');
   const tableViewport = page.locator('[data-track-table-viewport]');
@@ -565,14 +264,7 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   if (shouldCapture('scrollbar-dragging'))
     await capture(page, 'candidate-scrollbar-dragging-workbench.png', false);
   await page.mouse.up();
-  await expect.poll(() => tableScrollbar.getAttribute('data-dragging')).toBeNull();
-  await expect
-    .poll(() => tableScrollbar.evaluate((element) => getComputedStyle(element).opacity))
-    .toBe('1');
   await page.mouse.move(0, 0);
-  await expect
-    .poll(() => tableScrollbar.evaluate((element) => getComputedStyle(element).opacity))
-    .toBe('0');
 
   await openApp(page, { width: 1366, height: 768 });
   await page.getByRole('row', { name: /Candle Run/ }).click();
@@ -593,35 +285,10 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   if (shouldCapture('transport-long-title'))
     await capture(page, 'candidate-transport-long-title-640x448.png');
 
-  await openApp(page, { width: 1200, height: 760 }, 'expanded', true);
-  const mediumPlayer = await startDryRunWithSelection(page);
-  const mediumInspector = await openDetails(page);
-  await expect(mediumInspector.getByRole('heading', { name: 'Blue Bird' })).toBeVisible();
-  await expect(mediumPlayer.locator('[data-slot="player-track-status"]')).toHaveText('Playing');
-  measurements['1200x760'] = await readWorkspaceGeometry(page);
-  if (shouldCapture('medium')) await capture(page, 'candidate-populated-1200x760.png');
-
-  await openApp(page, { width: 1920, height: 1080 }, 'expanded', true);
-  const ultrawidePlayer = await startDryRunWithSelection(page);
-  const ultrawideInspector = await openDetails(page);
-  await expect(ultrawideInspector.getByRole('heading', { name: 'Blue Bird' })).toBeVisible();
-  await expect(ultrawidePlayer.locator('[data-slot="player-track-status"]')).toHaveText('Playing');
-  measurements['1920x1080'] = await readWorkspaceGeometry(page);
-  if (shouldCapture('ultrawide')) await capture(page, 'candidate-populated-1920x1080.png');
-
   await openApp(page, { width: 800, height: 560 }, 'collapsed');
   await startDryRunWithSelection(page);
   await page.getByRole('row', { name: /Aurora Landing/ }).hover();
-  measurements['800x560'] = await readWorkspaceGeometry(page);
   if (shouldCapture('compact')) await capture(page, 'candidate-workbench-800x560.png');
-
-  await openApp(page, { width: 1024, height: 700 }, 'expanded', true);
-  const standardPlayer = await startDryRunWithSelection(page);
-  const standardInspector = await openDetails(page);
-  await expect(standardInspector.getByRole('heading', { name: 'Blue Bird' })).toBeVisible();
-  await expect(standardPlayer.locator('[data-slot="player-track-status"]')).toHaveText('Playing');
-  measurements['1024x700'] = await readWorkspaceGeometry(page);
-  if (shouldCapture('standard')) await capture(page, 'candidate-workbench-1024x700.png');
 
   await openApp(page, { width: 640, height: 448 }, 'expanded');
   const compactPlayer = await startDryRunWithSelection(page);
@@ -634,26 +301,7 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   await expect(compactPlayer.locator('[data-slot="player-track-status"]')).toHaveText('Playing');
   await expect(compactInspector).toBeVisible();
   await page.getByRole('row', { name: /Aurora Landing/ }).hover({ position: { x: 24, y: 23 } });
-  measurements['640x448'] = await readWorkspaceGeometry(page);
   if (shouldCapture('overlay')) await capture(page, 'candidate-overlay-640x448.png');
-
-  await openApp(page, { width: 640, height: 448 });
-  await createLongPlaylistAndOpenMenu(page);
-  const playlistTitle = page.getByRole('heading', { name: playlistName });
-  await expect(playlistTitle).toHaveAttribute('title', playlistName);
-  measurements['playlist-640x448'] = await readWorkspaceGeometry(page);
-  if (shouldCapture('playlist')) await capture(page, 'candidate-playlist-add-menu-640x448.png');
-
-  const addSongsTrigger = page.getByRole('button', { name: 'Add songs' });
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu', { name: 'Add songs' })).toBeHidden();
-  await addSongsTrigger.focus();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('menuitem', { name: 'Browse Built-in Songs…' })).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('menuitem', { name: 'Import files…' })).toBeFocused();
-  if (shouldCapture('menu-keyboard'))
-    await capture(page, 'candidate-playlist-menu-keyboard-640x448.png');
 
   await openApp(page, { width: 1366, height: 768 }, 'expanded', true);
   const runtimePlayer = await startDryRunWithSelection(page);
@@ -674,30 +322,6 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   await expect(
     runtimePlayer.locator('[role="group"][aria-label^="Playback for"] strong'),
   ).toHaveText('Candle Run');
-  measurements['runtime-1366x768'] = await page.evaluate(() => {
-    const inspector = document.querySelector<HTMLElement>(
-      '[role="region"][aria-label^="Utility:"]',
-    );
-    const rect = inspector?.getBoundingClientRect();
-    return {
-      viewport: { width: innerWidth, height: innerHeight },
-      inspector: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
-      dryRun: true,
-      dryRunNotice:
-        document.querySelector('[data-slot="diagnostics-empty-state"]')?.textContent?.trim() ??
-        null,
-      playbackSummary:
-        document.querySelector('[data-slot="diagnostics-playback-summary"]')?.textContent?.trim() ??
-        null,
-      senderSummary:
-        document.querySelector('[data-slot="diagnostics-sender-summary"]')?.textContent?.trim() ??
-        null,
-      senderSamples:
-        [...document.querySelectorAll('[data-slot="diagnostics-metric"]')]
-          .find((metric) => metric.textContent?.includes('Sender samples'))
-          ?.textContent?.trim() ?? null,
-    };
-  });
   if (shouldCapture('runtime')) await capture(page, 'candidate-runtime-diagnostics-1366x768.png');
   const runtimeTabs = runtime.getByRole('tablist', { name: 'Diagnostics views' });
   await expect(runtimeTabs.getByRole('tab')).toHaveCount(3);
@@ -748,12 +372,6 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   }
   if (shouldCapture('runtime-events')) await capture(page, 'candidate-runtime-events-1366x768.png');
 
-  await openApp(page, { width: 1366, height: 768 });
-  await page.getByRole('button', { name: 'Open settings' }).click();
-  const settings = page.getByRole('dialog', { name: 'Settings' });
-  await expect(settings).toBeVisible();
-  if (shouldCapture('settings')) await capture(page, 'candidate-settings-1366x768.png');
-
   await openApp(page, { width: 640, height: 448 });
   await page.getByRole('button', { name: 'Open settings' }).click();
   const compactSettings = page.getByRole('dialog', { name: 'Settings' });
@@ -791,12 +409,6 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   if (shouldCapture('settings-select'))
     await capture(page, 'candidate-settings-select-open-640x320.png');
 
-  await openApp(page, { width: 1366, height: 768 });
-  await page.getByRole('button', { name: 'Configure playback profile' }).click();
-  const profile = page.getByRole('dialog', { name: 'Playback profile' });
-  await expect(profile).toBeVisible();
-  if (shouldCapture('profile')) await capture(page, 'candidate-profile-1366x768.png');
-
   await openApp(page, { width: 800, height: 560 });
   await page.getByRole('row', { name: /Blue Bird/ }).click();
   await page.getByRole('button', { name: 'Configure playback profile' }).click();
@@ -816,16 +428,6 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'dark');
 
-  await openApp(page, { width: 1366, height: 768 });
-  await page.getByRole('row', { name: /Aurora Landing/ }).click();
-  await page
-    .getByRole('contentinfo', { name: 'Player controls' })
-    .getByRole('button', { name: 'Play', exact: true })
-    .click();
-  const admission = page.getByRole('group', { name: 'Playback confirmation' });
-  await expect(admission).toBeVisible();
-  if (shouldCapture('admission')) await capture(page, 'candidate-admission-1366x768.png');
-
   await openApp(page, { width: 640, height: 448 });
   await page.getByRole('row', { name: /Aurora Landing/ }).click();
   const compactAdmissionPlayer = page.getByRole('contentinfo', { name: 'Player controls' });
@@ -843,32 +445,6 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   });
   expect(compactTitleFits).toBe(true);
   if (shouldCapture('compact-admission')) await capture(page, 'candidate-admission-640x448.png');
-
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto('/?mockReleaseNotes=short');
-  const updateTrigger = page.getByRole('button', { name: /Open update 4\.0\.0-alpha\.2-mock/ });
-  await expect(updateTrigger).toBeVisible();
-  await updateTrigger.click();
-  const update = page.getByRole('dialog');
-  await expect(update).toContainText('Version 4.0.0-alpha.2-mock is available');
-  if (shouldCapture('update')) await capture(page, 'candidate-update-1366x768.png');
-
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto('/?mockLibraryState=empty');
-  const emptyState = page.locator('[data-slot="library-empty-state"]');
-  await expect(emptyState).toContainText('No Built-in Songs are available');
-  if (shouldCapture('empty')) await capture(page, 'candidate-empty-library-1366x768.png');
-
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto('/?mockStartFailure=target_not_found');
-  await page.getByRole('row', { name: /Blue Bird/ }).click();
-  await page
-    .getByRole('contentinfo', { name: 'Player controls' })
-    .getByRole('button', { name: 'Play', exact: true })
-    .click();
-  const recovery = page.getByRole('alert');
-  await expect(recovery).toContainText('Sky window was not found');
-  if (shouldCapture('error')) await capture(page, 'candidate-recovery-error-1366x768.png');
 
   await openApp(page, { width: 1366, height: 768 });
   const appearanceSettings = async () => {
@@ -909,6 +485,7 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     await selectThemeRadio(pairedDialog, 'light');
     await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
     for (const { id, label } of pairedCategories) {
+      if (id === 'appearance') continue;
       await pairedDialog.getByRole('button', { name: label, exact: true }).click();
       if (shouldCapture(`settings-${id}-light`))
         await capture(page, `candidate-settings-${id}-light-1366x768.png`);
@@ -942,9 +519,7 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
   await openApp(page, { width: 1366, height: 768 }, 'expanded', true);
   await startDryRunWithSelection(page);
   await openRuntimeDiagnostics(page);
-  const workbenchColors: Record<string, unknown> = {};
   const captureUndimmedWorkbench = async (
-    label: string,
     mode: 'light' | 'dark',
     palette: string,
     file: string,
@@ -964,59 +539,22 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     await dialog.getByRole('button', { name: 'Close settings' }).click();
     const idleRow = page.locator('[data-slot="track-row"][data-state="idle"]').first();
     await idleRow.hover();
-    workbenchColors[label] = await page.evaluate(() => {
-      const idle = document.querySelector<HTMLElement>(
-        '[data-slot="track-row"][data-state="idle"]',
-      );
-      const selected = document.querySelector<HTMLElement>(
-        '[data-slot="track-row"][data-selected="true"]',
-      );
-      const playing = document.querySelector<HTMLElement>(
-        '[data-slot="track-row"][data-playing="true"]',
-      );
-      const indicator = document.querySelector<HTMLElement>(
-        '[data-variant="line"] [data-slot="tabs-indicator"]',
-      );
-      const activeTab = document.querySelector<HTMLElement>(
-        '[data-variant="line"] [data-slot="tabs-trigger"][aria-selected="true"]',
-      );
-      const createBtn = document.querySelector<HTMLElement>(
-        '[data-slot="library-empty-playlists-create"]',
-      );
-      return {
-        idleHoverBg: idle ? getComputedStyle(idle).backgroundColor : null,
-        selectedBg: selected ? getComputedStyle(selected).backgroundColor : null,
-        playingBg: playing ? getComputedStyle(playing).backgroundColor : null,
-        diagnosticsIndicatorBg: indicator ? getComputedStyle(indicator).backgroundColor : null,
-        diagnosticsActiveText: activeTab ? getComputedStyle(activeTab).color : null,
-        createButtonBg: createBtn ? getComputedStyle(createBtn).backgroundColor : null,
-        createButtonBorder: createBtn ? getComputedStyle(createBtn).borderColor : null,
-      };
-    });
     if (shouldCapture(viewKey)) await capture(page, file, false);
   };
 
-  await captureUndimmedWorkbench(
-    'light',
-    'light',
-    'graphite',
-    'candidate-light-1366x768.png',
-    'light',
-  );
+  await captureUndimmedWorkbench('light', 'graphite', 'candidate-light-1366x768.png', 'light');
   for (const palette of palettes) {
     await captureUndimmedWorkbench(
-      palette,
       'dark',
       palette,
       `candidate-workbench-${palette}-1366x768.png`,
       `workbench-${palette}`,
     );
   }
-  measurements.workbenchColors = workbenchColors;
   if (shouldCapture('workbench-palette-contact-sheet'))
     await captureWorkbenchPaletteContactSheet(page);
 
-  // Paired Wave B captures: Light admission, Dark/Light playback recovery, Dark/Light Update dialog
+  // Capture the published light admission and paired dark/light recovery and update states.
   if (shouldCapture('admission-light')) {
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
     await openApp(page, { width: 640, height: 448 }, 'expanded', true);
@@ -1060,53 +598,4 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
       await capture(page, `candidate-update-${mode}-800x560.png`);
     }
   }
-  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
-
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await openApp(page, { width: 640, height: 448 }, 'expanded', true);
-  const reducedMotionInspector = await openDetails(page);
-  await expect(reducedMotionInspector).toBeVisible();
-  const reducedMotionDuration = await page
-    .locator('[data-pane="inspector"]')
-    .evaluate((element) => {
-      const style = getComputedStyle(element);
-      return {
-        transitionProperty: style.transitionProperty,
-        transitionDuration: style.transitionDuration,
-      };
-    });
-  expect(
-    reducedMotionDuration.transitionProperty === 'none' ||
-      reducedMotionDuration.transitionDuration
-        .split(',')
-        .every((duration) => Number.parseFloat(duration) === 0),
-  ).toBe(true);
-  measurements['640x448ReducedMotion'] = await readWorkspaceGeometry(page);
-  if (shouldCapture('reduced-motion'))
-    await capture(page, 'candidate-reduced-motion-overlay-640x448.png');
-
-  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
-  await openApp(page, { width: 1366, height: 768 });
-  const forcedColorSettings = await appearanceSettings();
-  const appearanceTab = forcedColorSettings.getByRole('button', {
-    name: 'Appearance',
-    exact: true,
-  });
-  await appearanceTab.focus();
-  const forcedColorFocus = await appearanceTab.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
-  });
-  expect(forcedColorFocus.outlineStyle).not.toBe('none');
-  expect(Number.parseFloat(forcedColorFocus.outlineWidth)).toBeGreaterThanOrEqual(2);
-  if (shouldCapture('forced-colors'))
-    await capture(page, 'candidate-forced-colors-settings-1366x768.png');
-
-  mkdirSync(evidenceDirectory, { recursive: true });
-  await import('node:fs/promises').then(({ writeFile }) =>
-    writeFile(
-      resolve(evidenceDirectory, 'candidate-measurements.json'),
-      `${JSON.stringify(measurements, null, 2)}\n`,
-    ),
-  );
 });

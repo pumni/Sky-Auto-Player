@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const AUDIT_SCHEMA_VERSION: u32 = 3;
-const DEFAULT_OUTPUT_DIR: &str = "docs/song-curation";
+const DEFAULT_OUTPUT_DIR: &str = "target/song-audit";
 const FAST_REPEAT_THRESHOLD_US: u64 = 16_667;
 const MAX_PAIRWISE_COMPARISON_CELLS: u128 = 4_000_000;
 const C_KEY_SEMITONES: [i16; 15] = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24];

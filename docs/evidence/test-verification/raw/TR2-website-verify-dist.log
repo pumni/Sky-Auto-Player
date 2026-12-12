@@ -1,7 +1,0 @@
-source=895b81d6c13ea423c17c2157fcbde83a65c4de2b
-command=bun run verify:dist
-exit_code=0
-wall_ms=119
-
-$ bun scripts/verify-dist.mjs
-dist verification passed — 18 canonical routes, 17 static files.
