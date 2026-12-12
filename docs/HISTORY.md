@@ -507,3 +507,23 @@ Current timing, safety, and native qualification authority remain in
 [SECURITY.md](../SECURITY.md). Native input, ReceiveOnly, and gameplay remain
 **NOT RUN**; G3 remains **OPEN**. The archive grants no execution,
 merge, or release authorization.
+
+## PRs #687, #706, #712 and #718 — completed work-order archives
+
+These coordination documents were removed from the active tree after their
+source PRs merged. Each link below is the exact B0 file, preserved as immutable
+historical source; the six blobs total 150,835 bytes. They are not current
+instructions, product contracts, or qualification authority. Song provenance,
+listening and rights guidance remains in [song curation](song-curation/README.md);
+desktop behavior remains in [the Workbench contract](desktop-workbench.md),
+and native qualification remains governed by [the playback runbook](playback-verification.md)
+(G3 **OPEN / NOT RUN**).
+
+| Merged PR | Archived document at B0 | Bytes |
+| --- | --- | ---: |
+| [#687](https://github.com/pumni/Sky-Auto-Player/pull/687) | [Catalog and global-search work order](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/work-orders/pr-687-catalog-and-global-search.md) | 19,572 |
+| [#706](https://github.com/pumni/Sky-Auto-Player/pull/706) | [Modern Workbench plan](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/work-orders/modern-workbench-plan.md) | 30,443 |
+| [#706](https://github.com/pumni/Sky-Auto-Player/pull/706) | [Modern Workbench specification](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/work-orders/modern-workbench-spec.md) | 21,768 |
+| [#712](https://github.com/pumni/Sky-Auto-Player/pull/712) | [Website refactor specification](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/website-refactor-spec.md) | 47,030 |
+| [#718](https://github.com/pumni/Sky-Auto-Player/pull/718) | [Rust-first tooling plan](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/rust-first-tooling-plan.md) | 16,313 |
+| [#718](https://github.com/pumni/Sky-Auto-Player/pull/718) | [Rust-first tooling specification](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/rust-first-tooling-spec.md) | 15,709 |

@@ -1,7 +1,7 @@
 # WP2 — visual correction and single expanded Workbench screenshot
 
 Branch `refactor/website-unified-design-system`, implementing
-[spec §15 A–E](../../website-refactor-spec.md#15-leader-amendment-v12--visual-correction-and-single-expanded-workbench-screenshot).
+[spec §15 A–E](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/website-refactor-spec.md#15-leader-amendment-v12--visual-correction-and-single-expanded-workbench-screenshot).
 
 Website only. No desktop source, dependency, test or asset was modified, and no
 native input or gameplay capture was performed.

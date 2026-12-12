@@ -108,8 +108,9 @@ baseline-comparison branch of the evidence harness — each explained below.
 
 ### Justified residual references
 
-- `docs/website-refactor-spec.md` names the retired symbols in §20, §34, §63, §98
-  and §120. It is the leader-owned specification and is read-only here.
+- The immutable [website refactor specification at B0](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/website-refactor-spec.md)
+  names the retired symbols in §20, §34, §63, §98 and §120. It was the
+  leader-owned specification and was read-only here.
 - Four test files keep short "Retired contract:" comments naming
   `.home-language`, `.locale-switch__option`, `.home-intro__layout`,
   `.product-showcase__features` and `.guide-page__cta`. These are the required
