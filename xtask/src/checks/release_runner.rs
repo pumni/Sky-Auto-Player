@@ -13,7 +13,7 @@ const PROTECTED_UPDATER_SECRETS: &[&str] = &[
 ];
 const PROTECTED_METADATA_SECRET: &str = "V4_RELEASE_METADATA_APP_PRIVATE_KEY";
 
-pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result<(), String> {
+pub(super) fn release_ci_execution_contract(source: &str) -> std::result::Result<(), String> {
     let jobs = workflow_job_blocks(source);
     let static_job = jobs
         .iter()
@@ -25,11 +25,6 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
         .find(|(id, _)| id == "release_contract")
         .map(|(_, block)| block)
         .ok_or_else(|| "CI is missing the release_contract job block".to_owned())?;
-    let status = jobs
-        .iter()
-        .find(|(id, _)| id == "status")
-        .map(|(_, block)| block)
-        .ok_or_else(|| "CI is missing the status job block".to_owned())?;
     const FULL_STATIC_CHECK: &str = "cargo xtask check static --skip-supply-chain";
     if static_job.matches(FULL_STATIC_CHECK).count() != 1 || release.contains(FULL_STATIC_CHECK) {
         return Err("the independent static check must run exactly once".to_owned());
@@ -98,67 +93,6 @@ pub(super) fn v4_release_contract_ci_wiring(source: &str) -> std::result::Result
             "Windows Rust owner test step must use the release job's Bash shell and status semantics"
                 .to_owned(),
         );
-    }
-    let static_result_marker = ["STATIC_RESULT: $", "{{ needs.static.result }}"].concat();
-    let release_result_marker = [
-        "RELEASE_CONTRACT_RESULT: $",
-        "{{ needs.release_contract.result }}",
-    ]
-    .concat();
-    let linux_result_marker = [
-        "LINUX_PROCESS_RESULT: $",
-        "{{ needs.linux_process_runtime.result }}",
-    ]
-    .concat();
-    let signing_result_marker = [
-        "SIGNING_PROOF_RESULT: $",
-        "{{ needs.signing_proof.result }}",
-    ]
-    .concat();
-    for marker in [
-        "cargo xtask release-v4 self-test",
-        static_result_marker.as_str(),
-        release_result_marker.as_str(),
-        linux_result_marker.as_str(),
-        signing_result_marker.as_str(),
-        r#"require_job_result static "$STATIC_REQUIRED" "${STATIC_RESULT-}""#,
-        r#"require_job_result release_contract "$RELEASE_REQUIRED" "${RELEASE_CONTRACT_RESULT-}""#,
-        r#"require_job_result linux_process_runtime "$RELEASE_REQUIRED" "${LINUX_PROCESS_RESULT-}""#,
-        r#"require_job_result signing_proof "$SIGNING_PROOF_REQUIRED" "${SIGNING_PROOF_RESULT-}""#,
-    ] {
-        if !source.contains(marker) {
-            return Err(format!(
-                "CI is missing Rust release regression or status marker: {marker}"
-            ));
-        }
-    }
-    let marker = "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]";
-    if !status.contains(marker) {
-        return Err(format!(
-            "status gate is missing independent assertion: {marker}"
-        ));
-    }
-    if !status.lines().any(|line| line.trim() == "if: always()") {
-        return Err(
-            "required status gate must use always() to inspect failed or skipped dependencies"
-                .into(),
-        );
-    }
-    let gate = workflow_step_blocks(status)
-        .into_iter()
-        .find(|(name, _)| name == "Require relevant gates to pass")
-        .map(|(_, block)| block)
-        .ok_or_else(|| "required status gate is missing its aggregate script".to_owned())?;
-    for marker in [
-        r#"require_job_result release_contract "$RELEASE_REQUIRED" "${RELEASE_CONTRACT_RESULT-}""#,
-        r#"require_job_result linux_process_runtime "$RELEASE_REQUIRED" "${LINUX_PROCESS_RESULT-}""#,
-        r#"require_job_result signing_proof "$SIGNING_PROOF_REQUIRED" "${SIGNING_PROOF_RESULT-}""#,
-    ] {
-        if !gate.contains(marker) {
-            return Err(format!(
-                "required status gate must preserve exact release proof mapping: {marker}"
-            ));
-        }
     }
     for forbidden in [
         "GH_TOKEN:",
@@ -766,7 +700,7 @@ fn validate_precompiled_signer(signer: &str) -> Result<()> {
 
 pub(super) fn release_runner_contract(root: &Path) -> Result<()> {
     let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
-    v4_release_contract_ci_wiring(&ci)
+    release_ci_execution_contract(&ci)
         .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
     let release = fs::read_to_string(root.join(".github/workflows/release-v4.yml"))?;
     validate_metadata_app_token_scope(&release)?;
@@ -1221,7 +1155,7 @@ mod tests {
     }
 
     #[test]
-    fn release_contract_ci_wiring_requires_rust_mock_tests_and_independent_static_gate() {
+    fn release_ci_execution_contract_keeps_static_and_release_test_owners_separate() {
         let source = r#"
 jobs:
   static:
@@ -1242,8 +1176,6 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Rust v4 release transaction mock tests
-        run: cargo xtask release-v4 self-test
       - name: Run Rust NSIS and registry owner regression tests
         run: |
           cargo test --locked --manifest-path xtask/Cargo.toml || {
@@ -1256,101 +1188,68 @@ jobs:
             echo "Rust Windows registry/process ownership tests failed with exit code ${exit_code}" >&2
             exit "$exit_code"
           }
-  linux_process_runtime:
-    needs: changes
-    if: needs.changes.outputs.release_required == 'true'
-    steps:
-      - name: Build non-test Linux release binary
-        run: cargo build --locked --manifest-path xtask/Cargo.toml --release
-      - name: Exercise production subprocess and recovery transports with fake CLIs
-        run: timeout --signal=TERM --kill-after=10s 5m target/release/xtask ci linux-process-smoke
-  status:
-    if: always()
-    needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]
-    env:
-      STATIC_RESULT: ${{ needs.static.result }}
-      RELEASE_CONTRACT_RESULT: ${{ needs.release_contract.result }}
-      LINUX_PROCESS_RESULT: ${{ needs.linux_process_runtime.result }}
-      SIGNING_PROOF_RESULT: ${{ needs.signing_proof.result }}
-    steps:
-      - name: Require relevant gates to pass
-        run: |
-          require_job_result static "$STATIC_REQUIRED" "${STATIC_RESULT-}"
-          require_job_result release_contract "$RELEASE_REQUIRED" "${RELEASE_CONTRACT_RESULT-}"
-          require_job_result linux_process_runtime "$RELEASE_REQUIRED" "${LINUX_PROCESS_RESULT-}"
-          require_job_result signing_proof "$SIGNING_PROOF_REQUIRED" "${SIGNING_PROOF_RESULT-}"
 "#.to_owned();
-        v4_release_contract_ci_wiring(&source)
-            .expect("CI must run the pinned actionlint and Rust release contract gates");
-        let mock_self_test = "cargo xtask release-v4 self-test";
-        assert!(
-            v4_release_contract_ci_wiring(&replace_all_fixture(&source, mock_self_test, "removed"))
-                .is_err()
-        );
+        release_ci_execution_contract(&source)
+            .expect("CI must keep static and independent Windows test owners active");
         let missing_static_suite = replace_all_fixture(
             &source,
             "cargo test --locked --manifest-path xtask/Cargo.toml\n",
             "cargo test --locked --manifest-path xtask/Cargo.toml --lib\n",
         );
-        assert!(v4_release_contract_ci_wiring(&missing_static_suite).is_err());
+        assert!(release_ci_execution_contract(&missing_static_suite).is_err());
         let static_suite_disabled = replace_all_fixture(
             &source,
             "        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
             "        if: false\n        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
         );
-        assert!(v4_release_contract_ci_wiring(&static_suite_disabled).is_err());
+        assert!(release_ci_execution_contract(&static_suite_disabled).is_err());
         let static_suite_ignored_failure = replace_all_fixture(
             &source,
             "        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
             "        continue-on-error: true\n        run: cargo test --locked --manifest-path xtask/Cargo.toml\n",
         );
-        assert!(v4_release_contract_ci_wiring(&static_suite_ignored_failure).is_err());
+        assert!(release_ci_execution_contract(&static_suite_ignored_failure).is_err());
         let no_static = replace_all_fixture(
             &source,
             "cargo xtask check static --skip-supply-chain",
             "cargo xtask check static",
         );
-        assert!(v4_release_contract_ci_wiring(&no_static).is_err());
-        let missing_linux_dependency =
-            replace_all_fixture(&source, ", linux_process_runtime, signing_proof]", "]");
-        assert!(v4_release_contract_ci_wiring(&missing_linux_dependency).is_err());
-        let missing_linux_result = replace_all_fixture(
+        assert!(release_ci_execution_contract(&no_static).is_err());
+        let stale_actionlint = replace_all_fixture(
             &source,
-            "      LINUX_PROCESS_RESULT: ${{ needs.linux_process_runtime.result }}\n",
-            "",
+            "go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12",
+            "go install github.com/rhysd/actionlint/cmd/actionlint@latest",
         );
-        assert!(v4_release_contract_ci_wiring(&missing_linux_result).is_err());
-        let linux_wrong_selector = replace_all_fixture(
+        assert!(release_ci_execution_contract(&stale_actionlint).is_err());
+        let release_depends_on_static = replace_all_fixture(
             &source,
-            "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
-            "require_job_result linux_process_runtime \"$SIGNING_PROOF_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+            "release_contract:\n    name: V4 release contract acceptance\n    needs: changes",
+            "release_contract:\n    name: V4 release contract acceptance\n    needs: [changes, static]",
         );
-        assert!(v4_release_contract_ci_wiring(&linux_wrong_selector).is_err());
-        let linux_mapping_missing = replace_all_fixture(
+        assert!(release_ci_execution_contract(&release_depends_on_static).is_err());
+        let missing_windows_owner_test = replace_all_fixture(
             &source,
-            "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
-            "echo linux result removed",
+            "cargo test --locked --manifest-path Cargo.toml -p sky_windows_security || {",
+            "cargo test --locked --manifest-path Cargo.toml -p sky_windows_security --lib || {",
         );
-        assert!(v4_release_contract_ci_wiring(&linux_mapping_missing).is_err());
-        let signing_mapping_missing = replace_all_fixture(
+        assert!(release_ci_execution_contract(&missing_windows_owner_test).is_err());
+        let ignored_windows_failure = replace_all_fixture(
             &source,
-            "require_job_result signing_proof \"$SIGNING_PROOF_REQUIRED\" \"${SIGNING_PROOF_RESULT-}\"",
-            "echo signing result removed",
+            "exit_code=$?",
+            "exit_code=0 # original failure discarded",
         );
-        assert!(v4_release_contract_ci_wiring(&signing_mapping_missing).is_err());
-        let missing_signing_dependency = replace_all_fixture(
+        assert!(release_ci_execution_contract(&ignored_windows_failure).is_err());
+        let production_token = replace_all_fixture(
             &source,
-            ", linux_process_runtime, signing_proof]",
-            ", linux_process_runtime]",
+            "release_contract:\n    name: V4 release contract acceptance\n    needs: changes",
+            "release_contract:\n    name: V4 release contract acceptance\n    needs: changes\n    env:\n      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
         );
-        assert!(v4_release_contract_ci_wiring(&missing_signing_dependency).is_err());
-        let status_not_always = replace_all_fixture(&source, "if: always()", "if: true");
-        assert!(v4_release_contract_ci_wiring(&status_not_always).is_err());
+        assert!(release_ci_execution_contract(&production_token).is_err());
         let production_api = replace_all_fixture(
             &source,
-            "cargo xtask release-v4 self-test",
-            "gh api repos/pumni/Sky-Auto-Player/releases",
+            "release_contract:\n    name: V4 release contract acceptance\n    needs: changes",
+            "release_contract:\n    name: V4 release contract acceptance\n    needs: changes\n    env:\n      RELEASE_API: https://api.github.com/repos/pumni/Sky-Auto-Player/releases",
         );
-        assert!(v4_release_contract_ci_wiring(&production_api).is_err());
+        assert!(release_ci_execution_contract(&production_api).is_err());
     }
 }

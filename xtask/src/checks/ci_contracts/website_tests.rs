@@ -76,6 +76,9 @@ fn website_artifact_and_required_status_contracts_fail_closed() {
         .expect("CI workflow fixture must exist");
     for (line_endings, fixture) in line_ending_variants(&ci_source) {
         let ci = super::super::normalize_source_line_endings(&fixture);
+        website_pages_deploy_contract(&fixture).unwrap_or_else(|error| {
+            panic!("{line_endings} raw Pages deployment contract: {error}")
+        });
         let site_start = ci.find("\n  site:\n").expect("site job must exist");
         let status_start = ci.find("\n  status:\n").expect("status gate must exist");
         let site = &ci[site_start..status_start];
@@ -106,16 +109,199 @@ fn website_artifact_and_required_status_contracts_fail_closed() {
 
         let status_end = ci.find("\n  deploy_pages:\n").unwrap();
         let status = &ci[status_start..status_end];
-        website_required_status_contract(status)
+        aggregate_gate_contract(status)
             .unwrap_or_else(|error| panic!("{line_endings} required status contract: {error}"));
         website_pages_deploy_contract(&ci)
             .unwrap_or_else(|error| panic!("{line_endings} Pages deployment contract: {error}"));
-        let disabled_gate = status.replace(
-            "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
-            "echo skipped",
+
+        let deploy_step = "      - name: Deploy to GitHub Pages";
+        let line_ending = if fixture.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        for (label, insertion) in [
+            ("checkout", "uses: actions/checkout@fixture"),
+            (
+                "Pages artifact upload",
+                "uses: actions/upload-pages-artifact@fixture",
+            ),
+            ("website rebuild", "run: bun run build"),
+            ("Bun setup", "uses: oven-sh/setup-bun@fixture"),
+            ("Bun install", "run: bun install --frozen-lockfile"),
+            (
+                "website validation action",
+                "uses: ./.github/actions/site-validate",
+            ),
+            (
+                "artifact download",
+                "uses: actions/download-artifact@fixture",
+            ),
+        ] {
+            let replacement = format!(
+                "      - name: Injected forbidden operation{line_ending}        {insertion}{line_ending}{line_ending}{deploy_step}"
+            );
+            let mutant = fixture.replacen(deploy_step, &replacement, 1);
+            assert_ne!(
+                mutant, fixture,
+                "{line_endings} {label} mutation must apply"
+            );
+            let error = website_pages_deploy_contract(&mutant)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                error,
+                "automatic Pages deployment must consume the artifact uploaded by the exact-source validated site job",
+                "{line_endings} {label} failed for the wrong reason"
+            );
+        }
+
+        let reject = |mutant: String, expected: &str, label: &str| {
+            assert_ne!(mutant, status, "{line_endings} {label} mutation must apply");
+            let error = aggregate_gate_contract(&mutant).unwrap_err().to_string();
+            assert!(
+                error.contains(expected),
+                "{line_endings} {label} failed for the wrong reason: {error}"
+            );
+        };
+        reject(
+            status.replace(
+                "SITE_RESULT: ${{ needs.site.result }}",
+                "SITE_RESULT: removed",
+            ),
+            "result mapping for site",
+            "website result mapping",
         );
-        assert_ne!(disabled_gate, status, "{line_endings}");
-        assert!(website_required_status_contract(&disabled_gate).is_err());
+        reject(
+            status.replace(
+                "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
+                "require_job_result site \"$PACKAGE_REQUIRED\" \"${SITE_RESULT-}\"",
+            ),
+            "exact job result mapping",
+            "website selector mapping",
+        );
+        reject(
+            status.replace(
+                "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
+                "echo website result removed",
+            ),
+            "missing exact job result mapping: require_job_result site",
+            "missing website result command",
+        );
+        reject(
+            status.replace(
+                "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
+                "# require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
+            ),
+            "missing exact job result mapping: require_job_result site",
+            "commented website result command",
+        );
+        reject(
+            status.replace(
+                "require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"",
+                "# require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"",
+            ),
+            "missing exact job result mapping: require_job_result site_security",
+            "commented website security result command",
+        );
+        reject(
+            status.replace(
+                "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
+                "echo 'require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"'",
+            ),
+            "missing exact job result mapping: require_job_result site",
+            "echoed website result command",
+        );
+        reject(
+            status.replace("site_security, validate", "validate"),
+            "dependencies",
+            "website security dependency",
+        );
+        reject(
+            status.replace(
+                "require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"",
+                "echo website security result removed",
+            ),
+            "exact job result mapping",
+            "website security result check",
+        );
+        reject(
+            status.replace(
+                "SITE_SECURITY_RESULT: ${{ needs.site_security.result }}",
+                "SITE_SECURITY_RESULT: removed",
+            ),
+            "result mapping for site_security",
+            "website security result mapping",
+        );
+        reject(
+            status.replace("if: always()", "if: true"),
+            "always condition",
+            "status always condition",
+        );
+        reject(
+            status.replace(
+                "      - name: Require relevant gates to pass",
+                "      - name: Require relevant gates to pass\n        continue-on-error: true",
+            ),
+            "without bypasses",
+            "status step bypass",
+        );
+        reject(
+            status.replace(
+                "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+                "require_job_result linux_process_runtime \"$SIGNING_PROOF_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+            ),
+            "exact job result mapping",
+            "Linux result selector",
+        );
+        reject(
+            status.replace(
+                "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+                "echo linux result removed",
+            ),
+            "missing exact job result mapping: require_job_result linux_process_runtime",
+            "missing Linux result command",
+        );
+        reject(
+            status.replace(
+                "LINUX_PROCESS_RESULT: ${{ needs.linux_process_runtime.result }}\n",
+                "",
+            ),
+            "result mapping for linux_process_runtime",
+            "Linux result dependency",
+        );
+        reject(
+            status.replace(
+                "require_job_result signing_proof \"$SIGNING_PROOF_REQUIRED\" \"${SIGNING_PROOF_RESULT-}\"",
+                "echo signing result removed",
+            ),
+            "missing exact job result mapping: require_job_result signing_proof",
+            "missing signing result command",
+        );
+        reject(
+            status.replace(
+                "SIGNING_PROOF_RESULT: ${{ needs.signing_proof.result }}\n",
+                "",
+            ),
+            "result mapping for signing_proof",
+            "signing result dependency",
+        );
+        reject(
+            status.replace(
+                "validate_selector site_required \"${SITE_REQUIRED-}\"",
+                "# validate_selector site_required \"${SITE_REQUIRED-}\"",
+            ),
+            "does not strictly validate site_required",
+            "commented website selector command",
+        );
+        reject(
+            status.replace(
+                "linux_process_runtime, signing_proof]",
+                "linux_process_runtime]",
+            ),
+            "dependencies",
+            "signing proof dependency",
+        );
 
         let missing_site_security = ci.replace(
             "needs.site_security.result == 'success' &&\n      needs.site.result == 'success'",
@@ -130,6 +316,28 @@ fn website_artifact_and_required_status_contracts_fail_closed() {
         );
         assert_ne!(unbound_artifact_source, ci, "{line_endings}");
         assert!(website_pages_deploy_contract(&unbound_artifact_source).is_err());
+
+        let stale_deploy_action = ci.replace(
+            "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1",
+            "actions/deploy-pages@unreviewed # v5.0.1",
+        );
+        assert_ne!(stale_deploy_action, ci, "{line_endings}");
+        assert!(website_pages_deploy_contract(&stale_deploy_action).is_err());
+
+        let changed_version_comment = ci.replace(
+            "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1",
+            "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # version comment is not policy",
+        );
+        assert_ne!(changed_version_comment, ci, "{line_endings}");
+        website_pages_deploy_contract(&changed_version_comment)
+            .expect("the full deploy action SHA remains the policy pin");
+
+        let deploy_without_status = ci.replace(
+            "needs.status.result == 'success'",
+            "needs.site.result == 'success'",
+        );
+        assert_ne!(deploy_without_status, ci, "{line_endings}");
+        assert!(website_pages_deploy_contract(&deploy_without_status).is_err());
     }
 }
 

@@ -312,6 +312,28 @@ fn packaged_ci_build_once_contract_accepts_locked_workflow() {
             "packaged CI contract must reject the previous {action} SHA"
         );
     }
+
+    let duplicate_candidate_builder = source.replacen(
+        "bun run tauri build --ci --config $configPath -- --locked --profile dist",
+        "bun run tauri build --ci --config $configPath -- --locked --profile dist\n              bun run tauri build --ci --config $configPath -- --locked --profile dist",
+        1,
+    );
+    assert_ne!(duplicate_candidate_builder, source);
+    assert!(packaged_ci_contract_source(&duplicate_candidate_builder).is_err());
+
+    let wrong_candidate_selector = source.replace(
+        "if: needs.changes.outputs.package_required == 'true' || needs.changes.outputs.updater_required == 'true'",
+        "if: false",
+    );
+    assert_ne!(wrong_candidate_selector, source);
+    assert!(packaged_ci_contract_source(&wrong_candidate_selector).is_err());
+
+    let unbound_bridge_root = source.replace(
+        "--bridge-root $env:SKY_BRIDGE_ROOT",
+        "--bridge-root $env:UNBOUND_BRIDGE_ROOT",
+    );
+    assert_ne!(unbound_bridge_root, source);
+    assert!(packaged_ci_contract_source(&unbound_bridge_root).is_err());
 }
 
 #[test]

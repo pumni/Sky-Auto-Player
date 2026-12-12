@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 import { describe, expect, it } from 'vitest';
 import { MAX_RETIRED_SESSION_IDS, rememberRetiredSession } from './retiredSessions';
 

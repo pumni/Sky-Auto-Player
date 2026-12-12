@@ -1,8 +1,4 @@
-import { mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-
-const evidenceDirectory = resolve(process.cwd(), 'test-results/visual-evidence/issue-567-wp-c');
 
 async function openSongDetails(page: Page, title: string) {
   await page.setViewportSize({ width: 1366, height: 768 });
@@ -32,21 +28,10 @@ async function openSongDetails(page: Page, title: string) {
   await expect(page.getByRole('region', { name: 'Utility: Song Details' })).toBeVisible();
 }
 
-async function capture(page: Page, name: string) {
-  if (process.env.SHEET_COMPATIBILITY_CAPTURE !== '1') return;
-  mkdirSync(evidenceDirectory, { recursive: true });
-  await page.screenshot({
-    path: resolve(evidenceDirectory, name),
-    animations: 'disabled',
-    caret: 'hide',
-  });
-}
-
 test('legacy flat remains ready in selected-song details', async ({ page }) => {
   await openSongDetails(page, 'Aurora Landing');
   await expect(page.getByText('Legacy flat · ready')).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Target Sky Piano pitch' })).toHaveCount(0);
-  await capture(page, 'legacy-ready.png');
 });
 
 test('loss proposal requires explicit acceptance before preparing a multitrack plan', async ({
@@ -59,16 +44,9 @@ test('loss proposal requires explicit acceptance before preparing a multitrack p
   await primarySlot.getByRole('button', { name: 'Play' }).click();
   const accept = page.getByRole('button', { name: 'Accept conversion losses and prepare' });
   await expect(accept).toBeVisible();
-  await page
-    .locator('[role="group"][aria-label="Conversion loss consent"]')
-    .scrollIntoViewIfNeeded();
-  await capture(page, 'multitrack-loss-proposal.png');
-
   await accept.click();
   await expect(page.getByText('Conversion losses accepted for this plan.')).toBeVisible();
   await expect(primarySlot.getByRole('button', { name: 'Play' })).toBeVisible();
-  await page.locator('[data-slot="sheet-consent-accepted"]').scrollIntoViewIfNeeded();
-  await capture(page, 'multitrack-loss-accepted.png');
 });
 
 test('unsupported schema is explained and has no active conversion controls', async ({ page }) => {
@@ -77,7 +55,6 @@ test('unsupported schema is explained and has no active conversion controls', as
   await expect(page.getByText(/Unsupported composed sheet version 99/)).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Conversion mode' })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Target Sky Piano pitch' })).toHaveCount(0);
-  await capture(page, 'unsupported-v99-blocked.png');
 });
 
 test('source pitch selection is labeled as an in-game tuning assumption', async ({ page }) => {
@@ -85,5 +62,4 @@ test('source pitch selection is labeled as an in-game tuning assumption', async 
   await expect(page.getByText('Composed v4 · schema 4 · ready')).toBeVisible();
   await expect(page.getByText(/Sky Piano tuned to Ab/)).toBeVisible();
   await expect(page.getByText(/assumed from the source song/i)).toBeVisible();
-  await capture(page, 'source-pitch-assumption.png');
 });

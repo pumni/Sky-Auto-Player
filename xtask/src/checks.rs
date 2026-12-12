@@ -73,6 +73,7 @@ fn contract_pointer(check_name: &str) -> Option<&'static str> {
         "architecture" => Some("docs/architecture.md"),
         "security" => Some("SECURITY.md"),
         "tauri-feature-contract" => Some("docs/architecture.md"),
+        "tauri-locked-build-contract" => Some("docs/v4-tauri-packaging.md"),
         "supply-chain" => Some("supply-chain/config.toml"),
         "branding" => Some("branding/README.md"),
         "tauri-config" => Some("apps/desktop/src-tauri/tauri.conf.json"),

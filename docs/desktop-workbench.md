@@ -367,8 +367,9 @@ pixel or prove Windows High Contrast or packaged WebView2 behavior.
   Native detail/prepare parity, loss consent, source rewrite rejection, and the independent physical
   risk gate are covered by
   `apps/desktop/src-tauri/src/native_runtime/tests/playback_integration/start_prepare.rs`.
-- Current browser captures for legacy ready, multitrack loss proposal and acceptance, unsupported
-  schema, and source pitch assumption are recorded in
+- Historical browser mock captures for legacy ready, multitrack loss proposal and acceptance,
+  unsupported schema, and source pitch assumption are archived at immutable commit
+  `41ef5335f4f4a357c7160b782b00b0d576586ec2` in
   [`Issue #567 WP-C UI evidence`](https://github.com/pumni/Sky-Auto-Player/blob/41ef5335f4f4a357c7160b782b00b0d576586ec2/docs/evidence/issue-567-wp-c/README.md). Browser mock screenshots do
   not establish native Windows focus or gameplay-input behavior.
 - `apps/desktop/tests/e2e/playback.spec.ts` and
