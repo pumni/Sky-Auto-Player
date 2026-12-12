@@ -269,6 +269,12 @@ fn ci_control_plane_uses_job_ids_and_rejects_a_missing_scoped_proof() {
     packaged_ci_build_once_contract_source(&reordered)
         .expect("candidate, updater, and packaged contracts must follow job IDs");
 
+    let permissions_after_jobs = reordered.replacen("permissions:\n  contents: read\n", "", 1)
+        + "\npermissions:\n  contents: read\n";
+    assert_ne!(permissions_after_jobs, reordered);
+    packaged_ci_build_once_contract_source(&permissions_after_jobs)
+        .expect("ordinary CI must retain and accept root permissions after jobs");
+
     let missing_candidate_creation = reordered.replace(
         "cargo xtask ci candidate create",
         "cargo xtask ci candidate inspect",
@@ -283,12 +289,12 @@ fn ci_control_plane_uses_job_ids_and_rejects_a_missing_scoped_proof() {
         "unexpected diagnostic: {error}"
     );
 
-    let widened_permissions = reordered.replacen(
+    let widened_permissions = permissions_after_jobs.replacen(
         "permissions:\n  contents: read\n",
         "permissions:\n  contents: read\n  attestations: write\n",
         1,
     );
-    assert_ne!(widened_permissions, reordered);
+    assert_ne!(widened_permissions, permissions_after_jobs);
     assert!(
         packaged_ci_build_once_contract_source(&widened_permissions)
             .expect_err("ordinary CI attestation permissions must remain forbidden")

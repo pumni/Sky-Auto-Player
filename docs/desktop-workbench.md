@@ -385,12 +385,12 @@ pixel or prove Windows High Contrast or packaged WebView2 behavior.
   in the focused library, playback, settings, and diagnostics browser tests.
 - `apps/desktop/tests/e2e/settings-diagnostics.spec.ts`,
   `apps/desktop/tests/e2e/theme-accessibility.spec.ts`,
-  `apps/desktop/tests/e2e/update-modal-geometry.spec.ts`, and
-  `apps/desktop/tests/manual/visual-evidence.spec.ts` cover modal accessibility, Diagnostics
-  truthfulness, all six palettes, Light and Graphite rendering, focus and semantic color roles,
-  forced-colors, reduced motion, update states, and representative visual states. The manual
-  capture spec is excluded from routine Playwright discovery and remains available to the existing
-  ui:refresh provenance workflow.
+  `apps/desktop/tests/e2e/update-modal-geometry.spec.ts`, and focused workbench, playback, library,
+  and scrollbar browser tests cover modal accessibility, Diagnostics truthfulness, all six palettes,
+  Light and Graphite rendering, focus and semantic color roles, forced-colors, reduced motion, and
+  responsive behavior. `apps/desktop/tests/manual/visual-evidence.spec.ts` captures the published
+  current UI scenes; it is excluded from routine Playwright discovery and remains available through
+  the existing `ui:refresh` provenance workflow.
 - Current Base UI focus-guard evidence and its negative controls are described in
   [`desktop-type-boundary.md`](desktop-type-boundary.md); the historical suite migration is indexed
   from [`HISTORY.md`](HISTORY.md).

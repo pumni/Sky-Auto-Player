@@ -93,14 +93,10 @@ fn workflow_named_step<'a>(workflow: &'a str, name: &str) -> Result<&'a str> {
 }
 
 fn workflow_job_block<'a>(jobs: &'a [(String, String)], job_id: &str) -> Result<&'a str> {
-    let mut matches = jobs.iter().filter(|(id, _)| id == job_id);
-    let Some((_, block)) = matches.next() else {
-        return Err(format!("workflow is missing job `{job_id}`").into());
-    };
-    if matches.next().is_some() {
-        return Err(format!("workflow contains duplicate job `{job_id}`").into());
-    }
-    Ok(block)
+    jobs.iter()
+        .find(|(id, _)| id == job_id)
+        .map(|(_, block)| block.as_str())
+        .ok_or_else(|| format!("workflow is missing job `{job_id}`").into())
 }
 
 fn workflow_job_by_id(workflow: &str, job_id: &str) -> Result<String> {
@@ -797,14 +793,13 @@ fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
     let normalized = source.replace("\r\n", "\n");
     let jobs = workflow_job_blocks_strict(&normalized)
         .map_err(|error| format!("CI job mapping is invalid: {error}"))?;
-    let (workflow_header, _) = normalized
-        .split_once("\njobs:\n")
-        .ok_or("CI workflow is missing its jobs mapping")?;
-    let mut ordinary_ci = workflow_header.to_owned();
-    for (job_id, block) in &jobs {
-        if job_id != "deploy_pages" {
-            ordinary_ci.push_str(block);
-        }
+    let deploy_pages = format!(
+        "  deploy_pages:\n{}",
+        workflow_job_block(&jobs, "deploy_pages")?
+    );
+    let ordinary_ci = normalized.replacen(&deploy_pages, "", 1);
+    if ordinary_ci.len() == normalized.len() {
+        return Err("CI deploy_pages job could not be isolated from the workflow source".into());
     }
     if ordinary_ci.matches("actions/attest@").count() != 0
         || ordinary_ci.contains("id-token: write")
