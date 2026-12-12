@@ -106,16 +106,92 @@ fn website_artifact_and_required_status_contracts_fail_closed() {
 
         let status_end = ci.find("\n  deploy_pages:\n").unwrap();
         let status = &ci[status_start..status_end];
-        website_required_status_contract(status)
+        aggregate_gate_contract(status)
             .unwrap_or_else(|error| panic!("{line_endings} required status contract: {error}"));
         website_pages_deploy_contract(&ci)
             .unwrap_or_else(|error| panic!("{line_endings} Pages deployment contract: {error}"));
-        let disabled_gate = status.replace(
-            "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
-            "echo skipped",
+        let reject = |mutant: String, expected: &str, label: &str| {
+            assert_ne!(mutant, status, "{line_endings} {label} mutation must apply");
+            let error = aggregate_gate_contract(&mutant).unwrap_err().to_string();
+            assert!(
+                error.contains(expected),
+                "{line_endings} {label} failed for the wrong reason: {error}"
+            );
+        };
+        reject(
+            status.replace(
+                "SITE_RESULT: ${{ needs.site.result }}",
+                "SITE_RESULT: removed",
+            ),
+            "result mapping for site",
+            "website result mapping",
         );
-        assert_ne!(disabled_gate, status, "{line_endings}");
-        assert!(website_required_status_contract(&disabled_gate).is_err());
+        reject(
+            status.replace(
+                "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"",
+                "require_job_result site \"$PACKAGE_REQUIRED\" \"${SITE_RESULT-}\"",
+            ),
+            "exact job result mapping",
+            "website selector mapping",
+        );
+        reject(
+            status.replace("site_security, validate", "validate"),
+            "dependencies",
+            "website security dependency",
+        );
+        reject(
+            status.replace(
+                "require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"",
+                "echo website security result removed",
+            ),
+            "exact job result mapping",
+            "website security result check",
+        );
+        reject(
+            status.replace("if: always()", "if: true"),
+            "always condition",
+            "status always condition",
+        );
+        reject(
+            status.replace(
+                "      - name: Require relevant gates to pass",
+                "      - name: Require relevant gates to pass\n        continue-on-error: true",
+            ),
+            "without bypasses",
+            "status step bypass",
+        );
+        reject(
+            status.replace(
+                "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+                "require_job_result linux_process_runtime \"$SIGNING_PROOF_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
+            ),
+            "exact job result mapping",
+            "Linux result selector",
+        );
+        reject(
+            status.replace(
+                "LINUX_PROCESS_RESULT: ${{ needs.linux_process_runtime.result }}\n",
+                "",
+            ),
+            "result mapping for linux_process_runtime",
+            "Linux result dependency",
+        );
+        reject(
+            status.replace(
+                "SIGNING_PROOF_RESULT: ${{ needs.signing_proof.result }}\n",
+                "",
+            ),
+            "result mapping for signing_proof",
+            "signing result dependency",
+        );
+        reject(
+            status.replace(
+                "linux_process_runtime, signing_proof]",
+                "linux_process_runtime]",
+            ),
+            "dependencies",
+            "signing proof dependency",
+        );
 
         let missing_site_security = ci.replace(
             "needs.site_security.result == 'success' &&\n      needs.site.result == 'success'",
@@ -130,6 +206,20 @@ fn website_artifact_and_required_status_contracts_fail_closed() {
         );
         assert_ne!(unbound_artifact_source, ci, "{line_endings}");
         assert!(website_pages_deploy_contract(&unbound_artifact_source).is_err());
+
+        let stale_deploy_action = ci.replace(
+            "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1",
+            "actions/deploy-pages@unreviewed # v5.0.1",
+        );
+        assert_ne!(stale_deploy_action, ci, "{line_endings}");
+        assert!(website_pages_deploy_contract(&stale_deploy_action).is_err());
+
+        let deploy_without_status = ci.replace(
+            "needs.status.result == 'success'",
+            "needs.site.result == 'success'",
+        );
+        assert_ne!(deploy_without_status, ci, "{line_endings}");
+        assert!(website_pages_deploy_contract(&deploy_without_status).is_err());
     }
 }
 

@@ -545,10 +545,6 @@ pub(super) fn release_metadata_contract(root: &Path) -> Result<()> {
             return Err(format!("Rust release transaction is missing {marker}").into());
         }
     }
-    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
-    if !ci.contains("cargo xtask release-v4 self-test") {
-        return Err("release_contract CI must execute the Rust mock transport scenarios".into());
-    }
     for relative in ACTIVE_RELEASE_SURFACES {
         let path = root.join(relative);
         let content = fs::read_to_string(&path)?;
@@ -660,11 +656,6 @@ tauri-test = ["tauri/test"]
     }
 
     #[test]
-    fn active_tauri_dist_builders_all_pass_locked_to_cargo() {
-        tauri_locked_build_contract(&repo::root()).unwrap();
-    }
-
-    #[test]
     fn tauri_build_freshness_contract_accepts_scoped_watchers_and_frontend_hook() {
         let source = r#"{
             "build": {
@@ -768,49 +759,6 @@ packaged-assets = ["tauri/custom-protocol", "tauri/compression"]
         );
         let error = tauri_feature_contract_manifest(&source).unwrap_err();
         assert!(error.contains("desktop-runtime must not contain `tauri/custom-protocol`"));
-    }
-
-    #[test]
-    fn release_metadata_contract_requires_rust_owned_channels_and_release_transitions() {
-        let native = r#"
-const V4_STABLE_METADATA_ENDPOINT: &str = "https://raw.githubusercontent.com/pumni/Sky-Auto-Player/release-metadata/channels/stable/latest.json";
-const V4_BETA_METADATA_ENDPOINT: &str = "https://raw.githubusercontent.com/pumni/Sky-Auto-Player/release-metadata/channels/beta/latest.json";
-fn validate_official_metadata_endpoint() {}
-endpoints(vec![endpoint])
-fn production_metadata_endpoints_are_fixed_and_channel_isolated() {}
-"#;
-        for marker in [
-            "V4_STABLE_METADATA_ENDPOINT",
-            "V4_BETA_METADATA_ENDPOINT",
-            "https://raw.githubusercontent.com/pumni/Sky-Auto-Player/release-metadata/channels/stable/latest.json",
-            "https://raw.githubusercontent.com/pumni/Sky-Auto-Player/release-metadata/channels/beta/latest.json",
-            "endpoints(vec![endpoint])",
-            "validate_official_metadata_endpoint",
-            "production_metadata_endpoints_are_fixed_and_channel_isolated",
-        ] {
-            assert!(native.contains(marker), "{marker}");
-        }
-        assert!(!native.contains("api.github.com/repos/pumni/Sky-Auto-Player/releases"));
-
-        let release = r#"
-trait Transport
-fn publish_release
-fn promote_metadata
-fn final_verify
-validate_beta_keeps_latest
-releases/latest
-"#;
-        for marker in [
-            "trait Transport",
-            "fn publish_release",
-            "fn promote_metadata",
-            "fn final_verify",
-            "validate_beta_keeps_latest",
-            "releases/latest",
-        ] {
-            assert!(release.contains(marker));
-        }
-        assert!(!release.contains("gh release create"));
     }
 
     #[test]

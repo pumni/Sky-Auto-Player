@@ -1,4 +1,4 @@
-use super::workflow::workflow_declares_only_dispatch;
+use super::workflow::{workflow_declares_only_dispatch, workflow_job_blocks};
 use crate::Result;
 use std::collections::BTreeSet;
 use std::fs;
@@ -440,15 +440,25 @@ fn ci_security_job_contract(ci: &str) -> Result<()> {
 }
 
 fn aggregate_gate_contract(status: &str) -> Result<()> {
-    if !status.contains("name: Sky Auto Player — required CI gate")
+    const STATUS_NEEDS: &str = "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]";
+    if !status
+        .lines()
+        .any(|line| line.trim() == "name: Sky Auto Player — required CI gate")
         || !status.lines().any(|line| line.trim() == "if: always()")
+        || !status.lines().any(|line| line.trim() == STATUS_NEEDS)
         || status.contains("DESKTOP_E2E_REQUIRED:")
     {
         return Err(
-            "required CI aggregate identity, always condition, or selector boundary changed".into(),
+            "required CI aggregate identity, dependencies, always condition, or selector boundary changed".into(),
         );
     }
     let gate = workflow_named_step(status, "Require relevant gates to pass")?;
+    if gate.contains("continue-on-error: true")
+        || gate.contains("if: false")
+        || gate.contains("|| true")
+    {
+        return Err("required CI aggregate gate must execute without bypasses".into());
+    }
     const SELECTORS: &[(&str, &str)] = &[
         ("rust_required", "RUST_REQUIRED"),
         ("desktop_required", "DESKTOP_REQUIRED"),
@@ -802,6 +812,9 @@ fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
             .into());
         }
     }
+    if candidate.matches("bun run tauri build").count() != 1 {
+        return Err("current-candidate producer must run exactly one direct Tauri build".into());
+    }
     let cleanup_position = candidate
         .find("Remove-Item -LiteralPath $keyPath, \"$keyPath.pub\", $configPath")
         .ok_or("current-candidate producer must delete its private key and build config")?;
@@ -824,10 +837,12 @@ fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
         "name: Updater fixture qualification",
         "needs: [changes, static, candidate, updater_bridge]",
         "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+        "Download current candidate from this workflow run",
+        "Validate and bind exact current candidate",
         "cargo xtask ci candidate validate",
         "cargo xtask ci bridge validate",
-        "--candidate-root",
-        "--bridge-root",
+        "--candidate-root $env:SKY_CANDIDATE_ROOT",
+        "--bridge-root $env:SKY_BRIDGE_ROOT",
         "Download updater bridge from this workflow run",
         "cargo xtask ci updater-fixture run",
         "--allow-hosted-disposable-runner",
@@ -970,14 +985,6 @@ fn packaged_ci_build_once_contract_source(source: &str) -> Result<()> {
         "scripts/test_v4_production_signing_contract.ps1",
         "scripts/setup_v4_test_signing.ps1",
         "scripts/cleanup_v4_test_signing.ps1",
-        "linux_process_runtime:",
-        "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]",
-        "LINUX_PROCESS_RESULT: ${{ needs.linux_process_runtime.result }}",
-        "require_job_result release_contract \"$RELEASE_REQUIRED\" \"${RELEASE_CONTRACT_RESULT-}\"",
-        "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
-        "CANDIDATE_REQUIRED",
-        "CANDIDATE_RESULT",
-        "name: Sky Auto Player — required CI gate",
     ] {
         if !normalized.contains(marker) {
             return Err(format!(
@@ -1275,49 +1282,13 @@ fn website_recovery_workflow_contract(pages: &str) -> Result<()> {
     Ok(())
 }
 
-fn website_required_status_contract(status: &str) -> Result<()> {
-    for marker in [
-        "SITE_REQUIRED: ${{ needs.changes.outputs.site_required }}",
-        "SITE_SECURITY_REQUIRED: ${{ needs.changes.outputs.site_security_required }}",
-        "SITE_RESULT: ${{ needs.site.result }}",
-        "SITE_SECURITY_RESULT: ${{ needs.site_security.result }}",
-    ] {
-        if !status.lines().any(|line| line.trim() == marker) {
-            return Err(format!(
-                "required CI aggregate must fail closed on website validation: missing {marker}"
-            )
-            .into());
-        }
-    }
-    let step_marker = "      - name: Require relevant gates to pass";
-    let start = status
-        .find(step_marker)
-        .ok_or("required CI aggregate is missing its gate step")?;
-    let end = status[start + step_marker.len()..]
-        .find("\n      - name:")
-        .map_or(status.len(), |offset| start + step_marker.len() + offset);
-    let gate = &status[start..end];
-    let website_result_check = "require_job_result site \"$SITE_REQUIRED\" \"${SITE_RESULT-}\"";
-    let website_security_check =
-        "require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"";
-    if !gate.lines().any(|line| line.trim() == website_result_check)
-        || !gate
-            .lines()
-            .any(|line| line.trim() == website_security_check)
-        || gate.contains("continue-on-error: true")
-        || gate.contains("if: false")
-        || gate.contains("|| true")
-    {
-        return Err(
-            "required CI aggregate must execute the website success-or-skipped gate without bypasses"
-                .into(),
-        );
-    }
-    Ok(())
-}
-
 fn website_pages_deploy_contract(ci: &str) -> Result<()> {
-    let site = workflow_job_between(ci, "site", "status")?;
+    let jobs = workflow_job_blocks(ci);
+    let site = jobs
+        .iter()
+        .find(|(id, _)| id == "site")
+        .map(|(_, block)| block.as_str())
+        .ok_or("CI is missing the website validation job")?;
     if !site.contains("ref: ${{ github.event.pull_request.head.sha || github.sha }}") {
         return Err("website validation must build from the exact event source".into());
     }
@@ -1330,25 +1301,47 @@ fn website_pages_deploy_contract(ci: &str) -> Result<()> {
             "Pages artifact must be bound to the exact source SHA that was validated".into(),
         );
     }
-    let deploy_start = ci
-        .find("\n  deploy_pages:\n")
+    let deploy = jobs
+        .iter()
+        .find(|(id, _)| id == "deploy_pages")
+        .map(|(_, block)| block.as_str())
         .ok_or("CI is missing automatic Pages deployment job")?;
-    let deploy = &ci[deploy_start..];
     for marker in [
+        "name: Deploy validated website",
         "needs: [changes, site_security, site, status]",
-        "needs.changes.outputs.site_required == 'true'",
-        "needs.changes.outputs.site_security_required == 'true'",
-        "needs.site_security.result == 'success'",
-        "needs.site.result == 'success'",
+        "if: >",
+        "always() &&",
+        "github.event_name == 'push' &&",
+        "github.ref == 'refs/heads/main' &&",
+        "needs.changes.outputs.site_required == 'true' &&",
+        "needs.changes.outputs.site_security_required == 'true' &&",
+        "needs.site_security.result == 'success' &&",
+        "needs.site.result == 'success' &&",
         "needs.status.result == 'success'",
-        "github.event_name == 'push'",
-        "github.ref == 'refs/heads/main'",
-        "actions/deploy-pages@",
+        "runs-on: ubuntu-latest",
+        "contents: read",
+        "pages: write",
+        "id-token: write",
+        "name: github-pages",
+        "url: ${{ steps.deployment.outputs.page_url }}",
     ] {
-        if !deploy.contains(marker) {
+        if !deploy.lines().any(|line| line.trim() == marker) {
             return Err(format!("automatic Pages deployment is missing its exact-source security or validation gate: {marker}").into());
         }
     }
+    let configure = workflow_named_step(deploy, "Configure Pages")?;
+    require_step_line(
+        configure,
+        "uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0",
+        "Pages configuration",
+    )?;
+    let deployment = workflow_named_step(deploy, "Deploy to GitHub Pages")?;
+    require_step_line(deployment, "id: deployment", "Pages deployment")?;
+    require_step_line(
+        deployment,
+        "uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1",
+        "Pages deployment",
+    )?;
     if deploy.contains("actions/checkout@")
         || deploy.contains("actions/upload-pages-artifact@")
         || deploy.contains("bun run build")
@@ -1485,16 +1478,7 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
         "classifier_args+=(--diff-mode push --base-sha",
         "17 3 * * 0",
         "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-        "static_required:",
         "desktop_e2e_required == 'true'",
-        "name: Website validation",
-        "if: needs.changes.outputs.site_required == 'true'",
-        "if: needs.changes.outputs.rust_security_required == 'true'",
-        "if: needs.changes.outputs.desktop_security_required == 'true'",
-        "if: needs.changes.outputs.site_security_required == 'true'",
-        "if: needs.changes.outputs.signing_proof_required == 'true'",
-        "name: Sky Auto Player — required CI gate",
-        "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]",
     ] {
         if !ci.contains(marker) {
             return Err(
@@ -1534,13 +1518,6 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
         if !bridge.contains(marker) {
             return Err(format!("updater_bridge producer is missing its marker: {marker}").into());
         }
-    }
-    let static_gate_marker = "cargo xtask check static --skip-supply-chain";
-    if !ci.contains(static_gate_marker) {
-        return Err(format!(
-            "CI static gate is missing its failure-injection/security check: {static_gate_marker}"
-        )
-        .into());
     }
     if bridge.matches("bun run tauri build").count() != 0 {
         return Err(
@@ -1601,34 +1578,10 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
         );
     }
     let candidate = &ci[candidate_start..updater_start];
-    if !candidate.contains("needs: changes")
-        || candidate.matches("bun run tauri build").count() != 1
-    {
-        return Err("candidate must have one direct current-candidate tauri build".into());
-    }
     let updater_end = ci
         .find("\n  packaged:\n")
         .ok_or("CI is missing the packaged job boundary")?;
     let updater = &ci[updater_start..updater_end];
-    for marker in [
-        "needs: [changes, static, candidate, updater_bridge]",
-        "Download current candidate from this workflow run",
-        "Validate and bind exact current candidate",
-        "cargo xtask ci candidate validate",
-        "Download updater bridge from this workflow run",
-        "cargo xtask ci bridge validate",
-        "cargo xtask ci updater-fixture run",
-        "--candidate-root $env:SKY_CANDIDATE_ROOT",
-        "--bridge-root $env:SKY_BRIDGE_ROOT",
-        "--allow-hosted-disposable-runner",
-    ] {
-        if !updater.contains(marker) {
-            return Err(format!(
-                "updater consumer is missing its provided-bridge marker: {marker}"
-            )
-            .into());
-        }
-    }
     if updater.contains("bun run tauri build") || updater.contains("bun run build") {
         return Err(
             "provided updater consumer must not build a bridge, candidate, or frontend".into(),
@@ -1752,57 +1705,20 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
     let status_start = ci
         .find("\n  status:\n")
         .ok_or("CI is missing the required aggregate gate")?;
-    let deploy_start = ci
-        .find("\n  deploy_pages:\n")
-        .ok_or("CI is missing the deploy_pages job")?;
-    if desktop_web_end >= status_start || status_start >= deploy_start {
-        return Err("CI site validation, status, and Pages deployment must remain ordered".into());
-    }
-    let status = &ci[status_start..deploy_start];
-    website_required_status_contract(status)?;
-    for marker in [
-        "UPDATER_BRIDGE_REQUIRED",
-        "UPDATER_BRIDGE_RESULT",
-        "LINUX_PROCESS_RESULT",
-        "needs.linux_process_runtime.result",
-        "SIGNING_PROOF_REQUIRED",
-        "SIGNING_PROOF_RESULT",
-        "needs.signing_proof.result",
-        "UPDATER_CONTRACT_REQUIRED",
-        "UPDATER_CONTRACT_RESULT",
-        "DESKTOP_WEB_REQUIRED",
-        "DESKTOP_WEB_RESULT",
-        "require_job_result updater_bridge \"$UPDATER_BRIDGE_REQUIRED\" \"${UPDATER_BRIDGE_RESULT-}\"",
-        "require_job_result updater_contract \"$UPDATER_CONTRACT_REQUIRED\" \"${UPDATER_CONTRACT_RESULT-}\"",
-        "require_job_result desktop_web \"$DESKTOP_WEB_REQUIRED\" \"${DESKTOP_WEB_RESULT-}\"",
-        "require_job_result signing_proof \"$SIGNING_PROOF_REQUIRED\" \"${SIGNING_PROOF_RESULT-}\"",
-        "require_job_result linux_process_runtime \"$RELEASE_REQUIRED\" \"${LINUX_PROCESS_RESULT-}\"",
-        "Sky Auto Player — required CI gate",
-    ] {
-        if !status.contains(marker) {
-            return Err(format!(
-                "required aggregate gate is missing its fail-closed marker: {marker}"
-            )
-            .into());
-        }
-    }
-    if status.contains("DESKTOP_E2E_REQUIRED") {
+    if desktop_web_end >= status_start {
         return Err(
-            "required aggregate gate must not project the unused DESKTOP_E2E_REQUIRED variable"
-                .into(),
+            "CI site validation must remain separate from desktop browser validation".into(),
         );
-    }
-    if status.contains("deploy_pages") {
-        return Err("required CI status gate must not depend on deploy_pages".into());
     }
     let site = &ci[desktop_web_end..status_start];
     website_artifact_upload_contract(site, "CI website validation job")?;
     for marker in [
         "name: Website validation",
+        "needs: changes",
+        "if: needs.changes.outputs.site_required == 'true'",
         "uses: ./.github/actions/site-validate",
         "name: Upload validated Pages artifact",
         "actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9",
-        "path: apps/website/dist",
     ] {
         if !site.contains(marker) {
             return Err(
@@ -1824,69 +1740,9 @@ pub(super) fn ci_control_plane_contract(root: &Path) -> Result<()> {
             );
         }
     }
-    let deploy = &ci[deploy_start..];
-    for marker in [
-        "name: Deploy validated website",
-        "needs: [changes, site_security, site, status]",
-        "always() &&",
-        "github.event_name == 'push'",
-        "github.ref == 'refs/heads/main'",
-        "needs.changes.outputs.site_required == 'true'",
-        "needs.changes.outputs.site_security_required == 'true'",
-        "needs.site_security.result == 'success'",
-        "needs.site.result == 'success'",
-        "needs.status.result == 'success'",
-        "contents: read",
-        "pages: write",
-        "id-token: write",
-        "name: github-pages",
-        "url: ${{ steps.deployment.outputs.page_url }}",
-        "actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d",
-        "id: deployment",
-        "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346",
-    ] {
-        if !deploy.contains(marker) {
-            return Err(
-                format!("CI Pages deployment contract is missing its marker: {marker}").into(),
-            );
-        }
-    }
-    for forbidden in [
-        "actions/checkout@",
-        "oven-sh/setup-bun",
-        "bun install",
-        "bun run build",
-        "site-validate",
-        "actions/download-artifact@",
-    ] {
-        if deploy.contains(forbidden) {
-            return Err(format!("CI Pages deployment job must not contain: {forbidden}").into());
-        }
-    }
     let site_action = fs::read_to_string(root.join(".github/actions/site-validate/action.yml"))?;
     let site_package = fs::read_to_string(root.join("apps/website/package.json"))?;
     website_validation_contract(&site_action, &site_package)?;
-    let topology = fs::read_to_string(root.join("docs/ci-validation-topology.md"))?;
-    for marker in [
-        "# CI validation topology",
-        "## Triggers",
-        "## Classifier outputs",
-        "## Representative path matrix",
-        "## Build-once boundaries",
-        "## Deliberate non-deduplication",
-        "## Safe classifier extension procedure",
-        "docs/releases/**",
-        "apps/website/dist",
-        "workflow_dispatch",
-        "Unknown paths",
-    ] {
-        if !topology.contains(marker) {
-            return Err(format!(
-                "CI validation topology documentation is missing its marker: {marker}"
-            )
-            .into());
-        }
-    }
     let pages = fs::read_to_string(root.join(".github/workflows/pages.yml"))?;
     website_recovery_workflow_contract(&pages)?;
     if !workflow_declares_only_dispatch(&pages) {

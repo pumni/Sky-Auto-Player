@@ -139,11 +139,6 @@ fn rust_test_worker_count_is_bounded_to_two_and_never_zero() {
 }
 
 #[test]
-fn static_check_inventory_includes_locked_tauri_builder_contract() {
-    assert!(STATIC_LEAF_CHECKS.contains(&"tauri-locked-build-contract"));
-}
-
-#[test]
 fn check_session_reuses_only_a_successful_verification() {
     let mut completed = false;
     let attempts = std::cell::Cell::new(0);

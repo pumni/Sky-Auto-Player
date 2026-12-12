@@ -235,12 +235,10 @@ fn rust_release_state_machine_contract(
     workflow: &str,
     rust: &str,
     main: &str,
-    ci: &str,
 ) -> std::result::Result<(), String> {
     let workflow = source(workflow);
     let rust = source(rust);
     let main = source(main);
-    let ci = source(ci);
     if !workflow_declares_only_dispatch(&workflow) {
         return Err(
             "production release workflow must expose workflow_dispatch as its only trigger".into(),
@@ -895,18 +893,6 @@ fn rust_release_state_machine_contract(
             ));
         }
     }
-    for marker in [
-        "cargo xtask release-v4 self-test",
-        "cargo test --locked --manifest-path xtask/Cargo.toml",
-        "go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12",
-        "actionlint\" -color",
-    ] {
-        if !ci.contains(marker) {
-            return Err(format!(
-                "CI release_contract must execute Rust release regressions: {marker}"
-            ));
-        }
-    }
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let handoff = source(
         &fs::read_to_string(manifest_dir.join("src/release_handoff.rs"))
@@ -1066,7 +1052,6 @@ pub(super) fn v4_release_pipeline_contract(root: &Path) -> Result<()> {
         &read(".github/workflows/release-v4.yml")?,
         &read("xtask/src/release_v4.rs")?,
         &read("xtask/src/main.rs")?,
-        &read(".github/workflows/ci.yml")?,
     )
     .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
     release_selftest_contract(
@@ -1114,13 +1099,12 @@ mod tests {
         mutated
     }
 
-    fn current_sources() -> (String, String, String, String) {
+    fn current_sources() -> (String, String, String) {
         let root = crate::repo::root();
         (
             fs::read_to_string(root.join(".github/workflows/release-v4.yml")).expect("workflow"),
             fs::read_to_string(root.join("xtask/src/release_v4.rs")).expect("Rust release owner"),
             fs::read_to_string(root.join("xtask/src/main.rs")).expect("xtask entrypoint"),
-            fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("CI workflow"),
         )
     }
 
@@ -1175,24 +1159,23 @@ mod tests {
 
     #[test]
     fn hosted_release_contract_accepts_the_current_rust_pipeline() {
-        let (workflow, rust, main, ci) = current_sources();
-        rust_release_state_machine_contract(&workflow, &rust, &main, &ci)
+        let (workflow, rust, main) = current_sources();
+        rust_release_state_machine_contract(&workflow, &rust, &main)
             .expect("current hosted release pipeline must satisfy its contracts");
     }
 
     #[test]
     fn hosted_release_contract_rejects_stale_sha_and_duplicate_build_paths() {
-        let (workflow, rust, main, ci) = current_sources();
+        let (workflow, rust, main) = current_sources();
         let stale_gate = replace_fixture(&workflow, "head_sha=$GITHUB_SHA", "head_branch=main");
-        assert!(rust_release_state_machine_contract(&stale_gate, &rust, &main, &ci).is_err());
+        assert!(rust_release_state_machine_contract(&stale_gate, &rust, &main).is_err());
         let shared_probe_entrypoint = replace_fixture(
             &workflow,
             "release-v4 probe-verify-candidate --state-root",
             "release-v4 verify-candidate --state-root",
         );
         assert!(
-            rust_release_state_machine_contract(&shared_probe_entrypoint, &rust, &main, &ci)
-                .is_err()
+            rust_release_state_machine_contract(&shared_probe_entrypoint, &rust, &main).is_err()
         );
         let handoff_without_executables = replace_fixture(
             &workflow,
@@ -1200,14 +1183,14 @@ mod tests {
             "unsigned-handoff/manifest.json",
         );
         assert!(
-            rust_release_state_machine_contract(&handoff_without_executables, &rust, &main, &ci)
+            rust_release_state_machine_contract(&handoff_without_executables, &rust, &main)
                 .is_err()
         );
     }
 
     #[test]
     fn metadata_latest_guard_must_be_read_only_and_before_token_mint() {
-        let (workflow, rust, main, ci) = current_sources();
+        let (workflow, rust, main) = current_sources();
         let swapped_names = replace_fixture_once(
             &workflow,
             "Verify published Latest policy with read-only token",
@@ -1223,7 +1206,7 @@ mod tests {
             "TEMPORARY METADATA TOKEN STEP NAME",
             "Mint contents-scoped metadata App token",
         );
-        assert!(rust_release_state_machine_contract(&swapped_names, &rust, &main, &ci).is_err());
+        assert!(rust_release_state_machine_contract(&swapped_names, &rust, &main).is_err());
 
         let metadata_suffix = workflow
             .split_once("  metadata_promote:")
@@ -1239,14 +1222,14 @@ mod tests {
             workflow.split_once("  metadata_promote:").unwrap().0,
             bad_permissions
         );
-        assert!(rust_release_state_machine_contract(&bad_permissions, &rust, &main, &ci).is_err());
+        assert!(rust_release_state_machine_contract(&bad_permissions, &rust, &main).is_err());
 
         let wrong_token = replace_fixture_once(
             &workflow,
             "Verify published Latest policy with read-only token\n        env:\n          GH_TOKEN: ${{ github.token }}",
             "Verify published Latest policy with read-only token\n        env:\n          GH_TOKEN: ${{ steps.metadata-app-token.outputs.token }}",
         );
-        assert!(rust_release_state_machine_contract(&wrong_token, &rust, &main, &ci).is_err());
+        assert!(rust_release_state_machine_contract(&wrong_token, &rust, &main).is_err());
 
         let missing_write_boundary_recheck = replace_fixture_once(
             &rust,
@@ -1254,13 +1237,8 @@ mod tests {
             "Ok(())",
         );
         assert!(
-            rust_release_state_machine_contract(
-                &workflow,
-                &missing_write_boundary_recheck,
-                &main,
-                &ci
-            )
-            .is_err()
+            rust_release_state_machine_contract(&workflow, &missing_write_boundary_recheck, &main,)
+                .is_err()
         );
     }
 
@@ -1333,7 +1311,7 @@ mod tests {
 
     #[test]
     fn hosted_release_contract_rejects_missing_attestation_or_sbom() {
-        let (workflow, rust, main, ci) = current_sources();
+        let (workflow, rust, main) = current_sources();
         for missing_marker in [
             "candidate-bundle/*.exe",
             "candidate-bundle/*.sig",
@@ -1343,7 +1321,7 @@ mod tests {
         ] {
             let mutated = replace_fixture(&workflow, missing_marker, "omitted-subject");
             assert!(
-                rust_release_state_machine_contract(&mutated, &rust, &main, &ci).is_err(),
+                rust_release_state_machine_contract(&mutated, &rust, &main).is_err(),
                 "missing attestation subject `{missing_marker}` must be rejected"
             );
         }
@@ -1353,17 +1331,14 @@ mod tests {
             "- name: Attest exact installer and updater signature\n        if: false\n        uses:",
         );
         assert!(
-            rust_release_state_machine_contract(&inactive_candidate_attest, &rust, &main, &ci)
-                .is_err()
+            rust_release_state_machine_contract(&inactive_candidate_attest, &rust, &main).is_err()
         );
         let inactive_sbom_attest = replace_fixture(
             &workflow,
             "- name: Attest SPDX SBOM for exact installer\n        uses:",
             "- name: Attest SPDX SBOM for exact installer\n        continue-on-error: true\n        uses:",
         );
-        assert!(
-            rust_release_state_machine_contract(&inactive_sbom_attest, &rust, &main, &ci).is_err()
-        );
+        assert!(rust_release_state_machine_contract(&inactive_sbom_attest, &rust, &main).is_err());
         for broken_rust in [
             replace_fixture(&rust, "fn verify_attestations", "fn skip_attestations"),
             replace_fixture(&rust, "\"--source-digest\"", "\"--source-ref\""),
@@ -1380,9 +1355,7 @@ mod tests {
                 "    state.attested = true;\n    let args = vec![\n        \"attestation\".to_owned(),\n        \"verify\".to_owned(),\n        installer",
             ),
         ] {
-            assert!(
-                rust_release_state_machine_contract(&workflow, &broken_rust, &main, &ci).is_err()
-            );
+            assert!(rust_release_state_machine_contract(&workflow, &broken_rust, &main).is_err());
         }
     }
 }

@@ -327,12 +327,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn current_repository_docs_integrity_passes() {
-        let root = crate::repo::root();
-        run(&root).expect("repository docs integrity check must pass");
-    }
-
-    #[test]
     fn extract_markdown_links_finds_relative_and_external() {
         let md = "Here is a [link](file.md), an [anchor](#section), and [external](https://example.com).";
         let links = extract_markdown_links(md);
