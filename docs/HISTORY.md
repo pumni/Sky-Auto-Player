@@ -34,13 +34,10 @@ the production plan path.
 
 PlaybackCoreLifecycle V1/V2/V3, WP1/WP4A/WP4B, CompletionAnchoredPulseV1,
 ChordWidthPilotV1, and C0 artifacts remain bound to their historical branch,
-source, lock, and runner identities. Their raw evidence under
-[`docs/evidence/lean-native-playback`](evidence/lean-native-playback/) is
-retained unchanged: [WP1 final record](evidence/lean-native-playback/wp1.md),
-[WP3 source evidence](evidence/lean-native-playback/wp3.md),
-[WP4A preparation](evidence/lean-native-playback/wp4a.md), and
-[WP4B preparation](evidence/lean-native-playback/wp4b.md). These revision-bound
-records do not authorize execution on this checkout. The current runbook
+source, lock, and runner identities. Their raw evidence is preserved in the
+[immutable native playback archive](#lean-native-playback-evidence-archive),
+including the WP1, WP3, WP4A, and WP4B records. These revision-bound records do
+not authorize execution on this checkout. The current runbook
 describes only current-source obligations. At the WP4 snapshot, shared
 qualification profiles and manifests, the native case runner, WinForms
 reference observer, publication authority, and the independent Authenticode
@@ -191,11 +188,11 @@ execution blocked and G3 open. The bounded Dispatch 06 source closeout was
 authorized by [Leader Review 05 / Dispatch 06](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7502849205),
 following the [Dispatch 05 authorization](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7500481287)
 and [exact-SHA Dispatch 05 handoff](https://github.com/pumni/Sky-Auto-Player/pull/713#issuecomment-7502270039).
-The final source closeout and its revision-bound evidence are recorded in
-[Dispatch 06](evidence/lean-native-input-engine/Dispatch06.md). The compact
-[Dispatch 05](evidence/lean-native-input-engine/Dispatch05.md) and accepted
-[WP5 evidence](evidence/lean-native-input-engine/WP5.md), including derived
-CSV records, remain preserved. Their measurements do not establish a native
+The final source closeout and its revision-bound evidence are recorded in the
+[immutable native input-engine archive](#lean-native-input-engine-evidence-archive),
+including Dispatch 05, Dispatch 06, Dispatch 07 and the accepted WP5 evidence.
+The derived CSV records remain bound to their original source. Their
+measurements do not establish a native
 SendInput speedup, receiver improvement, G3 qualification, or merge readiness.
 
 The completed temporary SPEC and implementation plan were removed from the
@@ -229,8 +226,9 @@ WP1-R projections from the active evidence directory after deriving corrected
 paired summaries from their existing raw runs. The original records remain
 immutable at reviewed source commit
 [`03c0bef132fe2c9bbc39c22146d13e718b9e9d95`](https://github.com/pumni/Sky-Auto-Player/tree/03c0bef132fe2c9bbc39c22146d13e718b9e9d95),
-which was the accepted WP3/WP4 baseline. The [Dispatch 04 closeout](evidence/lean-native-input-engine/WP5.md)
-records the metric correction, derived artifacts, and provenance limits. These
+which was the accepted WP3/WP4 baseline. The immutable
+[Dispatch 04 closeout](#lean-native-input-engine-evidence-archive) records the
+metric correction, derived artifacts, and provenance limits. These
 historical campaign results are not native qualification or current-source
 performance claims.
 
@@ -286,8 +284,8 @@ The temporary [SPEC](https://github.com/pumni/Sky-Auto-Player/blob/e48a224b2a40a
 and [implementation plan](https://github.com/pumni/Sky-Auto-Player/blob/46c2d0ddca299dc0f5f972bc0b721eee7af78c94/docs/test-verification-implementation-plan.md)
 are archived with the [issue #691 work orders](https://github.com/pumni/Sky-Auto-Player/issues/691)
 and the [final TR5 dispatch](https://github.com/pumni/Sky-Auto-Player/issues/691#issuecomment-7250955831).
-The [TR5 verification report](evidence/test-verification/TR5-final-acceptance.md)
-records qualification scope, dispositions, and remaining risks. Current rules
+The [TR5 verification report](#test-verification-evidence-archive) records
+qualification scope, dispositions, and remaining risks. Current rules
 live in [CI validation topology](ci-validation-topology.md),
 [desktop tooling](desktop-tooling.md), and the scoped agent guides. The archive
 records the implementation handoff. Final acceptance remains with the Leader
@@ -308,9 +306,9 @@ in [CI validation topology](ci-validation-topology.md) and
 [Rust toolchain policy](rust-toolchain-policy.md). These archived plans and
 reports are revision-bound provenance, not current contracts or final
 qualification. Current WP5 correction results, WP6 gate evidence, and remaining
-proof status are recorded in [WP6 final acceptance](evidence/source-architecture/WP6-final-acceptance.md);
-antivirus retirement under Owner Decision D23 is recorded in
-[Antivirus retirement acceptance](evidence/source-architecture/antivirus-retirement-acceptance.md)
+proof status are recorded in the archived [WP6 final acceptance](#source-architecture-evidence-archive);
+antivirus retirement under Owner Decision D23 is recorded in the archived
+[antivirus retirement acceptance](#source-architecture-evidence-archive)
 (superseding the antivirus-specific gates of the archived SPEC, plan, and WP6 matrix,
 and archiving the temporary [Antivirus retirement work order](https://github.com/pumni/Sky-Auto-Player/blob/ebbbe22ee620e00edb60a86ce7ae3cf2322c4787/docs/antivirus-retirement-work-order.md)
 at immutable commit `ebbbe22ee620e00edb60a86ce7ae3cf2322c4787`).
@@ -513,8 +511,11 @@ merge, or release authorization.
 These coordination documents were removed from the active tree after their
 source PRs merged. Each link below is the exact B0 file, preserved as immutable
 historical source; the six blobs total 150,835 bytes. They are not current
-instructions, product contracts, or qualification authority. Song provenance,
-listening and rights guidance remains in [song curation](song-curation/README.md);
+instructions, product contracts, or qualification authority. Current song-audit,
+listening and provenance guidance is in
+[Library V1](library-v1-contract.md#song-audit-and-candidate-review);
+historical curation artifacts are in the
+[song curation evidence archive](#song-curation-evidence-archive).
 desktop behavior remains in [the Workbench contract](desktop-workbench.md),
 and native qualification remains governed by [the playback runbook](playback-verification.md)
 (G3 **OPEN / NOT RUN**).
@@ -527,3 +528,94 @@ and native qualification remains governed by [the playback runbook](playback-ver
 | [#712](https://github.com/pumni/Sky-Auto-Player/pull/712) | [Website refactor specification](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/website-refactor-spec.md) | 47,030 |
 | [#718](https://github.com/pumni/Sky-Auto-Player/pull/718) | [Rust-first tooling plan](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/rust-first-tooling-plan.md) | 16,313 |
 | [#718](https://github.com/pumni/Sky-Auto-Player/pull/718) | [Rust-first tooling specification](https://github.com/pumni/Sky-Auto-Player/blob/b0e741d8b793b9fdb0e271396d1f88a2749f5cae/docs/rust-first-tooling-spec.md) | 15,709 |
+
+## PR #720 — owner-approved evidence archival closeout
+
+Commit
+[`12f29aa9eed29aeb9d476efe5fb32a6626782694`](https://github.com/pumni/Sky-Auto-Player/commit/12f29aa9eed29aeb9d476efe5fb32a6626782694)
+removed 114 historical files from the active tree: 7 native input-engine, 4
+native playback, 2 source-architecture, 87 test-verification, 7 website-refactor,
+and 7 song-curation artifacts. The files remain available through immutable
+Git references below; none of these links makes a historical procedure a
+current requirement or qualification. The deleted families contained 30,773
+lines and 3,223,328 original blob bytes. The B0 source
+[`bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09`](https://github.com/pumni/Sky-Auto-Player/tree/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09)
+has identical blobs for 112 files. Website WP1 and WP2 were updated after B0;
+their exact accepted pre-deletion versions are linked from
+[`d5c3670f669b79d28e8d3feb99cf7a27143cdfba`](https://github.com/pumni/Sky-Auto-Player/tree/d5c3670f669b79d28e8d3feb99cf7a27143cdfba).
+The archive is grouped by evidence family, without reproducing the deleted
+file inventory.
+
+### Lean native input-engine evidence archive
+
+The [B0 evidence tree](https://github.com/pumni/Sky-Auto-Player/tree/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/lean-native-input-engine)
+preserves Dispatch 04 measurement data, Dispatch 05–07 closeouts, and WP5
+evidence. Direct records: [Dispatch 05](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/lean-native-input-engine/Dispatch05.md),
+[Dispatch 06](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/lean-native-input-engine/Dispatch06.md),
+[Dispatch 07](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/lean-native-input-engine/Dispatch07.md),
+and [WP5](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/lean-native-input-engine/WP5.md).
+These historical measurements retain their original source and methodology
+limits; they do not establish native timing improvement or G3.
+
+### Lean native playback evidence archive
+
+The [B0 evidence tree](https://github.com/pumni/Sky-Auto-Player/tree/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/lean-native-playback)
+preserves the WP1, WP3, WP4A, and WP4B records. Direct reports:
+[WP1](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/lean-native-playback/wp1.md),
+[WP3](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/lean-native-playback/wp3.md),
+[WP4A](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/lean-native-playback/wp4a.md),
+and [WP4B](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/lean-native-playback/wp4b.md).
+The recorded plans, procedures, and results remain revision-bound and preserve
+their blocked, incomplete, and NOT RUN outcomes. Native qualification remains
+**NOT RUN** and G3 remains **OPEN**.
+
+### Source architecture evidence archive
+
+The [B0 evidence tree](https://github.com/pumni/Sky-Auto-Player/tree/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/source-architecture)
+contains the WP6 and antivirus-retirement records. Direct links:
+[WP6 final acceptance](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/source-architecture/WP6-final-acceptance.md)
+and [antivirus retirement acceptance](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/source-architecture/antivirus-retirement-acceptance.md).
+Their acceptance and pending-status statements apply to their recorded
+revisions; current architecture and validation ownership remain in
+[architecture.md](architecture.md) and [CI validation topology](ci-validation-topology.md).
+
+### Test verification evidence archive
+
+The [B0 evidence tree](https://github.com/pumni/Sky-Auto-Player/tree/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/test-verification)
+preserves TR0–TR5 reports, source inventories, mutations, raw command output,
+and their recorded failures, skips, and limitations. Direct references:
+[TR0 baseline](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/test-verification/TR0-baseline.md),
+[TR5 final acceptance](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/test-verification/TR5-final-acceptance.md),
+and the [Rust selector inventory](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/test-verification/inventory/rust-selectors.tsv).
+These records describe their exact historical sources and do not substitute
+for current pinned verification.
+
+### Website refactor evidence archive
+
+The [B0 evidence tree](https://github.com/pumni/Sky-Auto-Player/tree/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/evidence/website-refactor)
+preserves the five files whose blobs were unchanged at B0. The accepted,
+updated reports are [WP1 at the pre-deletion source](https://github.com/pumni/Sky-Auto-Player/blob/d5c3670f669b79d28e8d3feb99cf7a27143cdfba/docs/evidence/website-refactor/wp1.md)
+and [WP2 at the pre-deletion source](https://github.com/pumni/Sky-Auto-Player/blob/d5c3670f669b79d28e8d3feb99cf7a27143cdfba/docs/evidence/website-refactor/wp2.md),
+with the [complete pre-deletion family tree](https://github.com/pumni/Sky-Auto-Player/tree/d5c3670f669b79d28e8d3feb99cf7a27143cdfba/docs/evidence/website-refactor).
+Website evidence remains specific to its recorded source, tooling, and
+qualification scope.
+
+### Song curation evidence archive
+
+The [B0 song-curation tree](https://github.com/pumni/Sky-Auto-Player/tree/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/song-curation)
+preserves the historical inventory and candidate-review reports. Direct
+references include the [candidate matrix](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/song-curation/candidate-review-matrix.md),
+[matrix data](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/song-curation/candidate-review-matrix.csv),
+the [historical inventory JSON](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/song-curation/inventory.json),
+[historical inventory CSV](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/song-curation/inventory.csv),
+and [inventory summary](https://github.com/pumni/Sky-Auto-Player/blob/bcd22ff362ffd298e0f9049f19d57fdf4ef9bf09/docs/song-curation/inventory-summary.md).
+These structural screens and source metadata are not musical-fidelity,
+authorship, or rights determinations. Current audit and human-review guidance
+is in [Library V1](library-v1-contract.md#song-audit-and-candidate-review);
+catalog identity and packaging authority remain with the committed manifest
+and [Tauri packaging contract](v4-tauri-packaging.md).
+
+The deleted native records do not alter current safety authority:
+[Playback engine](playback-engine.md), [Playback verification](playback-verification.md),
+and [Security policy](../SECURITY.md) remain current. No archived evidence
+grants physical-input, ReceiveOnly, merge, or release authorization.

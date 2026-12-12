@@ -114,3 +114,57 @@ Deleting a playlist removes only its membership and native playlist record; it
 never deletes songs or local files. Playlist mutations return summaries, not
 full membership arrays, so the navigator remains bounded independently of
 playlist size.
+
+## Song audit and candidate review
+
+Run `cargo xtask song-audit inventory` from the repository root to audit every
+active entry in `builtin-songs/manifest.json`. The command verifies catalog
+sources, uses the existing strict source decoder and planner with the fixed
+60 FPS / one-frame / zero-margin policy, and writes
+`inventory.json`, `inventory.csv`, and `inventory-summary.md` under
+`target/song-audit/` (schema version 3). Use `--output-dir <directory>` to
+choose a different destination; relative paths resolve from the repository
+root and absolute paths are used as supplied. The default output is generated,
+ignored data; it is not a committed catalog or product asset. Before packaging,
+`cargo xtask builtin-catalog verify` validates the committed manifest and
+source tree. Installed-resource checks remain owned by
+[Tauri packaging](v4-tauri-packaging.md).
+
+Audit values describe different stages and are not interchangeable:
+
+- `source_note_count` counts source note records.
+- `decoded_canonical_event_count` counts events emitted by the strict decoder;
+  layered source records can expand into multiple events.
+- `unique_physical_time_key_count` counts deduplicated onset/physical-key pairs.
+- `output_physical_note_count` and `output_action_count` describe planner
+  output and are separate from source and physical-event counts.
+
+Physical collision, chord, polyphony, rest, and repeat counts are structural
+signals, not quality thresholds. A `null` value means unavailable, not
+applicable, or not measured; zero means the metric was measured and is zero.
+The audit validates catalog identity and reports parser/planner outcomes but
+does not judge musical fidelity.
+
+Use `cargo xtask song-audit compare --current <path> --candidate <path>
+--output <report>` for a local candidate comparison. It records exact input
+SHA-256 values and structural sketches using the same decoder and planner.
+It does not select a candidate or establish acoustic similarity: normalized
+timing can hide absolute tempo, a highest-note melody sketch is only a proxy,
+and quartile coverage does not identify song sections. Human listening is
+required for candidate review.
+
+Record the pinned upstream revision and source path, downloaded file hash,
+attribution/format/pitch, named sections and timestamps heard in both versions,
+and the reason for each difference. Mark unreviewed sections unknown. Source
+title/author metadata is not independent proof of authorship or rights;
+listening and attribution do not determine legal rights. Candidate downloads
+are temporary review inputs, not product assets. Historical inventories,
+comparison results, and the pinned corpus are linked in
+[HISTORY.md](HISTORY.md#song-curation-evidence-archive); the archived matrix
+records the prior corpus revision and findings. That screen used
+[`Ai-Vonie/Sky1984-Sheets-Collection` at
+`fdf69c6ed0ba8e9804a03e3e240eec31fb3056ea`](https://github.com/Ai-Vonie/Sky1984-Sheets-Collection/tree/fdf69c6ed0ba8e9804a03e3e240eec31fb3056ea).
+Its [pinned README](https://github.com/Ai-Vonie/Sky1984-Sheets-Collection/blob/fdf69c6ed0ba8e9804a03e3e240eec31fb3056ea/README.md)
+notes the collection may be incomplete or outdated and recommends listening
+in a Sky composer when checking sheets; neither the collection nor metadata
+settles authorship or rights.

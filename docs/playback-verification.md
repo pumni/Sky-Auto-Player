@@ -157,8 +157,8 @@ source revision in [HISTORY.md](HISTORY.md), including the
 [WP6](HISTORY.md#pr-718-rust-first-tooling-wp6-archive) records. Those source
 links preserve provenance; the archived commands and manifests are not current
 operations or authorization to run them. The current tree has no PlanOnly
-campaign route. Raw evidence under `docs/evidence/lean-native-playback/`
-retains its original blocked, incomplete, and NOT RUN statuses.
+campaign route. The immutable [native playback evidence archive](HISTORY.md#lean-native-playback-evidence-archive)
+retains the original blocked, incomplete, and NOT RUN statuses.
 
 The existing [`run_native_acceptance_case.ps1`](../scripts/run_native_acceptance_case.ps1)
 is a direct, manual no-manifest adapter for DispatchCore and Scheduler. It
