@@ -1,14 +1,6 @@
 {
   "entries": [
     {
-      "path": "crates/sky_player/src/engine/worker/dispatch/observer.rs",
-      "rule": "dispatch_function_lines",
-      "reason": "observer health and recovery accounting expanded drain_down_send_outcome; split only with timing proof",
-      "review_trigger": "review before the next real-time path expansion",
-      "baseline": 233,
-      "subject": "drain_down_send_outcome"
-    },
-    {
       "path": "crates/sky_dispatch_win32/src/clock.rs",
       "rule": "unsafe_boundary",
       "reason": "existing QPC Win32 seam; retain only in platform crate",
@@ -121,20 +113,6 @@
       "rule": "unsafe_boundary",
       "reason": "Win32 icon handles are owned in the HWND registry and released on window destruction",
       "review_trigger": "review before changing icon ownership or subclass lifecycle"
-    },
-    {
-      "path": "crates/sky_player/src/engine/worker.rs",
-      "rule": "production_glob_import",
-      "reason": "make worker dependencies explicit",
-      "review_trigger": "review before adding new production imports",
-      "baseline": 1
-    },
-    {
-      "path": "crates/sky_player/src/engine/session.rs",
-      "rule": "production_glob_import",
-      "reason": "pre-existing engine session import surface; preserve qualified session lifecycle while explicit dependency refactor awaits a separately reviewed architecture change",
-      "review_trigger": "review before adding session dependencies or changing session ownership; remove when explicit imports are qualified",
-      "baseline": 1
     }
   ]
 }

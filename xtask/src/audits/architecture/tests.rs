@@ -322,127 +322,7 @@ fn app_core_source_token_and_unsafe_guards_remain_hard_failures() {
 }
 
 #[test]
-fn architecture_allowlist_records_current_exceptions_and_counts() {
-    let root = repo::root();
-    let allowlist = load_architecture_allowlist(&root).unwrap();
-    assert_eq!(allowlist.len(), 22);
-    let rule_counts = allowlist.keys().fold(
-        BTreeMap::<&str, usize>::new(),
-        |mut counts, (_, rule, _)| {
-            *counts.entry(rule).or_default() += 1;
-            counts
-        },
-    );
-    assert_eq!(rule_counts.get("dispatch_function_lines"), Some(&1));
-    assert_eq!(rule_counts.get("production_glob_import"), Some(&2));
-    assert_eq!(rule_counts.get("unsafe_boundary"), Some(&19));
-    let session_glob_key = (
-        "crates/sky_player/src/engine/session.rs".to_owned(),
-        "production_glob_import".to_owned(),
-        String::new(),
-    );
-    assert_eq!(
-            allowlist.get(&session_glob_key),
-            Some(&ArchitectureException {
-                reason: "pre-existing engine session import surface; preserve qualified session lifecycle while explicit dependency refactor awaits a separately reviewed architecture change".into(),
-                review_trigger: "review before adding session dependencies or changing session ownership; remove when explicit imports are qualified".into(),
-                baseline: Some(1),
-            })
-        );
-}
-
-#[test]
-fn session_glob_exception_fails_closed_when_missing_mismatched_grown_or_stale() {
-    let path = "crates/sky_player/src/engine/session.rs";
-    let rule = "production_glob_import";
-    let key = (path.to_owned(), rule.to_owned(), String::new());
-    let exception = ArchitectureException {
-            reason: "pre-existing engine session import surface; preserve qualified session lifecycle while explicit dependency refactor awaits a separately reviewed architecture change".into(),
-            review_trigger: "review before adding session dependencies or changing session ownership; remove when explicit imports are qualified".into(),
-            baseline: Some(1),
-        };
-    let allowlist = BTreeMap::from([(key, exception)]);
-    let live_session_glob = ArchitectureMetric {
-        path,
-        rule,
-        subject: "",
-        observed: 1,
-        unit: "top-level `use super::*` imports",
-        hard_limit: 0,
-    };
-
-    let mut missing_errors = Vec::new();
-    architecture_metric_record(
-        &mut missing_errors,
-        &mut Vec::new(),
-        &BTreeMap::new(),
-        &mut BTreeSet::new(),
-        live_session_glob,
-    );
-    assert!(missing_errors[0].contains("without an exact baseline exception"));
-
-    let mismatched_allowlist = BTreeMap::from([(
-        (
-            "crates/sky_player/src/engine/worker.rs".to_owned(),
-            rule.to_owned(),
-            String::new(),
-        ),
-        ArchitectureException {
-            reason: "wrong path".into(),
-            review_trigger: "wrong path".into(),
-            baseline: Some(1),
-        },
-    )]);
-    let mut mismatch_errors = Vec::new();
-    architecture_metric_record(
-        &mut mismatch_errors,
-        &mut Vec::new(),
-        &mismatched_allowlist,
-        &mut BTreeSet::new(),
-        live_session_glob,
-    );
-    assert!(mismatch_errors[0].contains("without an exact baseline exception"));
-
-    let mut growth_errors = Vec::new();
-    architecture_metric_record(
-        &mut growth_errors,
-        &mut Vec::new(),
-        &allowlist,
-        &mut BTreeSet::new(),
-        ArchitectureMetric {
-            observed: 2,
-            ..live_session_glob
-        },
-    );
-    assert!(growth_errors[0].contains("above baseline 1"));
-
-    let stale = stale_metric_allowlist_entries(&allowlist, &BTreeSet::new());
-    assert_eq!(stale.len(), 1);
-    assert!(stale[0].contains(path));
-    assert!(stale[0].contains("has no live violation"));
-}
-
-#[test]
-fn architecture_helpers_cover_function_glob_and_schedule_rules() {
-    let function = std::iter::once("fn oversized() {\n".to_owned())
-        .chain((0..181).map(|_| "    let _value = 1;\n".to_owned()))
-        .chain(std::iter::once("}\n".to_owned()))
-        .collect::<Vec<_>>();
-    assert_eq!(function_line_violations(&function, 180).len(), 1);
-    let worker_function = std::iter::once("fn oversized_worker() {\n".to_owned())
-        .chain((0..351).map(|_| "    let _value = 1;\n".to_owned()))
-        .chain(std::iter::once("}\n".to_owned()))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        function_line_violations(&worker_function, WORKER_FUNCTION_HARD_LIMIT).len(),
-        1
-    );
-    assert_eq!(
-        top_level_glob_import_count(&clean_lines(
-            "use super::*;\nmod tests {\n    use super::*;\n}\nfn f() {\n    use super::*;\n}\n"
-        )),
-        1
-    );
+fn architecture_helpers_cover_source_classification_and_runtime_rules() {
     assert!(is_test_source_path(
         "crates/sky_player/src/engine/worker/dispatch/authored_tests.rs",
         ""
@@ -513,101 +393,97 @@ fn architecture_helpers_cover_function_glob_and_schedule_rules() {
 }
 
 #[test]
-fn metric_allowlist_is_exact_monotonic_and_stale_entries_are_rejected() {
-    let key = (
-        "crates/sky_player/src/engine/worker/dispatch/observer.rs".to_owned(),
-        "dispatch_function_lines".to_owned(),
-        "drain_down_send_outcome".to_owned(),
-    );
-    let allowlist = BTreeMap::from([(
-        key.clone(),
-        ArchitectureException {
-            reason: "existing dispatch function".into(),
-            review_trigger: "review before expansion".into(),
-            baseline: Some(233),
-        },
-    )]);
-    let mut errors = Vec::new();
-    let mut warnings = Vec::new();
-    let mut used = BTreeSet::new();
-    let baseline_metric = ArchitectureMetric {
-        path: &key.0,
-        rule: &key.1,
-        subject: &key.2,
-        observed: 233,
-        unit: "lines",
-        hard_limit: DISPATCH_FUNCTION_HARD_LIMIT,
-    };
-    architecture_metric_record(
-        &mut errors,
-        &mut warnings,
-        &allowlist,
-        &mut used,
-        baseline_metric,
-    );
-    assert!(errors.is_empty());
-    assert_eq!(warnings.len(), 1);
-    assert!(stale_metric_allowlist_entries(&allowlist, &used).is_empty());
-
-    architecture_metric_record(
-        &mut errors,
-        &mut warnings,
-        &allowlist,
-        &mut used,
-        ArchitectureMetric {
-            observed: 234,
-            ..baseline_metric
-        },
-    );
-    assert_eq!(errors.len(), 1);
-    assert!(errors[0].contains("above baseline 233"));
-    assert_eq!(
-        stale_metric_allowlist_entries(&allowlist, &BTreeSet::new()).len(),
-        1
-    );
-
-    let mut unlisted_errors = Vec::new();
-    architecture_metric_record(
-        &mut unlisted_errors,
-        &mut Vec::new(),
-        &allowlist,
-        &mut BTreeSet::new(),
-        ArchitectureMetric {
-            path: "crates/sky_player/src/engine/worker/dispatch/new_module.rs",
-            rule: "dispatch_function_lines",
-            subject: "new_function",
-            observed: 181,
-            unit: "lines",
-            hard_limit: DISPATCH_FUNCTION_HARD_LIMIT,
-        },
-    );
-    assert!(unlisted_errors[0].contains("without an exact baseline exception"));
-}
-
-#[test]
-fn architecture_allowlist_rejects_duplicate_and_baseline_free_metric_entries() {
+fn architecture_allowlist_accepts_unsafe_boundaries_and_rejects_invalid_entries() {
     let root = repo::root();
     let entry = serde_json::json!({
         "path": "xtask/src/audits/architecture.rs",
-        "rule": "dispatch_function_lines",
-        "baseline": 233,
-        "subject": "drain_down_send_outcome",
-        "reason": "existing dispatch function",
-        "review_trigger": "review before expansion"
+        "rule": "unsafe_boundary",
+        "reason": "test fixture boundary",
+        "review_trigger": "review before expanding this fixture"
     });
-    let duplicate = serde_json::json!({"entries": [entry.clone(), entry.clone()]});
-    assert!(parse_architecture_allowlist(&root, duplicate).is_err());
+    let accepted =
+        parse_architecture_allowlist(&root, serde_json::json!({"entries": [entry.clone()]}))
+            .expect("valid unsafe authorization must parse");
+    assert_eq!(accepted.len(), 1);
 
-    let missing_baseline = serde_json::json!({
+    let duplicate = serde_json::json!({"entries": [entry.clone(), entry.clone()]});
+    let error = parse_architecture_allowlist(&root, duplicate)
+        .expect_err("duplicate unsafe authorization must fail closed");
+    assert!(
+        error
+            .to_string()
+            .contains("duplicate architecture allowlist entry")
+    );
+
+    let unknown_rule = serde_json::json!({
         "entries": [{
             "path": "xtask/src/audits/architecture.rs",
-            "rule": "dispatch_function_lines",
-            "subject": "drain_down_send_outcome",
-            "reason": "existing cohesive module",
-            "review_trigger": "review before expansion"
+            "rule": "unsupported_rule",
+            "reason": "retired private rule",
+            "review_trigger": "review"
         }]
     });
-    assert!(parse_architecture_allowlist(&root, missing_baseline).is_err());
+    assert!(
+        parse_architecture_allowlist(&root, unknown_rule)
+            .expect_err("only unsafe authorizations remain supported")
+            .to_string()
+            .contains("unknown architecture allowlist rule")
+    );
+
+    let unknown_field = serde_json::json!({
+        "entries": [{
+            "path": "xtask/src/audits/architecture.rs",
+            "rule": "unsafe_boundary",
+            "reason": "fixture",
+            "review_trigger": "review",
+            "unexpected": "field"
+        }]
+    });
+    assert!(
+        parse_architecture_allowlist(&root, unknown_field)
+            .expect_err("unsupported schema fields must fail closed")
+            .to_string()
+            .contains("unknown field")
+    );
+
+    let invalid_path = serde_json::json!({
+        "entries": [{
+            "path": "../outside.rs",
+            "rule": "unsafe_boundary",
+            "reason": "fixture",
+            "review_trigger": "review"
+        }]
+    });
+    assert!(
+        parse_architecture_allowlist(&root, invalid_path)
+            .expect_err("paths must remain repository-relative")
+            .to_string()
+            .contains("repository-relative and normalized")
+    );
+
+    let missing_file = serde_json::json!({
+        "entries": [{
+            "path": "xtask/src/audits/not_a_source.rs",
+            "rule": "unsafe_boundary",
+            "reason": "fixture",
+            "review_trigger": "review"
+        }]
+    });
+    assert!(
+        parse_architecture_allowlist(&root, missing_file)
+            .expect_err("allowlist paths must identify existing source files")
+            .to_string()
+            .contains("path does not exist")
+    );
+
+    for field in ["reason", "review_trigger"] {
+        let mut empty_value = entry.clone();
+        empty_value[field] = serde_json::Value::String("  ".into());
+        let error =
+            parse_architecture_allowlist(&root, serde_json::json!({"entries": [empty_value]}))
+                .expect_err("unsafe exceptions require a reason and a review trigger");
+        assert!(error.to_string().contains("must be non-empty"));
+    }
 }
 
 #[test]

@@ -11,11 +11,8 @@ Use the actual source, direct tests and configuration at the checkout's revision
 records are provenance rather than current qualification. Update the owning
 contract with behavior changes, not a second instruction or summary layer.
 
-Start from a current behavior, contract, or demonstrated failure. Trace its
-owner, live consumers, and existing coverage, then prefer the simplest direct
-change using existing language, framework, and toolchain facilities. Add an
-abstraction, helper, compatibility path, or configuration only when a current
-consumer needs it.
+Follow the root guide for implementation choices and test selection; this file
+covers contributor workflow, toolchains, and evidence.
 
 Prefer names that describe current responsibility. Old phase, sprint and
 work-order labels are historical; retain real version/schema identifiers and

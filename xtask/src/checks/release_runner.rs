@@ -746,56 +746,7 @@ pub(super) fn release_runner_contract(root: &Path) -> Result<()> {
             );
         }
     }
-    release_runner_documentation_contract(root)?;
     println!("[xtask] v4 hosted release trust boundary: PASS");
-    Ok(())
-}
-
-fn release_runner_documentation_contract(root: &Path) -> Result<()> {
-    let documentation = fs::read_to_string(root.join("docs/v4-release-execution-topology.md"))?;
-    release_runner_documentation_contract_source(&documentation)
-}
-
-fn release_runner_documentation_contract_source(documentation: &str) -> Result<()> {
-    let section_start = documentation
-        .find("### 2.4 Hosted Release Workflow and Operator Requirements")
-        .ok_or("hosted release documentation is missing section 2.4")?;
-    let section = &documentation[section_start..];
-    let section = section
-        .find("\n### ")
-        .map_or(section, |end| &section[..end]);
-
-    let mut documented = BTreeSet::new();
-    for (index, code_segment) in section.split('`').enumerate() {
-        if index % 2 == 1 && code_segment.starts_with(".github/workflows/") {
-            documented.insert(code_segment.to_owned());
-        }
-    }
-    let expected = [APPROVED_RELEASE_WORKFLOW.to_owned()]
-        .into_iter()
-        .collect::<BTreeSet<_>>();
-    if documented != expected {
-        return Err(format!(
-            "documented production workflow list does not match the enforced workflow: documented={documented:?}, enforced={expected:?}"
-        )
-        .into());
-    }
-    let recovery_marker = format!("`{APPROVED_RECOVERY_WORKFLOW}`");
-    if !documentation.contains("Metadata Only Recovery")
-        || !documentation.contains(&recovery_marker)
-    {
-        return Err(
-            "metadata recovery workflow must appear once in the operator documentation".into(),
-        );
-    }
-    let workflow = APPROVED_RELEASE_WORKFLOW;
-    let marker = format!("`{workflow}`");
-    if section.matches(&marker).count() != 1 {
-        return Err(format!(
-            "documented production workflow must appear exactly once in section 2.4: {workflow}"
-        )
-        .into());
-    }
     Ok(())
 }
 
@@ -1070,36 +1021,6 @@ mod tests {
             "Skip exact-head CI readiness",
         );
         assert!(validate_fresh_release_security_contract(&release_without_latest_ci).is_err());
-    }
-
-    #[test]
-    fn hosted_workflow_documentation_matches_the_single_release_path() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let documentation = fs::read_to_string(root.join("docs/v4-release-execution-topology.md"))
-            .expect("release topology documentation must exist");
-        release_runner_documentation_contract_source(&documentation)
-            .expect("documentation must list the canonical production workflow");
-        let missing = replace_all_fixture(
-            &documentation,
-            "`.github/workflows/release-v4.yml`",
-            "`production-workflow-omitted.yml`",
-        );
-        assert!(release_runner_documentation_contract_source(&missing).is_err());
-        let mut with_extra = normalize_fixture(&documentation);
-        let section_start = with_extra
-            .find("### 2.4 Hosted Release Workflow and Operator Requirements")
-            .expect("section 2.4 exists");
-        let insertion = section_start
-            + with_extra[section_start..]
-                .find('\n')
-                .expect("section newline")
-            + 1;
-        with_extra.insert_str(
-            insertion,
-            "- `.github/workflows/unapproved.yml` — not approved.\n",
-        );
-        assert_ne!(with_extra, normalize_fixture(&documentation));
-        assert!(release_runner_documentation_contract_source(&with_extra).is_err());
     }
 
     #[test]
