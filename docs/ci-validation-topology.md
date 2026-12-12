@@ -102,6 +102,25 @@ lane selection rule and does not depend on parsing the human-readable
 meaning; native validation uses the separate `desktop_native_required` output.
 `desktop_e2e_required` remains the development-server E2E selector.
 
+Known documentation-only changes select the static contract gate, including
+deletions of non-Markdown targets under `docs/`. The explicit guide files are
+root `README.md`, `CHANGELOG.md`, `AGENTS.md`, and `CONTRIBUTING.md`, plus
+`apps/desktop/src-tauri/AGENTS.md`, `apps/desktop/tests/AGENTS.md`,
+`crates/sky_player/AGENTS.md`, `docs/AGENTS.md`, and `xtask/AGENTS.md`.
+General `docs/**` and `docs/releases/**` remain static-only. The website unit
+fixture reads `docs/playback-engine.md`, so that guide selects both static and
+website validation. The static documentation-integrity check scans top-level
+repository Markdown and Markdown under `docs/` for one-line inline local links;
+it is not a complete CommonMark checker and does not scan scoped guidance files
+outside those locations.
+
+The shared `scripts/process-session.mjs` runner selects its existing Rust,
+desktop, and native validation plus website validation because both desktop
+and website E2E launchers import it. Its unit-test file,
+`scripts/process-session.test.mjs`, keeps the existing Rust, desktop, and
+native selection without website validation; the consumer scan found no site
+validation caller for that test file.
+
 The Linux `static` job installs Go 1.25.0 and actionlint v1.7.12 at pinned
 versions, then validates every `.github/workflows/*.yml` file before running
 the Rust static and security contracts. It also runs deterministic offline
@@ -143,8 +162,11 @@ unselected proof job to report `skipped`.
 
 | Changed path or event | Product and validation selection | Security scopes |
 | --- | --- | --- |
-| `README.md` or general `docs/**` outside `docs/releases/**` | No specialized CI lane | None |
+| `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, root and known scoped `AGENTS.md`, or `docs/**` other than `docs/playback-engine.md` | Static contract gate only; documentation deletions, including linked non-Markdown targets, remain visible to docs integrity | None |
 | `docs/releases/**` or release notes | Static contract gate only; release assembly consumes the matching notes file when applicable | None |
+| `docs/playback-engine.md` | Static contract plus website validation and validated Pages artifact; website unit tests consume this guide | Website only |
+| `scripts/process-session.mjs` | Existing Rust, desktop, and native validation plus website validation; shared by both E2E launchers | Rust workspace, desktop JavaScript, and website |
+| `scripts/process-session.test.mjs` | Existing Rust, desktop, and native validation; no website consumer | Rust workspace and desktop JavaScript |
 | Website source under `apps/website/**` | Website validation and validated Pages artifact | Website only |
 | `apps/website/package.json`, `apps/website/bun.lock` | Website validation and validated Pages artifact | Website only |
 | `.github/actions/site-validate/**` | Static contract plus website validation and Pages artifact | Website only |

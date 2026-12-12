@@ -158,14 +158,26 @@ fn classify_path(
     static_only: &mut Vec<String>,
     mode: DiffMode,
 ) {
-    if path == "README.md"
-        || path == "CHANGELOG.md"
-        || (path.starts_with("docs/") && !path.starts_with("docs/releases/"))
-    {
+    if path == "docs/playback-engine.md" {
+        static_only.push(path.to_owned());
+        classification.add("site_required");
         return;
     }
 
-    if path.starts_with("docs/releases/") {
+    if [
+        "README.md",
+        "CHANGELOG.md",
+        "AGENTS.md",
+        "CONTRIBUTING.md",
+        "apps/desktop/src-tauri/AGENTS.md",
+        "apps/desktop/tests/AGENTS.md",
+        "crates/sky_player/AGENTS.md",
+        "docs/AGENTS.md",
+        "xtask/AGENTS.md",
+    ]
+    .contains(&path)
+        || path.starts_with("docs/")
+    {
         static_only.push(path.to_owned());
         return;
     }
@@ -556,6 +568,9 @@ fn classify_path(
             "desktop_required",
             "desktop_native_required",
         ]);
+        if path == "scripts/process-session.mjs" {
+            classification.add("site_required");
+        }
         return;
     }
 
