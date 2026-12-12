@@ -390,8 +390,36 @@ fn matches_positive_and_union_classifier_matrix() {
     for path in ["README.md", "CHANGELOG.md", "docs/architecture.md"] {
         let classification = classify_paths([path.to_owned()]);
         assert_lanes(&classification, &[]);
-        assert_static(&classification, false);
+        assert_static(&classification, true);
     }
+    for path in [
+        "AGENTS.md",
+        "CONTRIBUTING.md",
+        "apps/desktop/src-tauri/AGENTS.md",
+        "apps/desktop/tests/AGENTS.md",
+        "crates/sky_player/AGENTS.md",
+        "docs/AGENTS.md",
+        "xtask/AGENTS.md",
+    ] {
+        let classification = classify_paths([path.to_owned()]);
+        assert_lanes(&classification, &[]);
+        assert_static(&classification, true);
+    }
+    let playback_engine = classify_paths(["docs/playback-engine.md".to_owned()]);
+    assert_lanes(&playback_engine, &["site_required"]);
+    assert_static(&playback_engine, true);
+    assert_security_scopes(&playback_engine, false, false, true);
+    let playback_engine_and_desktop = classify_paths([
+        "docs/playback-engine.md".to_owned(),
+        "apps/desktop/src/App.tsx".to_owned(),
+    ]);
+    assert_lanes(
+        &playback_engine_and_desktop,
+        &["desktop_required", "desktop_e2e_required", "site_required"],
+    );
+    assert_static(&playback_engine_and_desktop, true);
+    assert_security_scopes(&playback_engine_and_desktop, true, true, true);
+
     let release_notes = classify_paths(["docs/releases/v4.0.2.md".to_owned()]);
     assert_lanes(&release_notes, &[]);
     assert_static(&release_notes, true);
@@ -751,6 +779,23 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
             ],
         ),
         (
+            "scripts/process-session.mjs",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+                "site_required",
+            ],
+        ),
+        (
+            "scripts/process-session.test.mjs",
+            &[
+                "rust_required",
+                "desktop_required",
+                "desktop_native_required",
+            ],
+        ),
+        (
             "scripts/ci_metrics.test.mjs",
             &[
                 "rust_required",
@@ -806,6 +851,8 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
     for path in [
         "scripts/ci_metrics.mjs",
         "scripts/ci_metrics.test.mjs",
+        "scripts/process-session.mjs",
+        "scripts/process-session.test.mjs",
         "scripts/ci_job_timing.ps1",
         "scripts/ci_require_windows_tools.ps1",
     ] {
@@ -1016,6 +1063,44 @@ fn preserves_static_docs_reason_and_mixed_path_regressions() {
 }
 
 #[test]
+fn actual_linked_document_deletion_selects_static_validation() {
+    let root = temp_dir("sky-xtask-classifier-docs-deletion");
+    git(&root, &["init", "--quiet"]);
+    git(&root, &["config", "user.name", "Classifier Test"]);
+    git(
+        &root,
+        &["config", "user.email", "classifier@example.invalid"],
+    );
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(
+        root.join("docs/INDEX.md"),
+        "# Docs\n\n[diagram](diagram.svg)\n",
+    )
+    .unwrap();
+    fs::write(root.join("docs/diagram.svg"), "<svg></svg>\n").unwrap();
+    git(&root, &["add", "--all"]);
+    git(&root, &["commit", "--quiet", "-m", "valid linked document"]);
+    let base = git_sha(&root);
+
+    git(&root, &["rm", "--quiet", "docs/diagram.svg"]);
+    git(
+        &root,
+        &["commit", "--quiet", "-m", "delete linked document"],
+    );
+    let head = git_sha(&root);
+    let classification = classify_git_range_with_refs(&root, DiffMode::Push, &base, &head, None);
+
+    assert_lanes(&classification, &[]);
+    assert_static(&classification, true);
+    assert!(
+        classification
+            .classification_reason
+            .starts_with("static-only")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn normalizes_slashes_whitespace_and_repeated_dot_prefixes() {
     assert_lanes(&classify_paths(["  .\\./README.md  ".to_owned()]), &[]);
     assert_lanes(
@@ -1066,6 +1151,7 @@ fn git_path_decoding_preserves_trailing_space_and_rejects_invalid_utf8() {
 fn unknown_or_malformed_paths_fail_closed_and_workflow_dispatch_is_full() {
     for path in [
         "unclassified/file.txt",
+        "unclassified/AGENTS.md",
         "legacy-ui-root/src/App.tsx",
         "legacy-native-root/Cargo.toml",
         "legacy-web-root/package.json",

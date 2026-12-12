@@ -326,6 +326,21 @@ pub(crate) fn run(root: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn git(root: &Path, args: &[&str]) -> std::process::Output {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    }
+
     #[test]
     fn extract_markdown_links_finds_relative_and_external() {
         let md = "Here is a [link](file.md), an [anchor](#section), and [external](https://example.com).";
@@ -407,6 +422,40 @@ mod tests {
         assert!(err_msg.contains("docs/INDEX.md:1"));
         assert!(err_msg.contains("missing.md"));
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn docs_integrity_rejects_a_tracked_link_target_deletion() {
+        let temp = std::env::temp_dir().join(format!(
+            "sap_docs_integrity_deleted_target_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp);
+        let docs_dir = temp.join("docs");
+        fs::create_dir_all(&docs_dir).unwrap();
+        fs::write(
+            docs_dir.join("INDEX.md"),
+            "# Docs\n\n[diagram](diagram.svg)\n",
+        )
+        .unwrap();
+        fs::write(docs_dir.join("diagram.svg"), "<svg></svg>\n").unwrap();
+        fs::write(temp.join("SECURITY.md"), "# Security\n").unwrap();
+        fs::write(temp.join("AGENTS.md"), "# Agents\n").unwrap();
+
+        git(&temp, &["init", "--quiet"]);
+        git(&temp, &["config", "user.name", "Docs Integrity Test"]);
+        git(&temp, &["config", "user.email", "docs@example.invalid"]);
+        git(&temp, &["add", "--all"]);
+        git(&temp, &["commit", "--quiet", "-m", "valid linked document"]);
+        git(&temp, &["rm", "--quiet", "docs/diagram.svg"]);
+        let status = String::from_utf8(git(&temp, &["status", "--porcelain"]).stdout).unwrap();
+        assert!(status.contains("D  docs/diagram.svg"), "{status}");
+
+        let error = run(&temp).unwrap_err().to_string();
+        assert!(error.contains("Broken local Markdown links detected"));
+        assert!(error.contains("docs/INDEX.md:3"));
+        assert!(error.contains("diagram.svg"));
+        fs::remove_dir_all(temp).unwrap();
     }
 
     #[test]
