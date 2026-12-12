@@ -420,6 +420,23 @@ fn matches_positive_and_union_classifier_matrix() {
     assert_static(&playback_engine_and_desktop, true);
     assert_security_scopes(&playback_engine_and_desktop, true, true, true);
 
+    let shared_runner_and_desktop = classify_paths([
+        "scripts/process-session.mjs".to_owned(),
+        "apps/desktop/src/App.tsx".to_owned(),
+    ]);
+    assert_lanes(
+        &shared_runner_and_desktop,
+        &[
+            "rust_required",
+            "desktop_required",
+            "desktop_native_required",
+            "desktop_e2e_required",
+            "site_required",
+        ],
+    );
+    assert_static(&shared_runner_and_desktop, true);
+    assert_security_scopes(&shared_runner_and_desktop, true, true, true);
+
     let release_notes = classify_paths(["docs/releases/v4.0.2.md".to_owned()]);
     assert_lanes(&release_notes, &[]);
     assert_static(&release_notes, true);
@@ -784,6 +801,7 @@ fn preserves_current_positive_path_matrix_and_script_categories() {
                 "rust_required",
                 "desktop_required",
                 "desktop_native_required",
+                "desktop_e2e_required",
                 "site_required",
             ],
         ),
@@ -1078,8 +1096,12 @@ fn actual_linked_document_deletion_selects_static_validation() {
     )
     .unwrap();
     fs::write(root.join("docs/diagram.svg"), "<svg></svg>\n").unwrap();
+    fs::write(root.join("SECURITY.md"), "# Security\n").unwrap();
+    fs::write(root.join("AGENTS.md"), "# Agents\n").unwrap();
     git(&root, &["add", "--all"]);
     git(&root, &["commit", "--quiet", "-m", "valid linked document"]);
+    let baseline_integrity = crate::audits::docs_integrity::run(&root);
+    assert!(baseline_integrity.is_ok(), "{baseline_integrity:?}");
     let base = git_sha(&root);
 
     git(&root, &["rm", "--quiet", "docs/diagram.svg"]);
@@ -1097,6 +1119,12 @@ fn actual_linked_document_deletion_selects_static_validation() {
             .classification_reason
             .starts_with("static-only")
     );
+    let integrity = crate::audits::docs_integrity::run(&root)
+        .unwrap_err()
+        .to_string();
+    assert!(integrity.contains("Broken local Markdown links detected"));
+    assert!(integrity.contains("docs/INDEX.md:3"));
+    assert!(integrity.contains("diagram.svg"));
     fs::remove_dir_all(root).unwrap();
 }
 

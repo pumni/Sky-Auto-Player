@@ -115,11 +115,12 @@ it is not a complete CommonMark checker and does not scan scoped guidance files
 outside those locations.
 
 The shared `scripts/process-session.mjs` runner selects its existing Rust,
-desktop, and native validation plus website validation because both desktop
-and website E2E launchers import it. Its unit-test file,
+desktop, and native validation plus desktop E2E and website validation because
+both desktop and website E2E launchers import it. Desktop E2E selection also
+runs the production-bundle smoke. Its unit-test file,
 `scripts/process-session.test.mjs`, keeps the existing Rust, desktop, and
-native selection without website validation; the consumer scan found no site
-validation caller for that test file.
+native selection without desktop E2E or website validation; the consumer scan
+found no site or browser E2E launcher importing that test file.
 
 The Linux `static` job installs Go 1.25.0 and actionlint v1.7.12 at pinned
 versions, then validates every `.github/workflows/*.yml` file before running
@@ -165,8 +166,8 @@ unselected proof job to report `skipped`.
 | `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, root and known scoped `AGENTS.md`, or `docs/**` other than `docs/playback-engine.md` | Static contract gate only; documentation deletions, including linked non-Markdown targets, remain visible to docs integrity | None |
 | `docs/releases/**` or release notes | Static contract gate only; release assembly consumes the matching notes file when applicable | None |
 | `docs/playback-engine.md` | Static contract plus website validation and validated Pages artifact; website unit tests consume this guide | Website only |
-| `scripts/process-session.mjs` | Existing Rust, desktop, and native validation plus website validation; shared by both E2E launchers | Rust workspace, desktop JavaScript, and website |
-| `scripts/process-session.test.mjs` | Existing Rust, desktop, and native validation; no website consumer | Rust workspace and desktop JavaScript |
+| `scripts/process-session.mjs` | Existing Rust, desktop, and native validation plus development browser E2E, production-bundle smoke, and website validation; shared by both E2E launchers | Rust workspace, desktop JavaScript, and website |
+| `scripts/process-session.test.mjs` | Existing Rust, desktop, and native validation; no browser E2E or website consumer | Rust workspace and desktop JavaScript |
 | Website source under `apps/website/**` | Website validation and validated Pages artifact | Website only |
 | `apps/website/package.json`, `apps/website/bun.lock` | Website validation and validated Pages artifact | Website only |
 | `.github/actions/site-validate/**` | Static contract plus website validation and Pages artifact | Website only |

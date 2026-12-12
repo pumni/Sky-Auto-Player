@@ -569,7 +569,7 @@ fn classify_path(
             "desktop_native_required",
         ]);
         if path == "scripts/process-session.mjs" {
-            classification.add("site_required");
+            classification.add_many(&["desktop_e2e_required", "site_required"]);
         }
         return;
     }
