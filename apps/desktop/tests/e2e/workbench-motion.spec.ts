@@ -27,6 +27,7 @@ interface FrameSample {
     beforeW: number;
     afterDownW: number;
     transitioningAfterDown: string | null;
+    animationPausedAtMs: number | null;
   };
   primaryText: {
     collapsed: boolean;
@@ -83,19 +84,98 @@ interface FrameObservationAction {
   maxWidth: number;
 }
 
+interface FrameObservationDiagnostics {
+  kind: FrameObservationAction['kind'];
+  elapsedMs: number;
+  sampleCount: number;
+  observedWidths: number[];
+  transitioning: boolean | null;
+  activeFlexBasisAnimation: {
+    playState: string;
+    currentTime: number | null;
+    endTime: number | null;
+  } | null;
+  actionObserved: boolean;
+  animationPausedAtMs: number | null;
+}
+
+interface FrameObservationResult {
+  frames: FrameSample[];
+  diagnostics: FrameObservationDiagnostics | null;
+}
+
+const ACTION_OBSERVATION_LIMIT_MS = 500;
+const FRAME_ACTION_WALL_LIMIT_MS = 1000;
+const POINTER_TAKEOVER_ANIMATION_TIME_MS = 50;
+
 function startFrameObservation(
   page: Page,
   durationMs: number,
   action?: FrameObservationAction,
-): { ready: () => Promise<void>; frames: Promise<FrameSample[]> } {
+): {
+  ready: () => Promise<void>;
+  frames: Promise<FrameSample[]>;
+  waitForAction: () => Promise<FrameObservationResult>;
+} {
   const token = Date.now() + '-' + Math.random();
-  const frames = page.evaluate(
-    ({ ms, frameAction, observationToken }) =>
-      new Promise<FrameSample[]>((resolve) => {
+  const observation = page.evaluate(
+    ({
+      ms,
+      frameAction,
+      observationToken,
+      actionObservationLimitMs,
+      pointerTakeoverAnimationTimeMs,
+    }) =>
+      new Promise<FrameObservationResult>((resolve) => {
         Reflect.set(window, '__wp2FrameObservationToken', observationToken);
         const samples: FrameSample[] = [];
         const start = performance.now();
         let actionAt: number | null = null;
+        let actionWindowStartedAt: number | null = null;
+        let animationPausedAtMs: number | null = null;
+        const findFlexBasisAnimation = (element: HTMLElement | null) =>
+          element?.getAnimations().find((animation) => {
+            const effect = animation.effect;
+            return (
+              effect instanceof KeyframeEffect &&
+              effect.getKeyframes().some((keyframe) => 'flexBasis' in keyframe)
+            );
+          });
+        const diagnosticState = (
+          sample: FrameSample | null,
+          now: number,
+          actionObserved: boolean,
+        ): FrameObservationDiagnostics => {
+          const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]');
+          const activeFlexBasisAnimation = findFlexBasisAnimation(nav ?? null);
+          const effect = activeFlexBasisAnimation?.effect;
+          const currentTime = activeFlexBasisAnimation?.currentTime;
+          return {
+            kind: frameAction?.kind ?? 'pointerTakeover',
+            elapsedMs: Math.round((now - start) * 10) / 10,
+            sampleCount: samples.length,
+            observedWidths: samples
+              .filter((frame) => frame.navTransitioning)
+              .slice(-8)
+              .map((frame) => Math.round(frame.navWidth * 100) / 100),
+            transitioning: sample ? sample.navTransitioning : null,
+            activeFlexBasisAnimation: activeFlexBasisAnimation
+              ? {
+                  playState: activeFlexBasisAnimation.playState,
+                  currentTime: typeof currentTime === 'number' ? currentTime : null,
+                  endTime: effect?.getComputedTiming().endTime ?? null,
+                }
+              : null,
+            actionObserved,
+            animationPausedAtMs,
+          };
+        };
+        if (frameAction) {
+          Reflect.set(window, '__wp2FrameObservationStatus', {
+            token: observationToken,
+            ...diagnosticState(null, start, false),
+          });
+        }
         const step = (now: number) => {
           const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]');
           const tracks = document.querySelector<HTMLElement>('[data-pane="browser"]');
@@ -151,9 +231,29 @@ function startFrameObservation(
               count: textState(item.querySelector<HTMLElement>('[data-slot="library-nav-count"]')),
             })),
           };
+          if (frameAction && sample.navTransitioning && actionWindowStartedAt === null) {
+            actionWindowStartedAt = now;
+          }
+          let positionedPointerAnimation = false;
+          if (
+            frameAction?.kind === 'pointerTakeover' &&
+            !animationPausedAtMs &&
+            sample.navTransitioning
+          ) {
+            const animation = findFlexBasisAnimation(nav ?? null);
+            if (animation) {
+              animation.pause();
+              animation.currentTime = pointerTakeoverAnimationTimeMs;
+              animationPausedAtMs =
+                typeof animation.currentTime === 'number' ? animation.currentTime : null;
+              positionedPointerAnimation = animationPausedAtMs !== null;
+            }
+          }
           if (
             frameAction &&
             actionAt === null &&
+            (frameAction.kind !== 'pointerTakeover' || animationPausedAtMs !== null) &&
+            !positionedPointerAnimation &&
             sample.navTransitioning &&
             sample.navWidth > frameAction.minWidth &&
             sample.navWidth < frameAction.maxWidth
@@ -202,37 +302,115 @@ function startFrameObservation(
                   beforeW: sample.navWidth,
                   afterDownW,
                   transitioningAfterDown,
+                  animationPausedAtMs,
                 };
                 actionAt = now;
               }
             }
           }
           samples.push(sample);
-          const keepSampling =
-            frameAction?.kind === 'pointerTakeover'
-              ? actionAt === null
-              : frameAction?.kind === 'reverseNavigator'
-                ? actionAt === null || now - actionAt < ms
-                : now - start < ms;
+          if (frameAction) {
+            Reflect.set(window, '__wp2FrameObservationStatus', {
+              token: observationToken,
+              ...diagnosticState(sample, now, actionAt !== null),
+            });
+          }
+          const actionWindowOpen =
+            actionWindowStartedAt === null ||
+            now - actionWindowStartedAt < actionObservationLimitMs;
+          const keepSampling = frameAction
+            ? actionAt !== null
+              ? frameAction.kind === 'reverseNavigator' && now - actionAt < ms
+              : actionWindowOpen
+            : now - start < ms;
           if (keepSampling) {
             requestAnimationFrame(step);
           } else {
-            resolve(samples);
+            const lastSample = samples.at(-1) ?? null;
+            resolve({
+              frames: samples,
+              diagnostics: frameAction ? diagnosticState(lastSample, now, actionAt !== null) : null,
+            });
           }
         };
         requestAnimationFrame(step);
       }),
-    { ms: durationMs, frameAction: action, observationToken: token },
+    {
+      ms: durationMs,
+      frameAction: action,
+      observationToken: token,
+      actionObservationLimitMs: ACTION_OBSERVATION_LIMIT_MS,
+      pointerTakeoverAnimationTimeMs: POINTER_TAKEOVER_ANIMATION_TIME_MS,
+    },
   );
+  const frames = observation.then((result) => result.frames);
   const ready = () =>
     page
       .waitForFunction(
         (observationToken) =>
           Reflect.get(window, '__wp2FrameObservationToken') === observationToken,
         token,
+        { timeout: ACTION_OBSERVATION_LIMIT_MS },
       )
       .then(() => undefined);
-  return { ready, frames };
+  const waitForAction = () => {
+    if (!action) return observation;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<FrameObservationResult>((_resolve, reject) => {
+      deadlineTimer = setTimeout(() => {
+        void (async () => {
+          let diagnosticTimer: ReturnType<typeof setTimeout> | undefined;
+          let diagnostics: unknown;
+          try {
+            diagnostics = await Promise.race([
+              page.evaluate((observationToken) => {
+                const state = Reflect.get(window, '__wp2FrameObservationStatus');
+                return state && state.token === observationToken ? state : null;
+              }, token),
+              new Promise((resolveDiagnostic) => {
+                diagnosticTimer = setTimeout(
+                  () => resolveDiagnostic({ status: 'browser-evaluation-unavailable' }),
+                  100,
+                );
+              }),
+            ]);
+          } catch (error) {
+            diagnostics = { status: 'browser-evaluation-failed', error: String(error) };
+          } finally {
+            if (diagnosticTimer) clearTimeout(diagnosticTimer);
+          }
+          reject(
+            new Error(
+              `The ${action.kind} frame action was not observed within ${FRAME_ACTION_WALL_LIMIT_MS}ms of starting frame observation; ${JSON.stringify(diagnostics)}`,
+            ),
+          );
+        })();
+      }, FRAME_ACTION_WALL_LIMIT_MS);
+    });
+    return Promise.race([observation, deadline]).finally(() => {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+    });
+  };
+  return { ready, frames, waitForAction };
+}
+
+async function clickCollapseAndObserveFrameAction(
+  page: Page,
+  observation: ReturnType<typeof startFrameObservation>,
+): Promise<FrameObservationResult> {
+  const observed = observation.waitForAction();
+  const click = page
+    .getByRole('button', { name: 'Collapse library navigator' })
+    .evaluate((el) => (el as HTMLButtonElement).click());
+  const first = await Promise.race([
+    click.then(() => ({ type: 'click' as const })),
+    observed.then((result) => ({ type: 'observation' as const, result })),
+  ]);
+  if (first.type === 'observation') {
+    void click.catch(() => undefined);
+    return first.result;
+  }
+  return observed;
 }
 
 function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSample[]> {
@@ -422,13 +600,13 @@ test('mid-flight reversal, pointer takeover continuity, keyboard/theme/viewport 
     maxWidth: 220,
   });
   await reversalObservation.ready();
-  await page
-    .getByRole('button', { name: 'Collapse library navigator' })
-    .evaluate((el) => (el as HTMLButtonElement).click());
-  const reversalFrames = await reversalObservation.frames;
+  const reversalResult = await clickCollapseAndObserveFrameAction(page, reversalObservation);
+  const reversalFrames = reversalResult.frames;
   const reversalFrame = reversalFrames.find((frame) => frame.reversalActionWidth !== undefined);
   if (!reversalFrame || reversalFrame.reversalActionWidth === undefined) {
-    throw new Error('The navigator did not reverse at an observed intermediate frame.');
+    throw new Error(
+      `The navigator did not reverse at an observed intermediate frame; ${JSON.stringify(reversalResult.diagnostics)}`,
+    );
   }
   const widthAtReversal = reversalFrame.reversalActionWidth;
   expect(widthAtReversal).toBeGreaterThan(60);
@@ -451,14 +629,15 @@ test('mid-flight reversal, pointer takeover continuity, keyboard/theme/viewport 
     maxWidth: 225,
   });
   await takeoverObservation.ready();
-  await page
-    .getByRole('button', { name: 'Collapse library navigator' })
-    .evaluate((el) => (el as HTMLButtonElement).click());
-  const takeoverFrames = await takeoverObservation.frames;
+  const takeoverResult = await clickCollapseAndObserveFrameAction(page, takeoverObservation);
+  const takeoverFrames = takeoverResult.frames;
   const takeover = takeoverFrames.find((frame) => frame.pointerTakeover)?.pointerTakeover;
   if (!takeover) {
-    throw new Error('Pointer takeover did not begin at an observed intermediate frame.');
+    throw new Error(
+      `Pointer takeover did not begin at an observed intermediate frame; ${JSON.stringify(takeoverResult.diagnostics)}`,
+    );
   }
+  expect(takeover.animationPausedAtMs).toBe(POINTER_TAKEOVER_ANIMATION_TIME_MS);
   expect(takeover.beforeW).toBeGreaterThan(80);
   expect(takeover.beforeW).toBeLessThan(225);
   expect(takeover.transitioningAfterDown).toBeNull();
