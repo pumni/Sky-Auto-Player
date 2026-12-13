@@ -343,7 +343,6 @@ function startFrameObservation(
       pointerTakeoverAnimationTimeMs: POINTER_TAKEOVER_ANIMATION_TIME_MS,
     },
   );
-  const frames = observation.then((result) => result.frames);
   const ready = () =>
     page
       .waitForFunction(
@@ -391,7 +390,7 @@ function startFrameObservation(
       if (deadlineTimer) clearTimeout(deadlineTimer);
     });
   };
-  return { ready, frames, waitForAction };
+  return { ready, waitForAction };
 }
 
 async function clickCollapseAndObserveFrameAction(
@@ -399,22 +398,20 @@ async function clickCollapseAndObserveFrameAction(
   observation: ReturnType<typeof startFrameObservation>,
 ): Promise<FrameObservationResult> {
   const observed = observation.waitForAction();
-  const click = page
-    .getByRole('button', { name: 'Collapse library navigator' })
-    .evaluate((el) => (el as HTMLButtonElement).click());
-  const first = await Promise.race([
-    click.then(() => ({ type: 'click' as const })),
-    observed.then((result) => ({ type: 'observation' as const, result })),
-  ]);
-  if (first.type === 'observation') {
-    void click.catch(() => undefined);
-    return first.result;
-  }
-  return observed;
+  const click = observation.ready().then(() =>
+    page
+      .getByRole('button', { name: 'Collapse library navigator' })
+      .evaluate((el) => (el as HTMLButtonElement).click(), undefined, {
+        timeout: FRAME_ACTION_WALL_LIMIT_MS,
+      }),
+  );
+  const [result] = await Promise.all([observed, click]);
+  return result;
 }
 
-function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSample[]> {
-  return startFrameObservation(page, durationMs).frames;
+async function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSample[]> {
+  const { frames } = await startFrameObservation(page, durationMs).waitForAction();
+  return frames;
 }
 
 function assertFrameBoundsAndNonOverlap(frames: FrameSample[]) {
@@ -599,7 +596,6 @@ test('mid-flight reversal, pointer takeover continuity, keyboard/theme/viewport 
     minWidth: 60,
     maxWidth: 220,
   });
-  await reversalObservation.ready();
   const reversalResult = await clickCollapseAndObserveFrameAction(page, reversalObservation);
   const reversalFrames = reversalResult.frames;
   const reversalFrame = reversalFrames.find((frame) => frame.reversalActionWidth !== undefined);
@@ -628,7 +624,6 @@ test('mid-flight reversal, pointer takeover continuity, keyboard/theme/viewport 
     minWidth: 80,
     maxWidth: 225,
   });
-  await takeoverObservation.ready();
   const takeoverResult = await clickCollapseAndObserveFrameAction(page, takeoverObservation);
   const takeoverFrames = takeoverResult.frames;
   const takeover = takeoverFrames.find((frame) => frame.pointerTakeover)?.pointerTakeover;
