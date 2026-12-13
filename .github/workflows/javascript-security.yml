@@ -77,7 +77,7 @@ jobs:
       - name: Scan selected lockfile with pinned OSV Scanner
         id: osv_check
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.source_identity.outcome == 'success' }}
-        uses: google/osv-scanner-action/osv-scanner-action@9a96bc4d2b09685b6142bcfe25a3dc17cb2d7347 # v2.7.0
+        uses: google/osv-scanner-action/osv-scanner-action@d3c1414ded37de590f207572e37a7d180f1d0ef7 # v2.7.0
         with:
           scan-args: >-
             --lockfile=./${{ steps.source_identity.outputs.lockfile }}
