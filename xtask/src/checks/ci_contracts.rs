@@ -454,7 +454,7 @@ fn ci_security_job_contract(ci: &str) -> Result<()> {
 }
 
 fn aggregate_gate_contract(status: &str) -> Result<()> {
-    const STATUS_NEEDS: &str = "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]";
+    const STATUS_NEEDS: &str = "needs: [changes, static, release_contract, rust_security, desktop_security, site_security, validate, desktop_native, desktop_web, candidate, updater_bridge, updater_contract, updater_e2e, packaged, site, linux_process_runtime, signing_proof]";
     if !status
         .lines()
         .any(|line| line.trim() == "name: Sky Auto Player — required CI gate")
@@ -560,6 +560,7 @@ fn aggregate_gate_contract(status: &str) -> Result<()> {
         ("DESKTOP_SECURITY_RESULT", "desktop_security"),
         ("SITE_SECURITY_RESULT", "site_security"),
         ("VALIDATE_RESULT", "validate"),
+        ("DESKTOP_NATIVE_RESULT", "desktop_native"),
         ("CANDIDATE_RESULT", "candidate"),
         ("UPDATER_BRIDGE_RESULT", "updater_bridge"),
         ("UPDATER_CONTRACT_RESULT", "updater_contract"),
@@ -585,6 +586,7 @@ fn aggregate_gate_contract(status: &str) -> Result<()> {
         "require_job_result site_security \"$SITE_SECURITY_REQUIRED\" \"${SITE_SECURITY_RESULT-}\"",
         "if [[ \"$RUST_REQUIRED\" == \"true\" || \"$DESKTOP_NATIVE_REQUIRED\" == \"true\" ]]; then",
         "require_job_result validate \"$validate_required\" \"${VALIDATE_RESULT-}\"",
+        "require_job_result desktop_native \"$DESKTOP_NATIVE_REQUIRED\" \"${DESKTOP_NATIVE_RESULT-}\"",
         "require_job_result desktop_web \"$DESKTOP_WEB_REQUIRED\" \"${DESKTOP_WEB_RESULT-}\"",
         "require_job_result candidate \"$CANDIDATE_REQUIRED\" \"${CANDIDATE_RESULT-}\"",
         "require_job_result updater_bridge \"$UPDATER_BRIDGE_REQUIRED\" \"${UPDATER_BRIDGE_RESULT-}\"",
@@ -1588,14 +1590,16 @@ fn ci_control_plane_contract_source(root: &Path, ci_source: &str) -> Result<()> 
         return Err("candidate and updater_bridge must not depend on updater_contract".into());
     }
     let validate = workflow_job_block(&jobs, "validate")?;
-    if !validate.contains("cargo xtask check desktop-native")
+    if !validate.contains("node --test scripts/process-session.test.mjs")
+        || !validate.contains("& $isolatedXtask check rust")
+        || validate.contains("cargo xtask check desktop-native")
         || validate.contains("oven-sh/setup-bun")
         || validate.contains("bun install")
         || validate.contains("playwright")
         || validate.contains("Chromium")
         || validate.contains("test:e2e")
     {
-        return Err("Windows validation must contain native-only desktop ownership".into());
+        return Err("Windows Rust validation must retain its process-session proof and Rust checks without duplicating native validation".into());
     }
     if validate
         .matches("name: Fail fast on Windows validation dependencies")
@@ -1641,15 +1645,106 @@ fn ci_control_plane_contract_source(root: &Path, ci_source: &str) -> Result<()> 
         );
     }
     for marker in [
+        "    if: needs.changes.outputs.rust_required == 'true' || needs.changes.outputs.desktop_native_required == 'true'",
         "      - name: Repository verification — Rust\n        if: needs.changes.outputs.rust_required == 'true'",
-        "      - name: Repository verification — native desktop\n        if: needs.changes.outputs.desktop_native_required == 'true'",
     ] {
         if !validate.contains(marker) {
             return Err(format!(
-                "Windows validation lost its lane-specific repository predicate: {marker}"
+                "Windows Rust validation lost its shared-job or Rust-only predicate: {marker}"
             )
             .into());
         }
+    }
+    if validate
+        .matches("node --test scripts/process-session.test.mjs")
+        .count()
+        != 1
+    {
+        return Err("Windows validation must run the process-session proof exactly once".into());
+    }
+    let desktop_native = workflow_job_block(&jobs, "desktop_native")?;
+    for marker in [
+        "name: Windows native desktop validation",
+        "needs: changes",
+        "if: needs.changes.outputs.desktop_native_required == 'true'",
+        "runs-on: windows-latest",
+        "timeout-minutes: 30",
+        "RUSTC_WRAPPER: sccache",
+        "SCCACHE_GHA_ENABLED: \"true\"",
+        "SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'pull_request' && 'READ_ONLY' || 'READ_WRITE' }}",
+        "SCCACHE_GHA_VERSION: sky-ci-v1",
+        "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+        "uses: ./.github/actions/setup-rust-pinned",
+        "targets: |\n            x86_64-pc-windows-msvc",
+        "components: |\n            rustfmt\n            clippy",
+        "run: node scripts/rust-pin.mjs verify",
+        "uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba",
+        "version: \"v0.17.0\"",
+        "uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+        "cache-targets: false",
+        "cache-on-failure: true",
+        "save-if: ${{ github.event_name != 'pull_request' }}",
+        "pwsh scripts/ci_require_windows_tools.ps1 -Tool cargo,rustc,rustup,git,sccache",
+        "run: cargo xtask check desktop-native",
+        "run: sccache --show-stats",
+        "scripts/ci_job_timing.ps1 -Mode finish -Job desktop-native",
+    ] {
+        if !desktop_native.contains(marker) {
+            return Err(format!(
+                "Windows native validation is missing its pinned proof/setup marker: {marker}"
+            )
+            .into());
+        }
+    }
+    for forbidden in [
+        "node --test scripts/process-session.test.mjs",
+        "Repository verification — Rust",
+        "bun install",
+        "test:e2e",
+    ] {
+        if desktop_native.contains(forbidden) {
+            return Err(format!(
+                "Windows native validation duplicates or acquires unrelated work: {forbidden}"
+            )
+            .into());
+        }
+    }
+    let native_steps = [
+        "name: Checkout",
+        "name: Set up canonical Rust toolchain",
+        "name: Rust — verify pinned stable toolchain",
+        "name: Set up sccache",
+        "name: Rust cache",
+        "name: Fail fast on Windows validation dependencies",
+        "name: Repository verification — native desktop",
+    ];
+    let mut previous = None;
+    for step in native_steps {
+        let position = desktop_native
+            .find(step)
+            .ok_or_else(|| format!("Windows native validation is missing step: {step}"))?;
+        if previous.is_some_and(|prior| prior >= position) {
+            return Err(
+                "Windows native validation setup must precede its proof in pinned order".into(),
+            );
+        }
+        previous = Some(position);
+    }
+    if desktop_native
+        .matches("cargo xtask check desktop-native")
+        .count()
+        != 1
+        || desktop_native
+            .matches(
+                "pwsh scripts/ci_require_windows_tools.ps1 -Tool cargo,rustc,rustup,git,sccache",
+            )
+            .count()
+            != 1
+    {
+        return Err(
+            "Windows native validation must run its native proof and dependency check exactly once"
+                .into(),
+        );
     }
     let desktop_web = workflow_job_block(&jobs, "desktop_web")?;
     for marker in [
