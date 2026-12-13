@@ -46,7 +46,6 @@ const AGGREGATE_RESULT_ENV: &[&str] = &[
     "DESKTOP_SECURITY_RESULT",
     "SITE_SECURITY_RESULT",
     "VALIDATE_RESULT",
-    "DESKTOP_NATIVE_RESULT",
     "CANDIDATE_RESULT",
     "UPDATER_BRIDGE_RESULT",
     "UPDATER_CONTRACT_RESULT",
@@ -409,27 +408,6 @@ fn packaged_ci_build_once_contract_accepts_locked_workflow() {
     );
     assert_ne!(unbound_bridge_root, source);
     assert!(packaged_ci_contract_source(&unbound_bridge_root).is_err());
-
-    let native_job_disabled = source.replace(
-        "if: needs.changes.outputs.desktop_native_required == 'true'",
-        "if: false",
-    );
-    assert_ne!(native_job_disabled, source);
-    assert!(ci_control_plane_contract_source(&root, &native_job_disabled).is_err());
-
-    let missing_native_proof = source.replace(
-        "run: cargo xtask check desktop-native",
-        "run: cargo xtask check desktop",
-    );
-    assert_ne!(missing_native_proof, source);
-    assert!(ci_control_plane_contract_source(&root, &missing_native_proof).is_err());
-
-    let missing_native_result = source.replace(
-        "DESKTOP_NATIVE_RESULT: ${{ needs.desktop_native.result }}",
-        "UNBOUND_DESKTOP_NATIVE_RESULT: ${{ needs.desktop_native.result }}",
-    );
-    assert_ne!(missing_native_result, source);
-    assert!(ci_control_plane_contract_source(&root, &missing_native_result).is_err());
 }
 
 #[test]
@@ -887,58 +865,6 @@ fn aggregate_bash_guard_requires_exact_selectors_and_job_results() {
         String::from_utf8_lossy(&selected_output.stderr)
     );
 
-    for (rust_required, native_required, validate_result, native_result) in [
-        ("false", "false", "skipped", "skipped"),
-        ("true", "false", "success", "skipped"),
-        ("false", "true", "success", "success"),
-        ("true", "true", "success", "success"),
-    ] {
-        let mut environment = aggregate_environment();
-        environment.insert("RUST_REQUIRED".to_owned(), rust_required.to_owned());
-        environment.insert(
-            "DESKTOP_NATIVE_REQUIRED".to_owned(),
-            native_required.to_owned(),
-        );
-        environment.insert("VALIDATE_RESULT".to_owned(), validate_result.to_owned());
-        environment.insert("DESKTOP_NATIVE_RESULT".to_owned(), native_result.to_owned());
-        let output = run_bash(
-            &script,
-            &environment,
-            &[AGGREGATE_SELECTOR_ENV, AGGREGATE_RESULT_ENV].concat(),
-        );
-        assert!(
-            output.status.success(),
-            "Rust={rust_required}, native={native_required} should accept validate={validate_result}, native={native_result}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    for (rust_required, native_required, validate_result, native_result) in [
-        ("false", "false", "success", "skipped"),
-        ("true", "false", "skipped", "skipped"),
-        ("false", "true", "skipped", "success"),
-        ("false", "true", "success", "skipped"),
-        ("false", "false", "skipped", "success"),
-    ] {
-        let mut environment = aggregate_environment();
-        environment.insert("RUST_REQUIRED".to_owned(), rust_required.to_owned());
-        environment.insert(
-            "DESKTOP_NATIVE_REQUIRED".to_owned(),
-            native_required.to_owned(),
-        );
-        environment.insert("VALIDATE_RESULT".to_owned(), validate_result.to_owned());
-        environment.insert("DESKTOP_NATIVE_RESULT".to_owned(), native_result.to_owned());
-        let output = run_bash(
-            &script,
-            &environment,
-            &[AGGREGATE_SELECTOR_ENV, AGGREGATE_RESULT_ENV].concat(),
-        );
-        assert!(
-            !output.status.success(),
-            "Rust={rust_required}, native={native_required} incorrectly accepted validate={validate_result}, native={native_result}"
-        );
-    }
-
     let mut mixed_desktop_release = aggregate_environment();
     for (selector, result) in [
         ("RUST_REQUIRED", "VALIDATE_RESULT"),
@@ -1059,7 +985,6 @@ fn aggregate_bash_guard_requires_exact_selectors_and_job_results() {
         ("DESKTOP_SECURITY_RESULT", "DESKTOP_SECURITY_REQUIRED"),
         ("SITE_SECURITY_RESULT", "SITE_SECURITY_REQUIRED"),
         ("VALIDATE_RESULT", "RUST_REQUIRED"),
-        ("DESKTOP_NATIVE_RESULT", "DESKTOP_NATIVE_REQUIRED"),
         ("CANDIDATE_RESULT", "CANDIDATE_REQUIRED"),
         ("UPDATER_BRIDGE_RESULT", "UPDATER_BRIDGE_REQUIRED"),
         ("UPDATER_CONTRACT_RESULT", "UPDATER_CONTRACT_REQUIRED"),

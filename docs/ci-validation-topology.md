@@ -122,14 +122,6 @@ runs the production-bundle smoke. Its unit-test file,
 native selection without desktop E2E or website validation; the consumer scan
 found no site or browser E2E launcher importing that test file.
 
-The Windows `validate` job owns this process-session test and is selected when
-either Rust or native validation is required. Its Rust workspace proof runs
-only for `rust_required`. The independent Windows `desktop_native` job runs
-only for `desktop_native_required` and owns `cargo xtask check desktop-native`.
-For a native-only change, both jobs run: `validate` supplies the existing
-process-session proof while `desktop_native` supplies the native feature and
-binding proofs. Both results are required by the stable aggregate gate.
-
 The Linux `static` job installs Go 1.25.0 and actionlint v1.7.12 at pinned
 versions, then validates every `.github/workflows/*.yml` file before running
 the Rust static and security contracts. It also runs deterministic offline
@@ -155,14 +147,10 @@ private-key verifier regression, the complete default xtask suite, and the
 `sky_windows_security` registry/process tests. The complete suite covers the
 release-module tests in that same job. The ignored signing readback test
 remains explicitly invoked by `signing_proof`. Windows workspace validation
-uses independent `validate` and `desktop_native` jobs: the former runs the
-production Rust feature matrix only for `rust_required`, while the latter runs
-the native production configurations and all three binding-test
-configurations only for `desktop_native_required`. The `validate` job remains
-selected for either lane so native-only changes retain the Windows
-process-session proof. Linux production process qualification, Windows
-registry/process behavior, and release artifact, security, package, and
-signing jobs remain independent coverage.
+also remains separate: it covers the production feature matrix and runs only
+when its own Rust or native selector is selected. Linux production process
+qualification, Windows registry/process behavior, and release artifact,
+security, package, and signing jobs remain independent coverage.
 
 The aggregate status remains exactly `Sky Auto Player — required CI gate`.
 It requires every selected validation lane to succeed and permits an unselected
