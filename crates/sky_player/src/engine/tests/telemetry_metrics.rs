@@ -502,31 +502,83 @@ fn progress_snapshot_advances_during_idle_gap_with_telemetry_off() {
 
 #[test]
 fn progress_snapshot_freezes_for_manual_pause_and_resumes_afterward() {
+    // Observer fault/cost tests mutate process-global hooks. Keep the default
+    // observer policy installed for this session's entire lifetime.
+    let _observer_test_hook_guard = crate::engine::observer_test_hooks::observer_test_hook_guard();
+    let capture = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut fault_script = FaultInjectionScript::none();
+    fault_script.send_input_capture = Some(Arc::clone(&capture));
     let mut options = test_session_options(
         progress_idle_gap_schedule(),
         1,
         BackendConfig::Mock {
             latency_base_us: 0,
             latency_per_key_us: 0,
-            fault_script: FaultInjectionScript::none(),
+            fault_script,
         },
     );
     options.telemetry.mode = TelemetryMode::Off;
 
     let session = NativeDispatchSession::new(options).expect("test session admission");
     start_with_test_wall_clock_slack(&session);
-    // Manual pause is a mid-play operation only after the first authored
-    // musical commit. Waiting for both first-note transport samples proves
-    // that boundary while leaving the test in the authored idle interval.
+    let key_mask = sky_dispatch_win32::input::PHYSICAL_INSTRUMENT_SCAN_CODES
+        .iter()
+        .position(|scan_code| *scan_code == 0x15)
+        .map(|slot| 1u16 << slot)
+        .expect("authored test key has an instrument slot");
+    let first_authored_note_committed =
+        |snapshot: &crate::engine::EngineSnapshot, captures: &[MockSendInputCapture]| {
+            let completed_down_and_up = matches!(
+                captures,
+                [
+                    MockSendInputCapture::Packet {
+                        packet: PhysicalPacket {
+                            up_mask: 0,
+                            down_mask,
+                        },
+                        status: sky_dispatch_win32::input::SendTransactionStatus::Complete,
+                        confirmed_mask: down_confirmed,
+                        ..
+                    },
+                    MockSendInputCapture::Packet {
+                        packet: PhysicalPacket {
+                            up_mask,
+                            down_mask: 0,
+                        },
+                        status: sky_dispatch_win32::input::SendTransactionStatus::Complete,
+                        confirmed_mask: up_confirmed,
+                        ..
+                    }
+                ] if *down_mask == key_mask
+                    && *down_confirmed == key_mask
+                    && *up_mask == key_mask
+                    && *up_confirmed == key_mask
+            );
+
+            snapshot.is_running
+                && !snapshot.is_paused
+                && (300_000..5_000_000).contains(&snapshot.elapsed_us)
+                && snapshot.active_count == 0
+                && snapshot.possibly_active_count == 0
+                && snapshot.failed_release_count == 0
+                && snapshot.final_release_obligation_mask == 0
+                && snapshot.terminal_error.is_none()
+                && completed_down_and_up
+        };
+    // This diagnostic test profile still publishes snapshot latency samples
+    // when the telemetry ring is Off. Those samples do not identify this
+    // authored key's completed Down and Up, so use the transport receipts and
+    // live release state within the scheduled 300ms–5s idle interval.
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        let snapshot = session.snapshot_lite();
-        if snapshot.is_running && snapshot.recent_latencies_us.len() >= 2 {
+        let snapshot = session.snapshot();
+        let captures = capture.lock().expect("mock SendInput capture").clone();
+        if first_authored_note_committed(&snapshot, &captures) {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "progress did not start: {snapshot:?}"
+            "first authored Down/Up did not commit in the idle interval: snapshot={snapshot:?}, captures={captures:?}"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
