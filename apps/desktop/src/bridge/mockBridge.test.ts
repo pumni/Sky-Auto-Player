@@ -9,6 +9,28 @@ afterEach(() => {
 });
 
 describe('mock bridge timing contracts', () => {
+  it('keeps Network Inspector lifecycle explicit and rejects stale sessions and unconfirmed probes', async () => {
+    const bridge = createMockBridge();
+    const started = await bridge.networkStart();
+    expect(started.snapshot.status).toBe('collecting');
+    await expect(bridge.networkStart()).rejects.toThrow('already active');
+    await expect(
+      bridge.networkSnapshot({
+        sessionId: started.sessionId,
+        action: {
+          kind: 'start_external',
+          adapterId: 'luid-10',
+          targetAddress: '203.0.113.10',
+          authorized: false,
+        },
+      }),
+    ).rejects.toThrow('authorized');
+
+    const stopped = await bridge.networkStop({ sessionId: started.sessionId });
+    expect(stopped).toEqual({ sessionId: started.sessionId, stopped: true });
+    await expect(bridge.networkSnapshot({ sessionId: started.sessionId })).rejects.toThrow('stale');
+  });
+
   it('projects nominal hold from the request playback configuration', async () => {
     const bridge = createMockBridge();
     const search = await bridge.searchSongs({

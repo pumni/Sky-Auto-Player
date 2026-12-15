@@ -96,8 +96,10 @@ impl NativeDesktopRuntime {
         let catalog_source_static_fingerprint =
             compute_catalog_source_static_fingerprint(&resources, &songs_dir);
         let playback = Arc::new(NativePlaybackService::new(activity.clone()));
+        let network_inspector = Arc::new(super::NetworkInspectorService::new());
         let safety_activity = activity.clone();
         let safety_playback = playback.clone();
+        let safety_network_inspector = Arc::clone(&network_inspector);
         let safety_events = events.clone();
         let pre_exit_safety: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             safety_activity.begin_shutdown();
@@ -105,6 +107,7 @@ impl NativeDesktopRuntime {
             if safety_playback.shutdown(safety_events.clone()) {
                 crate::record_update_safety_phase("playback.keys_released");
             }
+            safety_network_inspector.shutdown();
             // Settings mutations use the durable Native-owned store before
             // this hook can run. The marker records that the close boundary
             // has crossed the persistence phase.
@@ -155,6 +158,7 @@ impl NativeDesktopRuntime {
             viewport_revision: AtomicU64::new(0),
             events,
             playback,
+            network_inspector,
             update_service,
             pre_exit_safety,
             ready_emitted: AtomicBool::new(false),

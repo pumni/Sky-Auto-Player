@@ -54,6 +54,17 @@ requests process-memory, thread, or termination rights. The native acceptance fi
 termination-capable handle is test-only and can target only the project's identity-verified
 ReceiveOnly sink.
 
+The optional Network Inspector starts only on explicit user request. Its Windows adapter reads
+local adapter configuration, TCP owner rows, and UDP local binds; process attribution uses only
+`PROCESS_QUERY_LIMITED_INFORMATION` to verify the Sky executable identity. ICMP Echo is sent only
+for a user-selected configured gateway or a user-entered literal unicast address after explicit
+authorization. Each echo has a 1 s timeout and carries no user payload. The observer does not read
+game memory, capture packet payloads, decode the game protocol, use ETW, or request elevation. The
+IP Helper, NDIS, WinSock, System IO, and Windows Programming module boundary is source-scoped to
+`crates/sky_native_adapters/src/network/windows.rs`; the security audit rejects those surfaces in
+other modules. Network inspection stops before playback starts and cannot start during physical
+playback until the separate performance qualification is accepted.
+
 ## Auditing
 
 The mandates above are enforced by review and by the Rust xtask security audit, which scans the

@@ -29,9 +29,15 @@ import type {
   UpdatePreferences,
   UpdateRetryAction,
   UpdateSnapshotPayload,
+  NetworkSnapshot,
+  NetworkProbeAction,
+  NetworkSnapshotRequest,
+  NetworkStart,
+  NetworkStop,
+  NetworkStopRequest,
 } from './DesktopBridge';
 import type { DiagnosticsBackend } from './DesktopBridge';
-import type { NominalTimingSummaryDto } from './generated';
+import type { NetworkProbeDto, NominalTimingSummaryDto } from './generated';
 import { getMockUpdateFixtureOptions } from './mockUpdateFixtures';
 import type { MockUpdateFixtureOptions } from './mockUpdateFixtures';
 
@@ -50,6 +56,84 @@ function mockNominalTiming(
     zero_slack_repeat_count: zeroSlackRepeats,
     dry_run_is_hypothetical: config.dry_run,
   };
+}
+
+function emptyNetworkProbe(): NetworkProbeDto {
+  return {
+    state: 'idle',
+    targetAddress: null,
+    sourceAddress: null,
+    routeGatewayAddress: null,
+    reason: null,
+    successfulCount: 0,
+    eligibleAttemptCount: 0,
+    timeoutCount: 0,
+    unreachableCount: 0,
+    errorCount: 0,
+    canceledCount: 0,
+    latestSuccessMs: null,
+    latestSuccessAtMs: null,
+    p50Ms: null,
+    p95Ms: null,
+    p95MinusP50Ms: null,
+    timeoutRatePercent: null,
+    samples: [],
+  };
+}
+
+function emptyNetworkSnapshot(sessionId: string, generation: number): NetworkSnapshot {
+  return {
+    sessionId,
+    generation,
+    sequence: 0,
+    capturedAtMs: Date.now(),
+    sampleAgeMs: 0,
+    status: 'collecting',
+    adapterStatus: 'idle',
+    adapterReason: null,
+    adaptersTruncated: false,
+    adapters: [],
+    endpointStatus: 'not_observed',
+    endpointReason: null,
+    endpointsTruncated: false,
+    skyProcesses: [],
+    tcpConnections: [],
+    udpLocalBindings: [],
+    gatewayProbe: emptyNetworkProbe(),
+    externalProbe: emptyNetworkProbe(),
+  };
+}
+
+function applyMockNetworkAction(
+  snapshot: NetworkSnapshot,
+  action: NetworkProbeAction,
+): NetworkSnapshot {
+  const result = { ...snapshot };
+  switch (action.kind) {
+    case 'start_gateway':
+      result.gatewayProbe = {
+        ...emptyNetworkProbe(),
+        state: 'running',
+        targetAddress: action.targetAddress,
+      };
+      break;
+    case 'stop_gateway':
+      result.gatewayProbe = { ...emptyNetworkProbe(), state: 'stopped' };
+      break;
+    case 'start_external':
+      if (!action.authorized)
+        throw new Error('Confirm that you are authorized to probe this address.');
+      result.externalProbe = {
+        ...emptyNetworkProbe(),
+        state: 'running',
+        targetAddress: action.targetAddress,
+      };
+      break;
+    case 'stop_external':
+      result.externalProbe = { ...emptyNetworkProbe(), state: 'stopped' };
+      break;
+  }
+  return result;
 }
 const MOCK_NATIVE: Bootstrap['native_build'] = {
   native_build_commit: 'mock-native-build',
@@ -384,6 +468,10 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
   let diagnosticsEnabled = false;
   let diagnosticsSeq = 0;
   let diagnosticsTimer: ReturnType<typeof setInterval> | null = null;
+  let networkSessionId: string | null = null;
+  let networkGeneration = 0;
+  let networkSequence = 0;
+  let networkSnapshot: NetworkSnapshot | null = null;
   const likedSongIds = new Set<string>();
   const playlistMembership = new Map<string, Set<string>>();
   const localRows = new Map<string, SearchResult['items'][number]>([
@@ -1629,6 +1717,37 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         diagnosticsTimer = setInterval(emitDiagnostics, 100);
       }
       return { enabled: diagnosticsEnabled };
+    },
+    async networkStart(): Promise<NetworkStart> {
+      if (networkSessionId) throw new Error('A Network Inspector session is already active.');
+      networkGeneration += 1;
+      networkSequence = 0;
+      networkSessionId = mockId(1_000 + networkGeneration);
+      networkSnapshot = emptyNetworkSnapshot(networkSessionId, networkGeneration);
+      return { sessionId: networkSessionId, snapshot: networkSnapshot };
+    },
+    async networkSnapshot(request: NetworkSnapshotRequest): Promise<NetworkSnapshot> {
+      if (!networkSessionId || request.sessionId !== networkSessionId || !networkSnapshot) {
+        throw new Error('Network Inspector session is stale or stopped.');
+      }
+      if (request.action) networkSnapshot = applyMockNetworkAction(networkSnapshot, request.action);
+      networkSequence += 1;
+      networkSnapshot = {
+        ...networkSnapshot,
+        sequence: networkSequence,
+        capturedAtMs: Date.now(),
+        sampleAgeMs: 0,
+      };
+      return networkSnapshot;
+    },
+    async networkStop(request: NetworkStopRequest): Promise<NetworkStop> {
+      if (!networkSessionId || request.sessionId !== networkSessionId) {
+        throw new Error('Network Inspector session is stale or stopped.');
+      }
+      const stoppedId = networkSessionId;
+      networkSessionId = null;
+      networkSnapshot = null;
+      return { sessionId: stoppedId, stopped: true };
     },
     async exportSenderTrace(): Promise<string> {
       return JSON.stringify({

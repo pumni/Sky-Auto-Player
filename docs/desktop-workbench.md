@@ -4,7 +4,10 @@ The app shell presents the Library Navigator, Track Browser, Inspector, and fixe
 `apps/desktop/src/app/App.tsx` renders `<Workbench />` and `<PlayerBar />` as siblings inside the
 `data-app-shell` root. `Workbench.tsx` contains the Library Navigator, Track Browser, Inspector, and
 their separators only. `PlayerBar.tsx` owns the framed 76 px Player Dock (80 px shell row including the 4 px bottom gutter) outside the Workbench subtree.
-The Inspector presents Song Details and Runtime Diagnostics in both docked and compact layouts.
+The Inspector presents Song Details, Runtime Diagnostics, and Network Inspector in docked and
+compact layouts. The title bar keeps Playback Guide between Reload library and Settings; the
+offline Guide dialog is owned by `App.tsx` and opens its four exact external destinations only
+through the opener bridge.
 
 ## Frontend ownership
 
@@ -22,8 +25,8 @@ measured viewport changes and separator input to the geometry policy.
 transition lifecycle (`190 ms` `cubic-bezier(0.2, 0, 0, 1)` Web Animations API on `flexBasis`),
 validating start/target geometry against
 `solveWorkbenchGeometry`, reversing cleanly from current rendered widths, anchoring compact rails
-to their outer edges, handing off pointer drag from live rendered width, preserving Details and
-Runtime secondary tab/scroll context, and cancelling synchronously on pointer drag, keyboard
+to their outer edges, handing off pointer drag from live rendered width, preserving Details,
+Runtime, and Network view/scroll context, and cancelling synchronously on pointer drag, keyboard
 resize, viewport/revision changes, reduced motion, theme application, or unmount without per-frame
 React state or preference writes.
 `apps/desktop/src/components/workbench/workbenchDragPolicy.ts` keeps resize rebasing and in-session
@@ -63,7 +66,7 @@ The Library's empty Playlists action uses an outline while Built-in Songs are av
 primary style when that source is unavailable. Its help text stays short and explains the playlist's
 purpose. The Track Browser heading stays fixed at 36 px tall with 14/20 px title typography and 12 px count
 across all pane widths, and track rows remain 40 px tall via the shared `trackTableGeometry.ts` contract.
-The Inspector uses a single 36 px top-flush connected-tab header (`Details` and `Runtime`) with 10 px
+The Inspector uses a single 36 px top-flush connected-tab header (`Details`, `Runtime`, and `Network`) with 10 px
 inner convex corners and concave shoulders, and an open bottom seam. The first tab starts at the
 outer frame without a leading inset; when selected, the pane owns its outer left edge and corner,
 so there is no redundant left shoulder or parallel left border. Connected tabs reserve a 1 px top
@@ -72,6 +75,17 @@ and side border, transparent when unselected and matching the Inspector frame wh
 10 px inset hover surface (4 px vertical, 3 px horizontal), without drawing a connected frame
 or changing selection or hit geometry. Connected labels use the same semibold weight in both
 states; frame and foreground express selection without changing intrinsic label width.
+The Network tab lazily mounts one vertical scroll viewport. Its Rust-owned session starts only after
+the user activates Start inspection, polls snapshots at one second, and stops when the tab changes,
+the pane collapses or closes, the WebView becomes hidden, or the app shuts down. The native worker
+expires a disconnected session after ten seconds without a heartbeat. A running physical playback
+session blocks inspection start; playback start retires and joins an inspector session before the
+playback service starts. The collector exposes local adapter data, TCP connections and UDP local
+binds; probe actions require explicit target selection and external-address authorization. The
+standard UI says game transport RTT and loss are unavailable.
+The worker compares monotonic elapsed time with Windows awake-time to discard a session after
+suspend/resume, so suspended intervals cannot become network loss samples.
+
 Secondary Runtime views (`Performance`, `Timing`, `Events`) use a compact 32 px `line` tab strip with
 an inset 6 px rounded neutral hover surface above the independent selection underline. Symmetric 3 px
 vertical insets and a fixed 16 px line height center the label within the hover surface; the full tab

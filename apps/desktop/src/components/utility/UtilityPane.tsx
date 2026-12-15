@@ -1,4 +1,4 @@
-import { Activity, ChevronLeft, FileMusic } from 'lucide-react';
+import { Activity, ChevronLeft, FileMusic, Network } from 'lucide-react';
 import {
   lazy,
   Suspense,
@@ -11,6 +11,7 @@ import {
   type RefObject,
 } from 'react';
 import type { DesktopStoreHook, UtilityView } from '../../state/store';
+import type { DesktopBridge } from '../../bridge/DesktopBridge';
 import { Button } from '../ui/button';
 import { Tabs, TabsContent } from '../ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
@@ -18,6 +19,11 @@ import { RAIL_TOGGLE_CLASS } from '../workbench/workbenchGeometry';
 import type { DiagnosticsTab } from './DiagnosticsView';
 import { SongDetailsView } from './SongDetailsView';
 import { UtilityHeader } from './UtilityHeader';
+const NetworkInspectorView = lazy(() =>
+  import('./NetworkInspectorView').then(({ NetworkInspectorView: component }) => ({
+    default: component,
+  })),
+);
 
 const DiagnosticsView = lazy(() =>
   import('./DiagnosticsView').then(({ DiagnosticsView: component }) => ({ default: component })),
@@ -57,6 +63,8 @@ function UtilityRailItem({ label, active, icon, onSelect }: UtilityRailItemProps
 }
 
 interface UtilityPaneProps {
+  bridge: DesktopBridge;
+  onGuideOpen?: () => void;
   presentationMode: 'docked' | 'overlay';
   isExiting?: boolean;
   collapsed?: boolean;
@@ -67,6 +75,8 @@ interface UtilityPaneProps {
 }
 
 export function UtilityPane({
+  bridge,
+  onGuideOpen,
   presentationMode,
   isExiting = false,
   collapsed = false,
@@ -90,6 +100,7 @@ export function UtilityPane({
     timing: 0,
     events: 0,
   });
+  const networkScrollTopRef = useRef(0);
   const [diagnosticsTab, setDiagnosticsTab] = useState<DiagnosticsTab>('performance');
 
   useLayoutEffect(() => {
@@ -104,6 +115,12 @@ export function UtilityPane({
       const savedDiagScroll = diagnosticsScrollTopRef.current[diagnosticsTab];
       if (diagnosticsViewport && savedDiagScroll > 0) {
         diagnosticsViewport.scrollTop = savedDiagScroll;
+      }
+      const networkViewport = paneRef.current?.querySelector<HTMLElement>(
+        '[data-slot="network-inspector-view"]',
+      );
+      if (networkViewport && networkScrollTopRef.current > 0) {
+        networkViewport.scrollTop = networkScrollTopRef.current;
       }
     }
 
@@ -135,7 +152,14 @@ export function UtilityPane({
         collapseButtonRef.current?.focus();
       }
     }
-  }, [collapsed, diagnosticsTab]);
+  }, [collapsed, diagnosticsTab, utility.activeView]);
+
+  const utilityLabel =
+    utility.activeView === 'diagnostics'
+      ? 'Diagnostics'
+      : utility.activeView === 'network'
+        ? 'Network Inspector'
+        : 'Song Details';
 
   const handleToggleCollapsed = useCallback(() => {
     if (paneRef.current?.contains(document.activeElement)) {
@@ -202,7 +226,7 @@ export function UtilityPane({
         className="flex min-h-0 min-w-0 flex-1 flex-col items-end bg-card px-[3px] pb-2"
         role="region"
         tabIndex={-1}
-        aria-label={`Utility: ${utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details'}`}
+        aria-label={`Utility: ${utilityLabel}`}
         data-presentation-mode={presentationMode}
         data-collapsed="true"
         onFocusCapture={() => {
@@ -252,6 +276,12 @@ export function UtilityPane({
             icon={<Activity className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />}
             onSelect={() => handleRailExpand('diagnostics')}
           />
+          <UtilityRailItem
+            label="Network Inspector"
+            active={utility.activeView === 'network'}
+            icon={<Network className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />}
+            onSelect={() => handleRailExpand('network')}
+          />
         </div>
       </section>
     );
@@ -264,7 +294,7 @@ export function UtilityPane({
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card"
       role="region"
       tabIndex={-1}
-      aria-label={`Utility: ${utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details'}`}
+      aria-label={`Utility: ${utilityLabel}`}
       data-presentation-mode={presentationMode}
       onFocusCapture={() => {
         hadFocusInsideRef.current = true;
@@ -281,6 +311,8 @@ export function UtilityPane({
           detailsScrollTopRef.current = event.target.scrollTop;
         } else if (event.target.closest('[data-slot="diagnostics-view"]')) {
           diagnosticsScrollTopRef.current[diagnosticsTab] = event.target.scrollTop;
+        } else if (event.target.matches('[data-slot="network-inspector-view"]')) {
+          networkScrollTopRef.current = event.target.scrollTop;
         }
       }}
       onKeyDown={(event) => {
@@ -294,7 +326,8 @@ export function UtilityPane({
         className={`flex min-h-0 flex-1 flex-col gap-0 ${presentationMode === 'docked' ? 'min-w-[280px]' : 'min-w-0'}`}
         value={utility.activeView}
         onValueChange={(value) => {
-          if (value === 'details' || value === 'diagnostics') setUtilityView(value);
+          if (value === 'details' || value === 'diagnostics' || value === 'network')
+            setUtilityView(value);
         }}
       >
         <UtilityHeader
@@ -323,6 +356,26 @@ export function UtilityPane({
                   useStore={useStore}
                   activeTab={diagnosticsTab}
                   onActiveTabChange={setDiagnosticsTab}
+                />
+              </Suspense>
+            )}
+          </TabsContent>
+          <TabsContent className="flex min-h-0 min-w-0 flex-1" value="network">
+            {utility.activeView === 'network' && (
+              <Suspense
+                fallback={
+                  <div
+                    className="grid flex-1 place-items-center p-4 text-sm text-muted-foreground"
+                    role="status"
+                  >
+                    Loading Network Inspector…
+                  </div>
+                }
+              >
+                <NetworkInspectorView
+                  bridge={bridge}
+                  {...(onGuideOpen ? { onGuideOpen } : {})}
+                  active={utility.open && !collapsed && utility.activeView === 'network'}
                 />
               </Suspense>
             )}

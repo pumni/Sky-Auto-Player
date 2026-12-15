@@ -59,6 +59,7 @@ const ALLOWED_WINDOWS_SYS_MODULES: &[&str] = &[
 const FORBIDDEN_DLLS: &[&str] = &["ntdll.dll"];
 const APPROVED_FOREGROUND_WINEVENT_ADAPTER: &str =
     "crates/sky_dispatch_win32/src/focus/foreground_watcher.rs";
+const APPROVED_NETWORK_ADAPTER: &str = "crates/sky_native_adapters/src/network/windows.rs";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Finding {
@@ -98,6 +99,16 @@ fn windows_sys_paths(line: &str) -> Vec<String> {
 fn approved_windows_sys(source_path: &str, path: &str) -> bool {
     (source_path == APPROVED_FOREGROUND_WINEVENT_ADAPTER
         && (path == "Win32::UI::Accessibility" || path.starts_with("Win32::UI::Accessibility::")))
+        || (source_path == APPROVED_NETWORK_ADAPTER
+            && [
+                "Win32::NetworkManagement::IpHelper",
+                "Win32::NetworkManagement::Ndis",
+                "Win32::Networking::WinSock",
+                "Win32::System::IO",
+                "Win32::System::WindowsProgramming",
+            ]
+            .iter()
+            .any(|allowed| path == *allowed || path.starts_with(&format!("{allowed}::"))))
         || ALLOWED_WINDOWS_SYS_MODULES
             .iter()
             .any(|allowed| path == *allowed || path.starts_with(&format!("{allowed}::")))
@@ -388,6 +399,23 @@ mod tests {
                 .iter()
                 .any(|finding| finding.rule == "forbidden-call:SetWinEventHook")
         );
+    }
+
+    #[test]
+    fn security_allows_network_observation_only_inside_the_network_adapter() {
+        let source = "use windows_sys::Win32::NetworkManagement::IpHelper::{GetAdaptersAddresses, IcmpSendEcho2};\nuse windows_sys::Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP;\nuse windows_sys::Win32::Networking::WinSock::SOCKADDR_INET;\nuse windows_sys::Win32::System::IO::PIO_APC_ROUTINE;\nuse windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;\n";
+        assert!(scan_rust_text(Path::new(APPROVED_NETWORK_ADAPTER), source).is_empty());
+        for path in [
+            "crates/sky_player/src/lib.rs",
+            "crates/sky_native_adapters/src/catalog/windows.rs",
+        ] {
+            assert!(
+                scan_rust_text(Path::new(path), source)
+                    .iter()
+                    .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+                "network effects must remain source-scoped, rejected at {path}"
+            );
+        }
     }
 
     #[test]

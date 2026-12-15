@@ -87,6 +87,12 @@ Frontend presentation does not own native playback authority, settings schemas, 
 focus qualification, or cleanup behavior. Playback pause commands carry the frontend-observed pause
 generation, and the native status, acknowledgment, and playback event projections expose the current
 generation and pending Resume bit. The generated bridge types remain the contract owner.
+Network Inspector uses the generated `network_start`, `network_snapshot`, and `network_stop`
+commands. Rust DTOs define adapter, endpoint, session, and probe actions; `cargo xtask bindings
+generate` derives the exact command name list from the IPC contract and emits the checked
+request/response DTO map.
+The standard Inspector presents only local endpoint observations and user-started bounded ICMP
+results; browser mocks do not qualify Windows collection behavior.
 
 ## Regression coverage and commands
 

@@ -30,6 +30,9 @@ export function UtilityHeader({
         <TabsTrigger value="diagnostics">
           <span>Runtime</span>
         </TabsTrigger>
+        <TabsTrigger value="network">
+          <span>Network</span>
+        </TabsTrigger>
       </TabsList>
       {showCollapse ? (
         <Button

@@ -20,6 +20,8 @@ import type {
   ViewportRequest,
   UpdateCheckRequest,
   UpdatePatch,
+  NetworkSnapshot,
+  NetworkSnapshotRequest,
 } from './DesktopBridge';
 
 type UiChannelEvent = UiEvent;
@@ -76,6 +78,10 @@ export function createTauriBridge(): DesktopBridge {
     skipPlayback: (request: PlaybackSessionCommand) => call(COMMANDS.skipPlayback, request),
     setDiagnosticsEnabled: (request: DiagnosticsSetEnabled) =>
       call(COMMANDS.setDiagnosticsEnabled, request),
+    networkStart: () => call(COMMANDS.networkStart),
+    networkSnapshot: (request: NetworkSnapshotRequest): Promise<NetworkSnapshot> =>
+      call(COMMANDS.networkSnapshot, request),
+    networkStop: (request) => call(COMMANDS.networkStop, request),
     exportSenderTrace: () => call(COMMANDS.exportSenderTrace),
     subscribeUiEvents: async (listener): Promise<Unsubscribe> => {
       const channel = new Channel<UiChannelEvent>();

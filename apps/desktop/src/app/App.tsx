@@ -44,6 +44,11 @@ const UpdateDialog = lazy(() =>
     default: component,
   })),
 );
+const PlaybackGuideDialog = lazy(() =>
+  import('../components/guide/PlaybackGuideDialog').then(({ PlaybackGuideDialog: component }) => ({
+    default: component,
+  })),
+);
 
 interface AppProps {
   bridge: DesktopBridge;
@@ -77,8 +82,15 @@ export function App({ bridge }: AppProps) {
   const windowControls = useMemo(() => createWindowControls(), []);
   const [settingsMounted, setSettingsMounted] = useState(false);
   const [updateMounted, setUpdateMounted] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideMounted, setGuideMounted] = useState(false);
   const returnToSettingsAfterUpdateRef = useRef(false);
   const { mode: systemMode, ready: appearanceReady } = useSystemAppearance();
+
+  const openGuide = () => {
+    setGuideMounted(true);
+    setGuideOpen(true);
+  };
 
   useEffect(() => {
     scheduleStartupWindowRevealFallback();
@@ -123,6 +135,7 @@ export function App({ bridge }: AppProps) {
       if (
         !settingsOpen &&
         !updateDialogOpen &&
+        !guideOpen &&
         !hasActiveModal &&
         !isEditableTarget(event.target) &&
         isSettingsShortcut
@@ -132,19 +145,31 @@ export function App({ bridge }: AppProps) {
         setSettingsOpen(true);
         return;
       }
-      if (!settingsOpen && !updateDialogOpen && !hasActiveModal && isInspectorShortcut) {
+      if (
+        !settingsOpen &&
+        !updateDialogOpen &&
+        !guideOpen &&
+        !hasActiveModal &&
+        isInspectorShortcut
+      ) {
         event.preventDefault();
         toggleUtility();
         return;
       }
-      if (!settingsOpen && (isFindShortcut || isSlashShortcut)) {
+      if (
+        !settingsOpen &&
+        !guideOpen &&
+        !updateDialogOpen &&
+        !hasActiveModal &&
+        (isFindShortcut || isSlashShortcut)
+      ) {
         event.preventDefault();
         searchInputRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, setSettingsOpen, toggleUtility, updateDialogOpen]);
+  }, [guideOpen, settingsOpen, setSettingsOpen, toggleUtility, updateDialogOpen]);
 
   return (
     <TooltipProvider delay={350} closeDelay={80} timeout={450}>
@@ -173,8 +198,14 @@ export function App({ bridge }: AppProps) {
               windowControls={windowControls}
               onSettingsOpen={() => setSettingsMounted(true)}
               onUpdateOpen={() => setUpdateMounted(true)}
+              onGuideOpen={openGuide}
             />
-            <Workbench useStore={useStore} utilityTriggerRef={utilityTriggerRef} />
+            <Workbench
+              bridge={bridge}
+              onGuideOpen={openGuide}
+              useStore={useStore}
+              utilityTriggerRef={utilityTriggerRef}
+            />
             <PlayerBar useStore={useStore} utilityTriggerRef={utilityTriggerRef} />
             <Suspense fallback={null}>
               {(settingsOpen || settingsMounted) && (
@@ -199,6 +230,7 @@ export function App({ bridge }: AppProps) {
                   }}
                 />
               )}
+              {guideMounted && <PlaybackGuideDialog open={guideOpen} onOpenChange={setGuideOpen} />}
             </Suspense>
           </div>
         )}

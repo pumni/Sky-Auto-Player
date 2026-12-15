@@ -85,6 +85,12 @@
       "review_trigger": "review before changing persisted-file replacement semantics"
     },
     {
+      "path": "crates/sky_native_adapters/src/network/windows.rs",
+      "rule": "unsafe_boundary",
+      "reason": "bounded Windows adapter, route, owner-table, limited process identity, awake-time clock, and explicitly requested ICMP FFI with aligned buffers and RAII handles",
+      "review_trigger": "review before widening network APIs, the awake-time clock, process rights, probe inputs, or observer resource bounds"
+    },
+    {
       "path": "crates/sky_windows_security/src/win32.rs",
       "rule": "unsafe_boundary",
       "reason": "isolated Credential Manager, exact HKCU registry snapshot/restore, and kill-on-close Job Object FFI; pointers and handles are locally audited",

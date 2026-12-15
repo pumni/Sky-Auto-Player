@@ -60,7 +60,7 @@ export function createDiagnosticsSlice(context: DiagnosticsSliceContext): Diagno
       updateWorkbenchPreferences({ utilityOpen: true });
       if (view === 'diagnostics' && !get().diagnostics.enabled) {
         void get().setDiagnosticsEnabled(true);
-      } else if (view === 'details' && get().diagnostics.enabled) {
+      } else if (view !== 'diagnostics' && get().diagnostics.enabled) {
         void get().setDiagnosticsEnabled(false);
       }
     },
@@ -89,7 +89,7 @@ export function createDiagnosticsSlice(context: DiagnosticsSliceContext): Diagno
       set({ utility: { ...current, activeView: view } });
       if (view === 'diagnostics' && !get().diagnostics.enabled) {
         void get().setDiagnosticsEnabled(true);
-      } else if (view === 'details' && get().diagnostics.enabled) {
+      } else if (view !== 'diagnostics' && get().diagnostics.enabled) {
         void get().setDiagnosticsEnabled(false);
       }
     },

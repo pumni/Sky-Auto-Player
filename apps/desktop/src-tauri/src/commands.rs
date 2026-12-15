@@ -22,7 +22,11 @@ where
 {
     let app_state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _coherence_guard = (method == "playback.start").then(|| app_state.lock_coherence());
+        let _coherence_guard = matches!(
+            method,
+            "playback.start" | "network.start" | "network.snapshot" | "network.stop"
+        )
+        .then(|| app_state.lock_coherence());
         if crate::command_ownership::owner_for(method)
             != Some(crate::command_ownership::CommandOwner::Native)
         {
@@ -291,6 +295,27 @@ pub async fn set_diagnostics_enabled(
     params: DiagnosticsSetEnabledRequest,
 ) -> Result<DiagnosticsEnabledDto, String> {
     blocking_request(state, "diagnostics.set_enabled", params).await
+}
+
+#[tauri::command]
+pub async fn network_start(state: State<'_, AppState>) -> Result<NetworkStartDto, String> {
+    blocking_request(state, "network.start", serde_json::json!({})).await
+}
+
+#[tauri::command]
+pub async fn network_snapshot(
+    state: State<'_, AppState>,
+    params: NetworkSnapshotRequest,
+) -> Result<NetworkSnapshotDto, String> {
+    blocking_request(state, "network.snapshot", params).await
+}
+
+#[tauri::command]
+pub async fn network_stop(
+    state: State<'_, AppState>,
+    params: NetworkStopRequest,
+) -> Result<NetworkStopDto, String> {
+    blocking_request(state, "network.stop", params).await
 }
 
 #[tauri::command]

@@ -86,6 +86,7 @@ async function readInspectorHeaderGeometry(page: Page) {
       '[role="tablist"][aria-label="Utility views"]',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(1)',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(2)',
+      '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(3)',
       '[data-slot="scroll-area-viewport"][aria-label="Song details"] p',
       '#song-details-title',
     ];
@@ -451,6 +452,10 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       'empty',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(2)',
     );
+    const baselineNetworkTab = geometryFor(
+      'empty',
+      '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(3)',
+    );
     const expectConnectedTabs = (state: 'empty' | 'selected' | 'cleared' | 'runtime') => {
       const header = geometryFor(state, '[data-slot="utility-header"]');
       const tabs = geometryFor(state, '[role="tablist"][aria-label="Utility views"]');
@@ -461,6 +466,10 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       const runtime = geometryFor(
         state,
         '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(2)',
+      );
+      const network = geometryFor(
+        state,
+        '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(3)',
       );
       expect(header.height).toBe(36);
       expect(header.borderBottomWidth).toBe('1px');
@@ -479,22 +488,31 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
         Math.abs(runtime.y - header.y),
         `${state} second connected tab starts top-flush with the Inspector header`,
       ).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(network.y - header.y),
+        `${state} third connected tab starts top-flush with the Inspector header`,
+      ).toBeLessThanOrEqual(1);
       expect(details.x).toBeLessThan(runtime.x);
+      expect(runtime.x).toBeLessThan(network.x);
       expect(details.flex).toBe('0 0 auto');
       expect(runtime.flex).toBe('0 0 auto');
+      expect(network.flex).toBe('0 0 auto');
       expect(Math.abs(details.width - baselineDetailsTab.width)).toBeLessThanOrEqual(1);
       expect(Math.abs(runtime.width - baselineRuntimeTab.width)).toBeLessThanOrEqual(1);
-      expect(runtime.right).toBeLessThanOrEqual(tabs.right);
+      expect(Math.abs(network.width - baselineNetworkTab.width)).toBeLessThanOrEqual(1);
+      expect(network.right).toBeLessThanOrEqual(tabs.right);
       expect(Math.abs(details.y - runtime.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(runtime.y - network.y)).toBeLessThanOrEqual(1);
       const selectedTab = state === 'runtime' ? runtime : details;
       const inactiveTab = state === 'runtime' ? details : runtime;
       expect(selectedTab.color).toBe('rgb(226, 228, 232)');
       expect(inactiveTab.color).toBe('rgb(179, 181, 184)');
+      expect(network.color).toBe('rgb(179, 181, 184)');
       expect(selectedTab.borderTopWidth).toBe(frame.borderTopWidth);
       expect(selectedTab.borderTopColor).toBe(frame.borderTopColor);
       expect(selectedTab.borderBottomWidth).toBe('0px');
       const textAlignment = tabTextAlignment[state];
-      expect(textAlignment).toHaveLength(2);
+      expect(textAlignment).toHaveLength(3);
       for (const alignment of textAlignment ?? []) {
         expect(Math.abs(alignment.xOffset)).toBeLessThanOrEqual(1.5);
         expect(
@@ -505,7 +523,7 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     };
     await expect(
       inspector.getByRole('tablist', { name: 'Utility views' }).getByRole('tab'),
-    ).toHaveText(['Details', 'Runtime']);
+    ).toHaveText(['Details', 'Runtime', 'Network']);
     expectConnectedTabs('empty');
     for (const state of ['selected', 'cleared', 'runtime'] as const) {
       const header = geometryFor(state, '[data-slot="utility-header"]');
@@ -550,6 +568,11 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       }),
     );
     expect(widthOverflow.every(Boolean)).toBe(true);
+
+    await inspector.getByRole('tab', { name: 'Network' }).click();
+    await expect(page.getByRole('region', { name: 'Utility: Network Inspector' })).toBeVisible();
+    await expect(page.getByText('Not started')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open Playback Guide' })).toBeVisible();
 
     if (presentation === 'overlay') {
       await expect(inspector).not.toHaveAttribute('aria-modal');

@@ -1,20 +1,26 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMockBridge } from '../../bridge/mockBridge';
 import { createDesktopStore } from '../../state/store';
 import { UtilityPane } from './UtilityPane';
 
 type DesktopStore = ReturnType<typeof createDesktopStore>;
 
-function Fixture({ store }: { store: DesktopStore }) {
+function Fixture({ store, onGuideOpen }: { store: DesktopStore; onGuideOpen?: () => void }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   return (
     <>
       <button ref={triggerRef} type="button">
         Utility trigger
       </button>
-      <UtilityPane presentationMode="docked" utilityTriggerRef={triggerRef} useStore={store} />
+      <UtilityPane
+        bridge={createMockBridge()}
+        {...(onGuideOpen ? { onGuideOpen } : {})}
+        presentationMode="docked"
+        utilityTriggerRef={triggerRef}
+        useStore={store}
+      />
     </>
   );
 }
@@ -42,6 +48,19 @@ describe('UtilityPane', () => {
     expect(await screen.findByRole('tab', { name: 'Performance' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Utility: Diagnostics' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Runtime' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('opens Network Inspector without a selected song and links to the Playback Guide', async () => {
+    const store = createOpenStore();
+    const onGuideOpen = vi.fn();
+    render(<Fixture store={store} onGuideOpen={onGuideOpen} />);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Network' }));
+    await waitFor(() => expect(store.getState().utility.activeView).toBe('network'));
+    expect(await screen.findByText('Not started')).toBeInTheDocument();
+    expect(screen.getByText(/No game payloads or process memory are read/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Playback Guide' }));
+    expect(onGuideOpen).toHaveBeenCalledOnce();
   });
 
   it('keeps keyboard tab selection and close focus restoration intact', async () => {
@@ -82,6 +101,7 @@ describe('UtilityPane', () => {
             Utility trigger
           </button>
           <UtilityPane
+            bridge={createMockBridge()}
             presentationMode="docked"
             collapsed={isCollapsed}
             onToggleCollapsed={() => {
@@ -111,8 +131,16 @@ describe('UtilityPane', () => {
     );
     const runtimeTile = screen.getByRole('button', { name: 'Runtime' });
     expect(runtimeTile).toHaveAttribute('aria-pressed', 'false');
+    const networkTile = screen.getByRole('button', { name: 'Network Inspector' });
+    expect(networkTile).toHaveAttribute('aria-pressed', 'false');
 
-    fireEvent.click(runtimeTile);
+    fireEvent.click(networkTile);
+    expect(collapsed).toBe(false);
+    expect(store.getState().utility.activeView).toBe('network');
+
+    collapsed = true;
+    rerender(<CollapsibleFixture isCollapsed={true} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Runtime' }));
     expect(collapsed).toBe(false);
     expect(store.getState().utility.activeView).toBe('diagnostics');
   });
@@ -127,6 +155,7 @@ describe('UtilityPane', () => {
             Utility trigger
           </button>
           <UtilityPane
+            bridge={createMockBridge()}
             presentationMode="overlay"
             collapsed={true}
             onToggleCollapsed={() => {}}
@@ -154,6 +183,7 @@ describe('UtilityPane', () => {
             Outside element
           </button>
           <UtilityPane
+            bridge={createMockBridge()}
             presentationMode="docked"
             collapsed={isCollapsed}
             onToggleCollapsed={() => setIsCollapsed((prev) => !prev)}
@@ -193,6 +223,7 @@ describe('UtilityPane', () => {
             Outside element
           </button>
           <UtilityPane
+            bridge={createMockBridge()}
             presentationMode="docked"
             collapsed={isCollapsed}
             onToggleCollapsed={() => {}}
