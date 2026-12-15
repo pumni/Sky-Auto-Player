@@ -1,11 +1,14 @@
+use super::TcpEndpointKey;
 use super::{ProbeRuntime, SessionState};
 use crate::commands::{
     NetworkAdapterDto, NetworkAddressDto, NetworkCollectionStatus, NetworkEndpointStatus,
     NetworkInterfaceStatus, NetworkProbeDto, NetworkProbeOutcome, NetworkProbeSampleDto,
-    NetworkProcessDto, NetworkSnapshotDto, NetworkTcpDto, NetworkUdpDto,
+    NetworkProcessDto, NetworkRouteContextDto, NetworkRouteStatus, NetworkSnapshotDto,
+    NetworkTcpDto, NetworkUdpDto,
 };
 use sky_native_adapters::network::{
-    self, CollectionStatus, EndpointStatus, NetworkAdapter, NetworkAddress, ProbeOutcomeKind,
+    self, CollectionStatus, EndpointRoute, EndpointRouteStatus, EndpointStatus, NetworkAdapter,
+    NetworkAddress, ProbeOutcomeKind,
 };
 use std::time::Instant;
 
@@ -77,13 +80,22 @@ pub(super) fn project_snapshot(
             .endpoints
             .tcp
             .iter()
-            .map(|connection| NetworkTcpDto {
-                process_pid: connection.process.pid,
-                local_address: connection.local_address.display(),
-                local_port: connection.local_port,
-                remote_address: connection.remote_address.map(NetworkAddress::display),
-                remote_port: connection.remote_port,
-                state: format!("{:?}", connection.state),
+            .map(|connection| {
+                let endpoint = TcpEndpointKey::from(connection);
+                let route = state
+                    .endpoint_routes
+                    .iter()
+                    .find(|observed| observed.endpoint == endpoint)
+                    .map(|observed| &observed.context);
+                NetworkTcpDto {
+                    process_pid: connection.process.pid,
+                    local_address: connection.local_address.display(),
+                    local_port: connection.local_port,
+                    remote_address: connection.remote_address.map(NetworkAddress::display),
+                    remote_port: connection.remote_port,
+                    state: format!("{:?}", connection.state),
+                    route_context: project_endpoint_route(route),
+                }
             })
             .collect(),
         udp_local_bindings: state
@@ -98,6 +110,38 @@ pub(super) fn project_snapshot(
             .collect(),
         gateway_probe: project_probe(&state.probes[0], elapsed_ms),
         external_probe: project_probe(&state.probes[1], elapsed_ms),
+    }
+}
+
+fn project_endpoint_route(route: Option<&EndpointRoute>) -> NetworkRouteContextDto {
+    let Some(route) = route else {
+        return NetworkRouteContextDto {
+            status: NetworkRouteStatus::NotObserved,
+            interface_name: None,
+            interface_index: None,
+            source_address: None,
+            gateway_address: None,
+            reason: Some("Route context has not been observed yet.".into()),
+        };
+    };
+    NetworkRouteContextDto {
+        status: match route.status {
+            EndpointRouteStatus::NotApplicable => NetworkRouteStatus::NotApplicable,
+            EndpointRouteStatus::LookupLimit => NetworkRouteStatus::LookupLimit,
+            EndpointRouteStatus::Available => NetworkRouteStatus::Available,
+            EndpointRouteStatus::NoRoute => NetworkRouteStatus::NoRoute,
+            EndpointRouteStatus::PermissionDenied => NetworkRouteStatus::PermissionDenied,
+            EndpointRouteStatus::Unavailable => NetworkRouteStatus::Unavailable,
+            EndpointRouteStatus::Error => NetworkRouteStatus::Error,
+        },
+        interface_name: route.interface_name.clone(),
+        interface_index: route.interface_index,
+        source_address: route.source_address.map(NetworkAddress::display),
+        gateway_address: route.gateway_address.map(NetworkAddress::display),
+        reason: route
+            .reason
+            .as_ref()
+            .map(|reason| super::truncate_reason(reason.clone(), 256)),
     }
 }
 

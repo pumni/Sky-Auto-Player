@@ -29,10 +29,12 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId};
 
+#[cfg(test)]
+mod etw_qualification;
 mod icmp;
 mod routes;
 pub use icmp::probe_icmp;
-pub use routes::route_to;
+pub use routes::{route_to, route_to_destination};
 
 const INITIAL_ADAPTER_BUFFER_BYTES: usize = 16 * 1024;
 const MAX_ADAPTER_BUFFER_BYTES: usize = 1024 * 1024;
@@ -1085,16 +1087,9 @@ fn tcp_state(raw: u32) -> TcpState {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-    use std::net::{SocketAddrV4, TcpListener, TcpStream, UdpSocket};
+    use std::net::{TcpListener, TcpStream, UdpSocket};
     use std::thread;
-    use std::time::Duration;
-    use windows_sys::Win32::Foundation::ERROR_NOT_FOUND;
-    use windows_sys::Win32::NetworkManagement::IpHelper::{
-        GetPerTcp6ConnectionEStats, GetPerTcpConnectionEStats, MIB_TCP_STATE_ESTAB, MIB_TCP6ROW,
-        MIB_TCPROW_LH, MIB_TCPROW_LH_0, TCP_ESTATS_PATH_ROD_v0, TCP_ESTATS_PATH_RW_v0,
-        TcpConnectionEstatsPath,
-    };
-    use windows_sys::Win32::Networking::WinSock::{IN6_ADDR, IN6_ADDR_0};
+    use std::time::{Duration, Instant};
 
     fn current_test_process_identity() -> SkyProcessIdentity {
         let process_name = std::env::current_exe()
@@ -1106,6 +1101,53 @@ mod tests {
         query_process_identity_with_basename(std::process::id(), &process_name)
             .expect("current test process can be queried")
             .expect("current executable basename matches")
+    }
+
+    fn connect_owned_peer(listener: &TcpListener) -> TcpStream {
+        let stream = TcpStream::connect_timeout(
+            &listener.local_addr().expect("bound TCP listener address"),
+            Duration::from_secs(1),
+        )
+        .expect("bounded TCP loopback connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .expect("bounded TCP read");
+        stream
+            .set_write_timeout(Some(Duration::from_secs(1)))
+            .expect("bounded TCP write");
+        stream
+            .set_nodelay(true)
+            .expect("disable Nagle for the owned test peer");
+        stream
+    }
+
+    fn accept_owned_peer(listener: &TcpListener) -> TcpStream {
+        listener
+            .set_nonblocking(true)
+            .expect("make the owned TCP listener nonblocking");
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(1)))
+                        .expect("bounded accepted TCP read");
+                    stream
+                        .set_write_timeout(Some(Duration::from_secs(1)))
+                        .expect("bounded accepted TCP write");
+                    return stream;
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                    ) && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("bounded TCP loopback accept failed: {error}"),
+            }
+        }
     }
 
     #[test]
@@ -1142,9 +1184,8 @@ mod tests {
         let identity = current_test_process_identity();
 
         let listener4 = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("IPv4 loopback bind");
-        let mut stream4 =
-            TcpStream::connect(listener4.local_addr().unwrap()).expect("IPv4 connect");
-        let accepted4 = listener4.accept().expect("IPv4 accept").0;
+        let mut stream4 = connect_owned_peer(&listener4);
+        let accepted4 = accept_owned_peer(&listener4);
         let udp4 = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("IPv4 UDP loopback bind");
         udp4.set_read_timeout(Some(Duration::from_secs(1)))
             .expect("bound IPv4 UDP peer accepts a bounded read");
@@ -1163,22 +1204,35 @@ mod tests {
             .unwrap()
             .read_exact(&mut udp_buffer)
             .expect("receive owned IPv4 TCP byte");
-        let stats4 = read_path_estats_v4(&stream4);
-        report_path_estats("IPv4", stats4);
+        let route4 = routes::route_to_destination(
+            &collect_adapters(),
+            NetworkAddress::new(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        );
+        assert_eq!(route4.status, EndpointRouteStatus::Available);
+        assert_eq!(
+            route4.source_address.map(|address| address.ip),
+            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
+        );
 
         let listener6 = match TcpListener::bind((Ipv6Addr::LOCALHOST, 0)) {
             Ok(listener) => {
-                let mut stream = TcpStream::connect(listener.local_addr().unwrap())
-                    .expect("IPv6 loopback connect");
-                let accepted = listener.accept().expect("IPv6 loopback accept").0;
+                let mut stream = connect_owned_peer(&listener);
+                let accepted = accept_owned_peer(&listener);
                 stream.write_all(&[0x5a]).expect("send owned IPv6 TCP byte");
                 accepted
                     .try_clone()
                     .unwrap()
                     .read_exact(&mut udp_buffer)
                     .expect("receive owned IPv6 TCP byte");
-                let stats = read_path_estats_v6(&stream);
-                report_path_estats("IPv6", stats);
+                let route6 = routes::route_to_destination(
+                    &collect_adapters(),
+                    NetworkAddress::new(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+                );
+                assert_eq!(route6.status, EndpointRouteStatus::Available);
+                assert_eq!(
+                    route6.source_address.map(|address| address.ip),
+                    Some(IpAddr::V6(Ipv6Addr::LOCALHOST))
+                );
                 Some((listener, stream, accepted))
             }
             Err(error) => {
@@ -1347,198 +1401,6 @@ mod tests {
             }
         }
         println!("LIVE-SKY-QUAL total_tuple_changes={changed_samples}");
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    struct PathEstatsSample {
-        sample_rtt_ms: u32,
-        smoothed_rtt_ms: u32,
-        rtt_variation_ms: u32,
-        retransmitted_segments: u32,
-    }
-
-    fn report_path_estats(family: &str, sample: Result<Option<PathEstatsSample>, u32>) {
-        match sample {
-            Ok(Some(stats)) => println!(
-                "OWNED-PEER TCP/{family}: read-only EStats enabled; sample_rtt_ms={} smoothed_rtt_ms={} rtt_variation_ms={} retransmitted_segments={}",
-                stats.sample_rtt_ms,
-                stats.smoothed_rtt_ms,
-                stats.rtt_variation_ms,
-                stats.retransmitted_segments
-            ),
-            Ok(None) => println!(
-                "OWNED-PEER TCP/{family}: path EStats collection disabled; RTT and retransmission fields unavailable without enabling collection"
-            ),
-            Err(code) => println!(
-                "OWNED-PEER TCP/{family}: read-only path EStats unavailable; Windows error {code}"
-            ),
-        }
-    }
-
-    fn read_path_estats_v4(stream: &TcpStream) -> Result<Option<PathEstatsSample>, u32> {
-        let local = match stream.local_addr().map_err(|_| ERROR_NOT_FOUND)? {
-            std::net::SocketAddr::V4(address) => address,
-            std::net::SocketAddr::V6(_) => return Err(ERROR_NOT_FOUND),
-        };
-        let remote = match stream.peer_addr().map_err(|_| ERROR_NOT_FOUND)? {
-            std::net::SocketAddr::V4(address) => address,
-            std::net::SocketAddr::V6(_) => return Err(ERROR_NOT_FOUND),
-        };
-        let row = tcp_row_v4(local, remote);
-        let mut rw = TCP_ESTATS_PATH_RW_v0::default();
-        // SAFETY: the row contains the live owned peer tuple and the writable
-        // Rw buffer has the SDK-defined version-zero size. No Set API is used.
-        let status = unsafe {
-            GetPerTcpConnectionEStats(
-                &row,
-                TcpConnectionEstatsPath,
-                (&mut rw as *mut TCP_ESTATS_PATH_RW_v0).cast(),
-                0,
-                size_of::<TCP_ESTATS_PATH_RW_v0>() as u32,
-                ptr::null_mut(),
-                0,
-                0,
-                ptr::null_mut(),
-                0,
-                0,
-            )
-        };
-        if status != ERROR_SUCCESS {
-            return Err(status);
-        }
-        if !rw.EnableCollection {
-            return Ok(None);
-        }
-        read_path_rod_v4(&row, rw)
-    }
-
-    fn read_path_rod_v4(
-        row: &MIB_TCPROW_LH,
-        mut rw: TCP_ESTATS_PATH_RW_v0,
-    ) -> Result<Option<PathEstatsSample>, u32> {
-        let mut rod = TCP_ESTATS_PATH_ROD_v0::default();
-        // SAFETY: version-zero buffers match the Windows SDK structures. This
-        // read occurs only after Windows reported EnableCollection as true.
-        let status = unsafe {
-            GetPerTcpConnectionEStats(
-                row,
-                TcpConnectionEstatsPath,
-                (&mut rw as *mut TCP_ESTATS_PATH_RW_v0).cast(),
-                0,
-                size_of::<TCP_ESTATS_PATH_RW_v0>() as u32,
-                ptr::null_mut(),
-                0,
-                0,
-                (&mut rod as *mut TCP_ESTATS_PATH_ROD_v0).cast(),
-                0,
-                size_of::<TCP_ESTATS_PATH_ROD_v0>() as u32,
-            )
-        };
-        (status == ERROR_SUCCESS)
-            .then_some(PathEstatsSample {
-                sample_rtt_ms: rod.SampleRtt,
-                smoothed_rtt_ms: rod.SmoothedRtt,
-                rtt_variation_ms: rod.RttVar,
-                retransmitted_segments: rod.PktsRetrans,
-            })
-            .map(Some)
-            .ok_or(status)
-    }
-
-    fn read_path_estats_v6(stream: &TcpStream) -> Result<Option<PathEstatsSample>, u32> {
-        let local = match stream.local_addr().map_err(|_| ERROR_NOT_FOUND)? {
-            std::net::SocketAddr::V6(address) => address,
-            std::net::SocketAddr::V4(_) => return Err(ERROR_NOT_FOUND),
-        };
-        let remote = match stream.peer_addr().map_err(|_| ERROR_NOT_FOUND)? {
-            std::net::SocketAddr::V6(address) => address,
-            std::net::SocketAddr::V4(_) => return Err(ERROR_NOT_FOUND),
-        };
-        let row = tcp_row_v6(local, remote);
-        let mut rw = TCP_ESTATS_PATH_RW_v0::default();
-        // SAFETY: the row contains the live owned IPv6 peer tuple and the
-        // writable Rw buffer has the SDK-defined version-zero size.
-        let status = unsafe {
-            GetPerTcp6ConnectionEStats(
-                &row,
-                TcpConnectionEstatsPath,
-                (&mut rw as *mut TCP_ESTATS_PATH_RW_v0).cast(),
-                0,
-                size_of::<TCP_ESTATS_PATH_RW_v0>() as u32,
-                ptr::null_mut(),
-                0,
-                0,
-                ptr::null_mut(),
-                0,
-                0,
-            )
-        };
-        if status != ERROR_SUCCESS {
-            return Err(status);
-        }
-        if !rw.EnableCollection {
-            return Ok(None);
-        }
-
-        let mut rod = TCP_ESTATS_PATH_ROD_v0::default();
-        // SAFETY: version-zero buffers match the Windows SDK structures. This
-        // read occurs only after Windows reported EnableCollection as true.
-        let status = unsafe {
-            GetPerTcp6ConnectionEStats(
-                &row,
-                TcpConnectionEstatsPath,
-                (&mut rw as *mut TCP_ESTATS_PATH_RW_v0).cast(),
-                0,
-                size_of::<TCP_ESTATS_PATH_RW_v0>() as u32,
-                ptr::null_mut(),
-                0,
-                0,
-                (&mut rod as *mut TCP_ESTATS_PATH_ROD_v0).cast(),
-                0,
-                size_of::<TCP_ESTATS_PATH_ROD_v0>() as u32,
-            )
-        };
-        (status == ERROR_SUCCESS)
-            .then_some(PathEstatsSample {
-                sample_rtt_ms: rod.SampleRtt,
-                smoothed_rtt_ms: rod.SmoothedRtt,
-                rtt_variation_ms: rod.RttVar,
-                retransmitted_segments: rod.PktsRetrans,
-            })
-            .map(Some)
-            .ok_or(status)
-    }
-
-    fn tcp_row_v4(local: SocketAddrV4, remote: SocketAddrV4) -> MIB_TCPROW_LH {
-        MIB_TCPROW_LH {
-            Anonymous: MIB_TCPROW_LH_0 {
-                dwState: MIB_TCP_STATE_ESTAB as u32,
-            },
-            dwLocalAddr: u32::from_ne_bytes(local.ip().octets()),
-            dwLocalPort: u32::from(local.port().to_be()),
-            dwRemoteAddr: u32::from_ne_bytes(remote.ip().octets()),
-            dwRemotePort: u32::from(remote.port().to_be()),
-        }
-    }
-
-    fn tcp_row_v6(local: std::net::SocketAddrV6, remote: std::net::SocketAddrV6) -> MIB_TCP6ROW {
-        MIB_TCP6ROW {
-            State: MIB_TCP_STATE_ESTAB,
-            LocalAddr: IN6_ADDR {
-                u: IN6_ADDR_0 {
-                    Byte: local.ip().octets(),
-                },
-            },
-            dwLocalScopeId: local.scope_id(),
-            dwLocalPort: u32::from(local.port().to_be()),
-            RemoteAddr: IN6_ADDR {
-                u: IN6_ADDR_0 {
-                    Byte: remote.ip().octets(),
-                },
-            },
-            dwRemoteScopeId: remote.scope_id(),
-            dwRemotePort: u32::from(remote.port().to_be()),
-        }
     }
 
     #[test]

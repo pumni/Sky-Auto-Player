@@ -67,6 +67,14 @@ const mockNetworkSnapshotFixture: Partial<
           remoteAddress: `2001:db8::${(index + 1).toString(16)}`,
           remotePort: 443 + index,
           state: 'established',
+          routeContext: {
+            status: 'available',
+            interfaceName: 'Populated test Ethernet adapter',
+            interfaceIndex: 12,
+            sourceAddress: 'fe80::1%12',
+            gatewayAddress: 'fe80::2%12',
+            reason: null,
+          },
         })),
         udpLocalBindings: Array.from({ length: 12 }, (_, index) => ({
           processPid: 4242,

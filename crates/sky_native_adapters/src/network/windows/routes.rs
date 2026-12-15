@@ -1,7 +1,10 @@
-use crate::network::{InterfaceStatus, NetworkAdapter, NetworkAddress, Route};
+use crate::network::{
+    AdapterSnapshot, EndpointRoute, EndpointRouteStatus, InterfaceStatus, NetworkAdapter,
+    NetworkAddress, Route,
+};
 use std::net::{IpAddr, Ipv4Addr};
 use std::ptr;
-use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::Networking::WinSock::{
@@ -57,6 +60,71 @@ pub fn route_to(adapter: &NetworkAdapter, destination: NetworkAddress) -> Result
         source,
         gateway,
     })
+}
+
+pub fn route_to_destination(
+    adapters: &AdapterSnapshot,
+    destination: NetworkAddress,
+) -> EndpointRoute {
+    let destination_address = sockaddr_inet(destination);
+    let mut route = MIB_IPFORWARD_ROW2::default();
+    let mut source = SOCKADDR_INET::default();
+    // SAFETY: the destination and both outputs are initialized. Null LUID and
+    // source select the operating system's best route without sending traffic.
+    let result = unsafe {
+        GetBestRoute2(
+            ptr::null(),
+            0,
+            ptr::null(),
+            &destination_address,
+            0,
+            &mut route,
+            &mut source,
+        )
+    };
+    if result != ERROR_SUCCESS {
+        let status = match result {
+            ERROR_NOT_FOUND => EndpointRouteStatus::NoRoute,
+            ERROR_ACCESS_DENIED => EndpointRouteStatus::PermissionDenied,
+            _ => EndpointRouteStatus::Error,
+        };
+        return EndpointRoute {
+            status,
+            interface_name: None,
+            interface_index: None,
+            source_address: None,
+            gateway_address: None,
+            reason: Some(format!("GetBestRoute2 returned Windows error {result}.")),
+        };
+    }
+
+    let Some(source_address) = sockaddr_address(&source) else {
+        return EndpointRoute {
+            status: EndpointRouteStatus::Error,
+            interface_name: None,
+            interface_index: Some(route.InterfaceIndex),
+            source_address: None,
+            gateway_address: None,
+            reason: Some("Windows did not return a usable route source address.".into()),
+        };
+    };
+    let interface_index = route.InterfaceIndex;
+    let interface_name = adapters.adapters.iter().find_map(|adapter| {
+        let index = if destination.ip.is_ipv4() {
+            adapter.interface_index
+        } else {
+            adapter.ipv6_interface_index
+        };
+        (index == interface_index).then(|| adapter.name.clone())
+    });
+    EndpointRoute {
+        status: EndpointRouteStatus::Available,
+        interface_name,
+        interface_index: Some(interface_index),
+        source_address: Some(source_address),
+        gateway_address: sockaddr_gateway(&route.NextHop),
+        reason: None,
+    }
 }
 
 pub(super) fn collect_default_routes() -> (Vec<(u64, NetworkAddress)>, Option<String>) {

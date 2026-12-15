@@ -11,6 +11,7 @@ mod windows;
 
 pub const MAX_ADAPTERS: usize = 64;
 pub const MAX_ENDPOINTS: usize = 128;
+pub const MAX_ENDPOINT_ROUTE_LOOKUPS_PER_CYCLE: usize = 32;
 pub const MAX_PROCESS_CANDIDATES: usize = 128;
 pub const MAX_TABLE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_PROBE_TIMEOUT_MS: u32 = 1_000;
@@ -32,7 +33,7 @@ pub fn cap_endpoint_rows(
     *truncated = true;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CollectionStatus {
     Available,
     Unavailable,
@@ -40,7 +41,7 @@ pub enum CollectionStatus {
     Error,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InterfaceStatus {
     Up,
     Down,
@@ -121,7 +122,7 @@ pub struct AdapterSnapshot {
     pub reason: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TcpState {
     Closed,
     Listen,
@@ -222,6 +223,40 @@ pub struct Route {
     pub interface_index: u32,
     pub source: NetworkAddress,
     pub gateway: Option<NetworkAddress>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndpointRouteStatus {
+    NotApplicable,
+    LookupLimit,
+    Available,
+    NoRoute,
+    PermissionDenied,
+    Unavailable,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndpointRoute {
+    pub status: EndpointRouteStatus,
+    pub interface_name: Option<String>,
+    pub interface_index: Option<u32>,
+    pub source_address: Option<NetworkAddress>,
+    pub gateway_address: Option<NetworkAddress>,
+    pub reason: Option<String>,
+}
+
+impl EndpointRoute {
+    pub fn unavailable(reason: impl Into<String>) -> Self {
+        Self {
+            status: EndpointRouteStatus::Unavailable,
+            interface_name: None,
+            interface_index: None,
+            source_address: None,
+            gateway_address: None,
+            reason: Some(reason.into()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -448,7 +483,9 @@ fn interpolated_percentile(sorted: &[f64], percentile: f64) -> f64 {
 }
 
 #[cfg(windows)]
-pub use windows::{collect_adapters, collect_sky_endpoints, probe_icmp, route_to};
+pub use windows::{
+    collect_adapters, collect_sky_endpoints, probe_icmp, route_to, route_to_destination,
+};
 
 #[cfg(windows)]
 pub fn awake_time_100ns() -> Result<u64, String> {
@@ -485,6 +522,14 @@ pub fn collect_sky_endpoints() -> EndpointSnapshot {
         truncated: false,
         reason: Some("Network inspection is available only on Windows.".into()),
     }
+}
+
+#[cfg(not(windows))]
+pub fn route_to_destination(
+    _adapters: &AdapterSnapshot,
+    _destination: NetworkAddress,
+) -> EndpointRoute {
+    EndpointRoute::unavailable("Route lookup is available only on Windows.")
 }
 
 #[cfg(not(windows))]

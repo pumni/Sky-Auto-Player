@@ -42,6 +42,20 @@ pub enum NetworkEndpointStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
+pub enum NetworkRouteStatus {
+    NotObserved,
+    NotApplicable,
+    LookupLimit,
+    Available,
+    NoRoute,
+    PermissionDenied,
+    Unavailable,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
 pub enum NetworkProbeState {
     Idle,
     Starting,
@@ -278,6 +292,19 @@ pub struct NetworkTcpDto {
     pub remote_address: Option<String>,
     pub remote_port: Option<u16>,
     pub state: String,
+    pub route_context: NetworkRouteContextDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkRouteContextDto {
+    pub status: NetworkRouteStatus,
+    pub interface_name: Option<String>,
+    pub interface_index: Option<u32>,
+    pub source_address: Option<String>,
+    pub gateway_address: Option<String>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

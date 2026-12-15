@@ -30,13 +30,13 @@ export function UtilityHeader({
         className="min-w-0 flex-1"
       >
         <TabsTrigger value="details" className="min-w-0 max-w-[33.333%] px-1.5">
-          <span className="min-w-0 truncate">Details</span>
+          <span className="block w-full min-w-0 truncate text-center">Details</span>
         </TabsTrigger>
         <TabsTrigger value="diagnostics" className="min-w-0 max-w-[33.333%] px-1.5">
-          <span className="min-w-0 truncate">Runtime</span>
+          <span className="block w-full min-w-0 truncate text-center">Runtime</span>
         </TabsTrigger>
         <TabsTrigger value="network" className="min-w-0 max-w-[33.333%] px-1.5">
-          <span className="min-w-0 truncate">Network</span>
+          <span className="block w-full min-w-0 truncate text-center">Network</span>
         </TabsTrigger>
       </TabsList>
       {showCollapse ? (

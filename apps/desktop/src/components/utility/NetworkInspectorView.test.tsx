@@ -50,6 +50,14 @@ function populatedNetworkFixture(): Partial<
         remoteAddress: '2001:db8::42',
         remotePort: 443,
         state: 'established',
+        routeContext: {
+          status: 'available',
+          interfaceName: 'Test adapter with a long name for narrow layouts',
+          interfaceIndex: 3,
+          sourceAddress: 'fe80::1%12',
+          gatewayAddress: 'fe80::2%12',
+          reason: null,
+        },
       },
     ],
     udpLocalBindings: [{ processPid: 42, localAddress: '::', localPort: 4568 }],
@@ -232,17 +240,30 @@ describe('NetworkInspectorView', () => {
   it('shows independent partial and stale source freshness and readable IPv6 endpoints', async () => {
     const bridge = createMockBridge({ networkSnapshotFixture: populatedNetworkFixture() });
     const session = new NetworkInspectorSession(bridge);
-    render(<NetworkInspectorView session={session} active />);
+    const view = render(<NetworkInspectorView session={session} active />);
     fireEvent.click(screen.getByRole('button', { name: 'Start inspection' }));
 
+    const headingOrder = Array.from(view.container.querySelectorAll('h4')).map((heading) =>
+      heading.textContent?.trim(),
+    );
+    expect(headingOrder.indexOf('Sky connections')).toBeLessThan(
+      headingOrder.indexOf('Optional diagnostics'),
+    );
     expect(
-      await screen.findByText(/Endpoint observations: Partial observation/),
+      await screen.findByText(/Sky endpoint observations: Partial observation/),
     ).toBeInTheDocument();
     expect(screen.getByText(/Adapter observations: Stale observation/)).toBeInTheDocument();
     expect(screen.getByText(/age 3\.2 s/)).toBeInTheDocument();
     expect(screen.getByText(/age 17\.2 s/)).toBeInTheDocument();
-    expect(screen.getByText(/Local \[fe80::1%12\]:4567/)).toBeInTheDocument();
-    expect(screen.getByText(/Remote \[2001:db8::42\]:443/)).toBeInTheDocument();
+    expect(screen.getByText(/Local endpoint \[fe80::1%12\]:4567/)).toBeInTheDocument();
+    expect(screen.getByText(/Remote endpoint \[2001:db8::42\]:443/)).toBeInTheDocument();
+    expect(screen.getByText('OS route prediction · available')).toBeInTheDocument();
+    expect(screen.getByText(/Interface Test adapter with a long name/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Per-endpoint send\/receive activity and game RTT, loss and jitter are unavailable/,
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText(/UDP local bind · \[::\]:4568/)).toBeInTheDocument();
     expect(screen.getByText(/One source is unavailable/)).toBeInTheDocument();
     const chart = screen.getByRole('img', { name: /Gateway probe RTT for the last 60 seconds/ });
@@ -471,7 +492,7 @@ describe('NetworkInspectorView', () => {
       screen.getByText(/Adapter observations: Historical · Stale observation/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Endpoint observations: Historical · Partial observation/),
+      screen.getByText(/Sky endpoint observations: Historical · Partial observation/),
     ).toBeInTheDocument();
     expect(session.getSnapshot().stoppedAtMs).not.toBeNull();
   });

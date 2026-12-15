@@ -1,5 +1,9 @@
 import { useEffect, useLayoutEffect, useReducer, useSyncExternalStore } from 'react';
-import type { NetworkProbeDto, NetworkSnapshot } from '../../bridge/DesktopBridge';
+import type {
+  NetworkProbeDto,
+  NetworkRouteContextDto,
+  NetworkSnapshot,
+} from '../../bridge/DesktopBridge';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
@@ -204,13 +208,6 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
               Start inspection
             </Button>
           )}
-          {selectedAdapter ? (
-            <span className="min-w-0 break-words text-foreground">
-              Selected adapter: {selectedAdapter.name} · {interfaceStatus(selectedAdapter.status)}
-            </span>
-          ) : (
-            <span>Choose an adapter in Quality to select a route.</span>
-          )}
         </div>
         {state.error && (
           <p
@@ -231,59 +228,117 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
             states and sample ages are frozen at the last snapshot.
           </p>
         )}
+      </section>
+
+      <section
+        className="grid min-w-0 gap-2 border-b border-border pb-3"
+        aria-labelledby="network-sky-title"
+      >
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <h4 id="network-sky-title" className="m-0 text-sm font-semibold text-foreground">
+            Sky connections
+          </h4>
+          <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-foreground">
+            {endpointStatus(snapshot?.endpointStatus ?? 'not_observed')}
+          </span>
+        </div>
+        <p className="m-0 leading-5">
+          These are locally observed Sky.exe TCP endpoints. Process attribution uses the executable
+          name and process incarnation; it does not authenticate the publisher or identify endpoint
+          roles. Payloads and process memory are not read.
+        </p>
         <SourceFreshness
-          title="Adapter observations"
-          status={snapshot?.adapterStatus ?? 'idle'}
-          capturedAtMs={snapshot?.adapterCapturedAtMs ?? null}
-          ageMs={snapshot?.adapterAgeMs ?? null}
-          reason={snapshot?.adapterReason ?? null}
+          title="Sky endpoint observations"
+          status={snapshot?.endpointStatus ?? 'not_observed'}
+          capturedAtMs={snapshot?.endpointCapturedAtMs ?? null}
+          ageMs={snapshot?.endpointAgeMs ?? null}
+          reason={snapshot?.endpointReason ?? null}
           historical={state.snapshotHistorical}
         />
-        <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
-          <summary className="cursor-pointer py-1 font-medium text-foreground">
-            Adapter and route details
-            {snapshot
-              ? ` · ${snapshot.adapters.length} adapter${snapshot.adapters.length === 1 ? '' : 's'}`
-              : ''}
-          </summary>
-          <div className="grid min-w-0 gap-2 py-2">
-            {snapshot?.adapters.length ? (
-              snapshot.adapters.map((adapter) => (
-                <div
-                  key={adapter.id}
+        <div className="grid min-w-0 gap-2">
+          {snapshot?.tcpConnections.some(
+            (connection) => connection.remoteAddress && connection.remotePort !== null,
+          ) ? (
+            snapshot.tcpConnections
+              .filter((connection) => connection.remoteAddress && connection.remotePort !== null)
+              .map((connection) => (
+                <article
                   className="grid min-w-0 gap-1 rounded-control border border-border bg-background p-2"
+                  key={`${connection.processPid}-${connection.localAddress}:${connection.localPort}-${connection.remoteAddress}:${connection.remotePort}-${connection.state}`}
                 >
                   <p className="m-0 break-words font-medium text-foreground">
-                    {adapter.name} · {interfaceStatus(adapter.status)}
-                    {adapter.linkSpeedBps == null
-                      ? ''
-                      : ` · ${formatLinkSpeed(adapter.linkSpeedBps)}`}
+                    {processName(snapshot, connection.processPid)} · PID {connection.processPid} ·{' '}
+                    TCP {connection.state}
                   </p>
-                  <AddressList
-                    title="Addresses"
-                    addresses={adapter.addresses.map((item) => item.address)}
-                    empty="None observed"
-                  />
-                  <AddressList
-                    title="Configured gateways"
-                    addresses={adapter.gateways.map((item) => item.address)}
-                    empty="None observed"
-                  />
-                  <AddressList
-                    title="Active default route gateways"
-                    addresses={adapter.defaultGateways.map((item) => item.address)}
-                    empty="None resolved"
-                  />
-                </div>
+                  <p className="m-0 min-w-0 break-words">
+                    Remote endpoint{' '}
+                    {formatEndpoint(connection.remoteAddress!, connection.remotePort!)}
+                  </p>
+                  <EndpointRouteContext context={connection.routeContext} />
+                </article>
               ))
-            ) : snapshot?.adapterStatus === 'available' ? (
-              <p className="m-0">Adapter collection succeeded and returned no adapters.</p>
-            ) : (
-              <p className="m-0">Adapter details have not been observed yet.</p>
+          ) : snapshot?.endpointStatus === 'ambiguous' ||
+            snapshot?.endpointStatus === 'unverified' ? (
+            <p className="m-0">
+              Process identity is ambiguous or unverified; TCP endpoints are not attributed.
+            </p>
+          ) : snapshot?.endpointStatus === 'not_observed' ? (
+            <p className="m-0">
+              No Sky.exe process and remote TCP endpoint have been observed yet.
+            </p>
+          ) : snapshot?.tcpConnections.length ? (
+            <p className="m-0">
+              TCP rows were observed, but no remote TCP endpoint is currently available; these rows
+              may be listeners or other local state.
+            </p>
+          ) : (
+            <p className="m-0">
+              No attributed remote TCP endpoint was returned in this observation.
+            </p>
+          )}
+        </div>
+        <p className="m-0 leading-5">
+          Windows route context predicts the OS route for each destination. It does not confirm the
+          interface or path used by an existing connection. Per-endpoint send/receive activity and
+          game RTT, loss and jitter are unavailable.
+        </p>
+        <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
+          <summary className="cursor-pointer py-1 font-medium text-foreground">
+            Local TCP and UDP details · {endpointSummary(snapshot)}
+          </summary>
+          <div className="grid min-w-0 gap-2 py-2">
+            {snapshot?.skyProcesses.map((process) => (
+              <p className="m-0 break-words" key={`${process.pid}-${process.executableName}`}>
+                {process.executableName} process candidate · PID {process.pid}
+              </p>
+            ))}
+            {snapshot?.tcpConnections.map((connection) => (
+              <div
+                className="grid min-w-0 gap-1 rounded-control border border-border bg-background p-2"
+                key={`local-${connection.processPid}-${connection.localAddress}:${connection.localPort}-${connection.remoteAddress ?? 'unknown'}:${connection.remotePort ?? 'unknown'}-${connection.state}`}
+              >
+                <p className="m-0 font-medium text-foreground">TCP · {connection.state}</p>
+                <AddressLine
+                  label="Local endpoint"
+                  address={connection.localAddress}
+                  port={connection.localPort}
+                />
+              </div>
+            ))}
+            {snapshot?.udpLocalBindings.map((binding) => (
+              <p
+                className="m-0 min-w-0 break-words rounded-control border border-border bg-background p-2"
+                key={`${binding.processPid}-${binding.localAddress}:${binding.localPort}`}
+              >
+                UDP local bind · {formatEndpoint(binding.localAddress, binding.localPort)} · PID{' '}
+                {binding.processPid}
+              </p>
+            ))}
+            {!snapshot?.tcpConnections.length && !snapshot?.udpLocalBindings.length && (
+              <p className="m-0">No local TCP state or UDP binds were returned.</p>
             )}
-            {snapshot?.adaptersTruncated && (
-              <p className="m-0">Adapter list reached its safety limit.</p>
-            )}
+            <p className="m-0">UDP owner-table entries are local binds, not remote peers.</p>
+            {snapshot?.endpointsTruncated && <p className="m-0">Endpoint list reached 128 rows.</p>}
           </div>
         </details>
       </section>
@@ -293,7 +348,7 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
         aria-labelledby="network-quality-title"
       >
         <h4 id="network-quality-title" className="m-0 text-sm font-semibold text-foreground">
-          Quality
+          Optional diagnostics
         </h4>
         <p className="m-0 leading-5">
           Probes are user started. Results describe only the selected target and do not measure Sky
@@ -489,91 +544,71 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
         )}
       </section>
 
-      <section className="grid min-w-0 gap-2" aria-labelledby="network-sky-title">
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <h4 id="network-sky-title" className="m-0 text-sm font-semibold text-foreground">
-            Sky connection
-          </h4>
-          <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-foreground">
-            {endpointStatus(snapshot?.endpointStatus ?? 'not_observed')}
-          </span>
-        </div>
-        <p className="m-0 leading-5">
-          Game transport RTT and loss are unavailable. UDP entries are local binds, not remote
-          peers; endpoint roles are unknown.
-        </p>
-        <SourceFreshness
-          title="Endpoint observations"
-          status={snapshot?.endpointStatus ?? 'not_observed'}
-          capturedAtMs={snapshot?.endpointCapturedAtMs ?? null}
-          ageMs={snapshot?.endpointAgeMs ?? null}
-          reason={snapshot?.endpointReason ?? null}
-          historical={state.snapshotHistorical}
-        />
-        <p className="m-0">
-          {snapshot?.tcpConnections.length ?? 0} TCP entries ·{' '}
-          {snapshot?.udpLocalBindings.length ?? 0} UDP local binds
-          {snapshot?.skyProcesses.length
-            ? ` · ${snapshot.skyProcesses.length} process candidate${snapshot.skyProcesses.length === 1 ? '' : 's'}`
+      <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
+        <summary className="cursor-pointer py-1 font-medium text-foreground">
+          Adapter details
+          {snapshot
+            ? ` · ${snapshot.adapters.length} adapter${snapshot.adapters.length === 1 ? '' : 's'}`
             : ''}
-        </p>
-        <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
-          <summary className="cursor-pointer py-1 font-medium text-foreground">
-            Endpoint details · {endpointSummary(snapshot)}
-          </summary>
-          <div className="grid min-w-0 gap-2 py-2">
-            {snapshot?.endpointStatus === 'ambiguous' ||
-            snapshot?.endpointStatus === 'unverified' ? (
-              <p className="m-0">
-                Process identity is ambiguous or unverified, so endpoints are not attributed.
-              </p>
-            ) : snapshot?.endpointStatus === 'not_observed' ? (
-              <p className="m-0">Endpoint collection has not completed for this session.</p>
-            ) : snapshot &&
-              snapshot.tcpConnections.length === 0 &&
-              snapshot.udpLocalBindings.length === 0 ? (
-              <p className="m-0">
-                Collection returned no attributed TCP connections or UDP local binds.
-              </p>
-            ) : null}
-            {snapshot?.skyProcesses.map((process) => (
-              <p className="m-0 break-words" key={`${process.pid}-${process.executableName}`}>
-                {process.executableName} process candidate · PID {process.pid}
-              </p>
-            ))}
-            {snapshot?.tcpConnections.map((connection) => (
+        </summary>
+        <div className="grid min-w-0 gap-2 py-2">
+          <SourceFreshness
+            title="Adapter observations"
+            status={snapshot?.adapterStatus ?? 'idle'}
+            capturedAtMs={snapshot?.adapterCapturedAtMs ?? null}
+            ageMs={snapshot?.adapterAgeMs ?? null}
+            reason={snapshot?.adapterReason ?? null}
+            historical={state.snapshotHistorical}
+          />
+          {selectedAdapter && (
+            <p className="m-0 break-words font-medium text-foreground">
+              Selected for optional diagnostics: {selectedAdapter.name} ·{' '}
+              {interfaceStatus(selectedAdapter.status)}
+            </p>
+          )}
+          {snapshot?.adapters.length ? (
+            snapshot.adapters.map((adapter) => (
               <div
+                key={adapter.id}
                 className="grid min-w-0 gap-1 rounded-control border border-border bg-background p-2"
-                key={`${connection.processPid}-${connection.localAddress}:${connection.localPort}-${connection.remoteAddress ?? 'unknown'}:${connection.remotePort ?? 'unknown'}-${connection.state}`}
               >
                 <p className="m-0 break-words font-medium text-foreground">
-                  TCP · {connection.state}
+                  {adapter.name} · {interfaceStatus(adapter.status)}
+                  {adapter.linkSpeedBps == null
+                    ? ''
+                    : ` · ${formatLinkSpeed(adapter.linkSpeedBps)}`}
                 </p>
-                <AddressLine
-                  label="Local"
-                  address={connection.localAddress}
-                  port={connection.localPort}
+                <AddressList
+                  title="Addresses"
+                  addresses={adapter.addresses.map((item) => item.address)}
+                  empty="None observed"
                 />
-                <AddressLine
-                  label="Remote"
-                  address={connection.remoteAddress}
-                  port={connection.remotePort}
+                <AddressList
+                  title="Configured gateways"
+                  addresses={adapter.gateways.map((item) => item.address)}
+                  empty="None observed"
+                />
+                <AddressList
+                  title="Active default route gateways"
+                  addresses={adapter.defaultGateways.map((item) => item.address)}
+                  empty="None resolved"
                 />
               </div>
-            ))}
-            {snapshot?.udpLocalBindings.map((binding) => (
-              <p
-                className="m-0 min-w-0 break-words rounded-control border border-border bg-background p-2"
-                key={`${binding.processPid}-${binding.localAddress}:${binding.localPort}`}
-              >
-                UDP local bind · {formatEndpoint(binding.localAddress, binding.localPort)} · PID{' '}
-                {binding.processPid}
-              </p>
-            ))}
-            {snapshot?.endpointsTruncated && <p className="m-0">Endpoint list reached 128 rows.</p>}
-          </div>
-        </details>
-      </section>
+            ))
+          ) : snapshot?.adapterStatus === 'available' ? (
+            <p className="m-0">Adapter collection succeeded and returned no adapters.</p>
+          ) : (
+            <p className="m-0">Adapter details have not been observed yet.</p>
+          )}
+          {snapshot?.adaptersTruncated && (
+            <p className="m-0">Adapter list reached its safety limit.</p>
+          )}
+          <p className="m-0 leading-5">
+            Observed endpoint route context appears beside each Sky TCP destination above. Adapter
+            information and route predictions are read-only local OS metadata.
+          </p>
+        </div>
+      </details>
     </div>
   );
 }
@@ -811,6 +846,28 @@ function SourceFreshness({
   );
 }
 
+function EndpointRouteContext({ context }: { context: NetworkRouteContextDto }) {
+  const status = routeStatus(context.status);
+  return (
+    <div className="grid min-w-0 gap-0.5 rounded-control bg-surface px-2 py-1.5">
+      <p className="m-0 break-words font-medium text-foreground">OS route prediction · {status}</p>
+      {context.interfaceName && (
+        <p className="m-0 min-w-0 break-words">
+          Interface {context.interfaceName}
+          {context.interfaceIndex === null ? '' : ` · index ${context.interfaceIndex}`}
+        </p>
+      )}
+      {context.sourceAddress && (
+        <p className="m-0 min-w-0 break-words">Source {formatAddress(context.sourceAddress)}</p>
+      )}
+      {context.gatewayAddress && (
+        <p className="m-0 min-w-0 break-words">Gateway {formatAddress(context.gatewayAddress)}</p>
+      )}
+      {context.reason && <p className="m-0 min-w-0 break-words text-[11px]">{context.reason}</p>}
+    </div>
+  );
+}
+
 function AddressList({
   title,
   addresses,
@@ -915,6 +972,36 @@ function endpointStatus(status: string): string {
     default:
       return 'Not observed yet';
   }
+}
+
+function routeStatus(status: NetworkRouteContextDto['status']): string {
+  switch (status) {
+    case 'not_observed':
+      return 'not observed';
+    case 'not_applicable':
+      return 'not applicable';
+    case 'lookup_limit':
+      return 'lookup limit reached';
+    case 'available':
+      return 'available';
+    case 'no_route':
+      return 'no route';
+    case 'permission_denied':
+      return 'permission denied';
+    case 'unavailable':
+      return 'unavailable';
+    case 'error':
+      return 'lookup error';
+    default:
+      return 'route status unknown';
+  }
+}
+
+function processName(snapshot: NetworkSnapshot | null, processPid: number): string {
+  return (
+    snapshot?.skyProcesses.find((process) => process.pid === processPid)?.executableName ??
+    'Sky.exe process candidate'
+  );
 }
 
 function interfaceStatus(status: string): string {

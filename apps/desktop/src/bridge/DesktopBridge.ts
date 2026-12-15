@@ -19,6 +19,7 @@ import type {
   DiagnosticsSnapshotDto,
   NetworkProbeAction as GeneratedNetworkProbeAction,
   NetworkProbeDto as GeneratedNetworkProbeDto,
+  NetworkRouteContextDto,
   NetworkSnapshotDto,
   NetworkSnapshotRequest as GeneratedNetworkSnapshotRequest,
   NetworkStartDto,
@@ -77,6 +78,7 @@ export type UpdateStateId = GeneratedUpdateState;
 export type UpdateCheck = UpdateCheckAckDto;
 export type UpdateCheckAck = UpdateCheckAckDto;
 export type {
+  NetworkRouteContextDto,
   UpdateCheckDisposition,
   UpdateCheckOrigin,
   UpdateCheckRequest,

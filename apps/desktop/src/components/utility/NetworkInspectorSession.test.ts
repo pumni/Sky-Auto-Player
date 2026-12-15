@@ -200,6 +200,62 @@ describe('NetworkInspectorSession app-owned lifecycle', () => {
     await session.dispose();
   });
 
+  it.each(['start', 'stop'] as const)(
+    'retires the owned session when a probe %s acknowledgement is uncertain and retries failed retirement',
+    async (intent) => {
+      const bridge = createMockBridge();
+      const session = new NetworkInspectorSession(bridge);
+      const networkSnapshot = vi.spyOn(bridge, 'networkSnapshot');
+      const originalStop = bridge.networkStop.bind(bridge);
+      const networkStop = vi
+        .spyOn(bridge, 'networkStop')
+        .mockRejectedValueOnce(new Error('native stop acknowledgement was lost'))
+        .mockImplementation(originalStop);
+      session.setAvailable(true);
+      session.start();
+      await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('running'));
+      const sessionId = session.getSnapshot().sessionId;
+
+      if (intent === 'stop') {
+        session.action({ kind: 'start_gateway', adapterId: 'adapter', targetAddress: '192.0.2.1' });
+        await vi.waitFor(() => expect(session.getSnapshot().snapshot?.sequence).toBeGreaterThan(0));
+        session.poll();
+        await vi.waitFor(() =>
+          expect(session.getSnapshot().snapshot?.gatewayProbe.state).toBe('running'),
+        );
+      }
+
+      networkSnapshot.mockRejectedValueOnce(
+        new Error(`native probe ${intent} acknowledgement was lost`),
+      );
+      session.action(
+        intent === 'start'
+          ? { kind: 'start_gateway', adapterId: 'adapter', targetAddress: '192.0.2.1' }
+          : { kind: 'stop_gateway' },
+      );
+
+      await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('retirement_failed'));
+      expect(session.getSnapshot()).toMatchObject({ sessionId, phase: 'retirement_failed' });
+      expect(session.getSnapshot().error).toContain(`probe ${intent} acknowledgement was lost`);
+      expect(session.getSnapshot().error).toContain('native stop acknowledgement was lost');
+      expect(networkStop).toHaveBeenCalledTimes(1);
+
+      const snapshotCallCount = networkSnapshot.mock.calls.length;
+      session.poll();
+      await Promise.resolve();
+      expect(networkSnapshot).toHaveBeenCalledTimes(snapshotCallCount);
+
+      expect(await session.stop()).toBe(true);
+      expect(networkStop).toHaveBeenCalledTimes(2);
+      expect(session.getSnapshot()).toMatchObject({
+        phase: 'idle',
+        sessionId: null,
+        snapshotHistorical: true,
+      });
+      expect(session.getSnapshot().error).toContain(`probe ${intent} acknowledgement was lost`);
+    },
+  );
+
   it('does not poll or send probe actions after terminal state and explicit retirement', async () => {
     const bridge = createMockBridge({
       networkTerminalAfterPolls: 1,

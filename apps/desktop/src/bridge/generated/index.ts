@@ -39,6 +39,8 @@ export type { NetworkProbeOutcome } from './NetworkProbeOutcome';
 export type { NetworkProbeSampleDto } from './NetworkProbeSampleDto';
 export type { NetworkProbeState } from './NetworkProbeState';
 export type { NetworkProcessDto } from './NetworkProcessDto';
+export type { NetworkRouteContextDto } from './NetworkRouteContextDto';
+export type { NetworkRouteStatus } from './NetworkRouteStatus';
 export type { NetworkSnapshotDto } from './NetworkSnapshotDto';
 export type { NetworkSnapshotRequest } from './NetworkSnapshotRequest';
 export type { NetworkStartDto } from './NetworkStartDto';

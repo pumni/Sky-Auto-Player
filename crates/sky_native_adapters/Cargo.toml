@@ -22,5 +22,10 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(windows)'.dev-dependencies]
+# The ignored system-trace feasibility test is test-only; production builds do
+# not enable the Windows ETW API surface.
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_Etw", "Win32_System_Time"] }
+
 [lints]
 workspace = true

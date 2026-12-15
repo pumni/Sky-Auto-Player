@@ -53,6 +53,7 @@ export class NetworkInspectorSession {
   private pollQueued = false;
   private actionRequestInFlight = false;
   private terminalRetirement = false;
+  private retirementContextError: string | null = null;
   private commandTail: Promise<void> = Promise.resolve();
   private pendingStop: Promise<boolean> | null = null;
   private retirementPromise: Promise<boolean> | null = null;
@@ -86,6 +87,7 @@ export class NetworkInspectorSession {
 
     const generation = ++this.generation;
     this.terminalRetirement = false;
+    this.retirementContextError = null;
     this.publish({
       phase: 'starting',
       sessionId: null,
@@ -128,9 +130,13 @@ export class NetworkInspectorSession {
     });
   }
 
-  stop(): Promise<boolean> {
+  stop(reason?: string): Promise<boolean> {
+    if (reason) this.retirementContextError = reason;
     if (this.retirementPromise) return this.retirementPromise;
-    if (this.pendingStop) return this.pendingStop;
+    if (this.pendingStop) {
+      if (this.retirementContextError) this.publish({ error: this.retirementContextError });
+      return this.pendingStop;
+    }
 
     const phase = this.state.phase;
     const needsRetirement =
@@ -138,7 +144,10 @@ export class NetworkInspectorSession {
       phase === 'starting' ||
       phase === 'retiring' ||
       phase === 'retirement_failed';
-    if (!needsRetirement) return Promise.resolve(true);
+    if (!needsRetirement) {
+      if (this.retirementContextError) this.publish({ error: this.retirementContextError });
+      return Promise.resolve(true);
+    }
 
     ++this.generation;
     this.terminalRetirement =
@@ -147,7 +156,7 @@ export class NetworkInspectorSession {
       phase: 'retiring',
       gatewayAction: null,
       externalAction: null,
-      error: null,
+      error: this.retirementContextError,
     });
 
     const request = this.enqueue(async () => {
@@ -156,7 +165,7 @@ export class NetworkInspectorSession {
         this.finishEmptyRetirement();
         return true;
       }
-      return this.retireOwnedSession(id);
+      return this.retireOwnedSession(id, this.retirementContextError ?? undefined);
     });
     const pending = request.finally(() => {
       if (this.pendingStop === pending) this.pendingStop = null;
@@ -262,12 +271,26 @@ export class NetworkInspectorSession {
           error: null,
         });
       } catch (error) {
-        if (this.isCurrentSession(id, generation)) {
+        const message = errorMessage(error);
+        if (
+          this.state.sessionId === id &&
+          this.state.phase === 'running' &&
+          this.generation === generation
+        ) {
           const pending = this.state[field];
           this.publish({
             [field]: pending?.requestId === requestId ? null : pending,
-            error: errorMessage(error),
+            error: message,
           });
+          // The native action may have taken effect before its acknowledgement was lost.
+          // Queue retirement behind this command, but do not await it from the command queue.
+          void this.stop(
+            `Probe action acknowledgement failed; inspection is being retired. ${message}`,
+          );
+        } else if (this.state.sessionId === id && this.state.phase === 'retiring') {
+          const reason = `Probe action acknowledgement failed during retirement: ${message}`;
+          this.retirementContextError = this.retirementContextError ?? reason;
+          this.publish({ error: this.retirementContextError });
         }
       } finally {
         this.actionRequestInFlight = false;
@@ -375,7 +398,13 @@ export class NetworkInspectorSession {
         return true;
       } catch (error) {
         if (this.state.sessionId === id) {
-          this.publish({ phase: 'retirement_failed', error: errorMessage(error) });
+          const failure = errorMessage(error);
+          this.publish({
+            phase: 'retirement_failed',
+            error: this.retirementContextError
+              ? `${this.retirementContextError} Native stop acknowledgement failed: ${failure}`
+              : failure,
+          });
         }
         return false;
       }
@@ -391,7 +420,9 @@ export class NetworkInspectorSession {
     if (pendingBridge) this.installPendingBridge();
     const terminal = !pendingBridge && this.terminalRetirement;
     const phase = this.disposed ? 'disposed' : terminal ? 'terminal' : 'idle';
+    const error = completionError ?? this.retirementContextError;
     this.terminalRetirement = false;
+    this.retirementContextError = null;
     this.publish({
       phase,
       sessionId: null,
@@ -400,7 +431,7 @@ export class NetworkInspectorSession {
       stoppedAtMs: !pendingBridge && !this.disposed && this.state.snapshot ? Date.now() : null,
       gatewayAction: null,
       externalAction: null,
-      error: completionError ?? null,
+      error: error ?? null,
     });
   }
 
@@ -409,7 +440,9 @@ export class NetworkInspectorSession {
     const pendingBridge = this.pendingBridge;
     if (pendingBridge) this.installPendingBridge();
     const terminal = !pendingBridge && this.terminalRetirement;
+    const error = this.retirementContextError;
     this.terminalRetirement = false;
+    this.retirementContextError = null;
     this.publish({
       phase: this.disposed ? 'disposed' : terminal ? 'terminal' : 'idle',
       snapshot: terminal ? this.state.snapshot : null,
@@ -417,7 +450,7 @@ export class NetworkInspectorSession {
       stoppedAtMs: terminal && this.state.snapshot ? Date.now() : null,
       gatewayAction: null,
       externalAction: null,
-      error: null,
+      error,
     });
   }
 

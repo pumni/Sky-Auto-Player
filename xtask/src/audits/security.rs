@@ -81,14 +81,13 @@ const APPROVED_NETWORK_ROUTE_ADAPTER: &str =
     "crates/sky_native_adapters/src/network/windows/routes.rs";
 const APPROVED_NETWORK_ICMP_ADAPTER: &str =
     "crates/sky_native_adapters/src/network/windows/icmp.rs";
-// These TCP Extended Statistics queries are cfg(test)-only owned-peer qualification.
-// No Set API is approved and production collection never changes EStats state.
+const APPROVED_NETWORK_ETW_TEST_ADAPTER: &str =
+    "crates/sky_native_adapters/src/network/windows/etw_qualification.rs";
 const APPROVED_NETWORK_WINDOWS_SYMBOLS: &[&str] = &[
     "Win32::Foundation::CloseHandle",
     "Win32::Foundation::ERROR_ACCESS_DENIED",
     "Win32::Foundation::ERROR_BUFFER_OVERFLOW",
     "Win32::Foundation::ERROR_INSUFFICIENT_BUFFER",
-    "Win32::Foundation::ERROR_NOT_FOUND",
     "Win32::Foundation::ERROR_SUCCESS",
     "Win32::Foundation::FILETIME",
     "Win32::Foundation::GetLastError",
@@ -104,24 +103,16 @@ const APPROVED_NETWORK_WINDOWS_SYMBOLS: &[&str] = &[
     "Win32::NetworkManagement::IpHelper::GetExtendedTcpTable",
     "Win32::NetworkManagement::IpHelper::GetExtendedUdpTable",
     "Win32::NetworkManagement::IpHelper::GetIfEntry2",
-    "Win32::NetworkManagement::IpHelper::GetPerTcp6ConnectionEStats",
-    "Win32::NetworkManagement::IpHelper::GetPerTcpConnectionEStats",
     "Win32::NetworkManagement::IpHelper::IP_ADAPTER_ADDRESSES_LH",
     "Win32::NetworkManagement::IpHelper::IP_ADAPTER_GATEWAY_ADDRESS_LH",
     "Win32::NetworkManagement::IpHelper::IP_ADAPTER_UNICAST_ADDRESS_LH",
     "Win32::NetworkManagement::IpHelper::MIB_IF_ROW2",
     "Win32::NetworkManagement::IpHelper::MIB_TCP6ROW_OWNER_PID",
-    "Win32::NetworkManagement::IpHelper::MIB_TCP6ROW",
-    "Win32::NetworkManagement::IpHelper::MIB_TCPROW_LH",
-    "Win32::NetworkManagement::IpHelper::MIB_TCPROW_LH_0",
     "Win32::NetworkManagement::IpHelper::MIB_TCP_STATE_ESTAB",
     "Win32::NetworkManagement::IpHelper::MIB_TCPROW_OWNER_PID",
     "Win32::NetworkManagement::IpHelper::MIB_UDP6ROW_OWNER_PID",
     "Win32::NetworkManagement::IpHelper::MIB_UDPROW_OWNER_PID",
     "Win32::NetworkManagement::IpHelper::TCP_TABLE_OWNER_PID_ALL",
-    "Win32::NetworkManagement::IpHelper::TCP_ESTATS_PATH_ROD_v0",
-    "Win32::NetworkManagement::IpHelper::TCP_ESTATS_PATH_RW_v0",
-    "Win32::NetworkManagement::IpHelper::TcpConnectionEstatsPath",
     "Win32::NetworkManagement::IpHelper::UDP_TABLE_OWNER_PID",
     "Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP",
     "Win32::NetworkManagement::Ndis::NET_LUID_LH",
@@ -146,6 +137,7 @@ const APPROVED_NETWORK_WINDOWS_SYMBOLS: &[&str] = &[
     "Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId",
 ];
 const APPROVED_NETWORK_ROUTE_WINDOWS_SYMBOLS: &[&str] = &[
+    "Win32::Foundation::ERROR_ACCESS_DENIED",
     "Win32::Foundation::ERROR_NOT_FOUND",
     "Win32::Foundation::ERROR_SUCCESS",
     "Win32::NetworkManagement::IpHelper::GetBestRoute2",
@@ -189,6 +181,53 @@ const APPROVED_NETWORK_ICMP_WINDOWS_SYMBOLS: &[&str] = &[
     "Win32::Networking::WinSock::SOCKADDR_IN6",
     "Win32::Networking::WinSock::SOCKADDR_IN6_0",
     "Win32::Networking::WinSock::SOCKADDR_INET",
+];
+const APPROVED_NETWORK_ETW_TEST_WINDOWS_SYMBOLS: &[&str] = &[
+    "core::GUID",
+    "Win32::Foundation::ERROR_ACCESS_DENIED",
+    "Win32::Foundation::ERROR_ALREADY_EXISTS",
+    "Win32::Foundation::ERROR_INSUFFICIENT_BUFFER",
+    "Win32::Foundation::ERROR_SUCCESS",
+    "Win32::Foundation::GetLastError",
+    "Win32::System::Diagnostics::Etw::CloseTrace",
+    "Win32::System::Diagnostics::Etw::CONTROLTRACE_HANDLE",
+    "Win32::System::Diagnostics::Etw::ControlTraceW",
+    "Win32::System::Diagnostics::Etw::EnableTraceEx2",
+    "Win32::System::Diagnostics::Etw::EVENT_CONTROL_CODE_DISABLE_PROVIDER",
+    "Win32::System::Diagnostics::Etw::EVENT_CONTROL_CODE_ENABLE_PROVIDER",
+    "Win32::System::Diagnostics::Etw::EVENT_PROPERTY_INFO",
+    "Win32::System::Diagnostics::Etw::EVENT_RECORD",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_CONTROL_STOP",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_LOGFILEW",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_LOGFILEW_0",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_LOGFILEW_1",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_PROPERTIES",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_REAL_TIME_MODE",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_SYSTEM_LOGGER_MODE",
+    "Win32::System::Diagnostics::Etw::OpenTraceW",
+    "Win32::System::Diagnostics::Etw::PROCESS_TRACE_MODE_EVENT_RECORD",
+    "Win32::System::Diagnostics::Etw::PROCESS_TRACE_MODE_REAL_TIME",
+    "Win32::System::Diagnostics::Etw::ProcessTrace",
+    "Win32::System::Diagnostics::Etw::PropertyHasCustomSchema",
+    "Win32::System::Diagnostics::Etw::PropertyStruct",
+    "Win32::System::Diagnostics::Etw::PROPERTY_DATA_DESCRIPTOR",
+    "Win32::System::Diagnostics::Etw::PROCESSTRACE_HANDLE",
+    "Win32::System::Diagnostics::Etw::StartTraceW",
+    "Win32::System::Diagnostics::Etw::SYSTEM_IO_KW_NETWORK",
+    "Win32::System::Diagnostics::Etw::SystemIoProviderGuid",
+    "Win32::System::Diagnostics::Etw::TDH_INTYPE_BINARY",
+    "Win32::System::Diagnostics::Etw::TDH_INTYPE_HEXINT32",
+    "Win32::System::Diagnostics::Etw::TDH_INTYPE_HEXINT64",
+    "Win32::System::Diagnostics::Etw::TDH_INTYPE_UINT16",
+    "Win32::System::Diagnostics::Etw::TDH_INTYPE_UINT32",
+    "Win32::System::Diagnostics::Etw::TDH_INTYPE_UINT64",
+    "Win32::System::Diagnostics::Etw::TDH_INTYPE_UINT8",
+    "Win32::System::Diagnostics::Etw::TdhGetEventInformation",
+    "Win32::System::Diagnostics::Etw::TdhGetProperty",
+    "Win32::System::Diagnostics::Etw::TdhGetPropertySize",
+    "Win32::System::Diagnostics::Etw::TRACE_EVENT_INFO",
+    "Win32::System::Diagnostics::Etw::TRACE_LEVEL_VERBOSE",
+    "Win32::System::Diagnostics::Etw::WNODE_FLAG_TRACED_GUID",
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -261,6 +300,8 @@ fn approved_windows_sys(source_path: &str, path: &str) -> bool {
         Some(APPROVED_NETWORK_ROUTE_WINDOWS_SYMBOLS)
     } else if source_path == APPROVED_NETWORK_ICMP_ADAPTER {
         Some(APPROVED_NETWORK_ICMP_WINDOWS_SYMBOLS)
+    } else if source_path == APPROVED_NETWORK_ETW_TEST_ADAPTER {
+        Some(APPROVED_NETWORK_ETW_TEST_WINDOWS_SYMBOLS)
     } else {
         None
     };
@@ -585,7 +626,7 @@ mod tests {
 
     #[test]
     fn security_allows_network_observation_only_inside_the_network_adapter() {
-        let source = "use windows_sys::Win32::NetworkManagement::IpHelper::{GetAdaptersAddresses, GetExtendedTcpTable, GetExtendedUdpTable, GetIfEntry2};\nuse windows_sys::Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP;\nuse windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN6};\nuse windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};\nuse windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;\n#[cfg(test)] mod owned_peer_estats { use windows_sys::Win32::Foundation::ERROR_NOT_FOUND; use windows_sys::Win32::NetworkManagement::IpHelper::{GetPerTcp6ConnectionEStats, GetPerTcpConnectionEStats, MIB_TCP6ROW, MIB_TCPROW_LH, MIB_TCPROW_LH_0, MIB_TCP_STATE_ESTAB, TCP_ESTATS_PATH_ROD_v0, TCP_ESTATS_PATH_RW_v0, TcpConnectionEstatsPath}; use windows_sys::Win32::Networking::WinSock::{IN6_ADDR, IN6_ADDR_0}; }\n";
+        let source = "use windows_sys::Win32::NetworkManagement::IpHelper::{GetAdaptersAddresses, GetExtendedTcpTable, GetExtendedUdpTable, GetIfEntry2};\nuse windows_sys::Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP;\nuse windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN6};\nuse windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};\nuse windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;\n";
         assert!(scan_rust_text(Path::new(APPROVED_NETWORK_ADAPTER), source).is_empty());
         let route_source = "use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};\nuse windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;\nuse windows_sys::Win32::Networking::WinSock::{SOCKADDR_INET, SOCKADDR_IN6};\n";
         assert!(scan_rust_text(Path::new(APPROVED_NETWORK_ROUTE_ADAPTER), route_source).is_empty());
@@ -602,6 +643,32 @@ mod tests {
                 "network effects must remain source-scoped, rejected at {path}"
             );
         }
+    }
+
+    #[test]
+    fn security_scopes_system_trace_apis_to_the_exact_test_only_adapter() {
+        let source = "use windows_sys::core::GUID;\nuse windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, GetLastError};\nuse windows_sys::Win32::System::Diagnostics::Etw::{CloseTrace, ControlTraceW, CONTROLTRACE_HANDLE, EnableTraceEx2, EVENT_CONTROL_CODE_DISABLE_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_PROPERTY_INFO, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0, EVENT_TRACE_LOGFILEW_1, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EVENT_TRACE_SYSTEM_LOGGER_MODE, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, ProcessTrace, PROPERTY_DATA_DESCRIPTOR, PROCESSTRACE_HANDLE, PropertyHasCustomSchema, PropertyStruct, StartTraceW, SYSTEM_IO_KW_NETWORK, SystemIoProviderGuid, TDH_INTYPE_BINARY, TDH_INTYPE_HEXINT32, TDH_INTYPE_HEXINT64, TDH_INTYPE_UINT16, TDH_INTYPE_UINT32, TDH_INTYPE_UINT64, TDH_INTYPE_UINT8, TdhGetEventInformation, TdhGetProperty, TdhGetPropertySize, TRACE_EVENT_INFO, TRACE_LEVEL_VERBOSE, WNODE_FLAG_TRACED_GUID};\n";
+        assert!(scan_rust_text(Path::new(APPROVED_NETWORK_ETW_TEST_ADAPTER), source).is_empty());
+        for path in [APPROVED_NETWORK_ADAPTER, APPROVED_NETWORK_ROUTE_ADAPTER] {
+            assert!(
+                scan_rust_text(
+                    Path::new(path),
+                    "use windows_sys::Win32::System::Diagnostics::Etw::StartTraceW;"
+                )
+                .iter()
+                .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+                "system tracing must remain outside production network adapters: {path}"
+            );
+        }
+        assert!(
+            scan_rust_text(
+                Path::new(APPROVED_NETWORK_ETW_TEST_ADAPTER),
+                "use windows_sys::Win32::System::Diagnostics::Etw::{EventWrite, EventRegister, EventUnregister};"
+            )
+            .iter()
+            .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+            "test-only ETW allowlist must reject event production APIs"
+        );
     }
 
     #[test]

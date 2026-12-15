@@ -129,9 +129,18 @@ async function readInspectorTabTextAlignment(page: Page) {
       range.selectNodeContents(tab);
       const text = range.getBoundingClientRect();
       const button = tab.getBoundingClientRect();
+      const content = tab.firstElementChild?.getBoundingClientRect();
+      const style = getComputedStyle(tab);
       return {
+        label: tab.textContent?.trim() ?? '',
         xOffset: text.x + text.width / 2 - (button.x + button.width / 2),
         yOffset: text.y + text.height / 2 - (button.y + button.height / 2),
+        textRect: { x: text.x, y: text.y, width: text.width, height: text.height },
+        tabRect: { x: button.x, y: button.y, width: button.width, height: button.height },
+        contentRect: content
+          ? { x: content.x, y: content.y, width: content.width, height: content.height }
+          : null,
+        font: `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`,
       };
     }),
   );
@@ -353,7 +362,7 @@ test('Chromium fallback emulation keeps compact Inspector interactions usable', 
 
 test('Inspector header geometry stays stable at desktop and Chromium fallback widths', async ({
   page,
-}) => {
+}, testInfo) => {
   for (const viewport of [
     { width: 1366, height: 768 },
     { width: 640, height: 448 },
@@ -414,6 +423,33 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
         .toBe(true);
       measurements[state] = await readInspectorHeaderGeometry(page);
       tabTextAlignment[state] = await readInspectorTabTextAlignment(page);
+      const geometryEvidence = {
+        browser: await page.evaluate(() => navigator.userAgent),
+        viewport,
+        state,
+        geometry: measurements[state],
+        textAlignment: tabTextAlignment[state],
+      };
+      const round = (value: number) => Math.round(value * 100) / 100;
+      const header = measurements[state]?.['[data-slot="utility-header"]'];
+      const tabs = measurements[state]?.['[role="tablist"][aria-label="Utility views"]'];
+      console.log(
+        `[inspector-header-geometry] ${JSON.stringify({
+          viewport: `${viewport.width}x${viewport.height}`,
+          state,
+          header: header && [header.x, header.y, header.width, header.height].map(round),
+          tabs: tabs && [tabs.x, tabs.y, tabs.width, tabs.height].map(round),
+          textOffsets: tabTextAlignment[state]?.map(({ label: tabLabel, xOffset, yOffset }) => ({
+            label: tabLabel,
+            x: round(xOffset),
+            y: round(yOffset),
+          })),
+        })}`,
+      );
+      await testInfo.attach(`inspector-header-${state}.json`, {
+        body: JSON.stringify(geometryEvidence, null, 2),
+        contentType: 'application/json',
+      });
     };
     await record('empty');
 
@@ -523,7 +559,10 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       const textAlignment = tabTextAlignment[state];
       expect(textAlignment).toHaveLength(3);
       for (const alignment of textAlignment ?? []) {
-        expect(Math.abs(alignment.xOffset)).toBeLessThanOrEqual(1.5);
+        expect(
+          Math.abs(alignment.xOffset),
+          `${state} tab text horizontal-center offset ${alignment.xOffset}; ${JSON.stringify(alignment)}`,
+        ).toBeLessThanOrEqual(1.5);
         expect(
           Math.abs(alignment.yOffset),
           `${state} tab text vertical-center offset ${alignment.yOffset}`,
@@ -648,8 +687,10 @@ test('populated Network Inspector stays responsive and restores its scroll posit
   await network.getByRole('button', { name: 'Start inspection' }).click();
   await expect(network.getByRole('status').first()).toHaveText('Inspection active');
   await expect(
-    network.getByText('24 TCP entries · 12 UDP local binds · 1 process candidate'),
+    network.getByText('Local TCP and UDP details · 24 TCP · 12 UDP local binds'),
   ).toBeVisible();
+  await expect(network.getByText('Remote endpoint [2001:db8::1]:443')).toBeVisible();
+  await expect(network.getByText('OS route prediction · available').first()).toBeVisible();
 
   const details = network.locator('details');
   await details.nth(0).locator('summary').click();
