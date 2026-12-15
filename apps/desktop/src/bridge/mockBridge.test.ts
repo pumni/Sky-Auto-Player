@@ -32,6 +32,46 @@ describe('mock bridge timing contracts', () => {
     await expect(bridge.networkSnapshot({ sessionId: started.sessionId })).rejects.toThrow('stale');
   });
 
+  it('models accepted probe actions and terminal snapshots before native retirement', async () => {
+    const bridge = createMockBridge();
+    const started = await bridge.networkStart();
+    const accepted = await bridge.networkSnapshot({
+      sessionId: started.sessionId,
+      action: {
+        kind: 'start_gateway',
+        adapterId: 'luid-10',
+        targetAddress: '192.0.2.1',
+      },
+    });
+    expect(accepted.gatewayProbe.state).toBe('starting');
+    expect(accepted.gatewayProbe.targetAddress).toBe('192.0.2.1');
+    expect(
+      (await bridge.networkSnapshot({ sessionId: started.sessionId })).gatewayProbe.state,
+    ).toBe('running');
+
+    const stopping = await bridge.networkSnapshot({
+      sessionId: started.sessionId,
+      action: { kind: 'stop_gateway' },
+    });
+    expect(stopping.gatewayProbe.state).toBe('stopping');
+    expect(
+      (await bridge.networkSnapshot({ sessionId: started.sessionId })).gatewayProbe.state,
+    ).toBe('stopped');
+    await bridge.networkStop({ sessionId: started.sessionId });
+
+    const terminalBridge = createMockBridge({ networkTerminalAfterPolls: 1 });
+    const terminalStart = await terminalBridge.networkStart();
+    const terminal = await terminalBridge.networkSnapshot({ sessionId: terminalStart.sessionId });
+    expect(terminal.terminalReason).toContain('terminal error state');
+    await expect(
+      terminalBridge.networkSnapshot({
+        sessionId: terminalStart.sessionId,
+        action: { kind: 'start_gateway', adapterId: 'luid-10', targetAddress: '192.0.2.1' },
+      }),
+    ).rejects.toThrow('has finished');
+    await terminalBridge.networkStop({ sessionId: terminalStart.sessionId });
+  });
+
   it('projects nominal hold from the request playback configuration', async () => {
     const bridge = createMockBridge();
     const search = await bridge.searchSongs({

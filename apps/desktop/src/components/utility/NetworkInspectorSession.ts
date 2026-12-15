@@ -4,165 +4,305 @@ import type {
   NetworkSnapshot,
 } from '../../bridge/DesktopBridge';
 
+export type NetworkInspectorPhase =
+  | 'idle'
+  | 'starting'
+  | 'running'
+  | 'retiring'
+  | 'retirement_failed'
+  | 'terminal'
+  | 'disposed';
+
+export interface PendingNetworkProbeAction {
+  intent: 'start' | 'stop';
+  requestId: number;
+}
+
 export interface NetworkInspectorSessionState {
+  phase: NetworkInspectorPhase;
   sessionId: string | null;
   snapshot: NetworkSnapshot | null;
-  busy: boolean;
+  gatewayAction: PendingNetworkProbeAction | null;
+  externalAction: PendingNetworkProbeAction | null;
   error: string | null;
 }
 
 const initialState: NetworkInspectorSessionState = {
+  phase: 'idle',
   sessionId: null,
   snapshot: null,
-  busy: false,
+  gatewayAction: null,
+  externalAction: null,
   error: null,
 };
 
-/** Owns the native session and serializes every command against its retirement. */
+/** Application-owned native session state; React subscribers may come and go independently. */
 export class NetworkInspectorSession {
-  private state: NetworkInspectorSessionState = { ...initialState };
+  private state: NetworkInspectorSessionState = initialState;
+  private bridge: DesktopBridge;
+  private pendingBridge: DesktopBridge | null = null;
+  private readonly listeners = new Set<() => void>();
   private available = false;
-  private sessionIntent = false;
-  private attached = false;
-  private operation = 0;
-  private sessionGeneration = 0;
+  private disposed = false;
+  private generation = 0;
+  private actionSequence = 0;
   private pollQueued = false;
-  private pendingStop: { promise: Promise<void>; showError: boolean } | null = null;
+  private actionRequestInFlight = false;
+  private terminalRetirement = false;
   private commandTail: Promise<void> = Promise.resolve();
-  private listener: ((state: NetworkInspectorSessionState) => void) | null = null;
+  private pendingStop: Promise<boolean> | null = null;
+  private retirementPromise: Promise<boolean> | null = null;
 
-  constructor(private readonly bridge: DesktopBridge) {}
-
-  getState(): NetworkInspectorSessionState {
-    return this.state;
+  constructor(bridge: DesktopBridge) {
+    this.bridge = bridge;
   }
 
-  attach(listener: (state: NetworkInspectorSessionState) => void): () => void {
-    this.attached = true;
-    this.listener = listener;
-    listener(this.state);
-    return () => {
-      this.attached = false;
-      this.listener = null;
-      this.setAvailable(false);
-    };
-  }
+  getSnapshot = (): NetworkInspectorSessionState => this.state;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
 
   setAvailable(available: boolean): void {
+    const becameUnavailable = this.available && !available;
     this.available = available;
-    if (!available) void this.stop(false);
+    if (becameUnavailable) void this.stop();
   }
 
   start(): void {
-    if (!this.available || this.sessionIntent || this.state.sessionId || this.state.busy) return;
-    this.sessionIntent = true;
-    const sessionGeneration = ++this.sessionGeneration;
-    const operation = ++this.operation;
-    this.patch({ busy: true, error: null });
+    if (
+      !this.available ||
+      this.disposed ||
+      this.pendingBridge ||
+      (this.state.phase !== 'idle' && this.state.phase !== 'terminal')
+    ) {
+      return;
+    }
+
+    const generation = ++this.generation;
+    this.terminalRetirement = false;
+    this.publish({
+      phase: 'starting',
+      sessionId: null,
+      snapshot: null,
+      gatewayAction: null,
+      externalAction: null,
+      error: null,
+    });
+
     void this.enqueue(async () => {
-      let startedId: string | null = null;
+      if (!this.isCurrentStart(generation)) {
+        this.finishEmptyRetirement();
+        return;
+      }
+
       try {
         const started = await this.bridge.networkStart();
-        startedId = started.sessionId;
-        if (!this.isCurrentSessionIntent(sessionGeneration)) {
-          await this.bridge.networkStop({ sessionId: startedId });
-          return;
+        const current = this.isCurrentStart(generation);
+        this.publish({
+          phase: current ? 'running' : 'retiring',
+          sessionId: started.sessionId,
+          snapshot: started.snapshot,
+          error: null,
+        });
+        if (!current && this.state.phase !== 'retiring') {
+          this.publish({ phase: 'retiring' });
         }
-        this.patch({ sessionId: started.sessionId, snapshot: started.snapshot });
+        if (this.isTerminalSnapshot(started.snapshot)) {
+          this.beginTerminalRetirement(started.sessionId, generation, started.snapshot);
+        }
       } catch (error) {
-        if (this.isCurrentOperation(operation)) {
-          this.sessionIntent = false;
-          this.patch({ error: errorMessage(error) });
-        }
-      } finally {
-        if (this.isCurrentOperation(operation)) this.patch({ busy: false });
-        if (startedId && !this.isCurrentSessionIntent(sessionGeneration)) {
-          this.patch({ sessionId: null, snapshot: null });
+        if (this.isCurrentStart(generation)) {
+          this.publish({ phase: 'idle', error: errorMessage(error) });
+        } else if (this.state.phase === 'retiring' && this.state.sessionId === null) {
+          this.finishEmptyRetirement();
         }
       }
     });
   }
 
-  stop(showError: boolean): Promise<void> {
-    if (this.pendingStop) {
-      this.pendingStop.showError ||= showError;
-      return this.pendingStop.promise;
-    }
-    const id = this.state.sessionId;
-    const startPending = this.state.busy && this.sessionIntent;
-    if (!id && !startPending && !this.sessionIntent) return Promise.resolve();
-    this.sessionIntent = false;
-    this.sessionGeneration += 1;
-    const operation = ++this.operation;
-    this.patch({ busy: true, error: null });
-    const intent = { promise: Promise.resolve(), showError };
-    const result = this.enqueue(async () => {
-      try {
-        const currentId = this.state.sessionId;
-        if (currentId) await this.bridge.networkStop({ sessionId: currentId });
-        this.patch({ sessionId: null, snapshot: null });
-      } catch (error) {
-        if (intent.showError && this.attached && this.isCurrentOperation(operation)) {
-          this.patch({ error: errorMessage(error) });
-        }
-      } finally {
-        if (this.isCurrentOperation(operation)) this.patch({ busy: false });
+  stop(): Promise<boolean> {
+    if (this.retirementPromise) return this.retirementPromise;
+    if (this.pendingStop) return this.pendingStop;
+
+    const phase = this.state.phase;
+    const needsRetirement =
+      this.state.sessionId !== null ||
+      phase === 'starting' ||
+      phase === 'retiring' ||
+      phase === 'retirement_failed';
+    if (!needsRetirement) return Promise.resolve(true);
+
+    ++this.generation;
+    this.terminalRetirement =
+      this.terminalRetirement || this.isTerminalSnapshot(this.state.snapshot);
+    this.publish({
+      phase: 'retiring',
+      gatewayAction: null,
+      externalAction: null,
+      error: null,
+    });
+
+    const request = this.enqueue(async () => {
+      const id = this.state.sessionId;
+      if (!id) {
+        this.finishEmptyRetirement();
+        return true;
       }
+      return this.retireOwnedSession(id);
     });
-    const pending = result.finally(() => {
-      if (this.pendingStop === intent) this.pendingStop = null;
+    const pending = request.finally(() => {
+      if (this.pendingStop === pending) this.pendingStop = null;
     });
-    intent.promise = pending;
-    this.pendingStop = intent;
+    this.pendingStop = pending;
     return pending;
+  }
+
+  replaceBridge(bridge: DesktopBridge): Promise<boolean> {
+    if (bridge === this.bridge && this.pendingBridge === null) return Promise.resolve(true);
+    this.pendingBridge = bridge;
+
+    const phase = this.state.phase;
+    if (
+      this.state.sessionId === null &&
+      phase !== 'starting' &&
+      phase !== 'retiring' &&
+      phase !== 'retirement_failed'
+    ) {
+      this.installPendingBridge();
+      this.terminalRetirement = false;
+      this.publish({
+        phase: this.disposed ? 'disposed' : 'idle',
+        snapshot: null,
+        gatewayAction: null,
+        externalAction: null,
+        error: null,
+      });
+      return Promise.resolve(true);
+    }
+
+    return this.stop().then((stopped) => stopped && this.bridge === bridge);
+  }
+
+  dispose(): Promise<boolean> {
+    this.disposed = true;
+    this.available = false;
+    this.pendingBridge = null;
+    if (this.state.sessionId === null && this.state.phase !== 'starting') {
+      this.publish({
+        phase: 'disposed',
+        snapshot: null,
+        gatewayAction: null,
+        externalAction: null,
+      });
+      return Promise.resolve(true);
+    }
+    return this.stop();
   }
 
   action(action: NetworkProbeAction): void {
     const id = this.state.sessionId;
-    if (!id || !this.available || !this.sessionIntent) return;
-    const sessionGeneration = this.sessionGeneration;
-    const operation = ++this.operation;
-    this.patch({ busy: true, error: null });
+    const generation = this.generation;
+    if (
+      !id ||
+      !this.available ||
+      this.disposed ||
+      this.pendingBridge ||
+      this.state.phase !== 'running' ||
+      this.isTerminalSnapshot(this.state.snapshot)
+    ) {
+      return;
+    }
+
+    const isGateway = action.kind.endsWith('gateway');
+    const field = isGateway ? 'gatewayAction' : 'externalAction';
+    const intent = action.kind.startsWith('start_') ? 'start' : 'stop';
+    const current = this.state[field];
+    if (current?.intent === 'stop' || (current?.intent === 'start' && intent === 'start')) return;
+
+    const probe = isGateway
+      ? this.state.snapshot?.gatewayProbe
+      : this.state.snapshot?.externalProbe;
+    if (!probe || (intent === 'start' && probe.state === 'running')) return;
+    if (intent === 'stop' && probe.state === 'stopped' && !current) return;
+
+    const requestId = ++this.actionSequence;
+    this.publish({ [field]: { intent, requestId }, error: null });
+
     void this.enqueue(async () => {
+      if (!this.isCurrentSession(id, generation) || this.state[field]?.requestId !== requestId) {
+        return;
+      }
+      this.actionRequestInFlight = true;
       try {
-        if (!this.isCurrentSession(id, sessionGeneration)) return;
-        const result = await this.bridge.networkSnapshot({ sessionId: id, action });
-        if (this.isCurrentSession(id, sessionGeneration)) this.patch({ snapshot: result });
+        const snapshot = await this.bridge.networkSnapshot({ sessionId: id, action });
+        if (!this.isCurrentSession(id, generation)) return;
+        if (this.isTerminalSnapshot(snapshot)) {
+          await this.beginTerminalRetirement(id, generation, snapshot);
+          return;
+        }
+        const pending = this.state[field];
+        this.publish({
+          snapshot,
+          [field]:
+            pending?.requestId === requestId
+              ? reconcileAction(pending, probeState(snapshot, isGateway))
+              : pending,
+          error: null,
+        });
       } catch (error) {
-        if (this.isCurrentSession(id, sessionGeneration) && this.isCurrentOperation(operation)) {
-          this.patch({ error: errorMessage(error) });
+        if (this.isCurrentSession(id, generation)) {
+          const pending = this.state[field];
+          this.publish({
+            [field]: pending?.requestId === requestId ? null : pending,
+            error: errorMessage(error),
+          });
         }
       } finally {
-        if (this.isCurrentOperation(operation)) this.patch({ busy: false });
+        this.actionRequestInFlight = false;
       }
     });
   }
 
   poll(): void {
     const id = this.state.sessionId;
-    if (!id || !this.available || !this.sessionIntent || this.state.busy || this.pollQueued) {
+    const generation = this.generation;
+    if (
+      !id ||
+      !this.available ||
+      this.disposed ||
+      this.state.phase !== 'running' ||
+      this.pollQueued ||
+      this.actionRequestInFlight
+    ) {
       return;
     }
-    const sessionGeneration = this.sessionGeneration;
+
     this.pollQueued = true;
     void this.enqueue(async () => {
       try {
-        if (!this.isCurrentSession(id, sessionGeneration)) return;
-        const result = await this.bridge.networkSnapshot({ sessionId: id });
-        if (this.isCurrentSession(id, sessionGeneration))
-          this.patch({ snapshot: result, error: null });
+        if (!this.isCurrentSession(id, generation)) return;
+        const snapshot = await this.bridge.networkSnapshot({ sessionId: id });
+        if (!this.isCurrentSession(id, generation)) return;
+        if (this.isTerminalSnapshot(snapshot)) {
+          await this.beginTerminalRetirement(id, generation, snapshot);
+          return;
+        }
+        this.publish({
+          snapshot,
+          gatewayAction: reconcileAction(this.state.gatewayAction, snapshot.gatewayProbe.state),
+          externalAction: reconcileAction(this.state.externalAction, snapshot.externalProbe.state),
+          error: null,
+        });
       } catch (error) {
-        if (this.isCurrentSession(id, sessionGeneration)) {
-          const message = errorMessage(error);
-          this.patch({ error: message });
-          void this.stop(false).finally(() => {
-            if (
-              this.attached &&
-              this.sessionGeneration === sessionGeneration + 1 &&
-              !this.sessionIntent
-            ) {
-              this.patch({ error: message });
-            }
+        if (!this.isCurrentSession(id, generation)) return;
+        const message = errorMessage(error);
+        this.publish({ phase: 'retiring', error: message });
+        const stopped = await this.retireOwnedSession(id, message);
+        if (!stopped && this.state.sessionId === id) {
+          this.publish({
+            error: `${message} Native stop acknowledgement failed: ${this.state.error}`,
           });
         }
       } finally {
@@ -171,34 +311,137 @@ export class NetworkInspectorSession {
     });
   }
 
-  private enqueue(operation: () => Promise<void>): Promise<void> {
-    const result = this.commandTail.then(operation, operation);
-    this.commandTail = result.catch(() => undefined);
-    return result;
-  }
-
-  private isCurrentOperation(operation: number): boolean {
-    return this.attached && this.operation === operation;
-  }
-
-  private isCurrentSessionIntent(sessionGeneration: number): boolean {
+  private isCurrentStart(generation: number): boolean {
     return (
-      this.attached &&
+      this.generation === generation &&
+      this.state.phase === 'starting' &&
       this.available &&
-      this.sessionIntent &&
-      this.sessionGeneration === sessionGeneration
+      !this.disposed &&
+      this.pendingBridge === null
     );
   }
 
-  private isCurrentSession(id: string, sessionGeneration: number): boolean {
-    return this.isCurrentSessionIntent(sessionGeneration) && this.state.sessionId === id;
+  private isCurrentSession(id: string, generation: number): boolean {
+    return (
+      this.generation === generation &&
+      this.state.phase === 'running' &&
+      this.state.sessionId === id &&
+      !this.disposed
+    );
   }
 
-  private patch(patch: Partial<NetworkInspectorSessionState>): void {
-    if (!this.attached) return;
-    this.state = { ...this.state, ...patch };
-    this.listener?.(this.state);
+  private isTerminalSnapshot(snapshot: NetworkSnapshot | null): boolean {
+    return snapshot?.terminalReason !== null && snapshot?.terminalReason !== undefined;
   }
+
+  private async beginTerminalRetirement(
+    id: string,
+    generation: number,
+    snapshot: NetworkSnapshot,
+  ): Promise<void> {
+    if (this.generation !== generation || this.state.sessionId !== id) return;
+    this.terminalRetirement = true;
+    this.publish({
+      phase: 'retiring',
+      snapshot,
+      gatewayAction: null,
+      externalAction: null,
+      error: snapshot.terminalReason,
+    });
+    await this.retireOwnedSession(id, snapshot.terminalReason ?? undefined);
+  }
+
+  private retireOwnedSession(id: string, completionError?: string): Promise<boolean> {
+    if (this.retirementPromise) return this.retirementPromise;
+    const bridge = this.bridge;
+    let tracked!: Promise<boolean>;
+    tracked = (async () => {
+      try {
+        const result = await bridge.networkStop({ sessionId: id });
+        if (result.sessionId !== id || !result.stopped) {
+          throw new Error('Native stop did not acknowledge retirement of this session.');
+        }
+        if (this.state.sessionId === id) this.finishRetirement(completionError);
+        return true;
+      } catch (error) {
+        if (this.state.sessionId === id) {
+          this.publish({ phase: 'retirement_failed', error: errorMessage(error) });
+        }
+        return false;
+      }
+    })().finally(() => {
+      if (this.retirementPromise === tracked) this.retirementPromise = null;
+    });
+    this.retirementPromise = tracked;
+    return tracked;
+  }
+
+  private finishRetirement(completionError: string | undefined): void {
+    const pendingBridge = this.pendingBridge;
+    if (pendingBridge) this.installPendingBridge();
+    const terminal = !pendingBridge && this.terminalRetirement;
+    const phase = this.disposed ? 'disposed' : terminal ? 'terminal' : 'idle';
+    this.terminalRetirement = false;
+    this.publish({
+      phase,
+      sessionId: null,
+      snapshot: pendingBridge ? null : this.state.snapshot,
+      gatewayAction: null,
+      externalAction: null,
+      error: completionError ?? null,
+    });
+  }
+
+  private finishEmptyRetirement(): void {
+    if (this.state.sessionId !== null) return;
+    const pendingBridge = this.pendingBridge;
+    if (pendingBridge) this.installPendingBridge();
+    const terminal = !pendingBridge && this.terminalRetirement;
+    this.terminalRetirement = false;
+    this.publish({
+      phase: this.disposed ? 'disposed' : terminal ? 'terminal' : 'idle',
+      snapshot: terminal ? this.state.snapshot : null,
+      gatewayAction: null,
+      externalAction: null,
+      error: null,
+    });
+  }
+
+  private installPendingBridge(): void {
+    if (!this.pendingBridge) return;
+    this.bridge = this.pendingBridge;
+    this.pendingBridge = null;
+  }
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.commandTail.then(operation, operation);
+    this.commandTail = result.then(
+      () => undefined,
+      (error: unknown) => {
+        this.publish({ error: errorMessage(error) });
+      },
+    );
+    return result;
+  }
+
+  private publish(patch: Partial<NetworkInspectorSessionState>): void {
+    this.state = { ...this.state, ...patch };
+    for (const listener of this.listeners) listener();
+  }
+}
+
+function reconcileAction(
+  pending: PendingNetworkProbeAction | null,
+  state: NetworkSnapshot['gatewayProbe']['state'],
+): PendingNetworkProbeAction | null {
+  if (!pending) return null;
+  if (pending.intent === 'start' && state === 'starting') return pending;
+  if (pending.intent === 'stop' && state === 'stopping') return pending;
+  return null;
+}
+
+function probeState(snapshot: NetworkSnapshot, gateway: boolean) {
+  return gateway ? snapshot.gatewayProbe.state : snapshot.externalProbe.state;
 }
 
 function errorMessage(error: unknown): string {

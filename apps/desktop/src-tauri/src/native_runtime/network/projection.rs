@@ -18,35 +18,51 @@ pub(super) fn project_snapshot(
 ) -> NetworkSnapshotDto {
     let elapsed_ms = u64::try_from(now.saturating_duration_since(session_started).as_millis())
         .unwrap_or(u64::MAX);
+    let adapter_age = state
+        .adapter_observed_at
+        .map(|observed| now.saturating_duration_since(observed));
+    let endpoint_age = state
+        .endpoint_observed_at
+        .map(|observed| now.saturating_duration_since(observed));
     NetworkSnapshotDto {
         session_id: session_id.to_owned(),
         generation,
         sequence: state.sequence,
-        captured_at_ms: state.captured_at_ms,
-        sample_age_ms: u64::try_from(
-            now.saturating_duration_since(state.last_observation)
-                .as_millis(),
-        )
-        .unwrap_or(u64::MAX),
-        status: state.status,
-        adapter_status: if state.adapter_observed {
-            map_collection_status(state.adapters.status)
+        status: if adapter_age.is_some_and(|age| age > super::ADAPTER_STALE_AFTER) {
+            NetworkCollectionStatus::Stale
         } else {
-            NetworkCollectionStatus::Idle
+            state.status
         },
-        adapter_reason: state
+        terminal_reason: state
             .terminal_reason
             .as_ref()
-            .or(state.adapters.reason.as_ref())
             .map(|reason| super::truncate_reason(reason.clone(), 256)),
+        adapter_status: match adapter_age {
+            None => NetworkCollectionStatus::Idle,
+            Some(age) if age > super::ADAPTER_STALE_AFTER => NetworkCollectionStatus::Stale,
+            Some(_) => map_collection_status(state.adapters.status),
+        },
+        adapter_reason: state
+            .adapters
+            .reason
+            .as_ref()
+            .map(|reason| super::truncate_reason(reason.clone(), 256)),
+        adapter_captured_at_ms: state.adapter_captured_at_ms,
+        adapter_age_ms: adapter_age.map(duration_ms),
         adapters_truncated: state.adapters.truncated,
         adapters: state.adapters.adapters.iter().map(adapter_dto).collect(),
-        endpoint_status: map_endpoint_status(state.endpoints.status),
+        endpoint_status: match endpoint_age {
+            None => NetworkEndpointStatus::NotObserved,
+            Some(age) if age > super::ENDPOINT_STALE_AFTER => NetworkEndpointStatus::Stale,
+            Some(_) => map_endpoint_status(state.endpoints.status),
+        },
         endpoint_reason: state
             .endpoints
             .reason
             .as_ref()
             .map(|reason| super::truncate_reason(reason.clone(), 256)),
+        endpoint_captured_at_ms: state.endpoint_captured_at_ms,
+        endpoint_age_ms: endpoint_age.map(duration_ms),
         endpoints_truncated: state.endpoints.truncated,
         sky_processes: state
             .endpoints
@@ -83,6 +99,10 @@ pub(super) fn project_snapshot(
         gateway_probe: project_probe(&state.probes[0], elapsed_ms),
         external_probe: project_probe(&state.probes[1], elapsed_ms),
     }
+}
+
+fn duration_ms(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn project_probe(probe: &ProbeRuntime, now_elapsed_ms: u64) -> NetworkProbeDto {

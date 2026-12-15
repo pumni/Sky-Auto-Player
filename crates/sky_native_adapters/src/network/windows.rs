@@ -1146,14 +1146,14 @@ mod tests {
                 Some((listener, stream, accepted))
             }
             Err(error) => {
-                eprintln!("IPv6 TCP loopback qualification unavailable: {error}");
+                eprintln!("SKIPPED IPv6 TCP loopback check: {error}");
                 None
             }
         };
         let udp6 = match UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)) {
             Ok(socket) => Some(socket),
             Err(error) => {
-                eprintln!("IPv6 UDP loopback qualification unavailable: {error}");
+                eprintln!("SKIPPED IPv6 UDP loopback check: {error}");
                 None
             }
         };
@@ -1229,9 +1229,15 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "explicitly run only with owner-authorized local gateway 192.168.0.1"]
-    fn authorized_gateway_192_168_0_1_native_icmp_qualification() {
-        let target = NetworkAddress::new(IpAddr::V4(Ipv4Addr::new(192, 168, 0, 1)));
+    #[ignore = "run only with SKY_NETWORK_QUALIFICATION_GATEWAY set to an explicitly authorized local default gateway"]
+    fn explicitly_authorized_gateway_native_icmp_qualification() {
+        let target_ip = std::env::var("SKY_NETWORK_QUALIFICATION_GATEWAY")
+            .expect(
+                "set SKY_NETWORK_QUALIFICATION_GATEWAY to an explicitly authorized local gateway",
+            )
+            .parse::<IpAddr>()
+            .expect("qualification gateway must be an IPv4 or IPv6 literal");
+        let target = NetworkAddress::new(target_ip);
         let adapters = collect_adapters();
         assert_eq!(adapters.status, CollectionStatus::Available);
         let adapter = adapters
@@ -1243,12 +1249,11 @@ mod tests {
             .expect("authorized target must be an OS-discovered default gateway");
         let route = route_to(adapter, target).expect("route to authorized default gateway");
         assert_eq!(route.destination, target);
-        assert!(route.source.ip.is_ipv4());
+        assert_eq!(route.source.ip.is_ipv4(), target_ip.is_ipv4());
 
         let mut records = Vec::new();
-        for index in 0..3 {
+        for index in 0..5 {
             let result = probe_icmp(&route, 250);
-            eprintln!("gateway probe {index}: {result:?}");
             assert!(matches!(
                 result.kind,
                 ProbeOutcomeKind::Reply | ProbeOutcomeKind::Timeout | ProbeOutcomeKind::Unreachable
@@ -1261,7 +1266,7 @@ mod tests {
             });
             thread::sleep(Duration::from_millis(50));
         }
-        let stats = probe_statistics(&records, 500);
+        let stats = probe_statistics(&records, 1_000);
         assert_eq!(stats.error_count, 0);
         assert_eq!(
             stats.eligible_attempt_count,
@@ -1269,8 +1274,21 @@ mod tests {
         );
         assert_eq!(
             stats.successful_count + stats.timeout_count + stats.unreachable_count,
-            3
+            5
         );
+    }
+
+    #[test]
+    fn qualification_gateway_parameter_accepts_ip_literals_only() {
+        assert_eq!(
+            "192.0.2.1".parse::<IpAddr>().unwrap(),
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))
+        );
+        assert_eq!(
+            "2001:db8::1".parse::<IpAddr>().unwrap(),
+            IpAddr::V6("2001:db8::1".parse().unwrap())
+        );
+        assert!("gateway.example".parse::<IpAddr>().is_err());
     }
 
     fn unix_epoch_ms_for_test() -> u64 {

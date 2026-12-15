@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import type { DesktopStoreHook } from '../../state/store';
-import type { DesktopBridge } from '../../bridge/DesktopBridge';
+import type { NetworkInspectorSession } from '../utility/NetworkInspectorSession';
 import {
   COMPACT_NAVIGATOR_WIDTH,
   COMPACT_UTILITY_WIDTH,
@@ -43,7 +43,7 @@ import {
 } from './workbenchGeometry';
 
 interface WorkbenchProps {
-  bridge: DesktopBridge;
+  networkInspector: NetworkInspectorSession;
   onGuideOpen: () => void;
   utilityTriggerRef: RefObject<HTMLButtonElement | null>;
   useStore: DesktopStoreHook;
@@ -97,7 +97,12 @@ function useWorkbenchWidth(workbenchRef: RefObject<HTMLElement | null>): Workben
   return measurement;
 }
 
-export function Workbench({ bridge, onGuideOpen, utilityTriggerRef, useStore }: WorkbenchProps) {
+export function Workbench({
+  networkInspector,
+  onGuideOpen,
+  utilityTriggerRef,
+  useStore,
+}: WorkbenchProps) {
   const workbenchRef = useRef<HTMLElement>(null);
   const navigatorSeparatorRef = useRef<HTMLDivElement>(null);
   const utilitySeparatorRef = useRef<HTMLDivElement>(null);
@@ -532,6 +537,7 @@ export function Workbench({ bridge, onGuideOpen, utilityTriggerRef, useStore }: 
             }
           >
             <UtilityPane
+              networkInspector={networkInspector}
               onGuideOpen={onGuideOpen}
               presentationMode={utilityOverlayPresented ? 'overlay' : 'docked'}
               isExiting={!utility.open && utilityOverlayPresented}
@@ -547,7 +553,6 @@ export function Workbench({ bridge, onGuideOpen, utilityTriggerRef, useStore }: 
                 motion.prepareExplicitToggle();
                 layout.setUtilityPreference('expanded', true);
               }}
-              bridge={bridge}
               useStore={useStore}
               utilityTriggerRef={utilityTriggerRef}
             />

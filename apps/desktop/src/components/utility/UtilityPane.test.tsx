@@ -3,19 +3,27 @@ import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMockBridge } from '../../bridge/mockBridge';
 import { createDesktopStore } from '../../state/store';
+import { NetworkInspectorSession } from './NetworkInspectorSession';
 import { UtilityPane } from './UtilityPane';
 
 type DesktopStore = ReturnType<typeof createDesktopStore>;
 
+function useNetworkOwner() {
+  const [bridge] = useState(createMockBridge);
+  const [networkInspector] = useState(() => new NetworkInspectorSession(bridge));
+  return networkInspector;
+}
+
 function Fixture({ store, onGuideOpen }: { store: DesktopStore; onGuideOpen?: () => void }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const networkInspector = useNetworkOwner();
   return (
     <>
       <button ref={triggerRef} type="button">
         Utility trigger
       </button>
       <UtilityPane
-        bridge={createMockBridge()}
+        networkInspector={networkInspector}
         {...(onGuideOpen ? { onGuideOpen } : {})}
         presentationMode="docked"
         utilityTriggerRef={triggerRef}
@@ -57,8 +65,8 @@ describe('UtilityPane', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Network' }));
     await waitFor(() => expect(store.getState().utility.activeView).toBe('network'));
-    expect(await screen.findByText('Not started')).toBeInTheDocument();
-    expect(screen.getByText(/No game payloads or process memory are read/)).toBeInTheDocument();
+    expect(await screen.findByText('Not observed yet')).toBeInTheDocument();
+    expect(screen.getByText(/Game payloads and process memory are not read/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open Playback Guide' }));
     expect(onGuideOpen).toHaveBeenCalledOnce();
   });
@@ -95,13 +103,14 @@ describe('UtilityPane', () => {
     let collapsed = false;
     function CollapsibleFixture({ isCollapsed }: { isCollapsed: boolean }) {
       const triggerRef = useRef<HTMLButtonElement>(null);
+      const networkInspector = useNetworkOwner();
       return (
         <>
           <button ref={triggerRef} type="button">
             Utility trigger
           </button>
           <UtilityPane
-            bridge={createMockBridge()}
+            networkInspector={networkInspector}
             presentationMode="docked"
             collapsed={isCollapsed}
             onToggleCollapsed={() => {
@@ -149,13 +158,14 @@ describe('UtilityPane', () => {
     const store = createOpenStore();
     function OverlayFixture() {
       const triggerRef = useRef<HTMLButtonElement>(null);
+      const networkInspector = useNetworkOwner();
       return (
         <>
           <button ref={triggerRef} type="button">
             Utility trigger
           </button>
           <UtilityPane
-            bridge={createMockBridge()}
+            networkInspector={networkInspector}
             presentationMode="overlay"
             collapsed={true}
             onToggleCollapsed={() => {}}
@@ -177,13 +187,14 @@ describe('UtilityPane', () => {
     function InteractiveCollapsible() {
       const [isCollapsed, setIsCollapsed] = useState(false);
       const triggerRef = useRef<HTMLButtonElement>(null);
+      const networkInspector = useNetworkOwner();
       return (
         <>
           <button ref={triggerRef} type="button">
             Outside element
           </button>
           <UtilityPane
-            bridge={createMockBridge()}
+            networkInspector={networkInspector}
             presentationMode="docked"
             collapsed={isCollapsed}
             onToggleCollapsed={() => setIsCollapsed((prev) => !prev)}
@@ -217,13 +228,14 @@ describe('UtilityPane', () => {
     const store = createOpenStore();
     function ExternalToggleFixture({ isCollapsed }: { isCollapsed: boolean }) {
       const triggerRef = useRef<HTMLButtonElement>(null);
+      const networkInspector = useNetworkOwner();
       return (
         <>
           <button ref={triggerRef} type="button">
             Outside element
           </button>
           <UtilityPane
-            bridge={createMockBridge()}
+            networkInspector={networkInspector}
             presentationMode="docked"
             collapsed={isCollapsed}
             onToggleCollapsed={() => {}}

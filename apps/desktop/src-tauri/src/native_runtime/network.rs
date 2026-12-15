@@ -25,9 +25,10 @@ use projection::{map_collection_status, project_snapshot};
 const ADAPTER_INTERVAL: Duration = Duration::from_secs(5);
 const ENDPOINT_INTERVAL: Duration = Duration::from_secs(2);
 const PROBE_INTERVAL: Duration = Duration::from_secs(2);
+const ADAPTER_STALE_AFTER: Duration = Duration::from_secs(15);
+const ENDPOINT_STALE_AFTER: Duration = Duration::from_secs(6);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(10);
 const SUSPEND_TOLERANCE: Duration = Duration::from_secs(2);
-const MAX_PENDING_ACTIONS: usize = MAX_PROBE_REQUESTS_PER_SESSION + 2;
 const MAX_ADAPTER_ID_LENGTH: usize = 32;
 
 pub(super) struct NetworkInspectorService {
@@ -110,14 +111,15 @@ struct SessionState {
     status: NetworkCollectionStatus,
     terminal_reason: Option<String>,
     adapters: AdapterSnapshot,
-    adapter_observed: bool,
     endpoints: EndpointSnapshot,
     probes: [ProbeRuntime; 2],
-    pending_actions: VecDeque<NetworkProbeAction>,
+    pending_actions: VecDeque<QueuedProbeAction>,
+    adapter_observed_at: Option<Instant>,
+    adapter_captured_at_ms: Option<u64>,
+    endpoint_observed_at: Option<Instant>,
+    endpoint_captured_at_ms: Option<u64>,
     heartbeat_at: Instant,
     session_started: Instant,
-    last_observation: Instant,
-    captured_at_ms: u64,
     canceled: bool,
     finished: bool,
     sequence: u64,
@@ -132,6 +134,21 @@ struct ProbeRuntime {
     samples: VecDeque<ProbeRecord>,
     next_probe_at: Instant,
     series_id: u64,
+    action_generation: u64,
+    pending_action: Option<ProbeActionIntent>,
+}
+
+struct QueuedProbeAction {
+    generation: u64,
+    index: usize,
+    intent: ProbeActionIntent,
+    action: NetworkProbeAction,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProbeActionIntent {
+    Start,
+    Stop,
 }
 
 impl NetworkInspectorService {
@@ -205,14 +222,15 @@ impl NetworkInspectorService {
                 status: NetworkCollectionStatus::Collecting,
                 terminal_reason: None,
                 adapters: empty_adapters(),
-                adapter_observed: false,
                 endpoints: empty_endpoints(),
                 probes: [ProbeRuntime::new(now), ProbeRuntime::new(now)],
                 pending_actions: VecDeque::new(),
+                adapter_observed_at: None,
+                adapter_captured_at_ms: None,
+                endpoint_observed_at: None,
+                endpoint_captured_at_ms: None,
                 heartbeat_at: now,
                 session_started: now,
-                last_observation: now,
-                captured_at_ms: unix_time_ms(),
                 canceled: false,
                 finished: false,
                 sequence: 0,
@@ -245,6 +263,7 @@ impl NetworkInspectorService {
                     state.probes[0].clear(NetworkProbeState::Error);
                     state.probes[1].clear(NetworkProbeState::Error);
                     state.finished = true;
+                    state.sequence = state.sequence.saturating_add(1);
                 }
             })
             .map_err(|error| format!("Could not start Network Inspector worker: {error}"))?;
@@ -282,6 +301,11 @@ impl NetworkInspectorService {
             .lock()
             .map_err(|_| "Network Inspector snapshot lock poisoned".to_string())?;
         if session.finished && session.terminal_reason.is_some() {
+            if action.is_some() {
+                return Err(
+                    "Network Inspector session has finished; start a new inspection.".into(),
+                );
+            }
             return Ok(project_snapshot(
                 &session,
                 &active.id,
@@ -295,34 +319,29 @@ impl NetworkInspectorService {
         }
         let now = self.backend.now();
         if now.duration_since(session.heartbeat_at) > HEARTBEAT_TIMEOUT {
-            drop(session);
-            let _probe_gate = active
-                .shared
-                .probe_gate
-                .lock()
-                .map_err(|_| "Network Inspector probe gate poisoned".to_string())?;
-            let mut session = active
-                .shared
-                .state
-                .lock()
-                .map_err(|_| "Network Inspector snapshot lock poisoned".to_string())?;
             session.canceled = true;
+            session.finished = true;
             session.status = NetworkCollectionStatus::Stopped;
+            session.terminal_reason =
+                Some("Network inspection expired after its heartbeat timed out.".into());
             session.probes[0].clear(NetworkProbeState::Stopped);
             session.probes[1].clear(NetworkProbeState::Stopped);
+            session.sequence = session.sequence.saturating_add(1);
             active.shared.wake.notify_all();
-            return Err("Network Inspector session expired after its heartbeat timed out.".into());
+            return Ok(project_snapshot(
+                &session,
+                &active.id,
+                active.generation,
+                session.session_started,
+                now,
+            ));
         }
         session.heartbeat_at = now;
         if let Some(action) = action {
             validate_action(&session, &action)?;
-            if session.pending_actions.len() >= MAX_PENDING_ACTIONS {
-                return Err(
-                    "Network Inspector action queue is full; wait for the current action.".into(),
-                );
+            if queue_action(&mut session, action)? {
+                active.shared.wake.notify_all();
             }
-            session.pending_actions.push_back(action);
-            active.shared.wake.notify_all();
         }
         active.shared.wake.notify_all();
         Ok(project_snapshot(
@@ -459,6 +478,8 @@ impl ProbeRuntime {
             samples: VecDeque::new(),
             next_probe_at: now,
             series_id: 0,
+            action_generation: 0,
+            pending_action: None,
         }
     }
 
@@ -471,16 +492,29 @@ impl ProbeRuntime {
         self.next_probe_at = now;
         self.state = NetworkProbeState::Running;
         self.reason = None;
+        self.pending_action = None;
     }
 
     fn clear(&mut self, state: NetworkProbeState) {
         self.series_id = self.series_id.wrapping_add(1);
+        self.action_generation = self.action_generation.wrapping_add(1);
         self.adapter_id = None;
         self.target = None;
         self.route = None;
         self.samples.clear();
         self.state = state;
         self.reason = None;
+        self.pending_action = None;
+    }
+
+    fn stop_with_reason(&mut self, reason: &str) {
+        self.series_id = self.series_id.wrapping_add(1);
+        self.action_generation = self.action_generation.wrapping_add(1);
+        self.route = None;
+        self.samples.clear();
+        self.state = NetworkProbeState::Stopped;
+        self.reason = Some(reason.to_owned());
+        self.pending_action = None;
     }
 }
 
@@ -530,9 +564,12 @@ fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>
             if now.duration_since(state.heartbeat_at) > HEARTBEAT_TIMEOUT {
                 state.canceled = true;
                 state.status = NetworkCollectionStatus::Stopped;
+                state.terminal_reason =
+                    Some("Network inspection expired after its heartbeat timed out.".into());
                 state.probes[0].clear(NetworkProbeState::Stopped);
                 state.probes[1].clear(NetworkProbeState::Stopped);
                 state.finished = true;
+                state.sequence = state.sequence.saturating_add(1);
                 return;
             }
             while let Some(action) = state.pending_actions.pop_front() {
@@ -554,18 +591,21 @@ fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>
                     continue;
                 }
                 if adapter_identity_changed(&state.adapters, &adapters) {
-                    state.probes[0].clear(NetworkProbeState::Stopped);
-                    state.probes[1].clear(NetworkProbeState::Stopped);
+                    state.probes[0].stop_with_reason(
+                        "The selected adapter identity changed. Start a new probe series after reviewing the current route.",
+                    );
+                    state.probes[1].stop_with_reason(
+                        "The selected adapter identity changed. Start a new probe series after reviewing the current route.",
+                    );
                 }
                 state.adapters = adapters;
-                state.adapter_observed = true;
                 state.status = if state.adapters.status == CollectionStatus::Available {
                     NetworkCollectionStatus::Available
                 } else {
                     map_collection_status(state.adapters.status)
                 };
-                state.last_observation = backend.now();
-                state.captured_at_ms = unix_time_ms();
+                state.adapter_observed_at = Some(backend.now());
+                state.adapter_captured_at_ms = Some(system_time_ms(backend.wall_now()));
                 state.sequence = state.sequence.saturating_add(1);
                 next_adapter = backend.now() + ADAPTER_INTERVAL;
             }
@@ -578,11 +618,13 @@ fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>
                     continue;
                 }
                 if process_identity_changed(&state.endpoints, &endpoints) {
-                    state.probes[1].clear(NetworkProbeState::Stopped);
+                    state.probes[1].stop_with_reason(
+                        "Observed Sky endpoint identity changed. Review the current observations before starting a new external probe.",
+                    );
                 }
                 state.endpoints = endpoints;
-                state.last_observation = backend.now();
-                state.captured_at_ms = unix_time_ms();
+                state.endpoint_observed_at = Some(backend.now());
+                state.endpoint_captured_at_ms = Some(system_time_ms(backend.wall_now()));
                 state.sequence = state.sequence.saturating_add(1);
                 next_endpoint = backend.now() + ENDPOINT_INTERVAL;
             }
@@ -614,14 +656,18 @@ fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>
     }
 }
 
-fn apply_action(shared: &SharedSession, action: NetworkProbeAction, now: Instant) -> bool {
+fn apply_action(shared: &SharedSession, queued: QueuedProbeAction, now: Instant) -> bool {
     let Ok(mut state) = shared.state.lock() else {
         return false;
     };
-    if state.canceled {
+    if state.canceled
+        || state.probes[queued.index].action_generation != queued.generation
+        || state.probes[queued.index].pending_action != Some(queued.intent)
+    {
         return false;
     }
-    match action {
+    state.probes[queued.index].pending_action = None;
+    match queued.action {
         NetworkProbeAction::StartGateway {
             adapter_id,
             target_address,
@@ -704,6 +750,86 @@ fn apply_action(shared: &SharedSession, action: NetworkProbeAction, now: Instant
     }
     state.sequence = state.sequence.saturating_add(1);
     true
+}
+
+fn queue_action(state: &mut SessionState, action: NetworkProbeAction) -> Result<bool, String> {
+    let (index, intent) = match &action {
+        NetworkProbeAction::StartGateway { .. } => (0, ProbeActionIntent::Start),
+        NetworkProbeAction::StartExternal { .. } => (1, ProbeActionIntent::Start),
+        NetworkProbeAction::StopGateway => (0, ProbeActionIntent::Stop),
+        NetworkProbeAction::StopExternal => (1, ProbeActionIntent::Stop),
+    };
+    if let Some(pending) = state.probes[index].pending_action {
+        match (pending, intent) {
+            (ProbeActionIntent::Start, ProbeActionIntent::Start)
+            | (ProbeActionIntent::Stop, ProbeActionIntent::Stop) => return Ok(false),
+            (ProbeActionIntent::Stop, ProbeActionIntent::Start) => {
+                return Err(
+                    "Wait for the accepted probe stop before starting another series.".into(),
+                );
+            }
+            (ProbeActionIntent::Start, ProbeActionIntent::Stop) => {
+                state.pending_actions.retain(|queued| queued.index != index);
+            }
+        }
+    }
+    let probe = &mut state.probes[index];
+    if intent == ProbeActionIntent::Start {
+        if matches!(
+            probe.state,
+            NetworkProbeState::Running | NetworkProbeState::Stopping
+        ) {
+            return Err("Stop the current probe before starting another series.".into());
+        }
+    } else if !matches!(
+        probe.state,
+        NetworkProbeState::Running | NetworkProbeState::Starting | NetworkProbeState::Stopping
+    ) {
+        return Ok(false);
+    }
+
+    probe.action_generation = probe.action_generation.wrapping_add(1);
+    probe.pending_action = Some(intent);
+    match (&action, intent) {
+        (
+            NetworkProbeAction::StartGateway {
+                adapter_id,
+                target_address,
+            },
+            ProbeActionIntent::Start,
+        )
+        | (
+            NetworkProbeAction::StartExternal {
+                adapter_id,
+                target_address,
+                ..
+            },
+            ProbeActionIntent::Start,
+        ) => {
+            probe.series_id = probe.series_id.wrapping_add(1);
+            probe.adapter_id = Some(adapter_id.clone());
+            probe.target = parse_network_address(target_address).ok();
+            probe.route = None;
+            probe.samples.clear();
+            probe.state = NetworkProbeState::Starting;
+            probe.reason = None;
+        }
+        (_, ProbeActionIntent::Stop) => {
+            probe.series_id = probe.series_id.wrapping_add(1);
+            probe.state = NetworkProbeState::Stopping;
+            probe.reason = None;
+        }
+        _ => return Ok(false),
+    }
+    let generation = probe.action_generation;
+    state.pending_actions.push_back(QueuedProbeAction {
+        generation,
+        index,
+        intent,
+        action,
+    });
+    state.sequence = state.sequence.saturating_add(1);
+    Ok(true)
 }
 
 fn set_probe_error(state: &mut SessionState, index: usize, reason: &str) -> bool {
@@ -803,11 +929,16 @@ fn run_probe(shared: &SharedSession, index: usize, backend: &dyn NetworkBackend)
     if previous_route
         .as_ref()
         .is_some_and(|previous| previous != &route)
-        && let Ok(mut state) = shared.state.lock()
-        && state.probes[index].series_id == series_id
     {
-        state.probes[index].samples.clear();
-        state.probes[index].reason = None;
+        if let Ok(mut state) = shared.state.lock()
+            && state.probes[index].series_id == series_id
+        {
+            state.probes[index].stop_with_reason(
+                "The operating-system route changed. Start a new probe series to measure the current route.",
+            );
+            state.sequence = state.sequence.saturating_add(1);
+        }
+        return;
     }
     if let Ok(mut state) = shared.state.lock()
         && state.probes[index].series_id == series_id
@@ -828,7 +959,7 @@ fn run_probe(shared: &SharedSession, index: usize, backend: &dyn NetworkBackend)
     if !probe_is_current(shared, index, series_id, &adapter, target, backend.now()) {
         return;
     }
-    let mut outcome = {
+    let outcome = {
         let _probe_gate = shared
             .probe_gate
             .lock()
@@ -839,12 +970,6 @@ fn run_probe(shared: &SharedSession, index: usize, backend: &dyn NetworkBackend)
         backend.probe_icmp(&route, MAX_PROBE_TIMEOUT_MS)
     };
     let route_changed = !matches!(backend.route_to(&adapter, target), Ok(after) if after == route);
-    if route_changed {
-        outcome = ProbeOutcome::error(
-            "The operating-system route or source changed during the ICMP probe; this result is not attributable to the selected route.",
-            None,
-        );
-    }
     let probe_finished = backend.now();
     let probe_elapsed = probe_finished.saturating_duration_since(probe_started);
     let awake_after = match backend.awake_time_100ns() {
@@ -861,7 +986,7 @@ fn run_probe(shared: &SharedSession, index: usize, backend: &dyn NetworkBackend)
         }
         return;
     }
-    let captured_at_ms = unix_time_ms();
+    let captured_at_ms = system_time_ms(backend.wall_now());
     let Ok(mut state) = shared.state.lock() else {
         return;
     };
@@ -882,8 +1007,11 @@ fn run_probe(shared: &SharedSession, index: usize, backend: &dyn NetworkBackend)
     };
     let probe = &mut state.probes[index];
     if route_changed {
-        probe.samples.clear();
-        probe.route = None;
+        probe.stop_with_reason(
+            "The operating-system route changed during this probe. Start a new series to measure the current route.",
+        );
+        state.sequence = state.sequence.saturating_add(1);
+        return;
     }
     probe.samples.push_back(record);
     while probe.samples.len() > MAX_PROBE_SAMPLES_PER_TARGET {
@@ -898,8 +1026,6 @@ fn run_probe(shared: &SharedSession, index: usize, backend: &dyn NetworkBackend)
     }
     probe.reason = outcome.reason.map(|reason| truncate_reason(reason, 256));
     probe.next_probe_at = probe_finished + backend.probe_interval();
-    state.last_observation = probe_finished;
-    state.captured_at_ms = captured_at_ms;
     state.sequence = state.sequence.saturating_add(1);
 }
 
@@ -918,9 +1044,11 @@ fn probe_is_current(
         state.canceled = true;
         state.finished = true;
         state.status = NetworkCollectionStatus::Stopped;
-        state.terminal_reason = None;
+        state.terminal_reason =
+            Some("Network inspection expired after its heartbeat timed out.".into());
         state.probes[0].clear(NetworkProbeState::Stopped);
         state.probes[1].clear(NetworkProbeState::Stopped);
+        state.sequence = state.sequence.saturating_add(1);
         drop(state);
         shared.wake.notify_all();
         return false;
@@ -962,6 +1090,7 @@ fn finish_worker_with_error(shared: &SharedSession, reason: String) {
         state.terminal_reason = Some(truncate_reason(reason, 256));
         state.probes[0].clear(NetworkProbeState::Error);
         state.probes[1].clear(NetworkProbeState::Error);
+        state.sequence = state.sequence.saturating_add(1);
     }
 }
 
@@ -1144,9 +1273,9 @@ fn empty_endpoints() -> EndpointSnapshot {
     }
 }
 
-fn unix_time_ms() -> u64 {
+fn system_time_ms(value: SystemTime) -> u64 {
     u64::try_from(
-        SystemTime::now()
+        value
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis(),
@@ -1209,6 +1338,9 @@ mod tests {
         pause_next_route: AtomicBool,
         route_entered: AtomicBool,
         release_route: AtomicBool,
+        pause_next_adapter_collection: AtomicBool,
+        adapter_collection_entered: AtomicBool,
+        release_adapter_collection: AtomicBool,
         panic_on_adapter_collection: AtomicBool,
     }
 
@@ -1232,6 +1364,20 @@ mod tests {
                     .swap(false, Ordering::SeqCst),
                 "controlled adapter collector panic"
             );
+            if self
+                .pause_next_adapter_collection
+                .swap(false, Ordering::SeqCst)
+            {
+                self.adapter_collection_entered
+                    .store(true, Ordering::SeqCst);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !self.release_adapter_collection.load(Ordering::SeqCst) {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
             self.adapters.clone()
         }
 
@@ -1357,6 +1503,9 @@ mod tests {
             pause_next_route: AtomicBool::new(false),
             route_entered: AtomicBool::new(false),
             release_route: AtomicBool::new(false),
+            pause_next_adapter_collection: AtomicBool::new(false),
+            adapter_collection_entered: AtomicBool::new(false),
+            release_adapter_collection: AtomicBool::new(false),
             panic_on_adapter_collection: AtomicBool::new(false),
         });
         (backend, clock)
@@ -1638,9 +1787,14 @@ mod tests {
         assert_eq!(terminal.gateway_probe.state, NetworkProbeState::Error);
         assert!(
             terminal
-                .adapter_reason
+                .terminal_reason
                 .as_deref()
                 .is_some_and(|reason| reason.contains("observer stopped unexpectedly"))
+        );
+        assert!(
+            service
+                .snapshot(&first.session_id, Some(NetworkProbeAction::StopGateway))
+                .is_err()
         );
 
         let successor = service
@@ -1659,7 +1813,16 @@ mod tests {
         let service = NetworkInspectorService::with_backend(activity, backend);
         let first = service.start().unwrap();
         clock.advance(HEARTBEAT_TIMEOUT + Duration::from_millis(1));
-        assert!(service.snapshot(&first.session_id, None).is_err());
+        let terminal = service
+            .snapshot(&first.session_id, None)
+            .expect("heartbeat expiration remains observable until native retirement");
+        assert_eq!(terminal.status, NetworkCollectionStatus::Stopped);
+        assert!(
+            terminal
+                .terminal_reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("heartbeat timed out"))
+        );
 
         let successor = service
             .start()
@@ -1734,7 +1897,10 @@ mod tests {
             thread::sleep(Duration::from_millis(2));
         }
         assert_eq!(backend.probe_count.load(Ordering::SeqCst), 0);
-        assert!(service.snapshot(&started.session_id, None).is_err());
+        let terminal = service
+            .snapshot(&started.session_id, None)
+            .expect("expired session keeps its terminal reason observable");
+        assert!(terminal.terminal_reason.is_some());
 
         let successor = service
             .start()
@@ -1830,6 +1996,72 @@ mod tests {
     }
 
     #[test]
+    fn probe_stop_during_route_resolution_invalidates_the_queued_send() {
+        let activity = ActivityCoordinator::default();
+        let (backend, _) = controlled_backend();
+        let service = NetworkInspectorService::with_backend(activity, backend.clone());
+        let started = service.start().expect("start controlled service");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let snapshot = service
+                .snapshot(&started.session_id, None)
+                .expect("initial observation is active");
+            if !snapshot.adapters.is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "adapter observation did not complete"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        backend.pause_next_route.store(true, Ordering::SeqCst);
+        let accepted = service
+            .snapshot(
+                &started.session_id,
+                Some(NetworkProbeAction::StartGateway {
+                    adapter_id: "luid-0000000000000001".into(),
+                    target_address: "192.0.2.1".into(),
+                }),
+            )
+            .expect("dispatch a current gateway target");
+        assert_eq!(accepted.gateway_probe.state, NetworkProbeState::Starting);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !backend.route_entered.load(Ordering::SeqCst) {
+            assert!(
+                Instant::now() < deadline,
+                "worker did not enter route resolution"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        let accepted_stop = service
+            .snapshot(&started.session_id, Some(NetworkProbeAction::StopGateway))
+            .expect("Stop supersedes route resolution");
+        assert_eq!(
+            accepted_stop.gateway_probe.state,
+            NetworkProbeState::Stopping
+        );
+        backend.release_route.store(true, Ordering::SeqCst);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let snapshot = service
+                .snapshot(&started.session_id, None)
+                .expect("session remains active");
+            if snapshot.gateway_probe.state == NetworkProbeState::Stopped {
+                break;
+            }
+            assert!(Instant::now() < deadline, "probe Stop was not applied");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(backend.probe_count.load(Ordering::SeqCst), 0);
+        service.stop(&started.session_id).unwrap();
+        service.shutdown();
+    }
+
+    #[test]
     fn native_dispatch_projects_controlled_probe_series_and_freshness() {
         let root = create_test_root();
         let activity = ActivityCoordinator::default();
@@ -1878,19 +2110,23 @@ mod tests {
                 )
                 .is_err()
         );
-        runtime
-            .dispatch(
-                "network.snapshot",
-                serde_json::json!({
-                    "sessionId": id,
-                    "action": {
-                        "kind": "start_gateway",
-                        "adapterId": "luid-0000000000000001",
-                        "targetAddress": "192.0.2.1"
-                    }
-                }),
-            )
-            .expect("dispatch user-started gateway action");
+        let accepted: NetworkSnapshotDto = serde_json::from_value(
+            runtime
+                .dispatch(
+                    "network.snapshot",
+                    serde_json::json!({
+                        "sessionId": id,
+                        "action": {
+                            "kind": "start_gateway",
+                            "adapterId": "luid-0000000000000001",
+                            "targetAddress": "192.0.2.1"
+                        }
+                    }),
+                )
+                .expect("dispatch user-started gateway action"),
+        )
+        .expect("accepted gateway snapshot DTO");
+        assert_eq!(accepted.gateway_probe.state, NetworkProbeState::Starting);
         wait_until(Box::new(|snapshot| {
             snapshot.gateway_probe.state == NetworkProbeState::Running
         }));
@@ -1921,25 +2157,54 @@ mod tests {
             NetworkProbeOutcome::Error
         );
 
-        for _ in 0..13 {
+        backend
+            .pause_next_adapter_collection
+            .store(true, Ordering::SeqCst);
+        clock.advance(Duration::from_secs(5));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !backend.adapter_collection_entered.load(Ordering::SeqCst) {
+            assert!(
+                Instant::now() < deadline,
+                "adapter collection did not reach its controlled barrier"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        for _ in 1..13 {
             clock.advance(Duration::from_secs(5));
             projected = dispatch_snapshot(&runtime, &id);
             assert_eq!(projected.gateway_probe.state, NetworkProbeState::Running);
         }
+        assert_eq!(projected.adapter_status, NetworkCollectionStatus::Stale);
+        assert_eq!(
+            projected.endpoint_status,
+            crate::commands::NetworkEndpointStatus::Stale
+        );
+        assert!(projected.adapter_age_ms.is_some_and(|age| age > 60_000));
+        assert!(projected.endpoint_age_ms.is_some_and(|age| age > 60_000));
         assert!(projected.gateway_probe.samples.is_empty());
         assert_eq!(projected.gateway_probe.successful_count, 0);
         assert_eq!(projected.gateway_probe.timeout_count, 0);
         assert_eq!(projected.gateway_probe.error_count, 0);
+        backend
+            .release_adapter_collection
+            .store(true, Ordering::SeqCst);
 
-        runtime
-            .dispatch(
-                "network.snapshot",
-                serde_json::json!({
-                    "sessionId": id,
-                    "action": {"kind": "stop_gateway"}
-                }),
-            )
-            .expect("dispatch probe stop");
+        let accepted_stop: NetworkSnapshotDto = serde_json::from_value(
+            runtime
+                .dispatch(
+                    "network.snapshot",
+                    serde_json::json!({
+                        "sessionId": id,
+                        "action": {"kind": "stop_gateway"}
+                    }),
+                )
+                .expect("dispatch probe stop"),
+        )
+        .expect("accepted probe stop DTO");
+        assert_eq!(
+            accepted_stop.gateway_probe.state,
+            NetworkProbeState::Stopping
+        );
         let stopped_probe = wait_until(Box::new(|snapshot| {
             snapshot.gateway_probe.state == NetworkProbeState::Stopped
         }));
@@ -1959,20 +2224,24 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_projects_live_probe_series_age_statistics_and_observation_time() {
+    fn snapshot_projects_probe_series_and_independent_source_freshness() {
         let start = Instant::now();
         let mut state = SessionState {
             status: NetworkCollectionStatus::Available,
             terminal_reason: None,
             adapters: empty_adapters(),
-            adapter_observed: true,
-            endpoints: empty_endpoints(),
+            adapter_observed_at: Some(start - Duration::from_secs(30)),
+            adapter_captured_at_ms: Some(39_500),
+            endpoints: EndpointSnapshot {
+                status: EndpointStatus::Observed,
+                ..empty_endpoints()
+            },
+            endpoint_observed_at: Some(start),
+            endpoint_captured_at_ms: Some(40_000),
             probes: [ProbeRuntime::new(start), ProbeRuntime::new(start)],
             pending_actions: VecDeque::new(),
             heartbeat_at: start,
             session_started: start,
-            last_observation: start,
-            captured_at_ms: 40_000,
             canceled: false,
             finished: false,
             sequence: 9,
@@ -2010,8 +2279,16 @@ mod tests {
             start + Duration::from_millis(1_250),
         );
         assert_eq!(projected.sequence, 9);
-        assert_eq!(projected.captured_at_ms, 40_000);
-        assert_eq!(projected.sample_age_ms, 1_250);
+        assert_eq!(projected.status, NetworkCollectionStatus::Stale);
+        assert_eq!(projected.adapter_status, NetworkCollectionStatus::Stale);
+        assert_eq!(projected.adapter_captured_at_ms, Some(39_500));
+        assert_eq!(projected.adapter_age_ms, Some(31_250));
+        assert_eq!(
+            projected.endpoint_status,
+            crate::commands::NetworkEndpointStatus::Observed
+        );
+        assert_eq!(projected.endpoint_captured_at_ms, Some(40_000));
+        assert_eq!(projected.endpoint_age_ms, Some(1_250));
         assert_eq!(projected.gateway_probe.state, NetworkProbeState::Running);
         assert_eq!(
             projected.gateway_probe.target_address.as_deref(),
@@ -2029,5 +2306,48 @@ mod tests {
         assert_eq!(projected.gateway_probe.timeout_count, 1);
         assert_eq!(projected.gateway_probe.samples[0].age_ms, 450);
         assert_eq!(projected.gateway_probe.samples[1].age_ms, 350);
+    }
+
+    #[test]
+    fn unobserved_sources_stay_distinct_from_successful_empty_sources() {
+        let start = Instant::now();
+        let state = SessionState {
+            status: NetworkCollectionStatus::Collecting,
+            terminal_reason: None,
+            adapters: empty_adapters(),
+            adapter_observed_at: None,
+            adapter_captured_at_ms: None,
+            endpoints: EndpointSnapshot {
+                status: EndpointStatus::Observed,
+                ..empty_endpoints()
+            },
+            endpoint_observed_at: Some(start),
+            endpoint_captured_at_ms: Some(41_000),
+            probes: [ProbeRuntime::new(start), ProbeRuntime::new(start)],
+            pending_actions: VecDeque::new(),
+            heartbeat_at: start,
+            session_started: start,
+            canceled: false,
+            finished: false,
+            sequence: 1,
+        };
+        let snapshot = project_snapshot(
+            &state,
+            "0123456789abcdef0123456789abcdef",
+            1,
+            start,
+            start + Duration::from_millis(200),
+        );
+
+        assert_eq!(snapshot.adapter_status, NetworkCollectionStatus::Idle);
+        assert_eq!(snapshot.adapter_captured_at_ms, None);
+        assert_eq!(snapshot.adapter_age_ms, None);
+        assert_eq!(
+            snapshot.endpoint_status,
+            crate::commands::NetworkEndpointStatus::Observed
+        );
+        assert_eq!(snapshot.endpoint_age_ms, Some(200));
+        assert_eq!(snapshot.tcp_connections.len(), 0);
+        assert_eq!(snapshot.udp_local_bindings.len(), 0);
     }
 }

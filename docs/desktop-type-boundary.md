@@ -90,7 +90,11 @@ generation and pending Resume bit. The generated bridge types remain the contrac
 Network Inspector uses the generated `network_start`, `network_snapshot`, and `network_stop`
 commands. Rust DTOs define adapter, endpoint, session, and probe actions; `cargo xtask bindings
 generate` derives the exact command name list from the IPC contract and emits the checked
-request/response DTO map.
+request/response DTO map. Adapter and endpoint status, last successful capture time, and age are
+projected independently from the native source clocks, so a fresh adapter sample cannot make an
+older endpoint sample look current. The UI formats those fields and chart summaries; Rust remains
+authoritative for collection, target and route validation, probe statistics, action admission,
+terminal status, and native session retirement.
 The standard Inspector presents only local endpoint observations and user-started bounded ICMP
 results; browser mocks do not qualify Windows collection behavior.
 

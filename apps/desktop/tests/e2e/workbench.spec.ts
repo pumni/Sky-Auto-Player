@@ -288,7 +288,7 @@ test('Chromium fallback emulation keeps compact Inspector interactions usable', 
   await page.keyboard.press('Tab');
   await expect(details.getByRole('button', { name: 'Close utility' })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(details.locator('[data-slot="tabs-content"][role="tabpanel"]')).toBeFocused();
+  await expect(details.getByRole('tabpanel', { name: 'Details' })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(details.getByRole('button', { name: 'Close utility' })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
@@ -580,7 +580,7 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
 
     await inspector.getByRole('tab', { name: 'Network' }).click();
     await expect(page.getByRole('region', { name: 'Utility: Network Inspector' })).toBeVisible();
-    await expect(page.getByText('Not started')).toBeVisible();
+    await expect(page.getByText('Ready')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open Playback Guide' })).toBeVisible();
     await expectInspectorGeometry(page, presentation);
     await page.mouse.move(0, 0);
@@ -632,6 +632,62 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       );
     }
   }
+});
+
+test('populated Network Inspector stays responsive and restores its scroll position', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 440, height: 640 });
+  await page.goto('/?mockNetworkInspector=populated');
+  await page.evaluate(() => window.localStorage.clear());
+  await page.reload();
+  await page.getByRole('button', { name: 'Open utility panel' }).click();
+  const inspector = page.locator('#utility-inspector');
+  await inspector.getByRole('tab', { name: 'Network' }).click();
+  const network = inspector.locator('[data-slot="network-inspector-view"]');
+  await network.getByRole('button', { name: 'Start inspection' }).click();
+  await expect(network.getByRole('status').first()).toHaveText('Inspection active');
+  await expect(
+    network.getByText('24 TCP entries · 12 UDP local binds · 1 process candidate'),
+  ).toBeVisible();
+
+  const details = network.locator('details');
+  await details.nth(0).locator('summary').click();
+  await details.nth(1).locator('summary').click();
+  await expect
+    .poll(() => network.evaluate((element) => element.scrollHeight > element.clientHeight))
+    .toBe(true);
+  const networkBounds = await network.boundingBox();
+  expect(networkBounds).not.toBeNull();
+  if (networkBounds) {
+    await page.mouse.move(
+      networkBounds.x + networkBounds.width / 2,
+      networkBounds.y + networkBounds.height / 2,
+    );
+    await page.mouse.wheel(0, 400);
+  }
+  await expect.poll(() => network.evaluate((element) => element.scrollTop)).toBeGreaterThan(100);
+  const originalScrollTop = await network.evaluate((element) => element.scrollTop);
+
+  await inspector.getByRole('tab', { name: 'Runtime' }).click();
+  await expect(inspector).toHaveAttribute('aria-label', 'Utility: Diagnostics');
+  await inspector.getByRole('tab', { name: 'Network' }).click();
+  await expect
+    .poll(() => network.evaluate((element) => element.scrollTop))
+    .toBeGreaterThanOrEqual(originalScrollTop - 1);
+
+  const horizontalOverflow = await network.evaluate(
+    (element) => element.scrollWidth - element.clientWidth,
+  );
+  expect(horizontalOverflow).toBeLessThanOrEqual(0);
+  await page.emulateMedia({ forcedColors: 'active' });
+  expect(
+    await network
+      .locator('svg[role="img"]')
+      .first()
+      .evaluate((chart) => getComputedStyle(chart).forcedColorAdjust),
+  ).toBe('auto');
+  await expectNoSeriousAccessibilityViolations(page);
 });
 
 test('Playback Guide returns focus to its titlebar opener and keeps Escape within the dialog', async ({

@@ -35,6 +35,7 @@ pub enum NetworkEndpointStatus {
     Unverified,
     PermissionDenied,
     Unavailable,
+    Stale,
     Error,
 }
 
@@ -43,7 +44,9 @@ pub enum NetworkEndpointStatus {
 #[serde(rename_all = "snake_case")]
 pub enum NetworkProbeState {
     Idle,
+    Starting,
     Running,
+    Stopping,
     Stopped,
     Unavailable,
     Error,
@@ -214,15 +217,18 @@ pub struct NetworkSnapshotDto {
     pub session_id: String,
     pub generation: u64,
     pub sequence: u64,
-    pub captured_at_ms: u64,
-    pub sample_age_ms: u64,
     pub status: NetworkCollectionStatus,
+    pub terminal_reason: Option<String>,
     pub adapter_status: NetworkCollectionStatus,
     pub adapter_reason: Option<String>,
+    pub adapter_captured_at_ms: Option<u64>,
+    pub adapter_age_ms: Option<u64>,
     pub adapters_truncated: bool,
     pub adapters: Vec<NetworkAdapterDto>,
     pub endpoint_status: NetworkEndpointStatus,
     pub endpoint_reason: Option<String>,
+    pub endpoint_captured_at_ms: Option<u64>,
+    pub endpoint_age_ms: Option<u64>,
     pub endpoints_truncated: bool,
     pub sky_processes: Vec<NetworkProcessDto>,
     pub tcp_connections: Vec<NetworkTcpDto>,

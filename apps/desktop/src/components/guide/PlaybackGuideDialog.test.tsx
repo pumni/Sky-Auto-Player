@@ -18,16 +18,17 @@ describe('PlaybackGuideDialog', () => {
     expect(screen.getByText(/Timing Margin: 0 ms/)).toBeInTheDocument();
     expect(openUrlMock).not.toHaveBeenCalled();
 
-    const links = [
-      screen.getByRole('link', { name: /Official Steam system requirements/ }),
-      screen.getByRole('link', { name: /FAST.com/ }),
-      screen.getByRole('link', { name: /Cloudflare Speed Test/ }),
-      screen.getByRole('link', { name: /Waveform Bufferbloat Test/ }),
+    const actions = [
+      screen.getByRole('button', { name: /Official Steam system requirements/ }),
+      screen.getByRole('button', { name: /FAST.com/ }),
+      screen.getByRole('button', { name: /Cloudflare Speed Test/ }),
+      screen.getByRole('button', { name: /Waveform Bufferbloat Test/ }),
     ];
-    expect(links).toHaveLength(4);
-    for (const link of links) {
-      expect(link).not.toHaveAttribute('href');
-      fireEvent.click(link);
+    expect(actions).toHaveLength(4);
+    for (const action of actions) {
+      expect(action).toHaveAttribute('type', 'button');
+      expect(action).not.toHaveAttribute('href');
+      fireEvent.click(action);
     }
     await vi.waitFor(() => {
       expect(openUrlMock.mock.calls).toEqual([
@@ -39,28 +40,44 @@ describe('PlaybackGuideDialog', () => {
     });
   });
 
-  it('activates focused links with Enter and Space without creating WebView destinations', async () => {
+  it('uses native buttons without adding a WebView destination or custom link keyboard emulation', async () => {
     render(<PlaybackGuideDialog open onOpenChange={() => undefined} />);
-    const link = screen.getByRole('link', { name: /Official Steam system requirements/ });
-    const middleClick = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true });
-    fireEvent(link, middleClick);
-    expect(middleClick.defaultPrevented).toBe(true);
-    fireEvent.contextMenu(link);
-    expect(openUrlMock).not.toHaveBeenCalled();
-
-    link.focus();
-    fireEvent.keyDown(link, { key: 'Enter' });
+    const action = screen.getByRole('button', { name: /Official Steam system requirements/ });
+    expect(action).toHaveAttribute('type', 'button');
+    expect(action).not.toHaveAttribute('href');
+    action.focus();
+    expect(action).toHaveFocus();
+    fireEvent.click(action);
     await vi.waitFor(() => expect(openUrlMock).toHaveBeenCalledWith(EXTERNAL_URLS.steam));
     openUrlMock.mockClear();
-    fireEvent.keyDown(link, { key: ' ' });
-    await vi.waitFor(() => expect(openUrlMock).toHaveBeenCalledWith(EXTERNAL_URLS.steam));
+
+    fireEvent.contextMenu(action);
+    expect(openUrlMock).not.toHaveBeenCalled();
   });
 
   it('reports opener failures while keeping the guide readable', async () => {
     openUrlMock.mockRejectedValueOnce(new Error('blocked'));
     render(<PlaybackGuideDialog open onOpenChange={() => undefined} />);
-    fireEvent.click(screen.getByRole('link', { name: /FAST.com/ }));
-    expect(await screen.findByRole('status')).toHaveTextContent(EXTERNAL_URLS.fast);
+    fireEvent.click(screen.getByRole('button', { name: /FAST.com/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(EXTERNAL_URLS.fast);
+    expect(screen.getByRole('button', { name: /FAST.com/ })).toHaveAttribute('aria-describedby');
     expect(screen.getByRole('heading', { name: 'Playback Guide' })).toBeInTheDocument();
+  });
+
+  it('fences a late opener failure after the guide closes and reopens', async () => {
+    let rejectOpen!: (error: Error) => void;
+    openUrlMock.mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        rejectOpen = reject;
+      }),
+    );
+    const onOpenChange = vi.fn();
+    const view = render(<PlaybackGuideDialog open onOpenChange={onOpenChange} />);
+    fireEvent.click(screen.getByRole('button', { name: /FAST.com/ }));
+    view.rerender(<PlaybackGuideDialog open={false} onOpenChange={onOpenChange} />);
+    view.rerender(<PlaybackGuideDialog open onOpenChange={onOpenChange} />);
+    rejectOpen(new Error('late failure'));
+    await Promise.resolve();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

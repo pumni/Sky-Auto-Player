@@ -117,7 +117,7 @@ function startFrameObservation(
   frames: Promise<FrameSample[]>;
   waitForAction: () => Promise<FrameObservationResult>;
 } {
-  const token = Date.now() + '-' + Math.random();
+  const token = `${Date.now()}-${Math.random()}`;
   const observation = page.evaluate(
     ({
       ms,

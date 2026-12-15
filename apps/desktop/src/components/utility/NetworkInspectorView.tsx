@@ -1,63 +1,98 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { DesktopBridge, NetworkProbeDto, NetworkSnapshot } from '../../bridge/DesktopBridge';
+import { useEffect, useReducer, useSyncExternalStore } from 'react';
+import type { NetworkProbeDto, NetworkSnapshot } from '../../bridge/DesktopBridge';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { NetworkInspectorSession } from './NetworkInspectorSession';
+import type { NetworkInspectorSession } from './NetworkInspectorSession';
 
 interface NetworkInspectorViewProps {
-  bridge: DesktopBridge;
+  session: NetworkInspectorSession;
   onGuideOpen?: () => void;
   active: boolean;
 }
 
-const STATUS_LABELS: Record<NetworkSnapshot['status'], string> = {
-  idle: 'Idle',
-  collecting: 'Starting',
-  available: 'Collecting local network information',
-  unavailable: 'Unavailable',
-  permission_denied: 'Permission denied',
-  stale: 'Stale',
-  error: 'Error',
-  stopped: 'Stopped',
+interface InspectorForm {
+  sessionId: string | null;
+  generation: number | null;
+  adapterId: string;
+  adapterIdentity: string;
+  gatewayAddress: string;
+  externalAddress: string;
+  authorizationKey: string | null;
+}
+
+type FormAction =
+  | { type: 'adapter'; snapshot: NetworkSnapshot; adapterId: string; adapterIdentity: string }
+  | { type: 'gateway'; snapshot: NetworkSnapshot; adapterIdentity: string; address: string }
+  | { type: 'external'; snapshot: NetworkSnapshot; adapterIdentity: string; address: string }
+  | { type: 'authorize'; key: string | null };
+
+const EMPTY_FORM: InspectorForm = {
+  sessionId: null,
+  generation: null,
+  adapterId: '',
+  adapterIdentity: '',
+  gatewayAddress: '',
+  externalAddress: '',
+  authorizationKey: null,
 };
 
-export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkInspectorViewProps) {
-  const session = useMemo(() => new NetworkInspectorSession(bridge), [bridge]);
-  const [sessionState, setSessionState] = useState(session.getState());
-  const [adapterId, setAdapterId] = useState('');
-  const [gatewayAddress, setGatewayAddress] = useState('');
-  const [externalAddress, setExternalAddress] = useState('');
-  const [authorized, setAuthorized] = useState(false);
-  const adapterIdRef = useRef(adapterId);
-  const sessionId = sessionState.sessionId;
-  const snapshot = sessionState.snapshot;
-  const busy = sessionState.busy;
-  const error = sessionState.error;
+function formReducer(state: InspectorForm, action: FormAction): InspectorForm {
+  switch (action.type) {
+    case 'adapter':
+      return {
+        sessionId: action.snapshot.sessionId,
+        generation: action.snapshot.generation,
+        adapterId: action.adapterId,
+        adapterIdentity: action.adapterIdentity,
+        gatewayAddress: '',
+        externalAddress: '',
+        authorizationKey: null,
+      };
+    case 'gateway':
+      return {
+        ...state,
+        sessionId: action.snapshot.sessionId,
+        generation: action.snapshot.generation,
+        adapterIdentity: action.adapterIdentity,
+        gatewayAddress: action.address,
+        externalAddress: '',
+        authorizationKey: null,
+      };
+    case 'external':
+      return {
+        ...state,
+        sessionId: action.snapshot.sessionId,
+        generation: action.snapshot.generation,
+        adapterIdentity: action.adapterIdentity,
+        externalAddress: action.address,
+        authorizationKey: null,
+      };
+    case 'authorize':
+      return { ...state, authorizationKey: action.key };
+  }
+}
 
-  useEffect(() => {
-    let previousSessionId = session.getState().sessionId;
-    let previousAdapterIdentity: string | null = null;
-    return session.attach((state) => {
-      if (previousSessionId !== state.sessionId) {
-        previousSessionId = state.sessionId;
-        previousAdapterIdentity = null;
-        adapterIdRef.current = '';
-        setAdapterId('');
-        setGatewayAddress('');
-        setExternalAddress('');
-        setAuthorized(false);
-      }
-      const identity = selectedAdapterIdentity(state.snapshot, adapterIdRef.current);
-      if (previousAdapterIdentity !== null && previousAdapterIdentity !== identity) {
-        setGatewayAddress('');
-        setExternalAddress('');
-        setAuthorized(false);
-      }
-      previousAdapterIdentity = identity;
-      setSessionState(state);
-    });
-  }, [session]);
+export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkInspectorViewProps) {
+  const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
+  const [form, dispatch] = useReducer(formReducer, EMPTY_FORM);
+  const snapshot = state.snapshot;
+  const formBelongsToSnapshot =
+    snapshot !== null &&
+    form.sessionId === snapshot.sessionId &&
+    form.generation === snapshot.generation;
+  const adapterId = formBelongsToSnapshot ? form.adapterId : '';
+  const selectedAdapter = snapshot?.adapters.find((adapter) => adapter.id === adapterId);
+  const selectedAdapterIdentity = selectedAdapter ? adapterIdentity(selectedAdapter) : '';
+  const formBelongsToAdapter =
+    formBelongsToSnapshot && form.adapterIdentity === selectedAdapterIdentity;
+  const gatewayAddress = formBelongsToAdapter ? form.gatewayAddress : '';
+  const externalAddress = formBelongsToAdapter ? form.externalAddress : '';
+  const authorizationKey =
+    snapshot && selectedAdapter
+      ? consentKey(snapshot, selectedAdapterIdentity, externalAddress)
+      : null;
+  const authorized = authorizationKey !== null && form.authorizationKey === authorizationKey;
 
   useEffect(() => {
     const updateAvailability = () => {
@@ -65,142 +100,193 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
     };
     updateAvailability();
     document.addEventListener('visibilitychange', updateAvailability);
-    const onPageHide = () => void session.stop(false);
-    window.addEventListener('pagehide', onPageHide);
     return () => {
       document.removeEventListener('visibilitychange', updateAvailability);
-      window.removeEventListener('pagehide', onPageHide);
       session.setAvailable(false);
     };
   }, [active, session]);
 
   useEffect(() => {
-    if (!active || document.visibilityState !== 'visible' || !sessionId) return undefined;
+    if (
+      !active ||
+      document.visibilityState !== 'visible' ||
+      state.phase !== 'running' ||
+      !state.sessionId
+    ) {
+      return undefined;
+    }
     const timer = window.setInterval(() => session.poll(), 1_000);
     return () => window.clearInterval(timer);
-  }, [active, session, sessionId]);
+  }, [active, session, state.phase, state.sessionId]);
 
-  const chooseAdapter = (value: string | null) => {
-    if (snapshot?.gatewayProbe.state === 'running') {
-      session.action({ kind: 'stop_gateway' });
-    }
-    if (snapshot?.externalProbe.state === 'running') {
-      session.action({ kind: 'stop_external' });
-    }
-    adapterIdRef.current = value ?? '';
-    setAdapterId(value ?? '');
-    setGatewayAddress('');
-    setExternalAddress('');
-    setAuthorized(false);
-  };
-
-  const selectedAdapter = snapshot?.adapters.find((adapter) => adapter.id === adapterId);
-  const status = snapshot ? STATUS_LABELS[snapshot.status] : 'Not started';
+  const inspectionLabel = phaseLabel(state.phase, snapshot);
+  const stopAvailable =
+    state.phase === 'starting' ||
+    state.phase === 'running' ||
+    state.phase === 'retiring' ||
+    state.phase === 'retirement_failed';
 
   return (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-3 pb-4 pt-3 text-xs text-text-secondary"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-4 pt-3 text-xs text-text-secondary"
       data-slot="network-inspector-view"
       aria-labelledby="network-inspector-title"
     >
       <h3 id="network-inspector-title" className="sr-only">
         Network Inspector
       </h3>
+
       <section
-        className="grid gap-2 border-b border-border pb-3"
-        aria-labelledby="network-session-title"
+        className="grid min-w-0 gap-2 border-b border-border pb-3"
+        aria-labelledby="network-connection-title"
       >
-        <div className="flex items-center justify-between gap-2">
-          <h4 id="network-session-title" className="m-0 text-sm font-semibold text-foreground">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <h4 id="network-connection-title" className="m-0 text-sm font-semibold text-foreground">
             Connection
           </h4>
-          <span className="rounded-full border border-border px-2 py-0.5 text-[11px]" role="status">
-            {status}
+          <span
+            className="max-w-[60%] rounded-full border border-border px-2 py-0.5 text-right text-[11px] text-foreground"
+            role="status"
+          >
+            {inspectionLabel}
           </span>
         </div>
         <p className="m-0 leading-5">
-          Local adapter and Sky endpoint observations start only when requested. No game payloads or
-          process memory are read.
+          Adapter and endpoint details are observed locally when inspection is active. Game payloads
+          and process memory are not read.
         </p>
-        {sessionId || busy ? (
-          <Button variant="outline" size="sm" onClick={() => void session.stop(true)}>
-            {sessionId ? 'Stop inspection' : 'Cancel inspection start'}
-          </Button>
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy || !active}
-            onClick={() => session.start()}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {stopAvailable ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={state.phase === 'retiring'}
+              onClick={() => void session.stop()}
+            >
+              {state.phase === 'starting' ? 'Cancel inspection start' : 'Stop inspection'}
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!active || state.phase === 'disposed'}
+              onClick={() => session.start()}
+            >
+              Start inspection
+            </Button>
+          )}
+          {selectedAdapter ? (
+            <span className="min-w-0 break-words text-foreground">
+              Selected adapter: {selectedAdapter.name} · {interfaceStatus(selectedAdapter.status)}
+            </span>
+          ) : (
+            <span>Choose an adapter in Quality to select a route.</span>
+          )}
+        </div>
+        {state.error && (
+          <p
+            className="m-0 break-words rounded-control border border-destructive/50 p-2 text-danger"
+            role="alert"
           >
-            Start inspection
-          </Button>
-        )}
-        {snapshot && (
-          <p className="m-0 text-[11px] text-text-tertiary">
-            Sample age {formatAge(snapshot.sampleAgeMs)} · observed{' '}
-            {formatClock(snapshot.capturedAtMs)}
+            {state.error}
           </p>
         )}
-        {error && (
-          <p className="m-0 break-words text-danger" role="alert">
-            {error}
+        {snapshot?.terminalReason && (
+          <p className="m-0 break-words" role="status">
+            Native inspection ended: {snapshot.terminalReason}
           </p>
         )}
-        {snapshot?.adapterReason && <p className="m-0 break-words">{snapshot.adapterReason}</p>}
-        {snapshot && snapshot.adapters.length === 0 && (
-          <p className="m-0">No adapter data is available for this session.</p>
-        )}
-        {snapshot?.adapters.map((adapter) => (
-          <div
-            key={adapter.id}
-            className="grid gap-1 rounded-control border border-border bg-background p-2"
-          >
-            <p className="m-0 break-words font-medium text-foreground">
-              {adapter.name} ·{' '}
-              {adapter.status === 'up' ? 'Up' : adapter.status === 'down' ? 'Down' : 'Unknown'}
-              {adapter.linkSpeedBps !== null && adapter.linkSpeedBps !== undefined
-                ? ` · ${formatLinkSpeed(adapter.linkSpeedBps)}`
-                : ''}
-            </p>
-            <p className="m-0 break-words">
-              Addresses: {adapter.addresses.map((item) => item.address).join(', ') || 'Unknown'}
-            </p>
-            <p className="m-0 break-words">
-              Configured gateways:{' '}
-              {adapter.gateways.map((item) => item.address).join(', ') || 'None observed'}
-            </p>
-            <p className="m-0 break-words">
-              Active default route gateways:{' '}
-              {adapter.defaultGateways.map((item) => item.address).join(', ') || 'None resolved'}
-            </p>
+        <SourceFreshness
+          title="Adapter observations"
+          status={snapshot?.adapterStatus ?? 'idle'}
+          capturedAtMs={snapshot?.adapterCapturedAtMs ?? null}
+          ageMs={snapshot?.adapterAgeMs ?? null}
+          reason={snapshot?.adapterReason ?? null}
+          historical={
+            state.phase === 'idle' || state.phase === 'terminal' || state.phase === 'disposed'
+          }
+        />
+        <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
+          <summary className="cursor-pointer py-1 font-medium text-foreground">
+            Adapter and route details
+            {snapshot
+              ? ` · ${snapshot.adapters.length} adapter${snapshot.adapters.length === 1 ? '' : 's'}`
+              : ''}
+          </summary>
+          <div className="grid min-w-0 gap-2 py-2">
+            {snapshot?.adapters.length ? (
+              snapshot.adapters.map((adapter) => (
+                <div
+                  key={adapter.id}
+                  className="grid min-w-0 gap-1 rounded-control border border-border bg-background p-2"
+                >
+                  <p className="m-0 break-words font-medium text-foreground">
+                    {adapter.name} · {interfaceStatus(adapter.status)}
+                    {adapter.linkSpeedBps == null
+                      ? ''
+                      : ` · ${formatLinkSpeed(adapter.linkSpeedBps)}`}
+                  </p>
+                  <AddressList
+                    title="Addresses"
+                    addresses={adapter.addresses.map((item) => item.address)}
+                    empty="None observed"
+                  />
+                  <AddressList
+                    title="Configured gateways"
+                    addresses={adapter.gateways.map((item) => item.address)}
+                    empty="None observed"
+                  />
+                  <AddressList
+                    title="Active default route gateways"
+                    addresses={adapter.defaultGateways.map((item) => item.address)}
+                    empty="None resolved"
+                  />
+                </div>
+              ))
+            ) : snapshot?.adapterStatus === 'available' ? (
+              <p className="m-0">Adapter collection succeeded and returned no adapters.</p>
+            ) : (
+              <p className="m-0">Adapter details have not been observed yet.</p>
+            )}
+            {snapshot?.adaptersTruncated && (
+              <p className="m-0">Adapter list reached its safety limit.</p>
+            )}
           </div>
-        ))}
-        {snapshot?.adaptersTruncated && (
-          <p className="m-0">Adapter list was truncated at the safety limit.</p>
-        )}
+        </details>
       </section>
 
       <section
-        className="grid gap-2 border-b border-border py-3"
+        className="grid min-w-0 gap-2 border-b border-border pb-3"
         aria-labelledby="network-quality-title"
       >
         <h4 id="network-quality-title" className="m-0 text-sm font-semibold text-foreground">
           Quality
         </h4>
         <p className="m-0 leading-5">
-          ICMP probes are user-started. Results describe only these targets and do not measure Sky
+          Probes are user started. Results describe only the selected target and do not measure Sky
           music transport.
         </p>
-        <label className="grid gap-1">
-          <span>Choose a network adapter</span>
+        <label className="grid min-w-0 gap-1" htmlFor="network-adapter">
+          <span>Network adapter</span>
           <Select
             value={adapterId || null}
             onValueChange={(value) => {
-              chooseAdapter(value);
+              if (!snapshot) return;
+              const nextAdapterId = value ?? '';
+              if (snapshot.gatewayProbe.state !== 'stopped')
+                session.action({ kind: 'stop_gateway' });
+              if (snapshot.externalProbe.state !== 'stopped')
+                session.action({ kind: 'stop_external' });
+              const next = snapshot.adapters.find((adapter) => adapter.id === nextAdapterId);
+              dispatch({
+                type: 'adapter',
+                snapshot,
+                adapterId: nextAdapterId,
+                adapterIdentity: next ? adapterIdentity(next) : '',
+              });
             }}
           >
-            <SelectTrigger aria-label="Choose a network adapter" disabled={!sessionId || busy}>
+            <SelectTrigger id="network-adapter" disabled={!snapshot || state.phase !== 'running'}>
               <SelectValue>
                 {(value: string | null) =>
                   snapshot?.adapters.find((adapter) => adapter.id === value)?.name ??
@@ -211,127 +297,136 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
             <SelectContent>
               {snapshot?.adapters.map((adapter) => (
                 <SelectItem key={adapter.id} value={adapter.id}>
-                  {adapter.name} · {adapter.status}
+                  {adapter.name} · {interfaceStatus(adapter.status)}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </label>
-        <label className="grid gap-1">
-          <span>Choose an active default route gateway</span>
+        <label className="grid min-w-0 gap-1" htmlFor="network-gateway">
+          <span>Active default route gateway</span>
           <Select
             value={gatewayAddress || null}
             onValueChange={(value) => {
-              const next = value ?? '';
+              if (!snapshot || !selectedAdapter) return;
+              const nextAddress = value ?? '';
               if (
-                snapshot?.gatewayProbe.state === 'running' &&
-                next !== snapshot.gatewayProbe.targetAddress
+                snapshot.gatewayProbe.state !== 'stopped' &&
+                nextAddress !== snapshot.gatewayProbe.targetAddress
               ) {
                 session.action({ kind: 'stop_gateway' });
               }
-              setGatewayAddress(next);
+              dispatch({
+                type: 'gateway',
+                snapshot,
+                adapterIdentity: selectedAdapterIdentity,
+                address: nextAddress,
+              });
             }}
           >
             <SelectTrigger
-              aria-label="Choose an active default route gateway"
-              disabled={!sessionId || !selectedAdapter || busy}
+              id="network-gateway"
+              disabled={!selectedAdapter || state.phase !== 'running'}
             >
               <SelectValue>{(value: string | null) => value ?? 'Select a gateway'}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {selectedAdapter?.defaultGateways.map((gateway) => (
                 <SelectItem key={gateway.address} value={gateway.address}>
-                  {gateway.address}
+                  {formatAddress(gateway.address)}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </label>
-        {snapshot?.gatewayProbe.state === 'running' ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => session.action({ kind: 'stop_gateway' })}
-          >
-            Stop gateway probe
-          </Button>
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!sessionId || !adapterId || !gatewayAddress || busy}
-            onClick={() =>
-              session.action({ kind: 'start_gateway', adapterId, targetAddress: gatewayAddress })
+        <ProbeControls
+          title="Gateway probe"
+          probe={snapshot?.gatewayProbe}
+          pending={state.gatewayAction}
+          canStart={Boolean(
+            snapshot && selectedAdapter && gatewayAddress && state.phase === 'running',
+          )}
+          onStart={() => {
+            if (selectedAdapter && gatewayAddress) {
+              session.action({ kind: 'start_gateway', adapterId, targetAddress: gatewayAddress });
             }
-          >
-            Start gateway probe
-          </Button>
-        )}
-        <ProbeSummary title="Gateway probe" probe={snapshot?.gatewayProbe} />
+          }}
+          onStop={() => session.action({ kind: 'stop_gateway' })}
+        />
 
-        <label className="grid gap-1" htmlFor="network-external-target">
+        <label className="grid min-w-0 gap-1" htmlFor="network-external-target">
           <span>Optional diagnostic target (literal IP only)</span>
           <Input
             id="network-external-target"
             value={externalAddress}
             onChange={(event) => {
+              if (!snapshot || !selectedAdapter) return;
               const value = event.currentTarget.value;
               if (
-                snapshot?.externalProbe.state === 'running' &&
+                snapshot.externalProbe.state !== 'stopped' &&
                 value !== snapshot.externalProbe.targetAddress
               ) {
                 session.action({ kind: 'stop_external' });
               }
-              setExternalAddress(value);
-              setAuthorized(false);
+              dispatch({
+                type: 'external',
+                snapshot,
+                adapterIdentity: selectedAdapterIdentity,
+                address: value,
+              });
             }}
             autoComplete="off"
             spellCheck={false}
-            inputMode="decimal"
+            inputMode="text"
             maxLength={45}
-            placeholder=""
-            disabled={!sessionId || busy}
+            placeholder="IPv4 or IPv6 address"
+            disabled={!selectedAdapter || state.phase !== 'running'}
           />
         </label>
-        <label className="flex items-start gap-2 leading-5">
+        <div className="flex min-w-0 items-start gap-2 leading-5">
           <input
-            className="mt-1 accent-current"
+            id="network-probe-authorization"
+            className="mt-1 size-4 shrink-0 accent-current"
             type="checkbox"
             checked={authorized}
-            onChange={(event) => setAuthorized(event.currentTarget.checked)}
-            disabled={!sessionId || busy}
+            onChange={(event) =>
+              dispatch({
+                type: 'authorize',
+                key: event.currentTarget.checked ? authorizationKey : null,
+              })
+            }
+            disabled={!selectedAdapter || !externalAddress || state.phase !== 'running'}
           />
-          <span>I confirm I’m authorized to probe this IP.</span>
-        </label>
-        {snapshot?.externalProbe.state === 'running' ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => session.action({ kind: 'stop_external' })}
-          >
-            Stop diagnostic probe
-          </Button>
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!sessionId || !adapterId || !externalAddress || !authorized || busy}
-            onClick={() =>
+          <label htmlFor="network-probe-authorization" className="min-w-0 cursor-pointer">
+            I confirm I’m authorized to probe this exact IP from this adapter for this session.
+          </label>
+        </div>
+        <ProbeControls
+          title="Diagnostic probe"
+          probe={snapshot?.externalProbe}
+          pending={state.externalAction}
+          canStart={Boolean(
+            snapshot &&
+              selectedAdapter &&
+              externalAddress &&
+              authorized &&
+              state.phase === 'running',
+          )}
+          onStart={() => {
+            if (selectedAdapter && externalAddress && authorized) {
               session.action({
                 kind: 'start_external',
                 adapterId,
                 targetAddress: externalAddress,
                 authorized,
-              })
+              });
             }
-          >
-            Start diagnostic probe
-          </Button>
-        )}
-        <ProbeSummary title="Diagnostic probe" probe={snapshot?.externalProbe} />
+          }}
+          onStop={() => session.action({ kind: 'stop_external' })}
+        />
         <p className="m-0 text-[11px] leading-5 text-text-tertiary">
-          Timeout rate counts replies and timeouts only. API errors, unreachable responses and
-          canceled attempts are excluded. P95 − P50 is an RTT spread, not protocol jitter. Quantiles
+          Timeout rate counts replies and timeouts only. API errors, unreachable responses, and
+          canceled attempts are excluded. P95 − P50 is RTT spread, not protocol jitter. Quantiles
           need 5 replies; timeout rate needs 5 eligible attempts.
         </p>
         {onGuideOpen && (
@@ -346,95 +441,164 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
         )}
       </section>
 
-      <section className="grid gap-2 pt-3" aria-labelledby="network-sky-title">
-        <h4 id="network-sky-title" className="m-0 text-sm font-semibold text-foreground">
-          Sky connection
-        </h4>
+      <section className="grid min-w-0 gap-2" aria-labelledby="network-sky-title">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <h4 id="network-sky-title" className="m-0 text-sm font-semibold text-foreground">
+            Sky connection
+          </h4>
+          <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-foreground">
+            {endpointStatus(snapshot?.endpointStatus ?? 'not_observed')}
+          </span>
+        </div>
         <p className="m-0 leading-5">
-          Game transport RTT and loss are unavailable. UDP entries below are local binds, not remote
-          peers. Endpoint roles are unknown.
+          Game transport RTT and loss are unavailable. UDP entries are local binds, not remote
+          peers; endpoint roles are unknown.
         </p>
-        {snapshot?.endpointReason && <p className="m-0 break-words">{snapshot.endpointReason}</p>}
-        {snapshot?.endpointStatus === 'ambiguous' || snapshot?.endpointStatus === 'unverified' ? (
-          <p className="m-0">
-            Process identity is ambiguous or unverified, so endpoints are not attributed.
-          </p>
-        ) : snapshot &&
-          snapshot.tcpConnections.length === 0 &&
-          snapshot.udpLocalBindings.length === 0 ? (
-          <p className="m-0">
-            No TCP connections or UDP local binds were attributed in this sample.
-          </p>
-        ) : null}
-        {snapshot?.skyProcesses.map((process) => (
-          <p className="m-0" key={`${process.pid}-${process.executableName}`}>
-            {process.executableName} process candidate · PID {process.pid}
-          </p>
-        ))}
-        {snapshot?.tcpConnections.map((connection) => (
-          <div
-            className="grid gap-1 rounded-control border border-border bg-background p-2"
-            key={`${connection.processPid}-${connection.localAddress}:${connection.localPort}-${connection.remoteAddress ?? 'unknown'}:${connection.remotePort ?? 'unknown'}-${connection.state}`}
-          >
-            <p className="m-0 font-medium text-foreground">TCP · {connection.state}</p>
-            <p className="m-0 break-all">
-              Local {connection.localAddress}:{connection.localPort}
-            </p>
-            <p className="m-0 break-all">
-              Remote {connection.remoteAddress ?? 'Unknown'}
-              {connection.remotePort === null ? '' : `:${connection.remotePort}`}
-            </p>
+        <SourceFreshness
+          title="Endpoint observations"
+          status={snapshot?.endpointStatus ?? 'not_observed'}
+          capturedAtMs={snapshot?.endpointCapturedAtMs ?? null}
+          ageMs={snapshot?.endpointAgeMs ?? null}
+          reason={snapshot?.endpointReason ?? null}
+          historical={
+            state.phase === 'idle' || state.phase === 'terminal' || state.phase === 'disposed'
+          }
+        />
+        <p className="m-0">
+          {snapshot?.tcpConnections.length ?? 0} TCP entries ·{' '}
+          {snapshot?.udpLocalBindings.length ?? 0} UDP local binds
+          {snapshot?.skyProcesses.length
+            ? ` · ${snapshot.skyProcesses.length} process candidate${snapshot.skyProcesses.length === 1 ? '' : 's'}`
+            : ''}
+        </p>
+        <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
+          <summary className="cursor-pointer py-1 font-medium text-foreground">
+            Endpoint details · {endpointSummary(snapshot)}
+          </summary>
+          <div className="grid min-w-0 gap-2 py-2">
+            {snapshot?.endpointStatus === 'ambiguous' ||
+            snapshot?.endpointStatus === 'unverified' ? (
+              <p className="m-0">
+                Process identity is ambiguous or unverified, so endpoints are not attributed.
+              </p>
+            ) : snapshot?.endpointStatus === 'not_observed' ? (
+              <p className="m-0">Endpoint collection has not completed for this session.</p>
+            ) : snapshot &&
+              snapshot.tcpConnections.length === 0 &&
+              snapshot.udpLocalBindings.length === 0 ? (
+              <p className="m-0">
+                Collection returned no attributed TCP connections or UDP local binds.
+              </p>
+            ) : null}
+            {snapshot?.skyProcesses.map((process) => (
+              <p className="m-0 break-words" key={`${process.pid}-${process.executableName}`}>
+                {process.executableName} process candidate · PID {process.pid}
+              </p>
+            ))}
+            {snapshot?.tcpConnections.map((connection) => (
+              <div
+                className="grid min-w-0 gap-1 rounded-control border border-border bg-background p-2"
+                key={`${connection.processPid}-${connection.localAddress}:${connection.localPort}-${connection.remoteAddress ?? 'unknown'}:${connection.remotePort ?? 'unknown'}-${connection.state}`}
+              >
+                <p className="m-0 break-words font-medium text-foreground">
+                  TCP · {connection.state}
+                </p>
+                <AddressLine
+                  label="Local"
+                  address={connection.localAddress}
+                  port={connection.localPort}
+                />
+                <AddressLine
+                  label="Remote"
+                  address={connection.remoteAddress}
+                  port={connection.remotePort}
+                />
+              </div>
+            ))}
+            {snapshot?.udpLocalBindings.map((binding) => (
+              <p
+                className="m-0 min-w-0 break-words rounded-control border border-border bg-background p-2"
+                key={`${binding.processPid}-${binding.localAddress}:${binding.localPort}`}
+              >
+                UDP local bind · {formatEndpoint(binding.localAddress, binding.localPort)} · PID{' '}
+                {binding.processPid}
+              </p>
+            ))}
+            {snapshot?.endpointsTruncated && <p className="m-0">Endpoint list reached 128 rows.</p>}
           </div>
-        ))}
-        {snapshot?.udpLocalBindings.map((binding) => (
-          <div
-            className="rounded-control border border-border bg-background p-2"
-            key={`${binding.processPid}-${binding.localAddress}:${binding.localPort}`}
-          >
-            UDP local bind · {binding.localAddress}:{binding.localPort} · PID {binding.processPid}
-          </div>
-        ))}
-        {snapshot?.endpointsTruncated && (
-          <p className="m-0">Endpoint list was truncated at 128 rows.</p>
-        )}
+        </details>
       </section>
     </div>
   );
 }
 
-function ProbeSummary({ title, probe }: { title: string; probe: NetworkProbeDto | undefined }) {
+function ProbeControls({
+  title,
+  probe,
+  pending,
+  canStart,
+  onStart,
+  onStop,
+}: {
+  title: string;
+  probe: NetworkProbeDto | undefined;
+  pending: { intent: 'start' | 'stop'; requestId: number } | null;
+  canStart: boolean;
+  onStart: () => void;
+  onStop: () => void;
+}) {
   if (!probe) return null;
+  const active =
+    probe.state === 'starting' || probe.state === 'running' || probe.state === 'stopping';
+  const busy = pending !== null || probe.state === 'starting' || probe.state === 'stopping';
   return (
     <div
-      className="grid gap-1 rounded-control border border-border bg-background p-2"
+      className="grid min-w-0 gap-2 rounded-control border border-border bg-background p-2"
       aria-label={title}
     >
-      <p className="m-0 font-medium text-foreground">
-        {title} · {probe.state}
-      </p>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <p className="m-0 min-w-0 break-words font-medium text-foreground">
+          {title} · {probeStatus(probe.state, pending?.intent ?? null)}
+        </p>
+        {active ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={probe.state === 'stopping' || pending?.intent === 'stop'}
+            onClick={onStop}
+          >
+            Stop
+          </Button>
+        ) : (
+          <Button variant="outline" size="sm" disabled={!canStart || busy} onClick={onStart}>
+            Start
+          </Button>
+        )}
+      </div>
       {probe.targetAddress && (
-        <p className="m-0 break-all">
-          Target {probe.targetAddress} · source {probe.sourceAddress ?? 'route not resolved'}
+        <p className="m-0 min-w-0 break-words">
+          Target {formatAddress(probe.targetAddress)} · source{' '}
+          {probe.sourceAddress ? formatAddress(probe.sourceAddress) : 'route not resolved'}
         </p>
       )}
       {probe.routeGatewayAddress && (
-        <p className="m-0 break-all">
-          Observed destination route gateway {probe.routeGatewayAddress}
+        <p className="m-0 min-w-0 break-words">
+          Observed route gateway {formatAddress(probe.routeGatewayAddress)}
         </p>
       )}
-      {probe.reason && <p className="m-0 break-words">{probe.reason}</p>}
+      {probe.reason && <p className="m-0 min-w-0 break-words">{probe.reason}</p>}
       <p className="m-0">
         {probe.latestSuccessMs === null
           ? 'Latest successful RTT unavailable'
           : `Latest successful RTT ${probe.latestSuccessMs.toFixed(2)} ms`}
         {probe.latestSuccessAtMs === null ? '' : ` · ${formatClock(probe.latestSuccessAtMs)}`}
       </p>
-      <p className="m-0">
+      <p className="m-0 leading-5">
         Replies {probe.successfulCount} · eligible {probe.eligibleAttemptCount} · timeouts{' '}
         {probe.timeoutCount} · unreachable {probe.unreachableCount} · errors {probe.errorCount} ·
         canceled {probe.canceledCount}
       </p>
-      <p className="m-0">
+      <p className="m-0 leading-5">
         P50 {formatMs(probe.p50Ms)} · P95 {formatMs(probe.p95Ms)} · P95 − P50{' '}
         {formatMs(probe.p95MinusP50Ms)} · timeout rate{' '}
         {probe.timeoutRatePercent === null
@@ -447,44 +611,66 @@ function ProbeSummary({ title, probe }: { title: string; probe: NetworkProbeDto 
 }
 
 function ProbeTimeline({ samples, title }: { samples: NetworkProbeDto['samples']; title: string }) {
-  const replies = samples.filter((sample) => sample.roundTripMs !== null);
+  const chronological = [...samples].sort((left, right) => right.ageMs - left.ageMs);
+  const replies = chronological.filter(
+    (sample) => sample.outcome === 'reply' && sample.roundTripMs !== null,
+  );
   const max = Math.max(10, ...replies.map((sample) => sample.roundTripMs ?? 0));
+  const point = (sample: (typeof replies)[number]) => ({
+    x: 48 + (1 - Math.min(sample.ageMs, 60_000) / 60_000) * 292,
+    y: 84 - ((sample.roundTripMs ?? 0) / max) * 68,
+  });
   let path = '';
   let openSegment = false;
-  for (const sample of [...samples].reverse()) {
-    const x = 4 + ((60_000 - Math.min(sample.ageMs, 60_000)) / 60_000) * 312;
-    if (sample.outcome !== 'reply' || sample.roundTripMs === null) {
+  for (const sample of chronological) {
+    if (sample.outcome !== 'reply' || sample.roundTripMs === null || sample.ageMs > 60_000) {
       openSegment = false;
       continue;
     }
-    const y = 72 - (sample.roundTripMs / max) * 64;
+    const { x, y } = point(sample);
     path += `${openSegment ? ' L' : ' M'} ${x.toFixed(1)} ${y.toFixed(1)}`;
     openSegment = true;
   }
-  const textEquivalent =
-    samples.length === 0
-      ? 'No probe samples yet.'
-      : samples
-          .map((sample) =>
-            sample.outcome === 'reply'
-              ? `${formatAge(sample.ageMs)} ago: ${sample.roundTripMs?.toFixed(2)} milliseconds`
-              : `${formatAge(sample.ageMs)} ago: ${sample.outcome}`,
-          )
-          .join('; ');
+  const visibleSamples = [...samples].sort((left, right) => left.ageMs - right.ageMs).slice(0, 5);
   return (
-    <div>
+    <div className="grid min-w-0 gap-1">
       <svg
-        viewBox="0 0 320 80"
-        className="h-16 w-full"
+        viewBox="0 0 360 112"
+        className="h-24 w-full overflow-visible text-text-secondary [forced-color-adjust:auto]"
         role="img"
-        aria-label={`${title} RTT over the last 60 seconds`}
+        aria-labelledby={`${titleId(title)}-chart-title ${titleId(title)}-chart-description`}
       >
-        <path
-          d="M4 8H316 M4 40H316 M4 72H316"
-          stroke="currentColor"
-          strokeOpacity="0.18"
-          strokeWidth="1"
-        />
+        <title id={`${titleId(title)}-chart-title`}>{title} RTT for the last 60 seconds</title>
+        <desc id={`${titleId(title)}-chart-description`}>
+          Round trip time in milliseconds. Failed attempts create gaps. A single reply is shown as a
+          point.
+        </desc>
+        {[16, 50, 84].map((y, index) => (
+          <g key={y}>
+            <line
+              x1="48"
+              x2="350"
+              y1={y}
+              y2={y}
+              stroke="currentColor"
+              strokeOpacity="0.25"
+              strokeWidth="1"
+            />
+            <text x="42" y={y + 3} textAnchor="end" fill="currentColor" fontSize="8">
+              {index === 0 ? `${max.toFixed(0)}` : index === 1 ? `${(max / 2).toFixed(0)}` : '0'}
+            </text>
+          </g>
+        ))}
+        <text
+          x="8"
+          y="54"
+          textAnchor="middle"
+          fill="currentColor"
+          fontSize="8"
+          transform="rotate(-90 8 54)"
+        >
+          RTT (ms)
+        </text>
         <path
           d={path}
           fill="none"
@@ -492,11 +678,275 @@ function ProbeTimeline({ samples, title }: { samples: NetworkProbeDto['samples']
           strokeWidth="2"
           vectorEffect="non-scaling-stroke"
         />
+        {replies
+          .filter((sample) => sample.ageMs <= 60_000)
+          .map((sample) => {
+            const { x, y } = point(sample);
+            return (
+              <circle
+                key={`${sample.ageMs}-${sample.outcome}`}
+                cx={x}
+                cy={y}
+                r="2.7"
+                fill="Canvas"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          })}
+        <text x="48" y="105" fill="currentColor" fontSize="8">
+          60 seconds ago
+        </text>
+        <text x="350" y="105" textAnchor="end" fill="currentColor" fontSize="8">
+          Now
+        </text>
       </svg>
-      <p className="sr-only">Text equivalent: {textEquivalent}</p>
-      <p className="m-0 text-[10px] text-text-tertiary">60 seconds · failures leave gaps</p>
+      <p className="m-0 text-[10px] text-text-tertiary">
+        {samples.length === 0
+          ? 'No samples yet.'
+          : `Text summary of ${samples.length} recent samples:`}
+      </p>
+      {visibleSamples.length > 0 && (
+        <ol className="m-0 grid list-inside list-disc gap-0.5 break-words pl-1 text-[10px] leading-4 text-text-secondary">
+          {visibleSamples.map((sample) => (
+            <li key={`${sample.ageMs}-${sample.outcome}`}>
+              {formatAge(sample.ageMs)} ago ·{' '}
+              {sample.outcome === 'reply'
+                ? `${sample.roundTripMs?.toFixed(2) ?? 'unknown'} ms`
+                : outcomeLabel(sample.outcome)}
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
+}
+
+function SourceFreshness({
+  title,
+  status,
+  capturedAtMs,
+  ageMs,
+  reason,
+  historical,
+}: {
+  title: string;
+  status: string;
+  capturedAtMs: number | null;
+  ageMs: number | null;
+  reason: string | null;
+  historical: boolean;
+}) {
+  return (
+    <div className="grid min-w-0 gap-0.5 rounded-control bg-surface px-2 py-1.5">
+      <p className="m-0 break-words font-medium text-foreground">
+        {title}: {sourceStatus(status)}
+      </p>
+      <p className="m-0 break-words text-[11px]">
+        {capturedAtMs === null
+          ? 'No successful observation yet'
+          : `Captured ${formatClock(capturedAtMs)} · age ${ageMs === null ? 'unknown' : formatAge(ageMs)}${historical ? ' at the last observation' : ''}`}
+      </p>
+      {reason && <p className="m-0 break-words text-[11px]">{reason}</p>}
+    </div>
+  );
+}
+
+function AddressList({
+  title,
+  addresses,
+  empty,
+}: {
+  title: string;
+  addresses: string[];
+  empty: string;
+}) {
+  return (
+    <p className="m-0 min-w-0 break-words">
+      {title}: {addresses.length ? addresses.map(formatAddress).join(', ') : empty}
+    </p>
+  );
+}
+
+function AddressLine({
+  label,
+  address,
+  port,
+}: {
+  label: string;
+  address: string | null;
+  port: number | null;
+}) {
+  return (
+    <p className="m-0 min-w-0 break-words">
+      {label} {address === null ? 'Unknown' : formatEndpoint(address, port)}
+    </p>
+  );
+}
+
+function phaseLabel(phase: string, snapshot: NetworkSnapshot | null): string {
+  if (snapshot?.terminalReason && phase === 'terminal') return 'Ended';
+  switch (phase) {
+    case 'starting':
+      return 'Starting inspection';
+    case 'running':
+      return 'Inspection active';
+    case 'retiring':
+      return 'Stopping inspection';
+    case 'retirement_failed':
+      return 'Stop needs retry';
+    case 'terminal':
+      return 'Inspection ended';
+    case 'disposed':
+      return 'Inspection closed';
+    default:
+      return snapshot ? 'Last inspection stopped' : 'Ready';
+  }
+}
+
+function sourceStatus(status: string): string {
+  switch (status) {
+    case 'idle':
+    case 'not_observed':
+      return 'Not observed yet';
+    case 'collecting':
+      return 'Starting collection';
+    case 'available':
+    case 'observed':
+      return 'Current observation';
+    case 'partial':
+      return 'Partial observation';
+    case 'stale':
+      return 'Stale observation';
+    case 'permission_denied':
+      return 'Permission denied';
+    case 'unavailable':
+      return 'Unavailable';
+    case 'ambiguous':
+      return 'Identity ambiguous';
+    case 'unverified':
+      return 'Identity unverified';
+    case 'error':
+      return 'Collection failed';
+    case 'stopped':
+      return 'Collection stopped';
+    default:
+      return 'Status unknown';
+  }
+}
+
+function endpointStatus(status: string): string {
+  switch (status) {
+    case 'observed':
+      return 'Observed';
+    case 'partial':
+      return 'Partial';
+    case 'permission_denied':
+      return 'Permission denied';
+    case 'unavailable':
+      return 'Unavailable';
+    case 'stale':
+      return 'Stale';
+    case 'ambiguous':
+      return 'Ambiguous identity';
+    case 'unverified':
+      return 'Unverified identity';
+    case 'error':
+      return 'Collection error';
+    default:
+      return 'Not observed yet';
+  }
+}
+
+function interfaceStatus(status: string): string {
+  switch (status) {
+    case 'up':
+      return 'Up';
+    case 'down':
+      return 'Down';
+    default:
+      return 'Unknown';
+  }
+}
+
+function probeStatus(state: NetworkProbeDto['state'], intent: 'start' | 'stop' | null): string {
+  if (intent === 'start' && state === 'starting')
+    return 'Start accepted · waiting for native result';
+  if (intent === 'stop' && state === 'stopping') return 'Stop accepted · waiting for native result';
+  switch (state) {
+    case 'idle':
+      return 'Not started';
+    case 'starting':
+      return 'Starting';
+    case 'running':
+      return 'Running';
+    case 'stopping':
+      return 'Stopping';
+    case 'stopped':
+      return 'Stopped';
+    case 'unavailable':
+      return 'Unavailable';
+    case 'error':
+      return 'Failed';
+  }
+}
+
+function outcomeLabel(outcome: string): string {
+  switch (outcome) {
+    case 'timeout':
+      return 'timeout';
+    case 'unreachable':
+      return 'unreachable';
+    case 'canceled':
+      return 'canceled';
+    case 'error':
+      return 'error';
+    default:
+      return 'no reply';
+  }
+}
+
+function endpointSummary(snapshot: NetworkSnapshot | null): string {
+  if (!snapshot) return 'not observed';
+  return `${snapshot.tcpConnections.length} TCP · ${snapshot.udpLocalBindings.length} UDP local binds`;
+}
+
+function adapterIdentity(adapter: NetworkSnapshot['adapters'][number]): string {
+  const addresses = adapter.addresses
+    .map((item) => item.address)
+    .sort()
+    .join('\u001f');
+  const gateways = adapter.gateways
+    .map((item) => item.address)
+    .sort()
+    .join('\u001f');
+  const defaults = adapter.defaultGateways
+    .map((item) => item.address)
+    .sort()
+    .join('\u001f');
+  return [adapter.id, adapter.interfaceIndex, adapter.status, addresses, gateways, defaults].join(
+    '\u001e',
+  );
+}
+
+function consentKey(snapshot: NetworkSnapshot, adapter: string, target: string): string {
+  return [snapshot.sessionId, snapshot.generation, adapter, target.trim()].join('\u001d');
+}
+
+function titleId(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}
+
+function formatAddress(address: string): string {
+  return address.includes(':') && !(address.startsWith('[') && address.endsWith(']'))
+    ? `[${address}]`
+    : address;
+}
+
+function formatEndpoint(address: string, port: number | null): string {
+  const formatted = formatAddress(address);
+  return port === null ? formatted : `${formatted}:${port}`;
 }
 
 function formatMs(value: number | null): string {
@@ -515,16 +965,4 @@ function formatLinkSpeed(value: number): string {
   if (!Number.isFinite(value) || value < 0) return 'Unknown link speed';
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(1)} Gbit/s`;
   return `${(value / 1_000_000).toFixed(0)} Mbit/s`;
-}
-
-function selectedAdapterIdentity(snapshot: NetworkSnapshot | null, adapterId: string): string {
-  const adapter = snapshot?.adapters.find((item) => item.id === adapterId);
-  if (!adapter) return '';
-  return JSON.stringify({
-    id: adapter.id,
-    status: adapter.status,
-    addresses: adapter.addresses,
-    gateways: adapter.gateways,
-    defaultGateways: adapter.defaultGateways,
-  });
 }

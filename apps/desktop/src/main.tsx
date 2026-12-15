@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createTauriBridge } from './bridge/tauriBridge';
+import type { NetworkSnapshot } from './bridge/DesktopBridge';
 import { App } from './app/App';
 import { ErrorBoundary } from './app/ErrorBoundary';
 import { isTauriRuntime } from './platform/runtime';
@@ -33,6 +34,47 @@ const mockStartResponseDelay = Number(mockParams.get('mockStartResponseDelayMs')
 const mockStatusQueryFailures = Number(mockParams.get('mockStatusQueryFailures'));
 const mockResumePendingCount = Number(mockParams.get('mockResumePendingCount'));
 const mockStartFailureCode = mockParams.get('mockStartFailure');
+const mockNetworkSnapshotFixture: Partial<
+  Omit<NetworkSnapshot, 'sessionId' | 'generation' | 'sequence'>
+> | null =
+  mockParams.get('mockNetworkInspector') === 'populated'
+    ? {
+        status: 'available',
+        adapterStatus: 'available',
+        adapterCapturedAtMs: Date.now(),
+        adapterAgeMs: 0,
+        adapters: [
+          {
+            id: 'luid-0000000000000001',
+            interfaceIndex: 12,
+            name: 'Populated test Ethernet adapter',
+            status: 'up',
+            linkSpeedBps: 1_000_000_000,
+            addresses: [{ address: 'fe80::1%12', family: 'IPv6', prefixLength: 64 }],
+            gateways: [{ address: 'fe80::2%12', family: 'IPv6', prefixLength: null }],
+            defaultGateways: [{ address: 'fe80::2%12', family: 'IPv6', prefixLength: null }],
+          },
+        ],
+        endpointStatus: 'partial',
+        endpointReason: 'Some local owner rows are unavailable in this browser fixture.',
+        endpointCapturedAtMs: Date.now(),
+        endpointAgeMs: 0,
+        skyProcesses: [{ pid: 4242, executableName: 'SkyClient.exe' }],
+        tcpConnections: Array.from({ length: 24 }, (_, index) => ({
+          processPid: 4242,
+          localAddress: 'fe80::1%12',
+          localPort: 45_000 + index,
+          remoteAddress: `2001:db8::${(index + 1).toString(16)}`,
+          remotePort: 443 + index,
+          state: 'established',
+        })),
+        udpLocalBindings: Array.from({ length: 12 }, (_, index) => ({
+          processPid: 4242,
+          localAddress: '::',
+          localPort: 46_000 + index,
+        })),
+      }
+    : null;
 const mockStartFailures: Record<string, { code: string; message: string }> = {
   target_not_found: {
     code: 'target_not_found',
@@ -120,6 +162,7 @@ const createBrowserBridge = async () => {
       ? { libraryNavigationFailures: Math.min(mockNavigationFailures, 3) }
       : {}),
     ...(mockDiagnosticsStatus ? { diagnosticsBackendStatus: mockDiagnosticsStatus } : {}),
+    ...(mockNetworkSnapshotFixture ? { networkSnapshotFixture: mockNetworkSnapshotFixture } : {}),
     ...(mockDurations.length === 1 && mockDurations[0] !== undefined
       ? { playbackDurationMs: mockDurations[0] }
       : mockDurations.length > 1 && mockDurations[0] !== undefined

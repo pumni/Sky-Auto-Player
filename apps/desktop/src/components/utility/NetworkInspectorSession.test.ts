@@ -1,262 +1,227 @@
-import { waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMockBridge } from '../../bridge/mockBridge';
-import type { NetworkStart, NetworkStop } from '../../bridge/DesktopBridge';
+import type { NetworkStart } from '../../bridge/DesktopBridge';
 import { NetworkInspectorSession } from './NetworkInspectorSession';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+  const promise = new Promise<T>((resolvePromise) => {
     resolve = resolvePromise;
-    reject = rejectPromise;
   });
-  return { promise, resolve, reject };
+  return { promise, resolve };
 }
 
-describe('NetworkInspectorSession command ownership', () => {
-  it('retires a native session that starts after unmount and keeps stop busy until acknowledgement', async () => {
-    const bridge = createMockBridge();
-    const resultBridge = createMockBridge();
-    const nativeStart = await resultBridge.networkStart();
-    const start = deferred<NetworkStart>();
-    const stop = deferred<NetworkStop>();
-    const networkStart = vi.spyOn(bridge, 'networkStart').mockReturnValue(start.promise);
-    const networkStop = vi.spyOn(bridge, 'networkStop').mockReturnValue(stop.promise);
-    const session = new NetworkInspectorSession(bridge);
-    const detach = session.attach(() => undefined);
+afterEach(() => vi.restoreAllMocks());
 
-    session.setAvailable(true);
-    session.start();
-    detach();
-    start.resolve(nativeStart);
-    await waitFor(() =>
-      expect(networkStop).toHaveBeenCalledWith({ sessionId: nativeStart.sessionId }),
-    );
-    expect(networkStart).toHaveBeenCalledOnce();
-    stop.resolve({ sessionId: nativeStart.sessionId, stopped: true });
-    await stop.promise;
-    expect(networkStop).toHaveBeenCalledOnce();
-  });
-
-  it('queues session stop behind an in-flight poll instead of dropping it', async () => {
+describe('NetworkInspectorSession app-owned lifecycle', () => {
+  it('keeps native state when React subscribers detach and reconnect', async () => {
     const bridge = createMockBridge();
     const session = new NetworkInspectorSession(bridge);
-    session.attach(() => undefined);
-    session.setAvailable(true);
-    session.start();
-    await waitFor(() => expect(session.getState().sessionId).not.toBeNull());
-    const id = session.getState().sessionId!;
-    const result = deferred<Awaited<ReturnType<typeof bridge.networkSnapshot>>>();
-    const networkSnapshot = vi.spyOn(bridge, 'networkSnapshot').mockReturnValue(result.promise);
     const networkStop = vi.spyOn(bridge, 'networkStop');
+    session.setAvailable(true);
+    const unsubscribe = session.subscribe(() => undefined);
+    session.start();
+    await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('running'));
+    const snapshot = session.getSnapshot();
 
-    session.poll();
-    await waitFor(() => expect(networkSnapshot).toHaveBeenCalledOnce());
-    const stopping = session.stop(false);
+    unsubscribe();
+    expect(session.getSnapshot()).toBe(snapshot);
+    expect(session.getSnapshot().sessionId).toBe(snapshot.sessionId);
     expect(networkStop).not.toHaveBeenCalled();
-    result.resolve(session.getState().snapshot!);
-    await stopping;
-    expect(networkStop).toHaveBeenCalledWith({ sessionId: id });
-    expect(session.getState().sessionId).toBeNull();
+
+    const listener = vi.fn();
+    const detachAgain = session.subscribe(listener);
+    expect(session.getSnapshot()).toBe(snapshot);
+    detachAgain();
+    await session.stop();
+    expect(session.getSnapshot().phase).toBe('idle');
+    expect(networkStop).toHaveBeenCalledOnce();
   });
 
-  it('queues a user probe Stop behind an in-flight poll', async () => {
+  it('retains an unacknowledged native ID and retries explicit retirement', async () => {
     const bridge = createMockBridge();
     const session = new NetworkInspectorSession(bridge);
-    session.attach(() => undefined);
+    const nativeStop = bridge.networkStop.bind(bridge);
+    const networkStop = vi
+      .spyOn(bridge, 'networkStop')
+      .mockRejectedValueOnce(new Error('native stop unavailable'))
+      .mockImplementation(nativeStop);
     session.setAvailable(true);
     session.start();
-    await waitFor(() => expect(session.getState().sessionId).not.toBeNull());
-    session.action({
-      kind: 'start_gateway',
-      adapterId: 'luid-10',
-      targetAddress: '192.0.2.1',
-    });
-    await waitFor(() => expect(session.getState().snapshot?.gatewayProbe.state).toBe('running'));
+    await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('running'));
+    const id = session.getSnapshot().sessionId;
 
-    const currentId = session.getState().sessionId!;
-    const originalSnapshot = bridge.networkSnapshot.bind(bridge);
-    const pollResult = deferred<Awaited<ReturnType<typeof bridge.networkSnapshot>>>();
-    const calls: Array<{ sessionId: string; action?: { kind: string } }> = [];
-    vi.spyOn(bridge, 'networkSnapshot').mockImplementation((request) => {
-      calls.push(request);
-      if (calls.length === 1) return pollResult.promise;
-      return originalSnapshot(request);
-    });
-
-    session.poll();
-    await waitFor(() => expect(calls).toHaveLength(1));
-    session.action({ kind: 'stop_gateway' });
-    expect(calls).toHaveLength(1);
-    pollResult.resolve(session.getState().snapshot!);
-
-    await waitFor(() => expect(calls).toHaveLength(2));
-    await waitFor(() => expect(session.getState().snapshot?.gatewayProbe.state).toBe('stopped'));
-    expect(calls[1]).toEqual({ sessionId: currentId, action: { kind: 'stop_gateway' } });
+    expect(await session.stop()).toBe(false);
+    expect(session.getSnapshot()).toMatchObject({ phase: 'retirement_failed', sessionId: id });
+    session.start();
+    expect(session.getSnapshot().sessionId).toBe(id);
+    expect(await session.stop()).toBe(true);
+    expect(networkStop).toHaveBeenNthCalledWith(2, { sessionId: id });
+    expect(session.getSnapshot()).toMatchObject({ phase: 'idle', sessionId: null });
   });
 
-  it('does not let a stale start finally clear a newer stop operation', async () => {
+  it('cancels a queued start before making a native call', async () => {
+    const bridge = createMockBridge();
+    const session = new NetworkInspectorSession(bridge);
+    const networkStart = vi.spyOn(bridge, 'networkStart');
+    session.setAvailable(true);
+
+    session.start();
+    expect(await session.stop()).toBe(true);
+    await Promise.resolve();
+    expect(networkStart).not.toHaveBeenCalled();
+    expect(session.getSnapshot()).toMatchObject({ phase: 'idle', sessionId: null });
+  });
+
+  it('retires a late native start after cancellation without losing its ID', async () => {
     const bridge = createMockBridge();
     const resultBridge = createMockBridge();
     const nativeStart = await resultBridge.networkStart();
-    const start = deferred<NetworkStart>();
-    const stop = deferred<NetworkStop>();
-    vi.spyOn(bridge, 'networkStart').mockReturnValue(start.promise);
-    vi.spyOn(bridge, 'networkStop').mockReturnValue(stop.promise);
+    const startGate = deferred<NetworkStart>();
+    vi.spyOn(bridge, 'networkStart').mockReturnValue(startGate.promise);
+    const networkStop = vi
+      .spyOn(bridge, 'networkStop')
+      .mockResolvedValue({ sessionId: nativeStart.sessionId, stopped: true });
     const session = new NetworkInspectorSession(bridge);
-    session.attach(() => undefined);
     session.setAvailable(true);
     session.start();
+    await vi.waitFor(() => expect(bridge.networkStart).toHaveBeenCalledOnce());
 
-    const stopping = session.stop(false);
-    start.resolve(nativeStart);
-    await waitFor(() => expect(bridge.networkStop).toHaveBeenCalledOnce());
-    expect(session.getState().busy).toBe(true);
-    stop.resolve({ sessionId: nativeStart.sessionId, stopped: true });
-    await stopping;
-    expect(session.getState().busy).toBe(false);
-  });
-
-  it('does not dispatch a queued probe start after inspection stop intent', async () => {
-    const bridge = createMockBridge();
-    const session = new NetworkInspectorSession(bridge);
-    session.attach(() => undefined);
-    session.setAvailable(true);
-    session.start();
-    await waitFor(() => expect(session.getState().sessionId).not.toBeNull());
-
-    const pollResult = deferred<Awaited<ReturnType<typeof bridge.networkSnapshot>>>();
-    const networkSnapshot = vi.spyOn(bridge, 'networkSnapshot').mockReturnValue(pollResult.promise);
-    const networkStop = vi.spyOn(bridge, 'networkStop');
-    session.poll();
-    await waitFor(() => expect(networkSnapshot).toHaveBeenCalledOnce());
-    session.action({
-      kind: 'start_gateway',
-      adapterId: 'luid-10',
-      targetAddress: '192.0.2.1',
-    });
-    const stopping = session.stop(false);
-
-    pollResult.resolve(session.getState().snapshot!);
-    await stopping;
-    expect(networkSnapshot).toHaveBeenCalledOnce();
+    const stopped = session.stop();
+    expect(session.getSnapshot().phase).toBe('retiring');
+    startGate.resolve(nativeStart);
+    expect(await stopped).toBe(true);
+    expect(networkStop).toHaveBeenCalledWith({ sessionId: nativeStart.sessionId });
     expect(networkStop).toHaveBeenCalledOnce();
-    expect(session.getState().busy).toBe(false);
+    expect(session.getSnapshot()).toMatchObject({ phase: 'idle', sessionId: null });
   });
 
-  it('blocks restart until native stop acknowledges and allows it afterward', async () => {
+  it('retains a late native ID when cancellation retirement fails and retries it', async () => {
     const bridge = createMockBridge();
-    const nativeStop = bridge.networkStop.bind(bridge);
-    const stopGate = deferred<NetworkStop>();
-    const networkStart = vi.spyOn(bridge, 'networkStart');
-    const networkStop = vi.spyOn(bridge, 'networkStop').mockImplementation(async (request) => {
-      await stopGate.promise;
-      return nativeStop(request);
-    });
+    const resultBridge = createMockBridge();
+    const nativeStart = await resultBridge.networkStart();
+    const startGate = deferred<NetworkStart>();
+    vi.spyOn(bridge, 'networkStart').mockReturnValue(startGate.promise);
+    const networkStop = vi
+      .spyOn(bridge, 'networkStop')
+      .mockRejectedValueOnce(new Error('late native stop unavailable'))
+      .mockResolvedValue({ sessionId: nativeStart.sessionId, stopped: true });
     const session = new NetworkInspectorSession(bridge);
-    session.attach(() => undefined);
     session.setAvailable(true);
     session.start();
-    await waitFor(() => expect(session.getState().sessionId).not.toBeNull());
-    const firstId = session.getState().sessionId;
+    await vi.waitFor(() => expect(bridge.networkStart).toHaveBeenCalledOnce());
 
-    const stopping = session.stop(false);
+    const stopped = session.stop();
+    startGate.resolve(nativeStart);
+    expect(await stopped).toBe(false);
+    expect(session.getSnapshot()).toMatchObject({
+      phase: 'retirement_failed',
+      sessionId: nativeStart.sessionId,
+    });
+
+    expect(await session.stop()).toBe(true);
+    expect(networkStop).toHaveBeenNthCalledWith(1, { sessionId: nativeStart.sessionId });
+    expect(networkStop).toHaveBeenNthCalledWith(2, { sessionId: nativeStart.sessionId });
+    expect(session.getSnapshot()).toMatchObject({ phase: 'idle', sessionId: null });
+  });
+
+  it('replaces the bridge only after the old native session acknowledges stop', async () => {
+    const oldBridge = createMockBridge();
+    const nextBridge = createMockBridge();
+    const session = new NetworkInspectorSession(oldBridge);
+    const oldStop = vi.spyOn(oldBridge, 'networkStop');
+    const nextStart = vi.spyOn(nextBridge, 'networkStart');
+    const stopGate = deferred<{ sessionId: string; stopped: boolean }>();
+    oldStop.mockReturnValue(stopGate.promise);
+    session.setAvailable(true);
+    session.start();
+    await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('running'));
+
+    const oldSessionId = session.getSnapshot().sessionId;
+    const replaced = session.replaceBridge(nextBridge);
+    expect(session.getSnapshot()).toMatchObject({ phase: 'retiring', sessionId: oldSessionId });
+    await vi.waitFor(() => expect(oldStop).toHaveBeenCalledOnce());
+    expect(nextStart).not.toHaveBeenCalled();
+    stopGate.resolve({ sessionId: oldSessionId!, stopped: true });
+    expect(await replaced).toBe(true);
+    expect(session.getSnapshot()).toMatchObject({ phase: 'idle', sessionId: null });
+
+    session.start();
+    await vi.waitFor(() => expect(nextStart).toHaveBeenCalledOnce());
+    expect(session.getSnapshot().phase).toBe('running');
+    await session.dispose();
+  });
+
+  it('keeps app disposal retiring until acknowledged and rejects later starts', async () => {
+    const bridge = createMockBridge();
+    const networkStart = vi.spyOn(bridge, 'networkStart');
+    const networkStop = vi.spyOn(bridge, 'networkStop');
+    const session = new NetworkInspectorSession(bridge);
+    session.setAvailable(true);
+    session.start();
+    await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('running'));
+    const sessionId = session.getSnapshot().sessionId;
+    const stopGate = deferred<{ sessionId: string; stopped: boolean }>();
+    networkStop.mockReturnValue(stopGate.promise);
+
+    const disposed = session.dispose();
+    expect(session.getSnapshot()).toMatchObject({ phase: 'retiring', sessionId });
     session.start();
     expect(networkStart).toHaveBeenCalledOnce();
-    expect(session.getState().busy).toBe(true);
 
-    stopGate.resolve({ sessionId: firstId!, stopped: true });
-    await stopping;
-    session.start();
-    await waitFor(() => expect(networkStart).toHaveBeenCalledTimes(2));
-    expect(networkStop).toHaveBeenCalledOnce();
-    await waitFor(() => expect(session.getState().sessionId).not.toBe(firstId));
-  });
-
-  it('ignores a late start failure after cancellation and remains restartable', async () => {
-    const bridge = createMockBridge();
-    const startGate = deferred<NetworkStart>();
-    const networkStart = vi.spyOn(bridge, 'networkStart').mockReturnValueOnce(startGate.promise);
-    const session = new NetworkInspectorSession(bridge);
-    session.attach(() => undefined);
+    stopGate.resolve({ sessionId: sessionId!, stopped: true });
+    expect(await disposed).toBe(true);
+    expect(session.getSnapshot()).toMatchObject({ phase: 'disposed', sessionId: null });
     session.setAvailable(true);
     session.start();
-    const stopping = session.stop(false);
+    await Promise.resolve();
+    expect(networkStart).toHaveBeenCalledOnce();
+  });
 
-    startGate.reject(new Error('late start failure'));
-    await stopping;
-    expect(session.getState()).toMatchObject({
-      sessionId: null,
-      busy: false,
-      error: null,
+  it('supersedes queued starts with one bounded stop intent per probe', async () => {
+    const bridge = createMockBridge();
+    const networkSnapshot = vi.spyOn(bridge, 'networkSnapshot');
+    const session = new NetworkInspectorSession(bridge);
+    session.setAvailable(true);
+    session.start();
+    await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('running'));
+
+    for (let index = 0; index < 100; index += 1) {
+      session.action({ kind: 'start_gateway', adapterId: 'adapter', targetAddress: '192.0.2.1' });
+    }
+    session.action({ kind: 'stop_gateway' });
+    await vi.waitFor(() => expect(networkSnapshot).toHaveBeenCalledOnce());
+    expect(networkSnapshot).toHaveBeenCalledWith({
+      sessionId: session.getSnapshot().sessionId,
+      action: { kind: 'stop_gateway' },
     });
-
-    session.start();
-    await waitFor(() => expect(networkStart).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(session.getState().sessionId).not.toBeNull());
+    expect(session.getSnapshot().gatewayAction).toBeNull();
+    expect(session.getSnapshot().snapshot?.gatewayProbe.state).toBe('idle');
+    await session.dispose();
   });
 
-  it('retains a failed stop for user retry and clears ownership only after acknowledgement', async () => {
-    const bridge = createMockBridge();
-    const networkStop = vi.spyOn(bridge, 'networkStop').mockRejectedValueOnce(new Error('busy'));
-    const session = new NetworkInspectorSession(bridge);
-    session.attach(() => undefined);
-    session.setAvailable(true);
-    session.start();
-    await waitFor(() => expect(session.getState().sessionId).not.toBeNull());
-    const id = session.getState().sessionId;
-
-    await session.stop(true);
-    expect(session.getState()).toMatchObject({ sessionId: id, busy: false, error: 'busy' });
-    session.start();
-    expect(networkStop).toHaveBeenCalledOnce();
-    expect(session.getState().sessionId).toBe(id);
-
-    await session.stop(true);
-    expect(networkStop).toHaveBeenCalledTimes(2);
-    expect(session.getState()).toMatchObject({ sessionId: null, busy: false, error: null });
-  });
-
-  it('keeps the native expiry reason visible after retiring a failed polling session', async () => {
-    const bridge = createMockBridge();
+  it('does not poll or send probe actions after terminal state and explicit retirement', async () => {
+    const bridge = createMockBridge({
+      networkTerminalAfterPolls: 1,
+      networkTerminalStatus: 'error',
+    });
+    const networkSnapshot = vi.spyOn(bridge, 'networkSnapshot');
     const networkStop = vi.spyOn(bridge, 'networkStop');
     const session = new NetworkInspectorSession(bridge);
-    session.attach(() => undefined);
     session.setAvailable(true);
     session.start();
-    await waitFor(() => expect(session.getState().sessionId).not.toBeNull());
-    vi.spyOn(bridge, 'networkSnapshot').mockRejectedValueOnce(
-      new Error('Network Inspector session expired after its heartbeat timed out.'),
-    );
+    await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('running'));
 
     session.poll();
-    await waitFor(() => expect(session.getState().sessionId).toBeNull());
-    expect(session.getState().error).toBe(
-      'Network Inspector session expired after its heartbeat timed out.',
-    );
-    expect(networkStop).toHaveBeenCalledOnce();
-  });
-
-  it('does not let a stale poll response replace a successor session snapshot', async () => {
-    const bridge = createMockBridge();
-    const session = new NetworkInspectorSession(bridge);
-    session.attach(() => undefined);
-    session.setAvailable(true);
-    session.start();
-    await waitFor(() => expect(session.getState().sessionId).not.toBeNull());
-    const staleId = session.getState().sessionId;
-    const oldSnapshot = session.getState().snapshot!;
-    const stalePoll = deferred<Awaited<ReturnType<typeof bridge.networkSnapshot>>>();
-    vi.spyOn(bridge, 'networkSnapshot').mockReturnValueOnce(stalePoll.promise);
-
+    await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('terminal'));
+    const terminalSnapshot = session.getSnapshot().snapshot;
+    expect(terminalSnapshot?.terminalReason).toMatch(/terminal error/);
+    expect(networkStop).toHaveBeenCalledWith({ sessionId: terminalSnapshot?.sessionId });
+    const snapshotCalls = networkSnapshot.mock.calls.length;
     session.poll();
-    const stopping = session.stop(false);
-    stalePoll.resolve({ ...oldSnapshot, sequence: oldSnapshot.sequence + 1 });
-    await stopping;
-    session.start();
-    await waitFor(() => expect(session.getState().sessionId).not.toBe(staleId));
-
-    expect(session.getState().snapshot?.sessionId).toBe(session.getState().sessionId);
+    session.action({ kind: 'start_gateway', adapterId: 'adapter', targetAddress: '192.0.2.1' });
+    await Promise.resolve();
+    expect(networkSnapshot).toHaveBeenCalledTimes(snapshotCalls);
+    expect(session.getSnapshot().snapshot).toBe(terminalSnapshot);
   });
 });
