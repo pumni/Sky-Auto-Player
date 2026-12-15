@@ -85,14 +85,20 @@ controller starts only after the user activates Start inspection, polls snapshot
 and requests native retirement when the tab changes, the pane collapses or closes, the WebView
 becomes hidden, or the app shuts down. It keeps the session ID until Rust acknowledges stop, and
 offers retry after a failed acknowledgment. After an acknowledged stop, the last projection stays
-available for the returning view and is labeled as the last stopped inspection; a new start replaces
-it. The native worker expires a disconnected session after
-ten seconds without a heartbeat. A running physical playback session blocks inspection start;
-playback start retires and joins an inspector session before the playback service starts. Rust owns
+available for the returning view as a historical snapshot across every section; source/sample
+times and ages freeze, probe states are labeled last observed, and probe actions disappear. Dispose
+clears the retained snapshot; a new start replaces it. The native worker expires a disconnected
+session after ten seconds without a heartbeat. Sky may remain foreground during passive process
+and endpoint observation, and manual gameplay is allowed after the owner's scope authorization.
+Auto Player physical playback still blocks inspection start; playback start retires and joins an
+inspector session before the playback service starts. Concurrent monitoring and physical playback
+remain unqualified pending a separate performance gate. Rust owns
 collection, validation, statistics, action admission and native lifecycle. The UI presents
 independent adapter and endpoint freshness, and local TCP connections and UDP binds. Probe actions
-require explicit target selection and exact-target authorization; the standard UI says game
-transport RTT and loss are unavailable.
+require explicit target selection and exact-target authorization. Consent is revoked when the target,
+adapter, selected gateway or observed adapter/route identity changes, with queued/running external
+probes stopped after any pending start. The standard UI says remote UDP peers and game transport
+RTT/loss/jitter are unavailable.
 The worker compares monotonic elapsed time with Windows awake-time to discard a session after
 suspend/resume, so suspended intervals cannot become network loss samples.
 

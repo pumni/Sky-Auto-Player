@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMockBridge } from '../../bridge/mockBridge';
 import type { NetworkStart, NetworkSnapshot } from '../../bridge/DesktopBridge';
@@ -31,7 +31,10 @@ function populatedNetworkFixture(): Partial<
         linkSpeedBps: 1_000_000,
         addresses: [{ address: 'fe80::1%12', family: 'IPv6', prefixLength: 64 }],
         gateways: [{ address: 'fe80::2%12', family: 'IPv6', prefixLength: null }],
-        defaultGateways: [{ address: 'fe80::2%12', family: 'IPv6', prefixLength: null }],
+        defaultGateways: [
+          { address: 'fe80::2%12', family: 'IPv6', prefixLength: null },
+          { address: 'fe80::3%12', family: 'IPv6', prefixLength: null },
+        ],
       },
     ],
     endpointStatus: 'partial',
@@ -75,6 +78,23 @@ function populatedNetworkFixture(): Partial<
       ],
     },
   };
+}
+
+async function startInspectorWithAdapter(session: NetworkInspectorSession) {
+  fireEvent.click(screen.getByRole('button', { name: 'Start inspection' }));
+  await screen.findByRole('button', { name: 'Stop inspection' });
+  fireEvent.click(screen.getByRole('combobox', { name: 'Network adapter' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Test adapter/ }));
+  expect(session.getSnapshot().phase).toBe('running');
+}
+
+function enterAuthorizedExternalTarget(target: string) {
+  fireEvent.change(screen.getByLabelText('Optional diagnostic target (literal IP only)'), {
+    target: { value: target },
+  });
+  const consent = screen.getByRole('checkbox', { name: /I confirm/ });
+  fireEvent.click(consent);
+  return consent;
 }
 
 afterEach(() => {
@@ -249,6 +269,211 @@ describe('NetworkInspectorView', () => {
     expect(consent).not.toBeChecked();
     fireEvent.change(target, { target: { value: '2001:db8::123' } });
     expect(consent).not.toBeChecked();
+  });
+
+  it.each([
+    ['revoking external authorization', 'revoke' as const],
+    ['changing the authorized target', 'change-target' as const],
+  ])('stops a pending external start when %s', async (_label, revokeAction) => {
+    const bridge = createMockBridge({ networkSnapshotFixture: populatedNetworkFixture() });
+    const nativeSnapshot = bridge.networkSnapshot.bind(bridge);
+    const startGate = deferred<void>();
+    const networkSnapshot = vi
+      .spyOn(bridge, 'networkSnapshot')
+      .mockImplementation(async (request) => {
+        const snapshot = await nativeSnapshot(request);
+        if (request.action?.kind === 'start_external') await startGate.promise;
+        return snapshot;
+      });
+    const session = new NetworkInspectorSession(bridge);
+    render(<NetworkInspectorView session={session} active />);
+    await startInspectorWithAdapter(session);
+
+    const consent = enterAuthorizedExternalTarget('198.51.100.20');
+    fireEvent.click(
+      within(screen.getByLabelText('Diagnostic probe')).getByRole('button', { name: 'Start' }),
+    );
+    await waitFor(() =>
+      expect(networkSnapshot).toHaveBeenCalledWith({
+        sessionId: session.getSnapshot().sessionId,
+        action: {
+          kind: 'start_external',
+          adapterId: 'luid-10',
+          targetAddress: '198.51.100.20',
+          authorized: true,
+        },
+      }),
+    );
+
+    if (revokeAction === 'revoke') {
+      fireEvent.click(consent);
+      expect(consent).not.toBeChecked();
+    } else {
+      fireEvent.change(screen.getByLabelText('Optional diagnostic target (literal IP only)'), {
+        target: { value: '198.51.100.21' },
+      });
+      expect(consent).not.toBeChecked();
+    }
+    await waitFor(() => expect(session.getSnapshot().externalAction?.intent).toBe('stop'));
+    expect(networkSnapshot).toHaveBeenCalledTimes(1);
+
+    startGate.resolve();
+    await waitFor(() =>
+      expect(networkSnapshot).toHaveBeenCalledWith({
+        sessionId: session.getSnapshot().sessionId,
+        action: { kind: 'stop_external' },
+      }),
+    );
+    expect(networkSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops a pending external start when changing the selected gateway', async () => {
+    const bridge = createMockBridge({ networkSnapshotFixture: populatedNetworkFixture() });
+    const nativeSnapshot = bridge.networkSnapshot.bind(bridge);
+    const startGate = deferred<void>();
+    const networkSnapshot = vi
+      .spyOn(bridge, 'networkSnapshot')
+      .mockImplementation(async (request) => {
+        const snapshot = await nativeSnapshot(request);
+        if (request.action?.kind === 'start_external') await startGate.promise;
+        return snapshot;
+      });
+    const session = new NetworkInspectorSession(bridge);
+    render(<NetworkInspectorView session={session} active />);
+    await startInspectorWithAdapter(session);
+
+    enterAuthorizedExternalTarget('198.51.100.30');
+    fireEvent.click(
+      within(screen.getByLabelText('Diagnostic probe')).getByRole('button', { name: 'Start' }),
+    );
+    await waitFor(() =>
+      expect(networkSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({ action: expect.objectContaining({ kind: 'start_external' }) }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Active default route gateway' }));
+    fireEvent.keyDown(await screen.findByRole('option', { name: /fe80::3%12/ }), { key: 'Enter' });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('combobox', { name: 'Active default route gateway' }),
+      ).toHaveTextContent('fe80::3%12');
+      expect(session.getSnapshot().externalAction?.intent).toBe('stop');
+      expect(screen.getByLabelText('Optional diagnostic target (literal IP only)')).toHaveValue('');
+      expect(screen.getByRole('checkbox', { name: /I confirm/ })).not.toBeChecked();
+    });
+
+    startGate.resolve();
+    await waitFor(() =>
+      expect(networkSnapshot).toHaveBeenCalledWith({
+        sessionId: session.getSnapshot().sessionId,
+        action: { kind: 'stop_external' },
+      }),
+    );
+  });
+
+  it('monotonically revokes external consent when adapter identity changes away and back', async () => {
+    const bridge = createMockBridge({ networkSnapshotFixture: populatedNetworkFixture() });
+    const nativeSnapshot = bridge.networkSnapshot.bind(bridge);
+    const session = new NetworkInspectorSession(bridge);
+    render(<NetworkInspectorView session={session} active />);
+    await startInspectorWithAdapter(session);
+
+    const consent = enterAuthorizedExternalTarget('198.51.100.40');
+    expect(consent).toBeChecked();
+    let adapterStatus: 'up' | 'down' | null = null;
+    const networkSnapshot = vi
+      .spyOn(bridge, 'networkSnapshot')
+      .mockImplementation(async (request) => {
+        const snapshot = await nativeSnapshot(request);
+        const status = adapterStatus;
+        if (!request.action && status !== null) {
+          return {
+            ...snapshot,
+            adapters: snapshot.adapters.map((adapter) => ({ ...adapter, status })),
+          };
+        }
+        return snapshot;
+      });
+
+    fireEvent.click(
+      within(screen.getByLabelText('Diagnostic probe')).getByRole('button', { name: 'Start' }),
+    );
+    await waitFor(() =>
+      expect(networkSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({ action: expect.objectContaining({ kind: 'start_external' }) }),
+      ),
+    );
+    act(() => session.poll());
+    await waitFor(() =>
+      expect(session.getSnapshot().snapshot?.externalProbe.state).toBe('running'),
+    );
+
+    adapterStatus = 'down';
+    act(() => session.poll());
+    await waitFor(() => expect(consent).not.toBeChecked());
+    expect(screen.getByLabelText('Optional diagnostic target (literal IP only)')).toHaveValue('');
+    await waitFor(() =>
+      expect(networkSnapshot).toHaveBeenCalledWith({
+        sessionId: session.getSnapshot().sessionId,
+        action: { kind: 'stop_external' },
+      }),
+    );
+
+    adapterStatus = 'up';
+    act(() => session.poll());
+    await waitFor(() => expect(session.getSnapshot().snapshot?.adapters[0]?.status).toBe('up'));
+    expect(consent).not.toBeChecked();
+    expect(screen.getByLabelText('Optional diagnostic target (literal IP only)')).toHaveValue('');
+    await waitFor(() =>
+      expect(session.getSnapshot().snapshot?.externalProbe.state).toBe('stopped'),
+    );
+  });
+
+  it('freezes stopped probe presentation and removes actions after native stop acknowledgement', async () => {
+    const fixture = populatedNetworkFixture();
+    fixture.gatewayProbe = {
+      state: 'running',
+      targetAddress: 'fe80::2%12',
+      sourceAddress: 'fe80::1%12',
+      routeGatewayAddress: null,
+      reason: null,
+      successfulCount: 1,
+      eligibleAttemptCount: 0,
+      timeoutCount: 0,
+      unreachableCount: 0,
+      errorCount: 0,
+      canceledCount: 0,
+      latestSuccessMs: 1.25,
+      latestSuccessAtMs: 1_700_000_000_000,
+      p50Ms: null,
+      p95Ms: null,
+      p95MinusP50Ms: null,
+      timeoutRatePercent: null,
+      samples: [{ ageMs: 2_000, outcome: 'reply', roundTripMs: 1.25 }],
+    };
+    const bridge = createMockBridge({ networkSnapshotFixture: fixture });
+    const session = new NetworkInspectorSession(bridge);
+    render(<NetworkInspectorView session={session} active />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start inspection' }));
+    await waitFor(() => expect(session.getSnapshot().phase).toBe('running'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop inspection' }));
+    await waitFor(() => expect(session.getSnapshot().snapshotHistorical).toBe(true));
+
+    const gatewayControls = screen.getByLabelText('Gateway probe');
+    expect(
+      within(gatewayControls).getByText(/Historical · last observed Running/),
+    ).toBeInTheDocument();
+    expect(within(gatewayControls).queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Historical snapshot · native stop acknowledged/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Adapter observations: Historical · Stale observation/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Endpoint observations: Historical · Partial observation/),
+    ).toBeInTheDocument();
+    expect(session.getSnapshot().stoppedAtMs).not.toBeNull();
   });
 
   it('gives a single reply a visible chart point and includes failed samples in its text equivalent', async () => {

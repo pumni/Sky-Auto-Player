@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useReducer, useSyncExternalStore } from 'react';
 import type { NetworkProbeDto, NetworkSnapshot } from '../../bridge/DesktopBridge';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -93,6 +93,35 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
       ? consentKey(snapshot, selectedAdapterIdentity, externalAddress)
       : null;
   const authorized = authorizationKey !== null && form.authorizationKey === authorizationKey;
+
+  useLayoutEffect(() => {
+    if (!snapshot || !formBelongsToSnapshot || form.adapterIdentity === selectedAdapterIdentity) {
+      return;
+    }
+
+    if (probeNeedsStop(state.gatewayAction, snapshot.gatewayProbe.state)) {
+      session.action({ kind: 'stop_gateway' });
+    }
+    if (probeNeedsStop(state.externalAction, snapshot.externalProbe.state)) {
+      session.action({ kind: 'stop_external' });
+    }
+    dispatch({
+      type: 'adapter',
+      snapshot,
+      adapterId: selectedAdapter ? adapterId : '',
+      adapterIdentity: selectedAdapterIdentity,
+    });
+  }, [
+    adapterId,
+    form.adapterIdentity,
+    formBelongsToSnapshot,
+    selectedAdapter,
+    selectedAdapterIdentity,
+    session,
+    snapshot,
+    state.externalAction,
+    state.gatewayAction,
+  ]);
 
   useEffect(() => {
     const updateAvailability = () => {
@@ -196,15 +225,19 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
             Native inspection ended: {snapshot.terminalReason}
           </p>
         )}
+        {state.snapshotHistorical && state.stoppedAtMs !== null && (
+          <p className="m-0 leading-5" role="status">
+            Historical snapshot · native stop acknowledged {formatClock(state.stoppedAtMs)}. Probe
+            states and sample ages are frozen at the last snapshot.
+          </p>
+        )}
         <SourceFreshness
           title="Adapter observations"
           status={snapshot?.adapterStatus ?? 'idle'}
           capturedAtMs={snapshot?.adapterCapturedAtMs ?? null}
           ageMs={snapshot?.adapterAgeMs ?? null}
           reason={snapshot?.adapterReason ?? null}
-          historical={
-            state.phase === 'idle' || state.phase === 'terminal' || state.phase === 'disposed'
-          }
+          historical={state.snapshotHistorical}
         />
         <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
           <summary className="cursor-pointer py-1 font-medium text-foreground">
@@ -273,9 +306,9 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
             onValueChange={(value) => {
               if (!snapshot) return;
               const nextAdapterId = value ?? '';
-              if (snapshot.gatewayProbe.state !== 'stopped')
+              if (probeNeedsStop(state.gatewayAction, snapshot.gatewayProbe.state))
                 session.action({ kind: 'stop_gateway' });
-              if (snapshot.externalProbe.state !== 'stopped')
+              if (probeNeedsStop(state.externalAction, snapshot.externalProbe.state))
                 session.action({ kind: 'stop_external' });
               const next = snapshot.adapters.find((adapter) => adapter.id === nextAdapterId);
               dispatch({
@@ -311,10 +344,16 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
               if (!snapshot || !selectedAdapter) return;
               const nextAddress = value ?? '';
               if (
-                snapshot.gatewayProbe.state !== 'stopped' &&
+                probeNeedsStop(state.gatewayAction, snapshot.gatewayProbe.state) &&
                 nextAddress !== snapshot.gatewayProbe.targetAddress
               ) {
                 session.action({ kind: 'stop_gateway' });
+              }
+              if (
+                nextAddress !== gatewayAddress &&
+                probeNeedsStop(state.externalAction, snapshot.externalProbe.state)
+              ) {
+                session.action({ kind: 'stop_external' });
               }
               dispatch({
                 type: 'gateway',
@@ -343,6 +382,8 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
           title="Gateway probe"
           probe={snapshot?.gatewayProbe}
           pending={state.gatewayAction}
+          interactive={state.phase === 'running' && !state.snapshotHistorical}
+          historical={state.snapshotHistorical}
           canStart={Boolean(
             snapshot && selectedAdapter && gatewayAddress && state.phase === 'running',
           )}
@@ -363,7 +404,7 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
               if (!snapshot || !selectedAdapter) return;
               const value = event.currentTarget.value;
               if (
-                snapshot.externalProbe.state !== 'stopped' &&
+                probeNeedsStop(state.externalAction, snapshot.externalProbe.state) &&
                 value !== snapshot.externalProbe.targetAddress
               ) {
                 session.action({ kind: 'stop_external' });
@@ -389,12 +430,17 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
             className="mt-1 size-4 shrink-0 accent-current"
             type="checkbox"
             checked={authorized}
-            onChange={(event) =>
-              dispatch({
-                type: 'authorize',
-                key: event.currentTarget.checked ? authorizationKey : null,
-              })
-            }
+            onChange={(event) => {
+              const checked = event.currentTarget.checked;
+              if (
+                !checked &&
+                snapshot &&
+                probeNeedsStop(state.externalAction, snapshot.externalProbe.state)
+              ) {
+                session.action({ kind: 'stop_external' });
+              }
+              dispatch({ type: 'authorize', key: checked ? authorizationKey : null });
+            }}
             disabled={!selectedAdapter || !externalAddress || state.phase !== 'running'}
           />
           <label htmlFor="network-probe-authorization" className="min-w-0 cursor-pointer">
@@ -405,6 +451,8 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
           title="Diagnostic probe"
           probe={snapshot?.externalProbe}
           pending={state.externalAction}
+          interactive={state.phase === 'running' && !state.snapshotHistorical}
+          historical={state.snapshotHistorical}
           canStart={Boolean(
             snapshot &&
               selectedAdapter &&
@@ -460,9 +508,7 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
           capturedAtMs={snapshot?.endpointCapturedAtMs ?? null}
           ageMs={snapshot?.endpointAgeMs ?? null}
           reason={snapshot?.endpointReason ?? null}
-          historical={
-            state.phase === 'idle' || state.phase === 'terminal' || state.phase === 'disposed'
-          }
+          historical={state.snapshotHistorical}
         />
         <p className="m-0">
           {snapshot?.tcpConnections.length ?? 0} TCP entries ·{' '}
@@ -536,6 +582,8 @@ function ProbeControls({
   title,
   probe,
   pending,
+  interactive,
+  historical,
   canStart,
   onStart,
   onStop,
@@ -543,6 +591,8 @@ function ProbeControls({
   title: string;
   probe: NetworkProbeDto | undefined;
   pending: { intent: 'start' | 'stop'; requestId: number } | null;
+  interactive: boolean;
+  historical: boolean;
   canStart: boolean;
   onStart: () => void;
   onStop: () => void;
@@ -551,6 +601,11 @@ function ProbeControls({
   const active =
     probe.state === 'starting' || probe.state === 'running' || probe.state === 'stopping';
   const busy = pending !== null || probe.state === 'starting' || probe.state === 'stopping';
+  const displayedStatus = historical
+    ? `Historical · last observed ${probeStatus(probe.state, null)}`
+    : interactive
+      ? probeStatus(probe.state, pending?.intent ?? null)
+      : `Probe controls unavailable · last observed ${probeStatus(probe.state, null)}`;
   return (
     <div
       className="grid min-w-0 gap-2 rounded-control border border-border bg-background p-2"
@@ -558,9 +613,9 @@ function ProbeControls({
     >
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p className="m-0 min-w-0 break-words font-medium text-foreground">
-          {title} · {probeStatus(probe.state, pending?.intent ?? null)}
+          {title} · {displayedStatus}
         </p>
-        {active ? (
+        {interactive && active ? (
           <Button
             variant="outline"
             size="sm"
@@ -569,12 +624,15 @@ function ProbeControls({
           >
             Stop
           </Button>
-        ) : (
+        ) : interactive ? (
           <Button variant="outline" size="sm" disabled={!canStart || busy} onClick={onStart}>
             Start
           </Button>
-        )}
+        ) : null}
       </div>
+      {historical && (
+        <p className="m-0">Probe state and sample ages are frozen at the last snapshot.</p>
+      )}
       {probe.targetAddress && (
         <p className="m-0 min-w-0 break-words">
           Target {formatAddress(probe.targetAddress)} · source{' '}
@@ -741,7 +799,7 @@ function SourceFreshness({
   return (
     <div className="grid min-w-0 gap-0.5 rounded-control bg-surface px-2 py-1.5">
       <p className="m-0 break-words font-medium text-foreground">
-        {title}: {sourceStatus(status)}
+        {title}: {historical ? `Historical · ${sourceStatus(status)}` : sourceStatus(status)}
       </p>
       <p className="m-0 break-words text-[11px]">
         {capturedAtMs === null
@@ -910,6 +968,13 @@ function outcomeLabel(outcome: string): string {
 function endpointSummary(snapshot: NetworkSnapshot | null): string {
   if (!snapshot) return 'not observed';
   return `${snapshot.tcpConnections.length} TCP · ${snapshot.udpLocalBindings.length} UDP local binds`;
+}
+
+function probeNeedsStop(
+  action: { intent: 'start' | 'stop'; requestId: number } | null,
+  state: NetworkProbeDto['state'],
+): boolean {
+  return action !== null || state === 'starting' || state === 'running' || state === 'stopping';
 }
 
 function adapterIdentity(adapter: NetworkSnapshot['adapters'][number]): string {

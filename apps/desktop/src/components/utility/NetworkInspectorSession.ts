@@ -22,6 +22,8 @@ export interface NetworkInspectorSessionState {
   phase: NetworkInspectorPhase;
   sessionId: string | null;
   snapshot: NetworkSnapshot | null;
+  snapshotHistorical: boolean;
+  stoppedAtMs: number | null;
   gatewayAction: PendingNetworkProbeAction | null;
   externalAction: PendingNetworkProbeAction | null;
   error: string | null;
@@ -31,6 +33,8 @@ const initialState: NetworkInspectorSessionState = {
   phase: 'idle',
   sessionId: null,
   snapshot: null,
+  snapshotHistorical: false,
+  stoppedAtMs: null,
   gatewayAction: null,
   externalAction: null,
   error: null,
@@ -86,6 +90,8 @@ export class NetworkInspectorSession {
       phase: 'starting',
       sessionId: null,
       snapshot: null,
+      snapshotHistorical: false,
+      stoppedAtMs: null,
       gatewayAction: null,
       externalAction: null,
       error: null,
@@ -175,6 +181,8 @@ export class NetworkInspectorSession {
       this.publish({
         phase: this.disposed ? 'disposed' : 'idle',
         snapshot: null,
+        snapshotHistorical: false,
+        stoppedAtMs: null,
         gatewayAction: null,
         externalAction: null,
         error: null,
@@ -193,6 +201,8 @@ export class NetworkInspectorSession {
       this.publish({
         phase: 'disposed',
         snapshot: null,
+        snapshotHistorical: false,
+        stoppedAtMs: null,
         gatewayAction: null,
         externalAction: null,
       });
@@ -385,7 +395,9 @@ export class NetworkInspectorSession {
     this.publish({
       phase,
       sessionId: null,
-      snapshot: pendingBridge ? null : this.state.snapshot,
+      snapshot: pendingBridge || this.disposed ? null : this.state.snapshot,
+      snapshotHistorical: !pendingBridge && !this.disposed && this.state.snapshot !== null,
+      stoppedAtMs: !pendingBridge && !this.disposed && this.state.snapshot ? Date.now() : null,
       gatewayAction: null,
       externalAction: null,
       error: completionError ?? null,
@@ -401,6 +413,8 @@ export class NetworkInspectorSession {
     this.publish({
       phase: this.disposed ? 'disposed' : terminal ? 'terminal' : 'idle',
       snapshot: terminal ? this.state.snapshot : null,
+      snapshotHistorical: terminal && this.state.snapshot !== null,
+      stoppedAtMs: terminal && this.state.snapshot ? Date.now() : null,
       gatewayAction: null,
       externalAction: null,
       error: null,

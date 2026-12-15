@@ -382,6 +382,11 @@ impl NetworkInspectorService {
             .lock()
             .map_err(|_| "Network Inspector lifecycle lock poisoned".to_string())?;
         loop {
+            if expected_id
+                .is_some_and(|expected| state.last_stopped_id.as_deref() == Some(expected))
+            {
+                return Ok(());
+            }
             if state.closed && !allow_closed {
                 return Err("Network Inspector service is shut down.".into());
             }
@@ -1647,6 +1652,24 @@ mod tests {
     }
 
     #[test]
+    fn already_retired_stop_is_acknowledged_without_touching_successor() {
+        let service = NetworkInspectorService::default();
+        let retired = service.start().expect("first inspection starts");
+        assert!(service.stop(&retired.session_id).unwrap().stopped);
+
+        let successor = service.start().expect("service accepts a successor");
+        let repeated = service
+            .stop(&retired.session_id)
+            .expect("matching retired ID remains authoritative");
+        assert_eq!(repeated.session_id, retired.session_id);
+        assert!(repeated.stopped);
+        assert!(service.snapshot(&successor.session_id, None).is_ok());
+
+        service.stop(&successor.session_id).unwrap();
+        service.shutdown();
+    }
+
+    #[test]
     fn retirement_marks_session_before_blocking_and_releases_lifecycle_lock() {
         let service = Arc::new(NetworkInspectorService::default());
         let started = service.start().unwrap();
@@ -1710,7 +1733,10 @@ mod tests {
         assert!(service.state.lock().unwrap().retiring.is_none());
         let successor = service.start().unwrap();
         assert_ne!(successor.session_id, started.session_id);
-        assert!(service.stop(&started.session_id).is_err());
+        let retired = service.stop(&started.session_id).unwrap();
+        assert_eq!(retired.session_id, started.session_id);
+        assert!(retired.stopped);
+        assert!(service.snapshot(&successor.session_id, None).is_ok());
         service.stop(&successor.session_id).unwrap();
         service.shutdown();
     }
@@ -1801,7 +1827,10 @@ mod tests {
             .start()
             .expect("a new session starts after the panicked worker is joined");
         assert_ne!(successor.session_id, first.session_id);
-        assert!(service.stop(&first.session_id).is_err());
+        let retired = service.stop(&first.session_id).unwrap();
+        assert_eq!(retired.session_id, first.session_id);
+        assert!(retired.stopped);
+        assert!(service.snapshot(&successor.session_id, None).is_ok());
         service.stop(&successor.session_id).unwrap();
         service.shutdown();
     }
@@ -1828,7 +1857,10 @@ mod tests {
             .start()
             .expect("expired worker is retired before a successor starts");
         assert_ne!(successor.session_id, first.session_id);
-        assert!(service.stop(&first.session_id).is_err());
+        let retired = service.stop(&first.session_id).unwrap();
+        assert_eq!(retired.session_id, first.session_id);
+        assert!(retired.stopped);
+        assert!(service.snapshot(&successor.session_id, None).is_ok());
         service.stop(&successor.session_id).unwrap();
         service.shutdown();
     }

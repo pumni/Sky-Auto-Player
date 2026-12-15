@@ -64,12 +64,15 @@ Windows-selected default-route gateways are shown separately from configured ada
 ICMP Echo is sent only for a user-selected active default-route gateway or a user-entered literal
 unicast address after explicit authorization. Each echo has a 1 s timeout and carries no user
 payload. The observer does not read game memory, capture packet payloads, decode the game
-protocol, use ETW, or request elevation. The Windows adapter imports are source-scoped to
+protocol, use ETW in the product, or request elevation. A `cfg(test)` owned-peer qualification may
+query TCP Path EStats for IPv4/IPv6 only after checking the read-only `EnableCollection` flag; it
+never calls an EStats Set API and reports unavailable when collection is disabled. These per-flow
+TCP values do not qualify Sky UDP RTT, loss or jitter. The Windows adapter imports are source-scoped to
 `crates/sky_native_adapters/src/network/windows.rs`,
 `crates/sky_native_adapters/src/network/windows/routes.rs`, and
 `crates/sky_native_adapters/src/network/windows/icmp.rs`; each has a separate exact API-symbol
-set for local adapter/owner-table discovery, route query, and ICMP observation. Route mutation
-and arbitrary socket APIs remain outside the allowlist. The security audit rejects other symbols
+set for local adapter/owner-table discovery (plus the test-only EStats queries above), route query,
+and ICMP observation. Route mutation and arbitrary socket APIs remain outside the allowlist. The security audit rejects other symbols
 in those modules and all such effects elsewhere. Network inspection stops and joins before
 playback or update handoff, cannot start during physical playback or update installation, and
 remains reusable after temporary playback drains. Permanent application shutdown closes the
