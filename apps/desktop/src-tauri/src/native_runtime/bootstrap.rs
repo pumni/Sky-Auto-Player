@@ -96,7 +96,7 @@ impl NativeDesktopRuntime {
         let catalog_source_static_fingerprint =
             compute_catalog_source_static_fingerprint(&resources, &songs_dir);
         let playback = Arc::new(NativePlaybackService::new(activity.clone()));
-        let network_inspector = Arc::new(super::NetworkInspectorService::new());
+        let network_inspector = Arc::new(super::NetworkInspectorService::new(activity.clone()));
         let safety_activity = activity.clone();
         let safety_playback = playback.clone();
         let safety_network_inspector = Arc::clone(&network_inspector);

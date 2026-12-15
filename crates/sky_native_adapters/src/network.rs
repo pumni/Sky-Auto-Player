@@ -18,6 +18,20 @@ pub const MAX_PROBE_REQUESTS_PER_SESSION: usize = 2;
 pub const MAX_PROBE_SAMPLES_PER_TARGET: usize = 900;
 pub const PROBE_WINDOW_MS: u64 = 60_000;
 
+pub fn cap_endpoint_rows(
+    tcp: &mut Vec<TcpConnection>,
+    udp: &mut Vec<UdpBinding>,
+    truncated: &mut bool,
+) {
+    if tcp.len().saturating_add(udp.len()) <= MAX_ENDPOINTS {
+        return;
+    }
+    let retained_tcp = tcp.len().min(MAX_ENDPOINTS);
+    tcp.truncate(retained_tcp);
+    udp.truncate(MAX_ENDPOINTS - retained_tcp);
+    *truncated = true;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollectionStatus {
     Available,
@@ -41,7 +55,22 @@ pub struct NetworkAddress {
 
 impl NetworkAddress {
     pub const fn new(ip: IpAddr) -> Self {
-        Self { ip, scope_id: 0 }
+        Self {
+            ip: canonical_ip(ip),
+            scope_id: 0,
+        }
+    }
+
+    pub const fn with_scope(ip: IpAddr, scope_id: u32) -> Self {
+        let ip = canonical_ip(ip);
+        Self {
+            ip,
+            scope_id: if matches!(ip, IpAddr::V4(_)) {
+                0
+            } else {
+                scope_id
+            },
+        }
     }
 
     pub fn display(self) -> String {
@@ -49,6 +78,16 @@ impl NetworkAddress {
             IpAddr::V6(ip) if self.scope_id != 0 => format!("{ip}%{}", self.scope_id),
             ip => ip.to_string(),
         }
+    }
+}
+
+const fn canonical_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(address) => match address.to_ipv4_mapped() {
+            Some(mapped) => IpAddr::V4(mapped),
+            None => IpAddr::V6(address),
+        },
+        IpAddr::V4(address) => IpAddr::V4(address),
     }
 }
 
@@ -64,11 +103,14 @@ pub struct NetworkAdapter {
     /// before any probe begins and is not a persistent interface identifier.
     pub id: String,
     pub interface_index: u32,
+    pub ipv6_interface_index: u32,
     pub name: String,
     pub status: InterfaceStatus,
     pub link_speed_bps: Option<u64>,
     pub addresses: Vec<AdapterAddress>,
     pub gateways: Vec<NetworkAddress>,
+    /// Gateways selected by the operating system's IPv4/IPv6 default routes.
+    pub default_gateways: Vec<NetworkAddress>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,8 +143,8 @@ pub struct SkyProcessIdentity {
     pub pid: u32,
     /// FILETIME creation value, retained to distinguish a reused PID.
     pub creation_time_filetime: u64,
-    /// The complete path remains native-only; only this verified basename is
-    /// suitable for display.
+    /// The full path is queried only to verify the basename, then discarded.
+    /// Displaying this basename does not authenticate the process.
     pub executable_name: String,
 }
 
@@ -151,6 +193,25 @@ impl EndpointSnapshot {
             .iter()
             .filter_map(|connection| connection.remote_address)
             .collect()
+    }
+}
+
+pub fn classify_process_candidates(
+    verified_count: usize,
+    unavailable_count: usize,
+    access_denied_count: usize,
+) -> EndpointStatus {
+    if verified_count > 1 {
+        return EndpointStatus::Ambiguous;
+    }
+    let incomplete = unavailable_count.saturating_add(access_denied_count) > 0;
+    match (verified_count, incomplete, access_denied_count > 0) {
+        (0, false, _) => EndpointStatus::NotObserved,
+        (0, true, true) => EndpointStatus::PermissionDenied,
+        (0, true, false) => EndpointStatus::Unverified,
+        (1, true, _) => EndpointStatus::Partial,
+        (1, false, _) => EndpointStatus::Observed,
+        (_, _, _) => EndpointStatus::Ambiguous,
     }
 }
 
@@ -237,9 +298,13 @@ pub fn validate_probe_target(input: &str, adapter: &NetworkAdapter) -> Result<Ip
     if input.is_empty() || input.len() > 45 || input.trim() != input || input.contains('%') {
         return Err("Enter one literal IPv4 or IPv6 address without a scope suffix.".into());
     }
-    let ip = input.parse::<IpAddr>().map_err(|_| {
-        "Enter one literal IPv4 or IPv6 address; hostnames are not supported.".to_string()
-    })?;
+    let ip = input
+        .parse::<IpAddr>()
+        .map(NetworkAddress::new)
+        .map(|address| address.ip)
+        .map_err(|_| {
+            "Enter one literal IPv4 or IPv6 address; hostnames are not supported.".to_string()
+        })?;
     validate_unicast_address(ip)?;
     if adapter.status != InterfaceStatus::Up {
         return Err("The selected adapter is not currently up.".into());
@@ -262,6 +327,10 @@ pub fn validate_probe_target(input: &str, adapter: &NetworkAdapter) -> Result<Ip
         return Err("Directed broadcast addresses cannot be probed.".into());
     }
     Ok(ip)
+}
+
+pub fn validate_gateway_ipv4(address: Ipv4Addr) -> Result<(), String> {
+    validate_unicast_address(IpAddr::V4(address))
 }
 
 fn local_prefix(adapter: &NetworkAdapter, ip: Ipv4Addr) -> u8 {
@@ -439,6 +508,7 @@ mod tests {
         NetworkAdapter {
             id: "luid-test".into(),
             interface_index: 1,
+            ipv6_interface_index: 1,
             name: "Test adapter".into(),
             status: InterfaceStatus::Up,
             link_speed_bps: Some(1_000_000),
@@ -447,6 +517,7 @@ mod tests {
                 prefix_length: prefix,
             }],
             gateways: Vec::new(),
+            default_gateways: Vec::new(),
         }
     }
 
@@ -487,6 +558,21 @@ mod tests {
         let mut down = ipv4;
         down.status = InterfaceStatus::Down;
         assert!(validate_probe_target("198.51.100.10", &down).is_err());
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_addresses_share_the_ipv4_endpoint_identity() {
+        let ipv4: IpAddr = "198.51.100.10".parse().unwrap();
+        let mapped: IpAddr = "::ffff:198.51.100.10".parse().unwrap();
+        assert_eq!(NetworkAddress::new(mapped), NetworkAddress::new(ipv4));
+        assert_eq!(
+            validate_probe_target(
+                "::ffff:198.51.100.10",
+                &adapter("192.0.2.10".parse().unwrap(), 24)
+            )
+            .unwrap(),
+            ipv4
+        );
     }
 
     fn record(elapsed_ms: u64, outcome: ProbeOutcomeKind, rtt: Option<f64>) -> ProbeRecord {
@@ -564,5 +650,66 @@ mod tests {
         assert_eq!(stats.successful_count, 0);
         assert_eq!(stats.latest_success_ms, None);
         assert_eq!(stats.p95_ms, None);
+    }
+
+    #[test]
+    fn unrelated_window_identity_failures_do_not_hide_a_verified_sky_candidate() {
+        assert_eq!(
+            classify_process_candidates(1, 1, 0),
+            EndpointStatus::Partial
+        );
+        assert_eq!(
+            classify_process_candidates(1, 0, 1),
+            EndpointStatus::Partial
+        );
+        assert_eq!(
+            classify_process_candidates(0, 0, 1),
+            EndpointStatus::PermissionDenied
+        );
+        assert_eq!(
+            classify_process_candidates(0, 1, 0),
+            EndpointStatus::Unverified
+        );
+        assert_eq!(
+            classify_process_candidates(0, 0, 0),
+            EndpointStatus::NotObserved
+        );
+        assert_eq!(
+            classify_process_candidates(2, 1, 0),
+            EndpointStatus::Ambiguous
+        );
+    }
+
+    #[test]
+    fn endpoint_rows_are_capped_by_one_combined_limit() {
+        let process = SkyProcessIdentity {
+            pid: 10,
+            creation_time_filetime: 20,
+            executable_name: "Sky.exe".into(),
+        };
+        let address = NetworkAddress::new("192.0.2.1".parse().unwrap());
+        let mut tcp = (0..100)
+            .map(|port| TcpConnection {
+                process: process.clone(),
+                local_address: address,
+                local_port: port,
+                remote_address: Some(address),
+                remote_port: Some(port),
+                state: TcpState::Established,
+            })
+            .collect::<Vec<_>>();
+        let mut udp = (0..50)
+            .map(|port| UdpBinding {
+                process: process.clone(),
+                local_address: address,
+                local_port: port,
+            })
+            .collect::<Vec<_>>();
+        let mut truncated = false;
+        cap_endpoint_rows(&mut tcp, &mut udp, &mut truncated);
+        assert!(truncated);
+        assert_eq!(tcp.len() + udp.len(), MAX_ENDPOINTS);
+        assert_eq!(tcp.len(), 100);
+        assert_eq!(udp.len(), 28);
     }
 }

@@ -11,29 +11,28 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ptr;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_BUFFER_OVERFLOW, ERROR_INSUFFICIENT_BUFFER,
-    ERROR_SUCCESS, ERROR_TIMEOUT, FILETIME, GetLastError, HANDLE, HWND, INVALID_HANDLE_VALUE,
-    STILL_ACTIVE,
+    ERROR_SUCCESS, FILETIME, GetLastError, HANDLE, HWND, INVALID_HANDLE_VALUE, STILL_ACTIVE,
 };
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
-    GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, GetBestRoute2, GetExtendedTcpTable,
-    GetExtendedUdpTable, GetIfEntry2, ICMP_ECHO_REPLY, ICMPV6_ECHO_REPLY_LH,
-    IP_ADAPTER_ADDRESSES_LH, IP_ADAPTER_GATEWAY_ADDRESS_LH, IP_ADAPTER_UNICAST_ADDRESS_LH,
-    IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE, IP_DEST_PORT_UNREACHABLE,
-    IP_DEST_PROT_UNREACHABLE, IP_REQ_TIMED_OUT, IP_SUCCESS, IP_TTL_EXPIRED_TRANSIT, MIB_IF_ROW2,
-    MIB_IPFORWARD_ROW2, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, MIB_UDP6ROW_OWNER_PID,
-    MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, GetExtendedTcpTable, GetExtendedUdpTable,
+    GetIfEntry2, IP_ADAPTER_ADDRESSES_LH, IP_ADAPTER_GATEWAY_ADDRESS_LH,
+    IP_ADAPTER_UNICAST_ADDRESS_LH, MIB_IF_ROW2, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
+    MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP;
-use windows_sys::Win32::Networking::WinSock::{
-    AF_INET, AF_INET6, AF_UNSPEC, IN6_ADDR, IN6_ADDR_0, SOCKADDR_IN6, SOCKADDR_INET,
-};
+use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN6};
 use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId};
+
+mod icmp;
+mod routes;
+pub use icmp::probe_icmp;
+pub use routes::route_to;
 
 const INITIAL_ADAPTER_BUFFER_BYTES: usize = 16 * 1024;
 const MAX_ADAPTER_BUFFER_BYTES: usize = 1024 * 1024;
@@ -43,6 +42,14 @@ const MAX_NAME_UNITS: usize = 256;
 const MAX_PROCESS_IMAGE_UNITS: usize = 32_768;
 const MAX_PROBE_REPLY_BYTES: usize = 256;
 const MAX_PROBE_TIMEOUT_MS: u32 = super::MAX_PROBE_TIMEOUT_MS;
+
+fn combine_reasons(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first} {second}")),
+        (Some(reason), None) | (None, Some(reason)) => Some(reason),
+        (None, None) => None,
+    }
+}
 
 pub fn awake_time_100ns() -> Result<u64, String> {
     let mut value = 0_u64;
@@ -158,12 +165,25 @@ fn window_process_ids() -> Result<WindowProcessIds, String> {
 
 pub fn collect_adapters() -> AdapterSnapshot {
     match collect_adapter_rows() {
-        Ok((adapters, truncated, reason)) => AdapterSnapshot {
-            status: CollectionStatus::Available,
-            adapters,
-            truncated,
-            reason,
-        },
+        Ok((mut adapters, truncated, reason)) => {
+            let (default_routes, route_reason) = routes::collect_default_routes();
+            for (interface_luid, gateway) in default_routes {
+                let id = format!("luid-{interface_luid:016x}");
+                if let Some(adapter) = adapters.iter_mut().find(|adapter| adapter.id == id) {
+                    adapter.default_gateways.push(gateway);
+                }
+            }
+            for adapter in &mut adapters {
+                adapter.default_gateways.sort_unstable();
+                adapter.default_gateways.dedup();
+            }
+            AdapterSnapshot {
+                status: CollectionStatus::Available,
+                adapters,
+                truncated,
+                reason: combine_reasons(reason, route_reason),
+            }
+        }
         Err(error) => AdapterSnapshot {
             status: if error.code == Some(ERROR_ACCESS_DENIED) {
                 CollectionStatus::PermissionDenied
@@ -278,6 +298,9 @@ unsafe fn parse_adapter_buffer(
         // SAFETY: GetAdaptersAddresses initialized the aliased interface-index
         // member for the adapter node.
         let interface_index = unsafe { row.Anonymous1.Anonymous.IfIndex };
+        // SAFETY: GetAdaptersAddresses initialized the IPv6 interface index
+        // for this adapter node independently from the IPv4 index above.
+        let ipv6_interface_index = row.Ipv6IfIndex;
         // SAFETY: the API-provided list is inside this bounded buffer; the
         // helper validates each node and sockaddr before reading it.
         let mut addresses = unsafe { collect_address_chain(row.FirstUnicastAddress, start, end)? };
@@ -319,11 +342,13 @@ unsafe fn parse_adapter_buffer(
         adapters.push(NetworkAdapter {
             id,
             interface_index,
+            ipv6_interface_index,
             name,
             status,
             link_speed_bps,
             addresses,
             gateways,
+            default_gateways: Vec::new(),
         });
         next = row.Next;
     }
@@ -461,10 +486,10 @@ unsafe fn parse_socket_address(
             // SAFETY: the SOCKADDR_IN6 union includes the initialized scope id
             // field returned with this IPv6 address.
             let scope_id = unsafe { row.Anonymous.sin6_scope_id };
-            Some(NetworkAddress {
-                ip: IpAddr::V6(Ipv6Addr::from(octets)),
+            Some(NetworkAddress::with_scope(
+                IpAddr::V6(Ipv6Addr::from(octets)),
                 scope_id,
-            })
+            ))
         }
         _ => None,
     }
@@ -517,28 +542,37 @@ pub fn collect_sky_endpoints() -> EndpointSnapshot {
     if window_ids.pids.is_empty() {
         return empty_endpoints(
             EndpointStatus::NotObserved,
-            "No top-level window process was observed; Sky.exe endpoint state is not observed."
+            "No top-level window process was observed; process attribution was not observed in this sample."
                 .into(),
         );
     }
 
     let mut verified = Vec::new();
-    let mut denied = false;
+    let mut unavailable_candidates = 0;
+    let mut denied_candidates = 0;
     for pid in window_ids.pids {
         match query_process_identity(pid) {
             Ok(Some(identity)) => verified.push(identity),
             Ok(None) => {}
-            Err(ProcessQueryError::AccessDenied) => denied = true,
-            Err(ProcessQueryError::Unavailable) => {}
+            Err(ProcessQueryError::AccessDenied) => denied_candidates += 1,
+            Err(ProcessQueryError::Unavailable) => unavailable_candidates += 1,
         }
     }
     verified.sort_by_key(|process| (process.pid, process.creation_time_filetime));
     verified.dedup_by_key(|process| (process.pid, process.creation_time_filetime));
+    let candidate_status =
+        classify_process_candidates(verified.len(), unavailable_candidates, denied_candidates);
     if verified.is_empty() {
-        if denied {
+        if candidate_status == EndpointStatus::PermissionDenied {
+            return empty_endpoints(
+                EndpointStatus::PermissionDenied,
+                "Some window process identities were inaccessible; no Sky.exe process candidate could be attributed.".into(),
+            );
+        }
+        if candidate_status == EndpointStatus::Unverified {
             return empty_endpoints(
                 EndpointStatus::Unverified,
-                "Windows denied the limited process identity query; Sky.exe connections were not attributed.".into(),
+                "Some window process identities changed or exited during inspection; no Sky.exe process candidate could be attributed.".into(),
             );
         }
         return empty_endpoints(
@@ -547,21 +581,31 @@ pub fn collect_sky_endpoints() -> EndpointSnapshot {
                 .into(),
         );
     }
-    if denied || verified.len() != 1 {
+    if candidate_status == EndpointStatus::Ambiguous {
         return EndpointSnapshot {
             status: EndpointStatus::Ambiguous,
             processes: Vec::new(),
             tcp: Vec::new(),
             udp: Vec::new(),
             truncated: false,
-            reason: Some(if denied {
-                "At least one window process identity could not be verified, so Sky.exe endpoint attribution is withheld.".into()
-            } else {
-                "More than one Sky.exe process identity was observed; endpoint attribution is withheld.".into()
-            }),
+            reason: Some("More than one Sky.exe process identity was observed; endpoint attribution is withheld.".into()),
         };
     }
     let process = verified.pop().expect("exactly one process was verified");
+    collect_process_endpoints(
+        process,
+        candidate_status,
+        denied_candidates,
+        unavailable_candidates,
+    )
+}
+
+fn collect_process_endpoints(
+    process: SkyProcessIdentity,
+    candidate_status: EndpointStatus,
+    denied_candidates: usize,
+    unavailable_candidates: usize,
+) -> EndpointSnapshot {
     let tcp4 = match query_table(|buffer, size| {
         // SAFETY: query_table supplies an aligned bounded output buffer and a
         // writable byte count; the address family and table class are valid.
@@ -664,22 +708,24 @@ pub fn collect_sky_endpoints() -> EndpointSnapshot {
             ))
     });
     udp.sort_by_key(|binding| (binding.local_address, binding.local_port));
-    if tcp.len() > MAX_ENDPOINTS {
-        tcp.truncate(MAX_ENDPOINTS);
-        truncated = true;
-    }
-    if udp.len() > MAX_ENDPOINTS {
-        udp.truncate(MAX_ENDPOINTS);
-        truncated = true;
-    }
-    let reason = truncated.then(|| "Endpoint list was capped at 128 rows per transport.".into());
+    cap_endpoint_rows(&mut tcp, &mut udp, &mut truncated);
+    let partial_reason = (candidate_status == EndpointStatus::Partial).then(|| {
+        match (denied_candidates > 0, unavailable_candidates > 0) {
+            (true, true) => "Some window process candidates were inaccessible, exited, or changed during identity checks; rows are attributed only to the identity that was verified.".to_owned(),
+            (true, false) => "Some window process candidates were inaccessible; rows are attributed only to the identity that was verified.".to_owned(),
+            (false, true) => "Some window process candidates exited or changed during identity checks; rows are attributed only to the identity that was verified.".to_owned(),
+            (false, false) => "Some window process candidates were not fully attributed; rows are limited to the verified identity.".to_owned(),
+        }
+    });
+    let truncated_reason =
+        truncated.then(|| "Endpoint list was capped at 128 rows total.".to_owned());
     EndpointSnapshot {
-        status: EndpointStatus::Observed,
+        status: candidate_status,
         processes: vec![process],
         tcp,
         udp,
         truncated,
-        reason,
+        reason: truncated_reason.or(partial_reason),
     }
 }
 
@@ -727,12 +773,19 @@ fn open_process(pid: u32) -> Result<OwnedHandle, ProcessQueryError> {
 }
 
 fn query_process_identity(pid: u32) -> Result<Option<SkyProcessIdentity>, ProcessQueryError> {
+    query_process_identity_with_basename(pid, "Sky.exe")
+}
+
+fn query_process_identity_with_basename(
+    pid: u32,
+    expected_basename: &str,
+) -> Result<Option<SkyProcessIdentity>, ProcessQueryError> {
     let handle = open_process(pid)?;
     let Some((path, creation_time_filetime)) = process_details(handle.0) else {
         return Err(ProcessQueryError::Unavailable);
     };
     let basename = path.rsplit(['\\', '/']).next().unwrap_or_default();
-    if !basename.eq_ignore_ascii_case("Sky.exe") {
+    if !basename.eq_ignore_ascii_case(expected_basename) {
         return Ok(None);
     }
     if !process_is_live(handle.0) {
@@ -741,7 +794,7 @@ fn query_process_identity(pid: u32) -> Result<Option<SkyProcessIdentity>, Proces
     Ok(Some(SkyProcessIdentity {
         pid,
         creation_time_filetime,
-        executable_name: "Sky.exe".into(),
+        executable_name: expected_basename.into(),
     }))
 }
 
@@ -779,7 +832,7 @@ fn process_is_same(handle: &HANDLE, expected: &SkyProcessIdentity) -> bool {
         && process_details(*handle).is_some_and(|(path, creation)| {
             path.rsplit(['\\', '/'])
                 .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case("Sky.exe"))
+                .is_some_and(|name| name.eq_ignore_ascii_case(&expected.executable_name))
                 && creation == expected.creation_time_filetime
         })
 }
@@ -924,16 +977,13 @@ unsafe fn append_tcp6(
         let remote_port = host_port(row.dwRemotePort);
         output.push(TcpConnection {
             process: process.clone(),
-            local_address: NetworkAddress {
-                ip: IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr)),
-                scope_id: row.dwLocalScopeId,
-            },
+            local_address: NetworkAddress::with_scope(
+                IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr)),
+                owner_scope_id(row.dwLocalScopeId),
+            ),
             local_port: host_port(row.dwLocalPort),
             remote_address: (!remote.is_unspecified() && remote_port != 0).then_some(
-                NetworkAddress {
-                    ip: IpAddr::V6(remote),
-                    scope_id: row.dwRemoteScopeId,
-                },
+                NetworkAddress::with_scope(IpAddr::V6(remote), owner_scope_id(row.dwRemoteScopeId)),
             ),
             remote_port: (remote_port != 0).then_some(remote_port),
             state: tcp_state(row.dwState),
@@ -991,10 +1041,10 @@ unsafe fn append_udp6(
         }
         output.push(UdpBinding {
             process: process.clone(),
-            local_address: NetworkAddress {
-                ip: IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr)),
-                scope_id: row.dwLocalScopeId,
-            },
+            local_address: NetworkAddress::with_scope(
+                IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr)),
+                owner_scope_id(row.dwLocalScopeId),
+            ),
             local_port: host_port(row.dwLocalPort),
         });
     }
@@ -1007,6 +1057,10 @@ fn ipv4_from_windows(raw: u32) -> Ipv4Addr {
 
 fn host_port(raw: u32) -> u16 {
     u16::from_be(raw as u16)
+}
+
+fn owner_scope_id(raw_network_order: u32) -> u32 {
+    u32::from_be(raw_network_order)
 }
 
 fn tcp_state(raw: u32) -> TcpState {
@@ -1027,362 +1081,204 @@ fn tcp_state(raw: u32) -> TcpState {
     }
 }
 
-pub fn route_to(adapter: &NetworkAdapter, destination: NetworkAddress) -> Result<Route, String> {
-    if adapter.status != InterfaceStatus::Up {
-        return Err("The selected adapter is not currently up.".into());
-    }
-    let destination_address = sockaddr_inet(destination);
-    let mut route = MIB_IPFORWARD_ROW2::default();
-    let mut source = SOCKADDR_INET::default();
-    let interface_luid = luid_from_adapter_id(&adapter.id)
-        .ok_or_else(|| "Selected adapter identity is invalid.".to_string())?;
-    // SAFETY: all inputs and outputs are valid, initialized sockaddr/route
-    // structures. The LUID was revalidated from the current adapter snapshot.
-    let result = unsafe {
-        GetBestRoute2(
-            &interface_luid,
-            0,
-            ptr::null(),
-            &destination_address,
-            0,
-            &mut route,
-            &mut source,
-        )
-    };
-    if result != ERROR_SUCCESS {
-        return Err(format!("GetBestRoute2 failed with Windows error {result}."));
-    }
-    if route.InterfaceIndex != adapter.interface_index {
-        return Err("Windows route resolution selected a different interface.".into());
-    }
-    let source = sockaddr_address(&source)
-        .ok_or_else(|| "Windows did not return a usable route source address.".to_string())?;
-    let gateway = sockaddr_gateway(&route.NextHop);
-    Ok(Route {
-        destination,
-        interface_id: adapter.id.clone(),
-        interface_index: route.InterfaceIndex,
-        source,
-        gateway,
-    })
-}
-
-fn luid_from_adapter_id(
-    id: &str,
-) -> Option<windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH> {
-    let value = u64::from_str_radix(id.strip_prefix("luid-")?, 16).ok()?;
-    Some(windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH { Value: value })
-}
-
-fn sockaddr_inet(address: NetworkAddress) -> SOCKADDR_INET {
-    let mut sockaddr = SOCKADDR_INET::default();
-    match address.ip {
-        IpAddr::V4(ip) => {
-            let ipv4 = windows_sys::Win32::Networking::WinSock::SOCKADDR_IN {
-                sin_family: AF_INET,
-                sin_addr: windows_sys::Win32::Networking::WinSock::IN_ADDR {
-                    S_un: windows_sys::Win32::Networking::WinSock::IN_ADDR_0 {
-                        S_addr: u32::from_ne_bytes(ip.octets()),
-                    },
-                },
-                ..Default::default()
-            };
-            sockaddr.Ipv4 = ipv4;
-        }
-        IpAddr::V6(ip) => {
-            let ipv6 = SOCKADDR_IN6 {
-                sin6_family: AF_INET6,
-                sin6_addr: IN6_ADDR {
-                    u: IN6_ADDR_0 { Byte: ip.octets() },
-                },
-                Anonymous: windows_sys::Win32::Networking::WinSock::SOCKADDR_IN6_0 {
-                    sin6_scope_id: address.scope_id,
-                },
-                ..Default::default()
-            };
-            sockaddr.Ipv6 = ipv6;
-        }
-    }
-    sockaddr
-}
-
-fn sockaddr_address(address: &SOCKADDR_INET) -> Option<NetworkAddress> {
-    // SAFETY: every SOCKADDR_INET passed here was zero-initialized or filled
-    // by a Windows API, and family selects the active union member.
-    match unsafe { address.si_family } {
-        AF_INET => {
-            // SAFETY: AF_INET selects the initialized Ipv4 union member.
-            let ipv4 = unsafe { address.Ipv4 };
-            // SAFETY: ipv4 came from the active SOCKADDR_INET member and its
-            // S_addr field is the initialized IPv4 representation.
-            let octets = unsafe { ipv4.sin_addr.S_un.S_addr.to_ne_bytes() };
-            Some(NetworkAddress::new(IpAddr::V4(Ipv4Addr::from(octets))))
-        }
-        AF_INET6 => {
-            // SAFETY: AF_INET6 selects the initialized Ipv6 union member.
-            let ipv6 = unsafe { address.Ipv6 };
-            // SAFETY: ipv6 came from the active SOCKADDR_INET member and its
-            // 16-byte address and scope fields were initialized together.
-            let octets = unsafe { ipv6.sin6_addr.u.Byte };
-            // SAFETY: the SOCKADDR_IN6 scope-id union member was initialized
-            // when the address was constructed or returned by Windows.
-            let scope_id = unsafe { ipv6.Anonymous.sin6_scope_id };
-            Some(NetworkAddress {
-                ip: IpAddr::V6(Ipv6Addr::from(octets)),
-                scope_id,
-            })
-        }
-        _ => None,
-    }
-}
-
-fn sockaddr_gateway(address: &SOCKADDR_INET) -> Option<NetworkAddress> {
-    sockaddr_address(address).filter(|address| !address.ip.is_unspecified())
-}
-
-pub fn probe_icmp(route: &Route, timeout_ms: u32) -> ProbeOutcome {
-    let timeout_ms = timeout_ms.clamp(1, MAX_PROBE_TIMEOUT_MS);
-    match (
-        system_route_matches(route),
-        route.source.ip,
-        route.destination.ip,
-    ) {
-        (Ok(true), IpAddr::V4(_), IpAddr::V4(destination)) => probe_ipv4(destination, timeout_ms),
-        (Ok(true), IpAddr::V6(_), IpAddr::V6(_)) => probe_ipv6(route, timeout_ms),
-        (Ok(false), _, _) => ProbeOutcome::error(
-            "The operating-system route differs from the selected adapter; no probe was sent.",
-            None,
-        ),
-        (Err(reason), _, _) => ProbeOutcome::error(reason, None),
-        _ => ProbeOutcome::error(
-            "Route source and destination IP families do not match.",
-            None,
-        ),
-    }
-}
-
-fn system_route_matches(route: &Route) -> Result<bool, String> {
-    let destination = sockaddr_inet(route.destination);
-    let mut best_route = MIB_IPFORWARD_ROW2::default();
-    let mut best_source = SOCKADDR_INET::default();
-    // SAFETY: all outputs point to initialized writable locals, destination is
-    // a valid sockaddr, and null LUID/index asks Windows for its actual route.
-    let result = unsafe {
-        GetBestRoute2(
-            ptr::null(),
-            0,
-            ptr::null(),
-            &destination,
-            0,
-            &mut best_route,
-            &mut best_source,
-        )
-    };
-    if result != ERROR_SUCCESS {
-        return Err(format!(
-            "GetBestRoute2 could not verify the operating-system route (Windows error {result})."
-        ));
-    }
-    let source = sockaddr_address(&best_source).ok_or_else(|| {
-        "Windows did not return a usable operating-system route source address.".to_string()
-    })?;
-    Ok(best_route.InterfaceIndex == route.interface_index
-        && source == route.source
-        && sockaddr_gateway(&best_route.NextHop) == route.gateway)
-}
-
-fn probe_ipv4(destination: Ipv4Addr, timeout_ms: u32) -> ProbeOutcome {
-    use windows_sys::Win32::NetworkManagement::IpHelper::{
-        IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho2,
-    };
-    // SAFETY: IcmpCreateFile has no input pointers and returns an owned handle.
-    let handle = unsafe { IcmpCreateFile() };
-    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-        return api_error("Could not create a Windows ICMPv4 handle.");
-    }
-    struct IcmpHandle(HANDLE);
-    impl Drop for IcmpHandle {
-        fn drop(&mut self) {
-            // SAFETY: handle was returned by IcmpCreateFile and is closed once.
-            unsafe { IcmpCloseHandle(self.0) };
-        }
-    }
-    let _handle = IcmpHandle(handle);
-    let mut reply = [0_u64; MAX_PROBE_REPLY_BYTES.div_ceil(size_of::<u64>())];
-    // SAFETY: request data is null with length zero; reply is an aligned,
-    // writable buffer; target is encoded in network byte order and the
-    // current route was checked against the selected adapter immediately
-    // before this call; the timeout is capped at one second.
-    let count = unsafe {
-        IcmpSendEcho2(
-            handle,
-            ptr::null_mut(),
-            None,
-            ptr::null(),
-            u32::from_ne_bytes(destination.octets()),
-            ptr::null(),
-            0,
-            ptr::null(),
-            reply.as_mut_ptr().cast(),
-            u32::try_from(reply.len() * size_of::<u64>()).unwrap_or(u32::MAX),
-            timeout_ms,
-        )
-    };
-    if count == 0 {
-        // SAFETY: GetLastError reads the calling thread's most recent Win32 status.
-        let error = unsafe { GetLastError() };
-        return if error == ERROR_TIMEOUT {
-            ProbeOutcome::timeout()
-        } else {
-            api_error_with_code("IcmpSendEcho2 did not return a reply.", error)
-        };
-    }
-    // SAFETY: a successful reply count means the API initialized the first
-    // ICMP_ECHO_REPLY structure in the supplied aligned buffer.
-    let response = unsafe { ptr::read_unaligned(reply.as_ptr().cast::<ICMP_ECHO_REPLY>()) };
-    outcome_from_icmp_status(response.Status, f64::from(response.RoundTripTime))
-}
-
-fn probe_ipv6(route: &Route, timeout_ms: u32) -> ProbeOutcome {
-    use windows_sys::Win32::NetworkManagement::IpHelper::{
-        Icmp6CreateFile, Icmp6SendEcho2, IcmpCloseHandle,
-    };
-    let (IpAddr::V6(source), IpAddr::V6(destination)) = (route.source.ip, route.destination.ip)
-    else {
-        return ProbeOutcome::error("IPv6 route addresses are inconsistent.", None);
-    };
-    // SAFETY: Icmp6CreateFile has no input pointers and returns an owned handle.
-    let handle = unsafe { Icmp6CreateFile() };
-    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-        return api_error("Could not create a Windows ICMPv6 handle.");
-    }
-    struct IcmpHandle(HANDLE);
-    impl Drop for IcmpHandle {
-        fn drop(&mut self) {
-            // SAFETY: handle was returned by Icmp6CreateFile and is closed once.
-            unsafe { IcmpCloseHandle(self.0) };
-        }
-    }
-    let _handle = IcmpHandle(handle);
-    let source = sockaddr_in6(source, route.source.scope_id);
-    let destination = sockaddr_in6(destination, route.destination.scope_id);
-    let mut reply = [0_u64; MAX_PROBE_REPLY_BYTES.div_ceil(size_of::<u64>())];
-    // SAFETY: source/destination and reply storage are initialized and live;
-    // request data is null with zero length and timeout is capped to 1s.
-    let count = unsafe {
-        Icmp6SendEcho2(
-            handle,
-            ptr::null_mut(),
-            None,
-            ptr::null(),
-            &source,
-            &destination,
-            ptr::null(),
-            0,
-            ptr::null(),
-            reply.as_mut_ptr().cast(),
-            u32::try_from(reply.len() * size_of::<u64>()).unwrap_or(u32::MAX),
-            timeout_ms,
-        )
-    };
-    if count == 0 {
-        // SAFETY: GetLastError reads the calling thread's most recent Win32 status.
-        let error = unsafe { GetLastError() };
-        return if error == ERROR_TIMEOUT {
-            ProbeOutcome::timeout()
-        } else {
-            api_error_with_code("Icmp6SendEcho2 did not return a reply.", error)
-        };
-    }
-    // SAFETY: a successful reply count means the API initialized the first
-    // ICMPV6_ECHO_REPLY_LH structure in the supplied aligned buffer.
-    let response = unsafe { ptr::read_unaligned(reply.as_ptr().cast::<ICMPV6_ECHO_REPLY_LH>()) };
-    outcome_from_icmp_status(response.Status, f64::from(response.RoundTripTime))
-}
-
-fn sockaddr_in6(address: Ipv6Addr, scope_id: u32) -> SOCKADDR_IN6 {
-    SOCKADDR_IN6 {
-        sin6_family: AF_INET6,
-        sin6_port: 0,
-        sin6_flowinfo: 0,
-        sin6_addr: IN6_ADDR {
-            u: IN6_ADDR_0 {
-                Byte: address.octets(),
-            },
-        },
-        Anonymous: windows_sys::Win32::Networking::WinSock::SOCKADDR_IN6_0 {
-            sin6_scope_id: scope_id,
-        },
-    }
-}
-
-fn outcome_from_icmp_status(status: u32, rtt_ms: f64) -> ProbeOutcome {
-    if status == IP_SUCCESS {
-        return ProbeOutcome::reply(rtt_ms);
-    }
-    if status == IP_REQ_TIMED_OUT {
-        return ProbeOutcome::timeout();
-    }
-    if matches!(
-        status,
-        IP_DEST_NET_UNREACHABLE
-            | IP_DEST_HOST_UNREACHABLE
-            | IP_DEST_PORT_UNREACHABLE
-            | IP_DEST_PROT_UNREACHABLE
-            | IP_TTL_EXPIRED_TRANSIT
-    ) {
-        return ProbeOutcome {
-            kind: ProbeOutcomeKind::Unreachable,
-            round_trip_ms: None,
-            system_code: Some(status),
-            reason: Some(
-                "The ICMP response reported that the destination could not be reached.".into(),
-            ),
-        };
-    }
-    ProbeOutcome {
-        kind: ProbeOutcomeKind::Unreachable,
-        round_trip_ms: None,
-        system_code: Some(status),
-        reason: Some("An ICMP response was received without a successful echo reply.".into()),
-    }
-}
-
-fn api_error(reason: &str) -> ProbeOutcome {
-    // SAFETY: GetLastError reads the calling thread's most recent Win32 status.
-    api_error_with_code(reason, unsafe { GetLastError() })
-}
-
-fn api_error_with_code(reason: &str, code: u32) -> ProbeOutcome {
-    ProbeOutcome::error(format!("{reason} Windows error {code}."), Some(code))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::{TcpListener, TcpStream, UdpSocket};
+    use std::thread;
+    use std::time::Duration;
+
+    fn current_test_process_identity() -> SkyProcessIdentity {
+        let process_name = std::env::current_exe()
+            .expect("test executable path")
+            .file_name()
+            .expect("test executable basename")
+            .to_string_lossy()
+            .into_owned();
+        query_process_identity_with_basename(std::process::id(), &process_name)
+            .expect("current test process can be queried")
+            .expect("current executable basename matches")
+    }
 
     #[test]
     fn windows_endpoint_values_decode_byte_order_and_tcp_state() {
         assert_eq!(ipv4_from_windows(0x0403_0201), Ipv4Addr::new(1, 2, 3, 4));
         assert_eq!(host_port(0x0000_5000), 80);
+        assert_eq!(owner_scope_id(3_u32.to_be()), 3);
         assert_eq!(tcp_state(5), TcpState::Established);
         assert_eq!(tcp_state(2), TcpState::Listen);
         assert_eq!(tcp_state(90), TcpState::Unknown(90));
     }
 
     #[test]
-    fn icmp_api_statuses_keep_timeout_unreachable_and_reply_distinct() {
+    fn process_incarnation_revalidation_rejects_pid_reuse_without_attributing_rows() {
+        let actual = current_test_process_identity();
+        assert!(
+            query_process_identity_with_basename(std::process::id(), "unrelated.exe")
+                .unwrap()
+                .is_none()
+        );
+        let reused_pid = SkyProcessIdentity {
+            creation_time_filetime: actual.creation_time_filetime.saturating_add(1),
+            ..actual
+        };
+        let snapshot = collect_process_endpoints(reused_pid, EndpointStatus::Observed, 0, 0);
+        assert_eq!(snapshot.status, EndpointStatus::Unverified);
+        assert!(snapshot.processes.is_empty());
+        assert!(snapshot.tcp.is_empty());
+        assert!(snapshot.udp.is_empty());
+    }
+
+    #[test]
+    fn production_owner_tables_attribute_owned_loopback_peers() {
+        let identity = current_test_process_identity();
+
+        let listener4 = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("IPv4 loopback bind");
+        let stream4 = TcpStream::connect(listener4.local_addr().unwrap()).expect("IPv4 connect");
+        let accepted4 = listener4.accept().expect("IPv4 accept").0;
+        let udp4 = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("IPv4 UDP loopback bind");
+
+        let listener6 = match TcpListener::bind((Ipv6Addr::LOCALHOST, 0)) {
+            Ok(listener) => {
+                let stream = TcpStream::connect(listener.local_addr().unwrap())
+                    .expect("IPv6 loopback connect");
+                let accepted = listener.accept().expect("IPv6 loopback accept").0;
+                Some((listener, stream, accepted))
+            }
+            Err(error) => {
+                eprintln!("IPv6 TCP loopback qualification unavailable: {error}");
+                None
+            }
+        };
+        let udp6 = match UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)) {
+            Ok(socket) => Some(socket),
+            Err(error) => {
+                eprintln!("IPv6 UDP loopback qualification unavailable: {error}");
+                None
+            }
+        };
+
+        let snapshot = (0..20)
+            .find_map(|_| {
+                let snapshot =
+                    collect_process_endpoints(identity.clone(), EndpointStatus::Observed, 0, 0);
+                let tcp4_seen = snapshot.tcp.iter().any(|row| {
+                    row.process.pid == identity.pid
+                        && row.local_address.ip == IpAddr::V4(Ipv4Addr::LOCALHOST)
+                        && row.local_port == listener4.local_addr().unwrap().port()
+                });
+                let udp4_seen = snapshot.udp.iter().any(|row| {
+                    row.process.pid == identity.pid
+                        && row.local_address.ip == IpAddr::V4(Ipv4Addr::LOCALHOST)
+                        && row.local_port == udp4.local_addr().unwrap().port()
+                });
+                let tcp6_seen = listener6.as_ref().is_none_or(|(listener, _, _)| {
+                    let port = listener.local_addr().unwrap().port();
+                    snapshot.tcp.iter().any(|row| {
+                        row.process.pid == identity.pid
+                            && row.local_address.ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
+                            && row.local_port == port
+                    })
+                });
+                let udp6_seen = udp6.as_ref().is_none_or(|socket| {
+                    let port = socket.local_addr().unwrap().port();
+                    snapshot.udp.iter().any(|row| {
+                        row.process.pid == identity.pid
+                            && row.local_address.ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
+                            && row.local_port == port
+                    })
+                });
+                (tcp4_seen && udp4_seen && tcp6_seen && udp6_seen)
+                    .then_some(snapshot)
+                    .or_else(|| {
+                        thread::sleep(Duration::from_millis(25));
+                        None
+                    })
+            })
+            .expect("production owner tables observe the test-owned IPv4 peers");
+
+        assert!(snapshot.tcp.iter().any(|row| {
+            row.process.pid == identity.pid
+                && row.local_address.ip == IpAddr::V4(Ipv4Addr::LOCALHOST)
+                && row.local_port == listener4.local_addr().unwrap().port()
+                && matches!(row.state, TcpState::Listen | TcpState::Established)
+        }));
+        assert!(snapshot.udp.iter().any(|row| {
+            row.process.pid == identity.pid
+                && row.local_address.ip == IpAddr::V4(Ipv4Addr::LOCALHOST)
+                && row.local_port == udp4.local_addr().unwrap().port()
+        }));
+        if let Some((listener, _stream, _accepted)) = &listener6 {
+            let port = listener.local_addr().unwrap().port();
+            assert!(snapshot.tcp.iter().any(|row| {
+                row.process.pid == identity.pid
+                    && row.local_address.ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
+                    && row.local_port == port
+            }));
+        }
+        if let Some(socket) = &udp6 {
+            let port = socket.local_addr().unwrap().port();
+            assert!(snapshot.udp.iter().any(|row| {
+                row.process.pid == identity.pid
+                    && row.local_address.ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
+                    && row.local_port == port
+            }));
+        }
+
+        drop((stream4, accepted4, listener4, udp4, listener6, udp6));
+    }
+
+    #[test]
+    #[ignore = "explicitly run only with owner-authorized local gateway 192.168.0.1"]
+    fn authorized_gateway_192_168_0_1_native_icmp_qualification() {
+        let target = NetworkAddress::new(IpAddr::V4(Ipv4Addr::new(192, 168, 0, 1)));
+        let adapters = collect_adapters();
+        assert_eq!(adapters.status, CollectionStatus::Available);
+        let adapter = adapters
+            .adapters
+            .iter()
+            .find(|adapter| {
+                adapter.status == InterfaceStatus::Up && adapter.default_gateways.contains(&target)
+            })
+            .expect("authorized target must be an OS-discovered default gateway");
+        let route = route_to(adapter, target).expect("route to authorized default gateway");
+        assert_eq!(route.destination, target);
+        assert!(route.source.ip.is_ipv4());
+
+        let mut records = Vec::new();
+        for index in 0..3 {
+            let result = probe_icmp(&route, 250);
+            eprintln!("gateway probe {index}: {result:?}");
+            assert!(matches!(
+                result.kind,
+                ProbeOutcomeKind::Reply | ProbeOutcomeKind::Timeout | ProbeOutcomeKind::Unreachable
+            ));
+            records.push(ProbeRecord {
+                elapsed_ms: index * 250,
+                captured_at_ms: unix_epoch_ms_for_test(),
+                outcome: result.kind,
+                round_trip_ms: result.round_trip_ms,
+            });
+            thread::sleep(Duration::from_millis(50));
+        }
+        let stats = probe_statistics(&records, 500);
+        assert_eq!(stats.error_count, 0);
         assert_eq!(
-            outcome_from_icmp_status(IP_SUCCESS, 8.0).kind,
-            ProbeOutcomeKind::Reply
+            stats.eligible_attempt_count,
+            stats.successful_count + stats.timeout_count
         );
         assert_eq!(
-            outcome_from_icmp_status(IP_REQ_TIMED_OUT, 0.0).kind,
-            ProbeOutcomeKind::Timeout
+            stats.successful_count + stats.timeout_count + stats.unreachable_count,
+            3
         );
-        assert_eq!(
-            outcome_from_icmp_status(IP_DEST_HOST_UNREACHABLE, 0.0).kind,
-            ProbeOutcomeKind::Unreachable
-        );
+    }
+
+    fn unix_epoch_ms_for_test() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+            .try_into()
+            .unwrap_or(u64::MAX)
     }
 }

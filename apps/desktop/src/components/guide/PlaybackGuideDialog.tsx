@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react';
-import { useState, type MouseEvent, type ReactNode } from 'react';
+import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { EXTERNAL_URLS, openExternalUrl } from '../../platform/externalLinks';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
 
@@ -11,7 +11,7 @@ interface PlaybackGuideDialogProps {
 export function PlaybackGuideDialog({ open, onOpenChange }: PlaybackGuideDialogProps) {
   const [linkError, setLinkError] = useState<string | null>(null);
 
-  function openLink(event: MouseEvent<HTMLAnchorElement>, url: string) {
+  function openLink(event: MouseEvent<HTMLSpanElement>, url: string) {
     event.preventDefault();
     setLinkError(null);
     void openExternalUrl(url).catch(() => {
@@ -123,20 +123,27 @@ export function PlaybackGuideDialog({ open, onOpenChange }: PlaybackGuideDialogP
 interface GuideLinkProps {
   url: string;
   children: ReactNode;
-  onClick: (event: MouseEvent<HTMLAnchorElement>, url: string) => void;
+  onClick: (event: MouseEvent<HTMLSpanElement>, url: string) => void;
 }
 
 function GuideLink({ url, children, onClick }: GuideLinkProps) {
   return (
-    <a
+    <span
       className="inline-flex items-center gap-1 font-medium text-accent-ink underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
+      role="link"
+      tabIndex={0}
       onClick={(event) => onClick(event, url)}
+      onAuxClick={(event) => event.preventDefault()}
+      onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event: KeyboardEvent<HTMLSpanElement>) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          event.currentTarget.click();
+        }
+      }}
     >
       {children}
       <ExternalLink className="size-3.5" aria-hidden="true" />
-    </a>
+    </span>
   );
 }

@@ -418,7 +418,6 @@ impl NativeDesktopRuntime {
                 encode_result(self.start_network_inspector())
             }
             "network.snapshot" => {
-                network::validate_snapshot_request_value(&params)?;
                 let request: NetworkSnapshotRequest =
                     serde_json::from_value(params).map_err(json_error)?;
                 encode_result(
@@ -427,7 +426,6 @@ impl NativeDesktopRuntime {
                 )
             }
             "network.stop" => {
-                network::validate_stop_request_value(&params)?;
                 let request: crate::commands::NetworkStopRequest =
                     serde_json::from_value(params).map_err(json_error)?;
                 encode_result(self.network_inspector.stop(&request.session_id))
@@ -653,7 +651,7 @@ impl NativeDesktopRuntime {
             }
         }
         let settings = self.settings_snapshot()?;
-        self.network_inspector.shutdown();
+        self.network_inspector.drain()?;
         self.playback.start(request, &settings, self.events.clone())
     }
 
@@ -856,6 +854,9 @@ fn playback_activity_error(error: ActivityReservationError) -> String {
         }
         ActivityReservationError::UpdateAlreadyActive => {
             "update_active: playback cannot run during update installation".into()
+        }
+        ActivityReservationError::NetworkInspectorActive => {
+            "network_inspector_active: stop Network Inspector before starting physical playback".into()
         }
     }
 }

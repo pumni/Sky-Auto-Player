@@ -1,13 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type {
-  DesktopBridge,
-  NetworkProbeAction,
-  NetworkProbeDto,
-  NetworkSnapshot,
-} from '../../bridge/DesktopBridge';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { DesktopBridge, NetworkProbeDto, NetworkSnapshot } from '../../bridge/DesktopBridge';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { NetworkInspectorSession } from './NetworkInspectorSession';
 
 interface NetworkInspectorViewProps {
   bridge: DesktopBridge;
@@ -27,131 +23,75 @@ const STATUS_LABELS: Record<NetworkSnapshot['status'], string> = {
 };
 
 export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkInspectorViewProps) {
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [snapshot, setSnapshot] = useState<NetworkSnapshot | null>(null);
+  const session = useMemo(() => new NetworkInspectorSession(bridge), [bridge]);
+  const [sessionState, setSessionState] = useState(session.getState());
   const [adapterId, setAdapterId] = useState('');
   const [gatewayAddress, setGatewayAddress] = useState('');
   const [externalAddress, setExternalAddress] = useState('');
   const [authorized, setAuthorized] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const sessionRef = useRef<string | null>(null);
-  const generationRef = useRef(0);
-  const inFlightRef = useRef(false);
+  const adapterIdRef = useRef(adapterId);
+  const sessionId = sessionState.sessionId;
+  const snapshot = sessionState.snapshot;
+  const busy = sessionState.busy;
+  const error = sessionState.error;
 
-  const stopSession = useCallback(
-    async (showError: boolean) => {
-      const id = sessionRef.current;
-      if (!id) return;
-      generationRef.current += 1;
-      sessionRef.current = null;
-      setSessionId(null);
-      setSnapshot(null);
-      setGatewayAddress('');
-      setBusy(false);
-      inFlightRef.current = true;
-      try {
-        await bridge.networkStop({ sessionId: id });
-      } catch (stopError) {
-        if (showError) {
-          setError(stopError instanceof Error ? stopError.message : String(stopError));
-        }
-      } finally {
-        inFlightRef.current = false;
+  useEffect(() => {
+    let previousSessionId = session.getState().sessionId;
+    let previousAdapterIdentity: string | null = null;
+    return session.attach((state) => {
+      if (previousSessionId !== state.sessionId) {
+        previousSessionId = state.sessionId;
+        previousAdapterIdentity = null;
+        adapterIdRef.current = '';
+        setAdapterId('');
+        setGatewayAddress('');
+        setExternalAddress('');
+        setAuthorized(false);
       }
-    },
-    [bridge],
-  );
-
-  const stopRef = useRef(stopSession);
-  useEffect(() => {
-    stopRef.current = stopSession;
-  }, [stopSession]);
-
-  useEffect(() => {
-    if (active) return;
-    void stopRef.current(false);
-  }, [active]);
+      const identity = selectedAdapterIdentity(state.snapshot, adapterIdRef.current);
+      if (previousAdapterIdentity !== null && previousAdapterIdentity !== identity) {
+        setGatewayAddress('');
+        setExternalAddress('');
+        setAuthorized(false);
+      }
+      previousAdapterIdentity = identity;
+      setSessionState(state);
+    });
+  }, [session]);
 
   useEffect(() => {
-    const stopWhenHidden = () => {
-      if (document.visibilityState === 'hidden') void stopRef.current(false);
+    const updateAvailability = () => {
+      session.setAvailable(active && document.visibilityState === 'visible');
     };
-    document.addEventListener('visibilitychange', stopWhenHidden);
-    window.addEventListener('pagehide', stopWhenHidden);
+    updateAvailability();
+    document.addEventListener('visibilitychange', updateAvailability);
+    const onPageHide = () => void session.stop(false);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
-      document.removeEventListener('visibilitychange', stopWhenHidden);
-      window.removeEventListener('pagehide', stopWhenHidden);
-      void stopRef.current(false);
+      document.removeEventListener('visibilitychange', updateAvailability);
+      window.removeEventListener('pagehide', onPageHide);
+      session.setAvailable(false);
     };
-  }, []);
+  }, [active, session]);
 
   useEffect(() => {
-    if (!active || !sessionId) return undefined;
-    const requestSnapshot = async () => {
-      if (inFlightRef.current || document.visibilityState === 'hidden') return;
-      inFlightRef.current = true;
-      const generation = generationRef.current;
-      try {
-        const result = await bridge.networkSnapshot({ sessionId });
-        if (generationRef.current === generation && sessionRef.current === sessionId) {
-          setSnapshot(result);
-          setError(null);
-        }
-      } catch (pollError) {
-        if (generationRef.current === generation && sessionRef.current === sessionId) {
-          setError(pollError instanceof Error ? pollError.message : String(pollError));
-          void stopRef.current(false);
-        }
-      } finally {
-        inFlightRef.current = false;
-      }
-    };
-    const timer = window.setInterval(() => void requestSnapshot(), 1_000);
+    if (!active || document.visibilityState !== 'visible' || !sessionId) return undefined;
+    const timer = window.setInterval(() => session.poll(), 1_000);
     return () => window.clearInterval(timer);
-  }, [active, bridge, sessionId]);
+  }, [active, session, sessionId]);
 
-  const startSession = async () => {
-    if (busy || sessionRef.current) return;
-    setBusy(true);
-    setError(null);
-    const generation = ++generationRef.current;
-    try {
-      const result = await bridge.networkStart();
-      if (generationRef.current !== generation) {
-        await bridge.networkStop({ sessionId: result.sessionId });
-        return;
-      }
-      sessionRef.current = result.sessionId;
-      setSessionId(result.sessionId);
-      setSnapshot(result.snapshot);
-    } catch (startError) {
-      setError(startError instanceof Error ? startError.message : String(startError));
-    } finally {
-      setBusy(false);
+  const chooseAdapter = (value: string | null) => {
+    if (snapshot?.gatewayProbe.state === 'running') {
+      session.action({ kind: 'stop_gateway' });
     }
-  };
-
-  const sendAction = async (action: NetworkProbeAction) => {
-    const id = sessionRef.current;
-    if (!id || inFlightRef.current) return;
-    inFlightRef.current = true;
-    setBusy(true);
-    setError(null);
-    const generation = generationRef.current;
-    try {
-      const result = await bridge.networkSnapshot({ sessionId: id, action });
-      if (generationRef.current === generation && sessionRef.current === id) {
-        setSnapshot(result);
-      }
-    } catch (actionError) {
-      if (generationRef.current === generation) {
-        setError(actionError instanceof Error ? actionError.message : String(actionError));
-      }
-    } finally {
-      inFlightRef.current = false;
-      setBusy(false);
+    if (snapshot?.externalProbe.state === 'running') {
+      session.action({ kind: 'stop_external' });
     }
+    adapterIdRef.current = value ?? '';
+    setAdapterId(value ?? '');
+    setGatewayAddress('');
+    setExternalAddress('');
+    setAuthorized(false);
   };
 
   const selectedAdapter = snapshot?.adapters.find((adapter) => adapter.id === adapterId);
@@ -182,21 +122,16 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
           Local adapter and Sky endpoint observations start only when requested. No game payloads or
           process memory are read.
         </p>
-        {sessionId ? (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => void stopSession(true)}
-          >
-            Stop inspection
+        {sessionId || busy ? (
+          <Button variant="outline" size="sm" onClick={() => void session.stop(true)}>
+            {sessionId ? 'Stop inspection' : 'Cancel inspection start'}
           </Button>
         ) : (
           <Button
             variant="outline"
             size="sm"
             disabled={busy || !active}
-            onClick={() => void startSession()}
+            onClick={() => session.start()}
           >
             Start inspection
           </Button>
@@ -235,6 +170,10 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
               Configured gateways:{' '}
               {adapter.gateways.map((item) => item.address).join(', ') || 'None observed'}
             </p>
+            <p className="m-0 break-words">
+              Active default route gateways:{' '}
+              {adapter.defaultGateways.map((item) => item.address).join(', ') || 'None resolved'}
+            </p>
           </div>
         ))}
         {snapshot?.adaptersTruncated && (
@@ -258,8 +197,7 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
           <Select
             value={adapterId || null}
             onValueChange={(value) => {
-              setAdapterId(value ?? '');
-              setGatewayAddress('');
+              chooseAdapter(value);
             }}
           >
             <SelectTrigger aria-label="Choose a network adapter" disabled={!sessionId || busy}>
@@ -280,19 +218,28 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
           </Select>
         </label>
         <label className="grid gap-1">
-          <span>Choose a configured gateway</span>
+          <span>Choose an active default route gateway</span>
           <Select
             value={gatewayAddress || null}
-            onValueChange={(value) => setGatewayAddress(value ?? '')}
+            onValueChange={(value) => {
+              const next = value ?? '';
+              if (
+                snapshot?.gatewayProbe.state === 'running' &&
+                next !== snapshot.gatewayProbe.targetAddress
+              ) {
+                session.action({ kind: 'stop_gateway' });
+              }
+              setGatewayAddress(next);
+            }}
           >
             <SelectTrigger
-              aria-label="Choose a configured gateway"
+              aria-label="Choose an active default route gateway"
               disabled={!sessionId || !selectedAdapter || busy}
             >
               <SelectValue>{(value: string | null) => value ?? 'Select a gateway'}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              {selectedAdapter?.gateways.map((gateway) => (
+              {selectedAdapter?.defaultGateways.map((gateway) => (
                 <SelectItem key={gateway.address} value={gateway.address}>
                   {gateway.address}
                 </SelectItem>
@@ -304,8 +251,7 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
           <Button
             variant="outline"
             size="sm"
-            disabled={busy}
-            onClick={() => void sendAction({ kind: 'stop_gateway' })}
+            onClick={() => session.action({ kind: 'stop_gateway' })}
           >
             Stop gateway probe
           </Button>
@@ -315,7 +261,7 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
             size="sm"
             disabled={!sessionId || !adapterId || !gatewayAddress || busy}
             onClick={() =>
-              void sendAction({ kind: 'start_gateway', adapterId, targetAddress: gatewayAddress })
+              session.action({ kind: 'start_gateway', adapterId, targetAddress: gatewayAddress })
             }
           >
             Start gateway probe
@@ -328,7 +274,17 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
           <Input
             id="network-external-target"
             value={externalAddress}
-            onChange={(event) => setExternalAddress(event.currentTarget.value)}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              if (
+                snapshot?.externalProbe.state === 'running' &&
+                value !== snapshot.externalProbe.targetAddress
+              ) {
+                session.action({ kind: 'stop_external' });
+              }
+              setExternalAddress(value);
+              setAuthorized(false);
+            }}
             autoComplete="off"
             spellCheck={false}
             inputMode="decimal"
@@ -351,8 +307,7 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
           <Button
             variant="outline"
             size="sm"
-            disabled={busy}
-            onClick={() => void sendAction({ kind: 'stop_external' })}
+            onClick={() => session.action({ kind: 'stop_external' })}
           >
             Stop diagnostic probe
           </Button>
@@ -362,7 +317,7 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
             size="sm"
             disabled={!sessionId || !adapterId || !externalAddress || !authorized || busy}
             onClick={() =>
-              void sendAction({
+              session.action({
                 kind: 'start_external',
                 adapterId,
                 targetAddress: externalAddress,
@@ -402,18 +357,18 @@ export function NetworkInspectorView({ bridge, onGuideOpen, active }: NetworkIns
         {snapshot?.endpointReason && <p className="m-0 break-words">{snapshot.endpointReason}</p>}
         {snapshot?.endpointStatus === 'ambiguous' || snapshot?.endpointStatus === 'unverified' ? (
           <p className="m-0">
-            Sky process identity could not be verified, so endpoints are not attributed.
+            Process identity is ambiguous or unverified, so endpoints are not attributed.
           </p>
         ) : snapshot &&
           snapshot.tcpConnections.length === 0 &&
           snapshot.udpLocalBindings.length === 0 ? (
           <p className="m-0">
-            No verified Sky TCP connections or UDP local binds were observed in this sample.
+            No TCP connections or UDP local binds were attributed in this sample.
           </p>
         ) : null}
         {snapshot?.skyProcesses.map((process) => (
           <p className="m-0" key={`${process.pid}-${process.executableName}`}>
-            Verified {process.executableName} process · PID {process.pid}
+            {process.executableName} process candidate · PID {process.pid}
           </p>
         ))}
         {snapshot?.tcpConnections.map((connection) => (
@@ -560,4 +515,16 @@ function formatLinkSpeed(value: number): string {
   if (!Number.isFinite(value) || value < 0) return 'Unknown link speed';
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(1)} Gbit/s`;
   return `${(value / 1_000_000).toFixed(0)} Mbit/s`;
+}
+
+function selectedAdapterIdentity(snapshot: NetworkSnapshot | null, adapterId: string): string {
+  const adapter = snapshot?.adapters.find((item) => item.id === adapterId);
+  if (!adapter) return '';
+  return JSON.stringify({
+    id: adapter.id,
+    status: adapter.status,
+    addresses: adapter.addresses,
+    gateways: adapter.gateways,
+    defaultGateways: adapter.defaultGateways,
+  });
 }

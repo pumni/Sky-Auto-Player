@@ -59,7 +59,123 @@ const ALLOWED_WINDOWS_SYS_MODULES: &[&str] = &[
 const FORBIDDEN_DLLS: &[&str] = &["ntdll.dll"];
 const APPROVED_FOREGROUND_WINEVENT_ADAPTER: &str =
     "crates/sky_dispatch_win32/src/focus/foreground_watcher.rs";
+const APPROVED_FOREGROUND_WINDOWS_SYMBOLS: &[&str] = &[
+    "Win32::Foundation::HWND",
+    "Win32::System::Threading::GetCurrentThreadId",
+    "Win32::UI::Accessibility::HWINEVENTHOOK",
+    "Win32::UI::Accessibility::SetWinEventHook",
+    "Win32::UI::Accessibility::UnhookWinEvent",
+    "Win32::UI::WindowsAndMessaging::DispatchMessageW",
+    "Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_FOREGROUND",
+    "Win32::UI::WindowsAndMessaging::GetMessageW",
+    "Win32::UI::WindowsAndMessaging::MSG",
+    "Win32::UI::WindowsAndMessaging::PM_NOREMOVE",
+    "Win32::UI::WindowsAndMessaging::PeekMessageW",
+    "Win32::UI::WindowsAndMessaging::PostThreadMessageW",
+    "Win32::UI::WindowsAndMessaging::TranslateMessage",
+    "Win32::UI::WindowsAndMessaging::WINEVENT_OUTOFCONTEXT",
+    "Win32::UI::WindowsAndMessaging::WM_QUIT",
+];
 const APPROVED_NETWORK_ADAPTER: &str = "crates/sky_native_adapters/src/network/windows.rs";
+const APPROVED_NETWORK_ROUTE_ADAPTER: &str =
+    "crates/sky_native_adapters/src/network/windows/routes.rs";
+const APPROVED_NETWORK_ICMP_ADAPTER: &str =
+    "crates/sky_native_adapters/src/network/windows/icmp.rs";
+const APPROVED_NETWORK_WINDOWS_SYMBOLS: &[&str] = &[
+    "Win32::Foundation::CloseHandle",
+    "Win32::Foundation::ERROR_ACCESS_DENIED",
+    "Win32::Foundation::ERROR_BUFFER_OVERFLOW",
+    "Win32::Foundation::ERROR_INSUFFICIENT_BUFFER",
+    "Win32::Foundation::ERROR_SUCCESS",
+    "Win32::Foundation::FILETIME",
+    "Win32::Foundation::GetLastError",
+    "Win32::Foundation::HANDLE",
+    "Win32::Foundation::HWND",
+    "Win32::Foundation::INVALID_HANDLE_VALUE",
+    "Win32::Foundation::STILL_ACTIVE",
+    "Win32::NetworkManagement::IpHelper::GAA_FLAG_INCLUDE_GATEWAYS",
+    "Win32::NetworkManagement::IpHelper::GAA_FLAG_SKIP_ANYCAST",
+    "Win32::NetworkManagement::IpHelper::GAA_FLAG_SKIP_DNS_SERVER",
+    "Win32::NetworkManagement::IpHelper::GAA_FLAG_SKIP_MULTICAST",
+    "Win32::NetworkManagement::IpHelper::GetAdaptersAddresses",
+    "Win32::NetworkManagement::IpHelper::GetExtendedTcpTable",
+    "Win32::NetworkManagement::IpHelper::GetExtendedUdpTable",
+    "Win32::NetworkManagement::IpHelper::GetIfEntry2",
+    "Win32::NetworkManagement::IpHelper::IP_ADAPTER_ADDRESSES_LH",
+    "Win32::NetworkManagement::IpHelper::IP_ADAPTER_GATEWAY_ADDRESS_LH",
+    "Win32::NetworkManagement::IpHelper::IP_ADAPTER_UNICAST_ADDRESS_LH",
+    "Win32::NetworkManagement::IpHelper::MIB_IF_ROW2",
+    "Win32::NetworkManagement::IpHelper::MIB_TCP6ROW_OWNER_PID",
+    "Win32::NetworkManagement::IpHelper::MIB_TCPROW_OWNER_PID",
+    "Win32::NetworkManagement::IpHelper::MIB_UDP6ROW_OWNER_PID",
+    "Win32::NetworkManagement::IpHelper::MIB_UDPROW_OWNER_PID",
+    "Win32::NetworkManagement::IpHelper::TCP_TABLE_OWNER_PID_ALL",
+    "Win32::NetworkManagement::IpHelper::UDP_TABLE_OWNER_PID",
+    "Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP",
+    "Win32::NetworkManagement::Ndis::NET_LUID_LH",
+    "Win32::Networking::WinSock::AF_INET",
+    "Win32::Networking::WinSock::AF_INET6",
+    "Win32::Networking::WinSock::AF_UNSPEC",
+    "Win32::Networking::WinSock::IN_ADDR",
+    "Win32::Networking::WinSock::IN_ADDR_0",
+    "Win32::Networking::WinSock::SOCKADDR_IN",
+    "Win32::Networking::WinSock::SOCKADDR_IN6",
+    "Win32::Networking::WinSock::SOCKADDR_IN6_0",
+    "Win32::Networking::WinSock::SOCKET_ADDRESS",
+    "Win32::System::Threading::GetExitCodeProcess",
+    "Win32::System::Threading::GetProcessTimes",
+    "Win32::System::Threading::OpenProcess",
+    "Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION",
+    "Win32::System::Threading::QueryFullProcessImageNameW",
+    "Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime",
+    "Win32::UI::WindowsAndMessaging::EnumWindows",
+    "Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId",
+];
+const APPROVED_NETWORK_ROUTE_WINDOWS_SYMBOLS: &[&str] = &[
+    "Win32::Foundation::ERROR_NOT_FOUND",
+    "Win32::Foundation::ERROR_SUCCESS",
+    "Win32::NetworkManagement::IpHelper::GetBestRoute2",
+    "Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2",
+    "Win32::NetworkManagement::Ndis::NET_LUID_LH",
+    "Win32::Networking::WinSock::AF_INET",
+    "Win32::Networking::WinSock::AF_INET6",
+    "Win32::Networking::WinSock::IN6_ADDR",
+    "Win32::Networking::WinSock::IN6_ADDR_0",
+    "Win32::Networking::WinSock::IN_ADDR",
+    "Win32::Networking::WinSock::IN_ADDR_0",
+    "Win32::Networking::WinSock::SOCKADDR_IN",
+    "Win32::Networking::WinSock::SOCKADDR_IN6",
+    "Win32::Networking::WinSock::SOCKADDR_IN6_0",
+    "Win32::Networking::WinSock::SOCKADDR_INET",
+];
+const APPROVED_NETWORK_ICMP_WINDOWS_SYMBOLS: &[&str] = &[
+    "Win32::Foundation::ERROR_TIMEOUT",
+    "Win32::Foundation::GetLastError",
+    "Win32::Foundation::HANDLE",
+    "Win32::Foundation::INVALID_HANDLE_VALUE",
+    "Win32::NetworkManagement::IpHelper::GetBestRoute2",
+    "Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY",
+    "Win32::NetworkManagement::IpHelper::ICMPV6_ECHO_REPLY_LH",
+    "Win32::NetworkManagement::IpHelper::Icmp6CreateFile",
+    "Win32::NetworkManagement::IpHelper::Icmp6SendEcho2",
+    "Win32::NetworkManagement::IpHelper::IcmpCloseHandle",
+    "Win32::NetworkManagement::IpHelper::IcmpCreateFile",
+    "Win32::NetworkManagement::IpHelper::IcmpSendEcho2Ex",
+    "Win32::NetworkManagement::IpHelper::IP_DEST_HOST_UNREACHABLE",
+    "Win32::NetworkManagement::IpHelper::IP_DEST_NET_UNREACHABLE",
+    "Win32::NetworkManagement::IpHelper::IP_DEST_PORT_UNREACHABLE",
+    "Win32::NetworkManagement::IpHelper::IP_DEST_PROT_UNREACHABLE",
+    "Win32::NetworkManagement::IpHelper::IP_REQ_TIMED_OUT",
+    "Win32::NetworkManagement::IpHelper::IP_SUCCESS",
+    "Win32::NetworkManagement::IpHelper::IP_TTL_EXPIRED_TRANSIT",
+    "Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2",
+    "Win32::Networking::WinSock::AF_INET6",
+    "Win32::Networking::WinSock::IN6_ADDR",
+    "Win32::Networking::WinSock::IN6_ADDR_0",
+    "Win32::Networking::WinSock::SOCKADDR_IN6",
+    "Win32::Networking::WinSock::SOCKADDR_IN6_0",
+    "Win32::Networking::WinSock::SOCKADDR_INET",
+];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Finding {
@@ -79,39 +195,70 @@ impl fmt::Display for Finding {
     }
 }
 
-fn windows_sys_paths(line: &str) -> Vec<String> {
+fn windows_sys_paths(source: &str) -> Vec<(String, usize)> {
     let marker = "windows_sys::";
     let mut paths = Vec::new();
     let mut start = 0;
-    while let Some(relative) = line[start..].find(marker) {
-        let begin = start + relative + marker.len();
-        let end = line[begin..]
+    while let Some(relative) = source[start..].find(marker) {
+        let use_start = start + relative;
+        let begin = use_start + marker.len();
+        let end = source[begin..]
             .find(|character: char| {
                 !(character.is_ascii_alphanumeric() || character == '_' || character == ':')
             })
-            .map_or(line.len(), |offset| begin + offset);
-        paths.push(line[begin..end].trim_end_matches(':').to_owned());
+            .map_or(source.len(), |offset| begin + offset);
+        let prefix = source[begin..end].trim_end_matches(':');
+        let mut next = end;
+        while source
+            .as_bytes()
+            .get(next)
+            .is_some_and(u8::is_ascii_whitespace)
+        {
+            next += 1;
+        }
+        let line_number = source[..use_start]
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count()
+            + 1;
+        if source.as_bytes().get(next) == Some(&b'{')
+            && let Some(relative_close) = source[next + 1..].find('}')
+        {
+            let close = next + 1 + relative_close;
+            for name in source[next + 1..close].split(',') {
+                let name = name.trim();
+                if !name.is_empty() {
+                    paths.push((format!("{prefix}::{name}"), line_number));
+                }
+            }
+            start = close + 1;
+            continue;
+        }
+        paths.push((prefix.to_owned(), line_number));
         start = end.max(begin + 1);
     }
     paths
 }
 
 fn approved_windows_sys(source_path: &str, path: &str) -> bool {
-    (source_path == APPROVED_FOREGROUND_WINEVENT_ADAPTER
-        && (path == "Win32::UI::Accessibility" || path.starts_with("Win32::UI::Accessibility::")))
-        || (source_path == APPROVED_NETWORK_ADAPTER
-            && [
-                "Win32::NetworkManagement::IpHelper",
-                "Win32::NetworkManagement::Ndis",
-                "Win32::Networking::WinSock",
-                "Win32::System::IO",
-                "Win32::System::WindowsProgramming",
-            ]
-            .iter()
-            .any(|allowed| path == *allowed || path.starts_with(&format!("{allowed}::"))))
-        || ALLOWED_WINDOWS_SYS_MODULES
-            .iter()
-            .any(|allowed| path == *allowed || path.starts_with(&format!("{allowed}::")))
+    let network_symbols = if source_path == APPROVED_NETWORK_ADAPTER {
+        Some(APPROVED_NETWORK_WINDOWS_SYMBOLS)
+    } else if source_path == APPROVED_NETWORK_ROUTE_ADAPTER {
+        Some(APPROVED_NETWORK_ROUTE_WINDOWS_SYMBOLS)
+    } else if source_path == APPROVED_NETWORK_ICMP_ADAPTER {
+        Some(APPROVED_NETWORK_ICMP_WINDOWS_SYMBOLS)
+    } else {
+        None
+    };
+    if let Some(symbols) = network_symbols {
+        return symbols.contains(&path);
+    }
+    if source_path == APPROVED_FOREGROUND_WINEVENT_ADAPTER {
+        return APPROVED_FOREGROUND_WINDOWS_SYMBOLS.contains(&path);
+    }
+    ALLOWED_WINDOWS_SYS_MODULES
+        .iter()
+        .any(|allowed| path == *allowed || path.starts_with(&format!("{allowed}::")))
 }
 
 fn call_arguments<'a>(source: &'a str, function: &str) -> Option<&'a str> {
@@ -174,15 +321,15 @@ fn scan_rust_text(path: &Path, source: &str) -> Vec<Finding> {
                 });
             }
         }
-        for module in windows_sys_paths(line) {
-            if !approved_windows_sys(&relative, &module) {
-                findings.push(Finding {
-                    path: relative.clone(),
-                    line: line_number + 1,
-                    rule: "disallowed-windows-sys-module".into(),
-                    detail: format!("`windows_sys::{module}` is outside the approved allowlist"),
-                });
-            }
+    }
+    for (module, line_number) in windows_sys_paths(&clean) {
+        if !approved_windows_sys(&relative, &module) {
+            findings.push(Finding {
+                path: relative.clone(),
+                line: line_number,
+                rule: "disallowed-windows-sys-module".into(),
+                detail: format!("`windows_sys::{module}` is outside the approved allowlist"),
+            });
         }
     }
     if approved_foreground_adapter {
@@ -402,9 +549,34 @@ mod tests {
     }
 
     #[test]
+    fn security_allows_only_the_exact_foreground_message_loop_lifecycle_symbols() {
+        let source = format!(
+            "{}\nuse windows_sys::Win32::UI::WindowsAndMessaging::{{DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_QUIT}};\nunsafe {{ windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(thread_id, WM_QUIT, 0, 0); }}\n",
+            approved_foreground_watcher_source("WINEVENT_OUTOFCONTEXT")
+        );
+        assert!(
+            scan_rust_text(Path::new(APPROVED_FOREGROUND_WINEVENT_ADAPTER), &source).is_empty(),
+            "approved lifecycle fixture findings: {:?}",
+            scan_rust_text(Path::new(APPROVED_FOREGROUND_WINEVENT_ADAPTER), &source)
+        );
+
+        let unapproved = source.replace("PostThreadMessageW", "SetWindowLongPtrW");
+        assert!(
+            scan_rust_text(Path::new(APPROVED_FOREGROUND_WINEVENT_ADAPTER), &unapproved)
+                .iter()
+                .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+            "the watcher must reject symbols outside its exact message-loop lifecycle"
+        );
+    }
+
+    #[test]
     fn security_allows_network_observation_only_inside_the_network_adapter() {
-        let source = "use windows_sys::Win32::NetworkManagement::IpHelper::{GetAdaptersAddresses, IcmpSendEcho2};\nuse windows_sys::Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP;\nuse windows_sys::Win32::Networking::WinSock::SOCKADDR_INET;\nuse windows_sys::Win32::System::IO::PIO_APC_ROUTINE;\nuse windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;\n";
+        let source = "use windows_sys::Win32::NetworkManagement::IpHelper::{GetAdaptersAddresses, GetExtendedTcpTable, GetExtendedUdpTable, GetIfEntry2};\nuse windows_sys::Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP;\nuse windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN6};\nuse windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};\nuse windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;\n";
         assert!(scan_rust_text(Path::new(APPROVED_NETWORK_ADAPTER), source).is_empty());
+        let route_source = "use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};\nuse windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;\nuse windows_sys::Win32::Networking::WinSock::{SOCKADDR_INET, SOCKADDR_IN6};\n";
+        assert!(scan_rust_text(Path::new(APPROVED_NETWORK_ROUTE_ADAPTER), route_source).is_empty());
+        let icmp_source = "use windows_sys::Win32::NetworkManagement::IpHelper::{IcmpCreateFile, IcmpSendEcho2Ex, IcmpCloseHandle, IP_REQ_TIMED_OUT};\nuse windows_sys::Win32::Networking::WinSock::SOCKADDR_IN6;\n";
+        assert!(scan_rust_text(Path::new(APPROVED_NETWORK_ICMP_ADAPTER), icmp_source).is_empty());
         for path in [
             "crates/sky_player/src/lib.rs",
             "crates/sky_native_adapters/src/catalog/windows.rs",
@@ -414,6 +586,56 @@ mod tests {
                     .iter()
                     .any(|finding| finding.rule == "disallowed-windows-sys-module"),
                 "network effects must remain source-scoped, rejected at {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn security_rejects_route_mutation_and_arbitrary_socket_io_in_network_adapter() {
+        for source in [
+            "use windows_sys::Win32::NetworkManagement::IpHelper::SetIpForwardEntry2;",
+            "use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestRoute2, CreateIpForwardEntry2};",
+            "use windows_sys::Win32::Networking::WinSock::{SOCKADDR_INET, sendto};",
+            "use windows_sys::Win32::Networking::WinSock::connect;",
+        ] {
+            assert!(
+                scan_rust_text(Path::new(APPROVED_NETWORK_ADAPTER), source)
+                    .iter()
+                    .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+                "network adapter accepted a non-observation API: {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn security_keeps_windows_discovery_routes_and_icmp_in_separate_exact_api_sets() {
+        for (path, source) in [
+            (
+                APPROVED_NETWORK_ADAPTER,
+                "use windows_sys::Win32::NetworkManagement::IpHelper::IcmpSendEcho2Ex;",
+            ),
+            (
+                APPROVED_NETWORK_ROUTE_ADAPTER,
+                "use windows_sys::Win32::NetworkManagement::IpHelper::IcmpCreateFile;",
+            ),
+            (
+                APPROVED_NETWORK_ICMP_ADAPTER,
+                "use windows_sys::Win32::NetworkManagement::IpHelper::GetExtendedTcpTable;",
+            ),
+            (
+                APPROVED_NETWORK_ROUTE_ADAPTER,
+                "use windows_sys::Win32::Networking::WinSock::sendto;",
+            ),
+            (
+                APPROVED_NETWORK_ICMP_ADAPTER,
+                "use windows_sys::Win32::NetworkManagement::IpHelper::SetIpForwardEntry2;",
+            ),
+        ] {
+            assert!(
+                scan_rust_text(Path::new(path), source)
+                    .iter()
+                    .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+                "network module accepted an API outside its exact surface: {path}: {source}"
             );
         }
     }

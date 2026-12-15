@@ -24,7 +24,11 @@ where
     tauri::async_runtime::spawn_blocking(move || {
         let _coherence_guard = matches!(
             method,
-            "playback.start" | "network.start" | "network.snapshot" | "network.stop"
+            "playback.start"
+                | "network.start"
+                | "network.snapshot"
+                | "network.stop"
+                | "update.begin_handoff"
         )
         .then(|| app_state.lock_coherence());
         if crate::command_ownership::owner_for(method)

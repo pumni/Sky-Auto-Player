@@ -1,0 +1,201 @@
+use super::{ProbeRuntime, SessionState};
+use crate::commands::{
+    NetworkAdapterDto, NetworkAddressDto, NetworkCollectionStatus, NetworkEndpointStatus,
+    NetworkInterfaceStatus, NetworkProbeDto, NetworkProbeOutcome, NetworkProbeSampleDto,
+    NetworkProcessDto, NetworkSnapshotDto, NetworkTcpDto, NetworkUdpDto,
+};
+use sky_native_adapters::network::{
+    self, CollectionStatus, EndpointStatus, NetworkAdapter, NetworkAddress, ProbeOutcomeKind,
+};
+use std::time::Instant;
+
+pub(super) fn project_snapshot(
+    state: &SessionState,
+    session_id: &str,
+    generation: u64,
+    session_started: Instant,
+    now: Instant,
+) -> NetworkSnapshotDto {
+    let elapsed_ms = u64::try_from(now.saturating_duration_since(session_started).as_millis())
+        .unwrap_or(u64::MAX);
+    NetworkSnapshotDto {
+        session_id: session_id.to_owned(),
+        generation,
+        sequence: state.sequence,
+        captured_at_ms: state.captured_at_ms,
+        sample_age_ms: u64::try_from(
+            now.saturating_duration_since(state.last_observation)
+                .as_millis(),
+        )
+        .unwrap_or(u64::MAX),
+        status: state.status,
+        adapter_status: if state.adapter_observed {
+            map_collection_status(state.adapters.status)
+        } else {
+            NetworkCollectionStatus::Idle
+        },
+        adapter_reason: state
+            .terminal_reason
+            .as_ref()
+            .or(state.adapters.reason.as_ref())
+            .map(|reason| super::truncate_reason(reason.clone(), 256)),
+        adapters_truncated: state.adapters.truncated,
+        adapters: state.adapters.adapters.iter().map(adapter_dto).collect(),
+        endpoint_status: map_endpoint_status(state.endpoints.status),
+        endpoint_reason: state
+            .endpoints
+            .reason
+            .as_ref()
+            .map(|reason| super::truncate_reason(reason.clone(), 256)),
+        endpoints_truncated: state.endpoints.truncated,
+        sky_processes: state
+            .endpoints
+            .processes
+            .iter()
+            .map(|process| NetworkProcessDto {
+                pid: process.pid,
+                executable_name: process.executable_name.clone(),
+            })
+            .collect(),
+        tcp_connections: state
+            .endpoints
+            .tcp
+            .iter()
+            .map(|connection| NetworkTcpDto {
+                process_pid: connection.process.pid,
+                local_address: connection.local_address.display(),
+                local_port: connection.local_port,
+                remote_address: connection.remote_address.map(NetworkAddress::display),
+                remote_port: connection.remote_port,
+                state: format!("{:?}", connection.state),
+            })
+            .collect(),
+        udp_local_bindings: state
+            .endpoints
+            .udp
+            .iter()
+            .map(|binding| NetworkUdpDto {
+                process_pid: binding.process.pid,
+                local_address: binding.local_address.display(),
+                local_port: binding.local_port,
+            })
+            .collect(),
+        gateway_probe: project_probe(&state.probes[0], elapsed_ms),
+        external_probe: project_probe(&state.probes[1], elapsed_ms),
+    }
+}
+
+fn project_probe(probe: &ProbeRuntime, now_elapsed_ms: u64) -> NetworkProbeDto {
+    let samples = probe
+        .samples
+        .iter()
+        .copied()
+        .filter(|sample| now_elapsed_ms.saturating_sub(sample.elapsed_ms) <= 60_000)
+        .collect::<Vec<_>>();
+    let stats = network::probe_statistics(&samples, now_elapsed_ms);
+    NetworkProbeDto {
+        state: probe.state,
+        target_address: probe.target.map(NetworkAddress::display),
+        source_address: probe.route.as_ref().map(|route| route.source.display()),
+        route_gateway_address: probe
+            .route
+            .as_ref()
+            .and_then(|route| route.gateway)
+            .map(NetworkAddress::display),
+        reason: probe.reason.clone(),
+        successful_count: stats.successful_count as u32,
+        eligible_attempt_count: stats.eligible_attempt_count as u32,
+        timeout_count: stats.timeout_count as u32,
+        unreachable_count: stats.unreachable_count as u32,
+        error_count: stats.error_count as u32,
+        canceled_count: stats.canceled_count as u32,
+        latest_success_ms: stats.latest_success_ms,
+        latest_success_at_ms: stats.latest_success_at_ms,
+        p50_ms: stats.p50_ms,
+        p95_ms: stats.p95_ms,
+        p95_minus_p50_ms: stats.p95_minus_p50_ms,
+        timeout_rate_percent: stats.timeout_rate_percent,
+        samples: samples
+            .iter()
+            .map(|sample| NetworkProbeSampleDto {
+                age_ms: now_elapsed_ms.saturating_sub(sample.elapsed_ms),
+                outcome: match sample.outcome {
+                    ProbeOutcomeKind::Reply => NetworkProbeOutcome::Reply,
+                    ProbeOutcomeKind::Timeout => NetworkProbeOutcome::Timeout,
+                    ProbeOutcomeKind::Unreachable => NetworkProbeOutcome::Unreachable,
+                    ProbeOutcomeKind::Error => NetworkProbeOutcome::Error,
+                    ProbeOutcomeKind::Canceled => NetworkProbeOutcome::Canceled,
+                },
+                round_trip_ms: sample.round_trip_ms,
+            })
+            .collect(),
+    }
+}
+
+fn adapter_dto(adapter: &NetworkAdapter) -> NetworkAdapterDto {
+    NetworkAdapterDto {
+        id: adapter.id.clone(),
+        interface_index: adapter.interface_index,
+        name: adapter.name.clone(),
+        status: match adapter.status {
+            network::InterfaceStatus::Up => NetworkInterfaceStatus::Up,
+            network::InterfaceStatus::Down => NetworkInterfaceStatus::Down,
+            network::InterfaceStatus::Unknown => NetworkInterfaceStatus::Unknown,
+        },
+        link_speed_bps: adapter.link_speed_bps,
+        addresses: adapter
+            .addresses
+            .iter()
+            .map(|address| NetworkAddressDto {
+                address: address.address.display(),
+                family: if address.address.ip.is_ipv4() {
+                    "IPv4"
+                } else {
+                    "IPv6"
+                }
+                .into(),
+                prefix_length: Some(address.prefix_length),
+            })
+            .collect(),
+        gateways: adapter
+            .gateways
+            .iter()
+            .map(|address| NetworkAddressDto {
+                address: address.display(),
+                family: if address.ip.is_ipv4() { "IPv4" } else { "IPv6" }.into(),
+                prefix_length: None,
+            })
+            .collect(),
+        default_gateways: adapter
+            .default_gateways
+            .iter()
+            .map(|address| NetworkAddressDto {
+                address: address.display(),
+                family: if address.ip.is_ipv4() { "IPv4" } else { "IPv6" }.into(),
+                prefix_length: None,
+            })
+            .collect(),
+    }
+}
+
+pub(super) fn map_collection_status(status: CollectionStatus) -> NetworkCollectionStatus {
+    match status {
+        CollectionStatus::Available => NetworkCollectionStatus::Available,
+        CollectionStatus::Unavailable => NetworkCollectionStatus::Unavailable,
+        CollectionStatus::PermissionDenied => NetworkCollectionStatus::PermissionDenied,
+        CollectionStatus::Error => NetworkCollectionStatus::Error,
+    }
+}
+
+fn map_endpoint_status(status: EndpointStatus) -> NetworkEndpointStatus {
+    match status {
+        EndpointStatus::NotObserved => NetworkEndpointStatus::NotObserved,
+        EndpointStatus::Observed => NetworkEndpointStatus::Observed,
+        EndpointStatus::Partial => NetworkEndpointStatus::Partial,
+        EndpointStatus::Ambiguous => NetworkEndpointStatus::Ambiguous,
+        EndpointStatus::Unverified => NetworkEndpointStatus::Unverified,
+        EndpointStatus::PermissionDenied => NetworkEndpointStatus::PermissionDenied,
+        EndpointStatus::Unavailable => NetworkEndpointStatus::Unavailable,
+        EndpointStatus::Error => NetworkEndpointStatus::Error,
+    }
+}

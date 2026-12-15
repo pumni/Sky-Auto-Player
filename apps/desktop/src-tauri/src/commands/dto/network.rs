@@ -60,7 +60,7 @@ pub enum NetworkProbeOutcome {
     Canceled,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkSnapshotRequest {
@@ -70,7 +70,7 @@ pub struct NetworkSnapshotRequest {
     pub action: Option<NetworkProbeAction>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NetworkProbeAction {
@@ -91,11 +91,104 @@ pub enum NetworkProbeAction {
     StopExternal,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkStopRequest {
     pub session_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum StrictNetworkProbeAction {
+    StartGateway {
+        #[serde(rename = "adapterId")]
+        adapter_id: String,
+        #[serde(rename = "targetAddress")]
+        target_address: String,
+    },
+    StopGateway,
+    StartExternal {
+        #[serde(rename = "adapterId")]
+        adapter_id: String,
+        #[serde(rename = "targetAddress")]
+        target_address: String,
+        authorized: bool,
+    },
+    StopExternal,
+}
+
+impl From<StrictNetworkProbeAction> for NetworkProbeAction {
+    fn from(action: StrictNetworkProbeAction) -> Self {
+        match action {
+            StrictNetworkProbeAction::StartGateway {
+                adapter_id,
+                target_address,
+            } => Self::StartGateway {
+                adapter_id,
+                target_address,
+            },
+            StrictNetworkProbeAction::StopGateway => Self::StopGateway,
+            StrictNetworkProbeAction::StartExternal {
+                adapter_id,
+                target_address,
+                authorized,
+            } => Self::StartExternal {
+                adapter_id,
+                target_address,
+                authorized,
+            },
+            StrictNetworkProbeAction::StopExternal => Self::StopExternal,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for NetworkProbeAction {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        StrictNetworkProbeAction::deserialize(deserializer).map(Into::into)
+    }
+}
+
+impl<'de> Deserialize<'de> for NetworkSnapshotRequest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct StrictNetworkSnapshotRequest {
+            session_id: String,
+            #[serde(default)]
+            action: Option<StrictNetworkProbeAction>,
+        }
+
+        let request = StrictNetworkSnapshotRequest::deserialize(deserializer)?;
+        Ok(Self {
+            session_id: request.session_id,
+            action: request.action.map(Into::into),
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for NetworkStopRequest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct StrictNetworkStopRequest {
+            session_id: String,
+        }
+
+        let request = StrictNetworkStopRequest::deserialize(deserializer)?;
+        Ok(Self {
+            session_id: request.session_id,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -149,6 +242,7 @@ pub struct NetworkAdapterDto {
     pub link_speed_bps: Option<u64>,
     pub addresses: Vec<NetworkAddressDto>,
     pub gateways: Vec<NetworkAddressDto>,
+    pub default_gateways: Vec<NetworkAddressDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

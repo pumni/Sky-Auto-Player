@@ -373,16 +373,16 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     await page.mouse.move(0, 0);
 
     const measurements: Partial<
-      Record<'empty' | 'selected' | 'cleared' | 'runtime', InspectorHeaderGeometry>
+      Record<'empty' | 'selected' | 'cleared' | 'runtime' | 'network', InspectorHeaderGeometry>
     > = {};
     const tabTextAlignment: Partial<
       Record<
-        'empty' | 'selected' | 'cleared' | 'runtime',
+        'empty' | 'selected' | 'cleared' | 'runtime' | 'network',
         Awaited<ReturnType<typeof readInspectorTabTextAlignment>>
       >
     > = {};
-    const record = async (state: 'empty' | 'selected' | 'cleared' | 'runtime') => {
-      const label = state === 'runtime' ? 'Runtime' : 'Details';
+    const record = async (state: 'empty' | 'selected' | 'cleared' | 'runtime' | 'network') => {
+      const label = state === 'runtime' ? 'Runtime' : state === 'network' ? 'Network' : 'Details';
       const activeTab = inspector.getByRole('tab', { name: label });
       const inactiveLabel = state === 'runtime' ? 'Details' : 'Runtime';
       const inactiveTab = inspector.getByRole('tab', { name: inactiveLabel });
@@ -434,7 +434,10 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     await page.mouse.move(0, 0);
     await record('runtime');
 
-    const geometryFor = (state: 'empty' | 'selected' | 'cleared' | 'runtime', selector: string) => {
+    const geometryFor = (
+      state: 'empty' | 'selected' | 'cleared' | 'runtime' | 'network',
+      selector: string,
+    ) => {
       const geometry = measurements[state]?.[selector];
       if (!geometry) throw new Error(`${selector} missing in ${state} Inspector state`);
       return geometry;
@@ -456,7 +459,9 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       'empty',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(3)',
     );
-    const expectConnectedTabs = (state: 'empty' | 'selected' | 'cleared' | 'runtime') => {
+    const expectConnectedTabs = (
+      state: 'empty' | 'selected' | 'cleared' | 'runtime' | 'network',
+    ) => {
       const header = geometryFor(state, '[data-slot="utility-header"]');
       const tabs = geometryFor(state, '[role="tablist"][aria-label="Utility views"]');
       const details = geometryFor(
@@ -503,11 +508,15 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       expect(network.right).toBeLessThanOrEqual(tabs.right);
       expect(Math.abs(details.y - runtime.y)).toBeLessThanOrEqual(1);
       expect(Math.abs(runtime.y - network.y)).toBeLessThanOrEqual(1);
-      const selectedTab = state === 'runtime' ? runtime : details;
-      const inactiveTab = state === 'runtime' ? details : runtime;
+      const selectedTab = state === 'runtime' ? runtime : state === 'network' ? network : details;
+      const inactiveTab = state === 'runtime' || state === 'network' ? details : runtime;
       expect(selectedTab.color).toBe('rgb(226, 228, 232)');
       expect(inactiveTab.color).toBe('rgb(179, 181, 184)');
-      expect(network.color).toBe('rgb(179, 181, 184)');
+      if (state === 'network') {
+        expect(network.color).toBe('rgb(226, 228, 232)');
+      } else {
+        expect(network.color).toBe('rgb(179, 181, 184)');
+      }
       expect(selectedTab.borderTopWidth).toBe(frame.borderTopWidth);
       expect(selectedTab.borderTopColor).toBe(frame.borderTopColor);
       expect(selectedTab.borderBottomWidth).toBe('0px');
@@ -573,6 +582,36 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     await expect(page.getByRole('region', { name: 'Utility: Network Inspector' })).toBeVisible();
     await expect(page.getByText('Not started')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open Playback Guide' })).toBeVisible();
+    await expectInspectorGeometry(page, presentation);
+    await page.mouse.move(0, 0);
+    await record('network');
+    expectConnectedTabs('network');
+    const networkHeader = geometryFor('network', '[data-slot="utility-header"]');
+    const networkTabs = geometryFor('network', '[role="tablist"][aria-label="Utility views"]');
+    const networkTabClose = geometryFor('network', '[data-slot="utility-header"] > button');
+    expect(Math.abs(networkHeader.width - baselineHeader.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(networkTabs.width - baselineTabs.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(networkTabClose.x - baselineClose.x)).toBeLessThanOrEqual(1);
+    const networkWidthOverflow = await page.evaluate(() =>
+      [
+        '[role="region"][aria-label^="Utility:"]',
+        '[data-slot="tabs-list"]',
+        '[data-slot="utility-header"]',
+        '[role="tablist"][aria-label="Utility views"]',
+        '[data-slot="tabs-content"]',
+      ].map((selector) => {
+        const element = document.querySelector<HTMLElement>(selector);
+        return element ? element.scrollWidth <= element.clientWidth + 1 : false;
+      }),
+    );
+    expect(networkWidthOverflow.every(Boolean)).toBe(true);
+    const guideOpener = page.getByRole('button', { name: 'Open Playback Guide' });
+    await guideOpener.click();
+    const guideDialog = page.getByRole('dialog', { name: 'Playback guide' });
+    await expect(guideDialog.getByRole('heading', { name: 'Playback Guide' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(guideDialog).toBeHidden();
+    await expect(guideOpener).toBeFocused();
 
     if (presentation === 'overlay') {
       await expect(inspector).not.toHaveAttribute('aria-modal');
@@ -593,6 +632,22 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       );
     }
   }
+});
+
+test('Playback Guide returns focus to its titlebar opener and keeps Escape within the dialog', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const guideOpener = page.getByRole('button', { name: 'Playback guide' });
+  await guideOpener.focus();
+  await page.keyboard.press('Enter');
+  const guideDialog = page.getByRole('dialog', { name: 'Playback guide' });
+  await expect(guideDialog.getByRole('heading', { name: 'Playback Guide' })).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(guideDialog).toBeHidden();
+  await expect(guideOpener).toBeFocused();
+  await expect(page.getByRole('row', { name: /Blue Bird/ })).toBeVisible();
 });
 
 test('compact Player Dock presents one readable dry-run status without moving transport controls', async ({

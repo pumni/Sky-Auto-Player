@@ -87,8 +87,20 @@
     {
       "path": "crates/sky_native_adapters/src/network/windows.rs",
       "rule": "unsafe_boundary",
-      "reason": "bounded Windows adapter, route, owner-table, limited process identity, awake-time clock, and explicitly requested ICMP FFI with aligned buffers and RAII handles",
-      "review_trigger": "review before widening network APIs, the awake-time clock, process rights, probe inputs, or observer resource bounds"
+      "reason": "bounded Windows adapter, owner-table, limited process identity, and awake-time clock FFI with aligned buffers",
+      "review_trigger": "review before widening network APIs, the awake-time clock, process rights, or observer resource bounds"
+    },
+    {
+      "path": "crates/sky_native_adapters/src/network/windows/routes.rs",
+      "rule": "unsafe_boundary",
+      "reason": "bounded IP Helper route and active-default-gateway FFI with aligned buffers",
+      "review_trigger": "review before adding route APIs or broadening interface selection"
+    },
+    {
+      "path": "crates/sky_native_adapters/src/network/windows/icmp.rs",
+      "rule": "unsafe_boundary",
+      "reason": "explicitly requested ICMP FFI with route revalidation, bounded echo calls, and RAII-owned handles",
+      "review_trigger": "review before changing probe eligibility, address family handling, or echo resource bounds"
     },
     {
       "path": "crates/sky_windows_security/src/win32.rs",

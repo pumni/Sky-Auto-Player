@@ -28,7 +28,10 @@ The only hook exception is the audited Win32 adapter at
 exactly `EVENT_SYSTEM_FOREGROUND` with `WINEVENT_OUTOFCONTEXT`; its callback
 publishes a coalesced HWND hint only. The hint does not authorize input or
 change the immutable target. In-context hooks, keyboard hooks, and hooks that
-observe or synthesize input remain forbidden.
+observe or synthesize input remain forbidden. The watcher uses its owned
+message-loop APIs only to establish and stop that loop; the security audit
+allows its exact event-hook and message-loop symbols and rejects additional
+window APIs in that module.
 
 ### 2. `SendInput` only for gameplay input
 
@@ -56,14 +59,21 @@ ReceiveOnly sink.
 
 The optional Network Inspector starts only on explicit user request. Its Windows adapter reads
 local adapter configuration, TCP owner rows, and UDP local binds; process attribution uses only
-`PROCESS_QUERY_LIMITED_INFORMATION` to verify the Sky executable identity. ICMP Echo is sent only
-for a user-selected configured gateway or a user-entered literal unicast address after explicit
-authorization. Each echo has a 1 s timeout and carries no user payload. The observer does not read
-game memory, capture packet payloads, decode the game protocol, use ETW, or request elevation. The
-IP Helper, NDIS, WinSock, System IO, and Windows Programming module boundary is source-scoped to
-`crates/sky_native_adapters/src/network/windows.rs`; the security audit rejects those surfaces in
-other modules. Network inspection stops before playback starts and cannot start during physical
-playback until the separate performance qualification is accepted.
+`PROCESS_QUERY_LIMITED_INFORMATION` to check the Sky executable basename and process incarnation.
+Windows-selected default-route gateways are shown separately from configured adapter gateways.
+ICMP Echo is sent only for a user-selected active default-route gateway or a user-entered literal
+unicast address after explicit authorization. Each echo has a 1 s timeout and carries no user
+payload. The observer does not read game memory, capture packet payloads, decode the game
+protocol, use ETW, or request elevation. The Windows adapter imports are source-scoped to
+`crates/sky_native_adapters/src/network/windows.rs`,
+`crates/sky_native_adapters/src/network/windows/routes.rs`, and
+`crates/sky_native_adapters/src/network/windows/icmp.rs`; each has a separate exact API-symbol
+set for local adapter/owner-table discovery, route query, and ICMP observation. Route mutation
+and arbitrary socket APIs remain outside the allowlist. The security audit rejects other symbols
+in those modules and all such effects elsewhere. Network inspection stops and joins before
+playback or update handoff, cannot start during physical playback or update installation, and
+remains reusable after temporary playback drains. Permanent application shutdown closes the
+service.
 
 ## Auditing
 

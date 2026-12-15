@@ -1,14 +1,15 @@
 use super::opaque_native_id;
+use crate::app_state::{ActivityCoordinator, NetworkInspectorActivityLease};
 use crate::commands::{
-    NetworkAdapterDto, NetworkAddressDto, NetworkCollectionStatus, NetworkEndpointStatus,
-    NetworkInterfaceStatus, NetworkProbeAction, NetworkProbeDto, NetworkProbeOutcome,
-    NetworkProbeSampleDto, NetworkProbeState, NetworkProcessDto, NetworkSnapshotDto,
-    NetworkStartDto, NetworkStopDto, NetworkTcpDto, NetworkUdpDto,
+    NetworkCollectionStatus, NetworkProbeAction, NetworkProbeState, NetworkSnapshotDto,
+    NetworkStartDto, NetworkStopDto,
 };
+#[cfg(test)]
+use sky_native_adapters::network::ProbeOutcomeKind;
 use sky_native_adapters::network::{
     self, AdapterSnapshot, CollectionStatus, EndpointSnapshot, EndpointStatus,
     MAX_PROBE_REQUESTS_PER_SESSION, MAX_PROBE_SAMPLES_PER_TARGET, MAX_PROBE_TIMEOUT_MS,
-    NetworkAdapter, NetworkAddress, ProbeOutcomeKind, ProbeRecord, ProbeStatistics, Route,
+    NetworkAdapter, NetworkAddress, ProbeOutcome, ProbeRecord, Route,
 };
 use std::collections::VecDeque;
 use std::net::IpAddr;
@@ -17,6 +18,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+mod projection;
+use projection::{map_collection_status, project_snapshot};
 
 const ADAPTER_INTERVAL: Duration = Duration::from_secs(5);
 const ENDPOINT_INTERVAL: Duration = Duration::from_secs(2);
@@ -28,42 +32,100 @@ const MAX_ADAPTER_ID_LENGTH: usize = 32;
 
 pub(super) struct NetworkInspectorService {
     state: Mutex<ServiceState>,
+    lifecycle_changed: Condvar,
     next_generation: AtomicU64,
+    activity: ActivityCoordinator,
+    backend: Arc<dyn NetworkBackend>,
+}
+
+trait NetworkBackend: Send + Sync {
+    fn now(&self) -> Instant;
+    fn wall_now(&self) -> SystemTime;
+    fn awake_time_100ns(&self) -> Result<u64, String>;
+    fn collect_adapters(&self) -> AdapterSnapshot;
+    fn collect_endpoints(&self) -> EndpointSnapshot;
+    fn route_to(&self, adapter: &NetworkAdapter, target: NetworkAddress) -> Result<Route, String>;
+    fn probe_icmp(&self, route: &Route, timeout_ms: u32) -> ProbeOutcome;
+
+    fn probe_interval(&self) -> Duration {
+        PROBE_INTERVAL
+    }
+}
+
+struct SystemNetworkBackend;
+
+impl NetworkBackend for SystemNetworkBackend {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn wall_now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+
+    fn awake_time_100ns(&self) -> Result<u64, String> {
+        network::awake_time_100ns()
+    }
+
+    fn collect_adapters(&self) -> AdapterSnapshot {
+        network::collect_adapters()
+    }
+
+    fn collect_endpoints(&self) -> EndpointSnapshot {
+        network::collect_sky_endpoints()
+    }
+
+    fn route_to(&self, adapter: &NetworkAdapter, target: NetworkAddress) -> Result<Route, String> {
+        network::route_to(adapter, target)
+    }
+
+    fn probe_icmp(&self, route: &Route, timeout_ms: u32) -> ProbeOutcome {
+        network::probe_icmp(route, timeout_ms)
+    }
 }
 
 #[derive(Default)]
 struct ServiceState {
     active: Option<OwnedSession>,
+    retiring: Option<String>,
     last_stopped_id: Option<String>,
+    closed: bool,
 }
 
 struct OwnedSession {
     id: String,
+    generation: u64,
     shared: Arc<SharedSession>,
     worker: Option<thread::JoinHandle<()>>,
+    _activity: NetworkInspectorActivityLease,
 }
 
 struct SharedSession {
     state: Mutex<SessionState>,
     wake: Condvar,
+    probe_gate: Mutex<()>,
 }
 
 struct SessionState {
-    snapshot: NetworkSnapshotDto,
+    status: NetworkCollectionStatus,
+    terminal_reason: Option<String>,
     adapters: AdapterSnapshot,
+    adapter_observed: bool,
     endpoints: EndpointSnapshot,
     probes: [ProbeRuntime; 2],
     pending_actions: VecDeque<NetworkProbeAction>,
     heartbeat_at: Instant,
     session_started: Instant,
     last_observation: Instant,
+    captured_at_ms: u64,
     canceled: bool,
     finished: bool,
     sequence: u64,
 }
 
 struct ProbeRuntime {
-    dto: NetworkProbeDto,
+    state: NetworkProbeState,
+    reason: Option<String>,
     adapter_id: Option<String>,
     target: Option<NetworkAddress>,
     route: Option<Route>,
@@ -73,99 +135,129 @@ struct ProbeRuntime {
 }
 
 impl NetworkInspectorService {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(activity: ActivityCoordinator) -> Self {
+        Self::with_backend(activity, Arc::new(SystemNetworkBackend))
+    }
+
+    fn with_backend(activity: ActivityCoordinator, backend: Arc<dyn NetworkBackend>) -> Self {
         Self {
             state: Mutex::new(ServiceState::default()),
+            lifecycle_changed: Condvar::new(),
             next_generation: AtomicU64::new(1),
+            activity,
+            backend,
         }
     }
 
     pub(super) fn start(&self) -> Result<NetworkStartDto, String> {
-        let retired = {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| "Network Inspector lifecycle lock poisoned".to_string())?;
-            if let Some(active) = state.active.as_ref() {
-                let expired_or_finished = active
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "Network Inspector lifecycle lock poisoned".to_string())?;
+        loop {
+            if state.closed {
+                return Err("Network Inspector service is shut down.".into());
+            }
+            if state.retiring.is_some() {
+                state = self
+                    .lifecycle_changed
+                    .wait(state)
+                    .map_err(|_| "Network Inspector lifecycle lock poisoned".to_string())?;
+                continue;
+            }
+            let expired = state.active.as_ref().is_some_and(|active| {
+                active
                     .shared
                     .state
                     .lock()
                     .map(|data| {
                         data.finished
                             || data.canceled
-                            || Instant::now().duration_since(data.heartbeat_at) > HEARTBEAT_TIMEOUT
+                            || self.backend.now().duration_since(data.heartbeat_at)
+                                > HEARTBEAT_TIMEOUT
                     })
-                    .unwrap_or(true);
-                if !expired_or_finished {
-                    return Err("A Network Inspector session is already active.".into());
-                }
-                let retired = state.active.take();
-                if let Some(session) = retired.as_ref() {
-                    state.last_stopped_id = Some(session.id.clone());
-                }
-                retired
-            } else {
-                None
+                    .unwrap_or(true)
+            });
+            if !expired {
+                break;
             }
-        };
-        if let Some(mut retired) = retired
-            && let Some(worker) = retired.worker.take()
-        {
-            let _ = worker.join();
+            let retiring = state.active.take().expect("expired session exists");
+            state.retiring = Some(retiring.id.clone());
+            drop(state);
+            self.retire_owned(retiring);
+            state = self
+                .state
+                .lock()
+                .map_err(|_| "Network Inspector lifecycle lock poisoned".to_string())?;
         }
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Network Inspector lifecycle lock poisoned".to_string())?;
         if state.active.is_some() {
             return Err("A Network Inspector session is already active.".into());
         }
         let id = opaque_native_id()?;
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
-        let now = Instant::now();
-        let snapshot = empty_snapshot(&id, generation, NetworkCollectionStatus::Collecting);
+        let now = self.backend.now();
+        let activity = self
+            .activity
+            .reserve_network_inspector(id.clone())
+            .map_err(|error| error.to_string())?;
         let shared = Arc::new(SharedSession {
             state: Mutex::new(SessionState {
-                snapshot: snapshot.clone(),
+                status: NetworkCollectionStatus::Collecting,
+                terminal_reason: None,
                 adapters: empty_adapters(),
+                adapter_observed: false,
                 endpoints: empty_endpoints(),
-                probes: [ProbeRuntime::new(), ProbeRuntime::new()],
+                probes: [ProbeRuntime::new(now), ProbeRuntime::new(now)],
                 pending_actions: VecDeque::new(),
                 heartbeat_at: now,
                 session_started: now,
                 last_observation: now,
+                captured_at_ms: unix_time_ms(),
                 canceled: false,
                 finished: false,
                 sequence: 0,
             }),
             wake: Condvar::new(),
+            probe_gate: Mutex::new(()),
         });
+        let initial_snapshot = {
+            let initial_state = shared
+                .state
+                .lock()
+                .map_err(|_| "Network Inspector snapshot lock poisoned".to_string())?;
+            project_snapshot(&initial_state, &id, generation, now, now)
+        };
         let worker_shared = Arc::clone(&shared);
+        let worker_backend = Arc::clone(&self.backend);
         let panic_shared = Arc::clone(&shared);
         let worker = thread::Builder::new()
             .name("network-inspector".into())
             .spawn(move || {
-                if catch_unwind(AssertUnwindSafe(|| inspector_worker(worker_shared))).is_err()
+                if catch_unwind(AssertUnwindSafe(|| {
+                    inspector_worker(worker_shared, worker_backend)
+                }))
+                .is_err()
                     && let Ok(mut state) = panic_shared.state.lock()
                 {
-                    state.snapshot.status = NetworkCollectionStatus::Error;
-                    state.snapshot.adapter_reason =
+                    state.status = NetworkCollectionStatus::Error;
+                    state.terminal_reason =
                         Some("The local network observer stopped unexpectedly.".into());
-                    state.snapshot.gateway_probe.state = NetworkProbeState::Error;
-                    state.snapshot.external_probe.state = NetworkProbeState::Error;
+                    state.probes[0].clear(NetworkProbeState::Error);
+                    state.probes[1].clear(NetworkProbeState::Error);
                     state.finished = true;
                 }
             })
             .map_err(|error| format!("Could not start Network Inspector worker: {error}"))?;
         state.active = Some(OwnedSession {
             id: id.clone(),
+            generation,
             shared: Arc::clone(&shared),
             worker: Some(worker),
+            _activity: activity,
         });
         Ok(NetworkStartDto {
+            snapshot: initial_snapshot,
             session_id: id,
-            snapshot,
         })
     }
 
@@ -189,12 +281,35 @@ impl NetworkInspectorService {
             .state
             .lock()
             .map_err(|_| "Network Inspector snapshot lock poisoned".to_string())?;
+        if session.finished && session.terminal_reason.is_some() {
+            return Ok(project_snapshot(
+                &session,
+                &active.id,
+                active.generation,
+                session.session_started,
+                self.backend.now(),
+            ));
+        }
         if session.finished || session.canceled {
             return Err("Network Inspector session is stopped or expired.".into());
         }
-        let now = Instant::now();
+        let now = self.backend.now();
         if now.duration_since(session.heartbeat_at) > HEARTBEAT_TIMEOUT {
+            drop(session);
+            let _probe_gate = active
+                .shared
+                .probe_gate
+                .lock()
+                .map_err(|_| "Network Inspector probe gate poisoned".to_string())?;
+            let mut session = active
+                .shared
+                .state
+                .lock()
+                .map_err(|_| "Network Inspector snapshot lock poisoned".to_string())?;
             session.canceled = true;
+            session.status = NetworkCollectionStatus::Stopped;
+            session.probes[0].clear(NetworkProbeState::Stopped);
+            session.probes[1].clear(NetworkProbeState::Stopped);
             active.shared.wake.notify_all();
             return Err("Network Inspector session expired after its heartbeat timed out.".into());
         }
@@ -209,102 +324,153 @@ impl NetworkInspectorService {
             session.pending_actions.push_back(action);
             active.shared.wake.notify_all();
         }
-        refresh_snapshot_time(&mut session, now);
-        Ok(session.snapshot.clone())
+        active.shared.wake.notify_all();
+        Ok(project_snapshot(
+            &session,
+            &active.id,
+            active.generation,
+            session.session_started,
+            now,
+        ))
     }
 
     pub(super) fn stop(&self, session_id: &str) -> Result<NetworkStopDto, String> {
         validate_session_id(session_id)?;
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Network Inspector lifecycle lock poisoned".to_string())?;
-        if let Some(session) = state.active.as_ref()
-            && session.id != session_id
-        {
-            return Err("Network Inspector session is stale; it cannot stop its successor.".into());
-        }
-        let Some(mut session) = state.active.take() else {
-            if state.last_stopped_id.as_deref() == Some(session_id) {
-                return Ok(NetworkStopDto {
-                    session_id: session_id.to_string(),
-                    stopped: true,
-                });
-            }
-            return Err("Network Inspector session is stale or unknown.".into());
-        };
-        if let Ok(mut data) = session.shared.state.lock() {
-            data.canceled = true;
-            data.snapshot.status = NetworkCollectionStatus::Stopped;
-            data.snapshot.gateway_probe.state = NetworkProbeState::Stopped;
-            data.snapshot.external_probe.state = NetworkProbeState::Stopped;
-        }
-        session.shared.wake.notify_all();
-        state.last_stopped_id = Some(session.id.clone());
-        let id = session.id.clone();
-        let worker = session.worker.take();
-        drop(state);
-        if let Some(worker) = worker {
-            let _ = worker.join();
-        }
+        self.retire_session(Some(session_id), false)?;
         Ok(NetworkStopDto {
-            session_id: id,
+            session_id: session_id.to_owned(),
             stopped: true,
         })
     }
 
     pub(super) fn shutdown(&self) {
-        let active = self.state.lock().ok().and_then(|mut state| {
-            let active = state.active.take();
-            if let Some(session) = active.as_ref() {
-                state.last_stopped_id = Some(session.id.clone());
+        if let Ok(mut state) = self.state.lock() {
+            state.closed = true;
+            self.lifecycle_changed.notify_all();
+        }
+        let _ = self.retire_session(None, true);
+    }
+
+    /// Stop and join the current observer while keeping the service available
+    /// for later sessions. Physical playback and update handoff use this drain.
+    pub(super) fn drain(&self) -> Result<(), String> {
+        self.retire_session(None, false).map(|_| ())
+    }
+
+    fn retire_session(&self, expected_id: Option<&str>, allow_closed: bool) -> Result<(), String> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "Network Inspector lifecycle lock poisoned".to_string())?;
+        loop {
+            if state.closed && !allow_closed {
+                return Err("Network Inspector service is shut down.".into());
             }
-            active
-        });
-        if let Some(mut session) = active {
+            if let Some(active) = state.active.as_ref() {
+                if expected_id.is_some_and(|expected| expected != active.id) {
+                    return Err(
+                        "Network Inspector session is stale; it cannot stop its successor.".into(),
+                    );
+                }
+                let retiring = state.active.take().expect("active session exists");
+                state.retiring = Some(retiring.id.clone());
+                drop(state);
+                self.retire_owned(retiring);
+                state = self
+                    .state
+                    .lock()
+                    .map_err(|_| "Network Inspector lifecycle lock poisoned".to_string())?;
+                continue;
+            }
+            if let Some(retiring_id) = state.retiring.as_deref() {
+                if expected_id.is_some_and(|expected| {
+                    expected != retiring_id && state.last_stopped_id.as_deref() != Some(expected)
+                }) {
+                    return Err(
+                        "Network Inspector session is stale; it cannot stop its successor.".into(),
+                    );
+                }
+                state = self
+                    .lifecycle_changed
+                    .wait(state)
+                    .map_err(|_| "Network Inspector lifecycle lock poisoned".to_string())?;
+                continue;
+            }
+            if let Some(expected) = expected_id
+                && state.last_stopped_id.as_deref() != Some(expected)
+            {
+                return Err("Network Inspector session is stale or unknown.".into());
+            }
+            return Ok(());
+        }
+    }
+
+    fn retire_owned(&self, mut session: OwnedSession) {
+        {
+            let _probe_gate = session
+                .shared
+                .probe_gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Ok(mut data) = session.shared.state.lock() {
                 data.canceled = true;
-                data.snapshot.status = NetworkCollectionStatus::Stopped;
-                data.snapshot.gateway_probe.state = NetworkProbeState::Stopped;
-                data.snapshot.external_probe.state = NetworkProbeState::Stopped;
-            }
-            session.shared.wake.notify_all();
-            if let Some(worker) = session.worker.take() {
-                let _ = worker.join();
+                data.status = NetworkCollectionStatus::Stopped;
+                data.terminal_reason = None;
+                data.probes[0].clear(NetworkProbeState::Stopped);
+                data.probes[1].clear(NetworkProbeState::Stopped);
+                data.finished = true;
             }
         }
+        session.shared.wake.notify_all();
+        let join_panicked = session
+            .worker
+            .take()
+            .is_some_and(|worker| worker.join().is_err());
+        if join_panicked && let Ok(mut data) = session.shared.state.lock() {
+            data.status = NetworkCollectionStatus::Error;
+            data.terminal_reason =
+                Some("The network observer worker panicked during retirement.".into());
+        }
+        let mut state = match self.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        state.last_stopped_id = Some(session.id.clone());
+        state.retiring = None;
+        drop(session);
+        self.lifecycle_changed.notify_all();
     }
 }
 
 impl Default for NetworkInspectorService {
     fn default() -> Self {
-        Self::new()
+        Self::new(ActivityCoordinator::default())
     }
 }
 
 impl ProbeRuntime {
-    fn new() -> Self {
+    fn new(now: Instant) -> Self {
         Self {
-            dto: empty_probe(),
+            state: NetworkProbeState::Idle,
+            reason: None,
             adapter_id: None,
             target: None,
             route: None,
             samples: VecDeque::new(),
-            next_probe_at: Instant::now(),
+            next_probe_at: now,
             series_id: 0,
         }
     }
 
-    fn reset(&mut self, adapter_id: String, target: NetworkAddress) {
+    fn reset(&mut self, adapter_id: String, target: NetworkAddress, now: Instant) {
         self.series_id = self.series_id.wrapping_add(1);
         self.adapter_id = Some(adapter_id);
         self.target = Some(target);
         self.route = None;
         self.samples.clear();
-        self.next_probe_at = Instant::now();
-        self.dto = empty_probe();
-        self.dto.state = NetworkProbeState::Running;
-        self.dto.target_address = Some(target.display());
+        self.next_probe_at = now;
+        self.state = NetworkProbeState::Running;
+        self.reason = None;
     }
 
     fn clear(&mut self, state: NetworkProbeState) {
@@ -313,17 +479,17 @@ impl ProbeRuntime {
         self.target = None;
         self.route = None;
         self.samples.clear();
-        self.dto = empty_probe();
-        self.dto.state = state;
+        self.state = state;
+        self.reason = None;
     }
 }
 
-fn inspector_worker(shared: Arc<SharedSession>) {
-    let mut next_adapter = Instant::now();
-    let mut next_endpoint = Instant::now();
-    let mut previous_tick = Instant::now();
-    let mut previous_wall = SystemTime::now();
-    let mut previous_awake = match network::awake_time_100ns() {
+fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>) {
+    let mut next_adapter = backend.now();
+    let mut next_endpoint = backend.now();
+    let mut previous_tick = backend.now();
+    let mut previous_wall = backend.wall_now();
+    let mut previous_awake = match backend.awake_time_100ns() {
         Ok(value) => value,
         Err(reason) => {
             finish_worker_with_error(&shared, reason);
@@ -331,11 +497,11 @@ fn inspector_worker(shared: Arc<SharedSession>) {
         }
     };
     loop {
-        let now = Instant::now();
-        let wall_now = SystemTime::now();
+        let now = backend.now();
+        let wall_now = backend.wall_now();
         let monotonic_elapsed = now.saturating_duration_since(previous_tick);
         let wall_elapsed = wall_now.duration_since(previous_wall).unwrap_or_default();
-        let current_awake = match network::awake_time_100ns() {
+        let current_awake = match backend.awake_time_100ns() {
             Ok(value) => value,
             Err(reason) => {
                 finish_worker_with_error(&shared, reason);
@@ -363,9 +529,9 @@ fn inspector_worker(shared: Arc<SharedSession>) {
             }
             if now.duration_since(state.heartbeat_at) > HEARTBEAT_TIMEOUT {
                 state.canceled = true;
-                state.snapshot.status = NetworkCollectionStatus::Stopped;
-                state.snapshot.gateway_probe.state = NetworkProbeState::Stopped;
-                state.snapshot.external_probe.state = NetworkProbeState::Stopped;
+                state.status = NetworkCollectionStatus::Stopped;
+                state.probes[0].clear(NetworkProbeState::Stopped);
+                state.probes[1].clear(NetworkProbeState::Stopped);
                 state.finished = true;
                 return;
             }
@@ -375,14 +541,14 @@ fn inspector_worker(shared: Arc<SharedSession>) {
         }
 
         while let Some(action) = actions.pop_front() {
-            if !apply_action(&shared, action) {
+            if !apply_action(&shared, action, backend.now()) {
                 continue;
             }
         }
 
-        let now = Instant::now();
+        let now = backend.now();
         if now >= next_adapter {
-            let adapters = network::collect_adapters();
+            let adapters = backend.collect_adapters();
             if let Ok(mut state) = shared.state.lock() {
                 if state.canceled {
                     continue;
@@ -392,15 +558,21 @@ fn inspector_worker(shared: Arc<SharedSession>) {
                     state.probes[1].clear(NetworkProbeState::Stopped);
                 }
                 state.adapters = adapters;
-                update_adapter_dto(&mut state);
-                state.last_observation = Instant::now();
+                state.adapter_observed = true;
+                state.status = if state.adapters.status == CollectionStatus::Available {
+                    NetworkCollectionStatus::Available
+                } else {
+                    map_collection_status(state.adapters.status)
+                };
+                state.last_observation = backend.now();
+                state.captured_at_ms = unix_time_ms();
                 state.sequence = state.sequence.saturating_add(1);
-                next_adapter = Instant::now() + ADAPTER_INTERVAL;
+                next_adapter = backend.now() + ADAPTER_INTERVAL;
             }
         }
-        let now = Instant::now();
+        let now = backend.now();
         if now >= next_endpoint {
-            let endpoints = network::collect_sky_endpoints();
+            let endpoints = backend.collect_endpoints();
             if let Ok(mut state) = shared.state.lock() {
                 if state.canceled {
                     continue;
@@ -409,26 +581,25 @@ fn inspector_worker(shared: Arc<SharedSession>) {
                     state.probes[1].clear(NetworkProbeState::Stopped);
                 }
                 state.endpoints = endpoints;
-                update_endpoint_dto(&mut state);
-                state.last_observation = Instant::now();
+                state.last_observation = backend.now();
+                state.captured_at_ms = unix_time_ms();
                 state.sequence = state.sequence.saturating_add(1);
-                next_endpoint = Instant::now() + ENDPOINT_INTERVAL;
+                next_endpoint = backend.now() + ENDPOINT_INTERVAL;
             }
         }
 
         for index in 0..MAX_PROBE_REQUESTS_PER_SESSION {
             let probe_due = shared.state.lock().ok().is_some_and(|state| {
                 !state.canceled
-                    && state.probes[index].dto.state == NetworkProbeState::Running
-                    && Instant::now() >= state.probes[index].next_probe_at
+                    && state.probes[index].state == NetworkProbeState::Running
+                    && backend.now() >= state.probes[index].next_probe_at
             });
             if probe_due {
-                run_probe(&shared, index);
+                run_probe(&shared, index, backend.as_ref());
             }
         }
 
-        if let Ok(mut state) = shared.state.lock() {
-            refresh_snapshot_time(&mut state, Instant::now());
+        if let Ok(state) = shared.state.lock() {
             let (next, timeout) = shared
                 .wake
                 .wait_timeout(state, Duration::from_millis(100))
@@ -443,7 +614,7 @@ fn inspector_worker(shared: Arc<SharedSession>) {
     }
 }
 
-fn apply_action(shared: &SharedSession, action: NetworkProbeAction) -> bool {
+fn apply_action(shared: &SharedSession, action: NetworkProbeAction, now: Instant) -> bool {
     let Ok(mut state) = shared.state.lock() else {
         return false;
     };
@@ -470,15 +641,14 @@ fn apply_action(shared: &SharedSession, action: NetworkProbeAction) -> bool {
             let Ok(target) = parse_network_address(&target_address) else {
                 return set_probe_error(&mut state, 0, "The selected gateway address is invalid.");
             };
-            if !adapter.gateways.contains(&target) || adapter.status != network::InterfaceStatus::Up
-            {
+            if validate_gateway_target(&target, adapter).is_err() {
                 return set_probe_error(
                     &mut state,
                     0,
                     "Choose a current gateway on an active adapter.",
                 );
             }
-            state.probes[0].reset(adapter_id, target);
+            state.probes[0].reset(adapter_id, target, now);
         }
         NetworkProbeAction::StopGateway => state.probes[0].clear(NetworkProbeState::Stopped),
         NetworkProbeAction::StartExternal {
@@ -510,6 +680,13 @@ fn apply_action(shared: &SharedSession, action: NetworkProbeAction) -> bool {
                 Err(reason) => return set_probe_error(&mut state, 1, &reason),
             };
             let target = NetworkAddress::new(target);
+            if state.endpoints.truncated {
+                return set_probe_error(
+                    &mut state,
+                    1,
+                    "External probes are disabled because the observed Sky endpoint list was truncated.",
+                );
+            }
             if state
                 .endpoints
                 .observed_remote_addresses()
@@ -521,7 +698,7 @@ fn apply_action(shared: &SharedSession, action: NetworkProbeAction) -> bool {
                     "Observed Sky endpoints cannot be used as external diagnostic targets.",
                 );
             }
-            state.probes[1].reset(adapter_id, target);
+            state.probes[1].reset(adapter_id, target, now);
         }
         NetworkProbeAction::StopExternal => state.probes[1].clear(NetworkProbeState::Stopped),
     }
@@ -532,13 +709,13 @@ fn apply_action(shared: &SharedSession, action: NetworkProbeAction) -> bool {
 fn set_probe_error(state: &mut SessionState, index: usize, reason: &str) -> bool {
     let probe = &mut state.probes[index];
     probe.clear(NetworkProbeState::Error);
-    probe.dto.reason = Some(reason.to_string());
+    probe.reason = Some(reason.to_string());
     state.sequence = state.sequence.saturating_add(1);
     true
 }
 
-fn run_probe(shared: &SharedSession, index: usize) {
-    let (adapter, target, series_id, known_endpoints) = {
+fn run_probe(shared: &SharedSession, index: usize, backend: &dyn NetworkBackend) {
+    let (adapter, target, series_id, known_endpoints, endpoints_truncated) = {
         let Ok(state) = shared.state.lock() else {
             return;
         };
@@ -568,8 +745,21 @@ fn run_probe(shared: &SharedSession, index: usize) {
             target,
             probe.series_id,
             state.endpoints.observed_remote_addresses(),
+            state.endpoints.truncated,
         )
     };
+    if index == 1 && endpoints_truncated {
+        if let Ok(mut state) = shared.state.lock()
+            && state.probes[index].series_id == series_id
+        {
+            set_probe_error(
+                &mut state,
+                index,
+                "External probes are disabled because the observed Sky endpoint list was truncated.",
+            );
+        }
+        return;
+    }
     if index == 1 && known_endpoints.contains(&target) {
         if let Ok(mut state) = shared.state.lock()
             && state.probes[index].series_id == series_id
@@ -582,7 +772,7 @@ fn run_probe(shared: &SharedSession, index: usize) {
         }
         return;
     }
-    let route = match network::route_to(&adapter, target) {
+    let route = match backend.route_to(&adapter, target) {
         Ok(route) if route.interface_id == adapter.id => route,
         Ok(_) => {
             if let Ok(mut state) = shared.state.lock()
@@ -617,28 +807,47 @@ fn run_probe(shared: &SharedSession, index: usize) {
         && state.probes[index].series_id == series_id
     {
         state.probes[index].samples.clear();
-        state.probes[index].dto = empty_probe();
-        state.probes[index].dto.state = NetworkProbeState::Running;
-        state.probes[index].dto.target_address = Some(target.display());
+        state.probes[index].reason = None;
     }
     if let Ok(mut state) = shared.state.lock()
         && state.probes[index].series_id == series_id
     {
         state.probes[index].route = Some(route.clone());
-        state.probes[index].dto.source_address = Some(route.source.display());
-        state.probes[index].dto.route_gateway_address = route.gateway.map(NetworkAddress::display);
     }
-    let probe_started = Instant::now();
-    let awake_before = match network::awake_time_100ns() {
+    let probe_started = backend.now();
+    let awake_before = match backend.awake_time_100ns() {
         Ok(value) => value,
         Err(reason) => {
             finish_worker_with_error(shared, reason);
             return;
         }
     };
-    let outcome = network::probe_icmp(&route, MAX_PROBE_TIMEOUT_MS);
-    let probe_elapsed = probe_started.elapsed();
-    let awake_after = match network::awake_time_100ns() {
+    // The worker may spend time resolving routes and clocks above. Revalidate
+    // both the session cancellation state and the selected target/series just
+    // before handing the authorized packet to the native adapter.
+    if !probe_is_current(shared, index, series_id, &adapter, target, backend.now()) {
+        return;
+    }
+    let mut outcome = {
+        let _probe_gate = shared
+            .probe_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !probe_is_current(shared, index, series_id, &adapter, target, backend.now()) {
+            return;
+        }
+        backend.probe_icmp(&route, MAX_PROBE_TIMEOUT_MS)
+    };
+    let route_changed = !matches!(backend.route_to(&adapter, target), Ok(after) if after == route);
+    if route_changed {
+        outcome = ProbeOutcome::error(
+            "The operating-system route or source changed during the ICMP probe; this result is not attributable to the selected route.",
+            None,
+        );
+    }
+    let probe_finished = backend.now();
+    let probe_elapsed = probe_finished.saturating_duration_since(probe_started);
+    let awake_after = match backend.awake_time_100ns() {
         Ok(value) => value,
         Err(reason) => {
             finish_worker_with_error(shared, reason);
@@ -659,7 +868,12 @@ fn run_probe(shared: &SharedSession, index: usize) {
     if state.canceled || state.probes[index].series_id != series_id {
         return;
     }
-    let elapsed_ms = u64::try_from(state.session_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let elapsed_ms = u64::try_from(
+        probe_finished
+            .saturating_duration_since(state.session_started)
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX);
     let record = ProbeRecord {
         elapsed_ms,
         captured_at_ms,
@@ -667,6 +881,10 @@ fn run_probe(shared: &SharedSession, index: usize) {
         round_trip_ms: outcome.round_trip_ms,
     };
     let probe = &mut state.probes[index];
+    if route_changed {
+        probe.samples.clear();
+        probe.route = None;
+    }
     probe.samples.push_back(record);
     while probe.samples.len() > MAX_PROBE_SAMPLES_PER_TARGET {
         probe.samples.pop_front();
@@ -678,15 +896,41 @@ fn run_probe(shared: &SharedSession, index: usize) {
     {
         probe.samples.pop_front();
     }
-    probe.dto.reason = outcome.reason.map(|reason| truncate_reason(reason, 256));
-    let stats = network::probe_statistics(
-        &probe.samples.iter().copied().collect::<Vec<_>>(),
-        elapsed_ms,
-    );
-    apply_probe_statistics(probe, stats, elapsed_ms);
-    probe.next_probe_at = Instant::now() + PROBE_INTERVAL;
-    state.last_observation = Instant::now();
+    probe.reason = outcome.reason.map(|reason| truncate_reason(reason, 256));
+    probe.next_probe_at = probe_finished + backend.probe_interval();
+    state.last_observation = probe_finished;
+    state.captured_at_ms = captured_at_ms;
     state.sequence = state.sequence.saturating_add(1);
+}
+
+fn probe_is_current(
+    shared: &SharedSession,
+    index: usize,
+    series_id: u64,
+    adapter: &NetworkAdapter,
+    target: NetworkAddress,
+    now: Instant,
+) -> bool {
+    let Ok(mut state) = shared.state.lock() else {
+        return false;
+    };
+    if now.saturating_duration_since(state.heartbeat_at) > HEARTBEAT_TIMEOUT {
+        state.canceled = true;
+        state.finished = true;
+        state.status = NetworkCollectionStatus::Stopped;
+        state.terminal_reason = None;
+        state.probes[0].clear(NetworkProbeState::Stopped);
+        state.probes[1].clear(NetworkProbeState::Stopped);
+        drop(state);
+        shared.wake.notify_all();
+        return false;
+    }
+    !state.canceled
+        && !state.finished
+        && state.probes[index].series_id == series_id
+        && state.probes[index].state == NetworkProbeState::Running
+        && state.probes[index].target == Some(target)
+        && state.probes[index].adapter_id.as_deref() == Some(adapter.id.as_str())
 }
 
 fn duration_from_100ns(ticks: u64) -> Duration {
@@ -700,8 +944,8 @@ fn sleep_or_resume_detected(monotonic_elapsed: Duration, awake_elapsed: Duration
 fn finish_worker_after_suspend(state: &mut SessionState) {
     state.canceled = true;
     state.finished = true;
-    state.snapshot.status = NetworkCollectionStatus::Stopped;
-    state.snapshot.adapter_reason =
+    state.status = NetworkCollectionStatus::Stopped;
+    state.terminal_reason =
         Some("Network inspection stopped after Windows resumed from a suspended interval.".into());
     state.probes[0].clear(NetworkProbeState::Stopped);
     state.probes[1].clear(NetworkProbeState::Stopped);
@@ -714,42 +958,11 @@ fn finish_worker_with_error(shared: &SharedSession, reason: String) {
         }
         state.finished = true;
         state.canceled = true;
-        state.snapshot.status = NetworkCollectionStatus::Error;
-        state.snapshot.adapter_reason = Some(truncate_reason(reason, 256));
+        state.status = NetworkCollectionStatus::Error;
+        state.terminal_reason = Some(truncate_reason(reason, 256));
         state.probes[0].clear(NetworkProbeState::Error);
         state.probes[1].clear(NetworkProbeState::Error);
     }
-}
-
-fn apply_probe_statistics(probe: &mut ProbeRuntime, stats: ProbeStatistics, now_elapsed_ms: u64) {
-    probe.dto.successful_count = stats.successful_count as u32;
-    probe.dto.eligible_attempt_count = stats.eligible_attempt_count as u32;
-    probe.dto.timeout_count = stats.timeout_count as u32;
-    probe.dto.unreachable_count = stats.unreachable_count as u32;
-    probe.dto.error_count = stats.error_count as u32;
-    probe.dto.canceled_count = stats.canceled_count as u32;
-    probe.dto.latest_success_ms = stats.latest_success_ms;
-    probe.dto.latest_success_at_ms = stats.latest_success_at_ms;
-    probe.dto.p50_ms = stats.p50_ms;
-    probe.dto.p95_ms = stats.p95_ms;
-    probe.dto.p95_minus_p50_ms = stats.p95_minus_p50_ms;
-    probe.dto.timeout_rate_percent = stats.timeout_rate_percent;
-    probe.dto.samples = probe
-        .samples
-        .iter()
-        .filter(|sample| now_elapsed_ms.saturating_sub(sample.elapsed_ms) <= 60_000)
-        .map(|sample| NetworkProbeSampleDto {
-            age_ms: now_elapsed_ms.saturating_sub(sample.elapsed_ms),
-            outcome: match sample.outcome {
-                ProbeOutcomeKind::Reply => NetworkProbeOutcome::Reply,
-                ProbeOutcomeKind::Timeout => NetworkProbeOutcome::Timeout,
-                ProbeOutcomeKind::Unreachable => NetworkProbeOutcome::Unreachable,
-                ProbeOutcomeKind::Error => NetworkProbeOutcome::Error,
-                ProbeOutcomeKind::Canceled => NetworkProbeOutcome::Canceled,
-            },
-            round_trip_ms: sample.round_trip_ms,
-        })
-        .collect();
 }
 
 fn validate_action(state: &SessionState, action: &NetworkProbeAction) -> Result<(), String> {
@@ -770,9 +983,7 @@ fn validate_action(state: &SessionState, action: &NetworkProbeAction) -> Result<
                 .ok_or_else(|| "Select an available adapter.".to_string())?;
             let target = parse_network_address(target_address)
                 .map_err(|_| "Select a valid gateway address.".to_string())?;
-            if !adapter.gateways.contains(&target) {
-                return Err("Select a gateway observed on the chosen adapter.".into());
-            }
+            validate_gateway_target(&target, adapter)?;
         }
         NetworkProbeAction::StartExternal {
             adapter_id,
@@ -790,6 +1001,12 @@ fn validate_action(state: &SessionState, action: &NetworkProbeAction) -> Result<
                 .find(|item| &item.id == adapter_id)
                 .ok_or_else(|| "Select an available adapter.".to_string())?;
             let target = network::validate_probe_target(target_address, adapter)?;
+            if state.endpoints.truncated {
+                return Err(
+                    "External probes are disabled because the observed Sky endpoint list was truncated."
+                        .into(),
+                );
+            }
             if state
                 .endpoints
                 .observed_remote_addresses()
@@ -812,52 +1029,41 @@ fn validate_adapter_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_session_id(id: &str) -> Result<(), String> {
-    if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("invalid_params: session_id is invalid".into());
+fn validate_gateway_target(
+    target: &NetworkAddress,
+    adapter: &NetworkAdapter,
+) -> Result<(), String> {
+    if adapter.status != network::InterfaceStatus::Up {
+        return Err("The selected adapter is not currently up.".into());
+    }
+    if !adapter.default_gateways.contains(target) {
+        return Err("Select a gateway from the current operating-system default route.".into());
+    }
+    match target.ip {
+        IpAddr::V4(address) => {
+            network::validate_gateway_ipv4(address)?;
+            if target.scope_id != 0 {
+                return Err("IPv4 gateways cannot have an interface scope.".into());
+            }
+        }
+        IpAddr::V6(address) => {
+            if address.is_unspecified() || address.is_loopback() || address.is_multicast() {
+                return Err("The selected default route gateway is not a unicast address.".into());
+            }
+            if address.is_unicast_link_local() && target.scope_id != adapter.ipv6_interface_index {
+                return Err("The scoped IPv6 gateway does not belong to this interface.".into());
+            }
+            if !address.is_unicast_link_local() && target.scope_id != 0 {
+                return Err("The selected global IPv6 gateway has an invalid scope.".into());
+            }
+        }
     }
     Ok(())
 }
 
-pub(super) fn validate_snapshot_request_value(value: &serde_json::Value) -> Result<(), String> {
-    validate_exact_fields(value, &["sessionId"], &["action"])?;
-    let Some(action) = value.get("action") else {
-        return Ok(());
-    };
-    let kind = action
-        .get("kind")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| "invalid_params: network action requires a kind".to_string())?;
-    let (required, optional) = match kind {
-        "start_gateway" => (&["kind", "adapterId", "targetAddress"][..], &[][..]),
-        "stop_gateway" | "stop_external" => (&["kind"][..], &[][..]),
-        "start_external" => (
-            &["kind", "adapterId", "targetAddress", "authorized"][..],
-            &[][..],
-        ),
-        _ => return Err("invalid_params: unknown Network Inspector action".into()),
-    };
-    validate_exact_fields(action, required, optional)
-}
-
-pub(super) fn validate_stop_request_value(value: &serde_json::Value) -> Result<(), String> {
-    validate_exact_fields(value, &["sessionId"], &[])
-}
-
-fn validate_exact_fields(
-    value: &serde_json::Value,
-    required: &[&str],
-    optional: &[&str],
-) -> Result<(), String> {
-    let object = value
-        .as_object()
-        .ok_or_else(|| "invalid_params: request must be a JSON object".to_string())?;
-    if required.iter().any(|key| !object.contains_key(*key))
-        || object
-            .keys()
-            .any(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
-    {
-        return Err("invalid_params: request contains missing or unknown fields".into());
+fn validate_session_id(id: &str) -> Result<(), String> {
+    if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("invalid_params: session_id is invalid".into());
     }
     Ok(())
 }
@@ -870,11 +1076,12 @@ fn parse_network_address(value: &str) -> Result<NetworkAddress, String> {
         let ip = address
             .parse::<IpAddr>()
             .map_err(|error| error.to_string())?;
-        if !ip.is_ipv6() {
+        let address = NetworkAddress::new(ip);
+        if !address.ip.is_ipv6() {
             return Err("scope is only valid on IPv6".into());
         }
         let scope_id = scope.parse::<u32>().map_err(|error| error.to_string())?;
-        Ok(NetworkAddress { ip, scope_id })
+        Ok(NetworkAddress::with_scope(address.ip, scope_id))
     } else {
         Ok(NetworkAddress::new(
             value.parse::<IpAddr>().map_err(|error| error.to_string())?,
@@ -886,182 +1093,35 @@ fn adapter_identity_changed(previous: &AdapterSnapshot, current: &AdapterSnapsho
     previous
         .adapters
         .iter()
-        .map(|adapter| (&adapter.id, &adapter.addresses, &adapter.gateways))
-        .ne(current
-            .adapters
-            .iter()
-            .map(|adapter| (&adapter.id, &adapter.addresses, &adapter.gateways)))
+        .map(|adapter| {
+            (
+                &adapter.id,
+                adapter.interface_index,
+                adapter.ipv6_interface_index,
+                adapter.status,
+                &adapter.addresses,
+                &adapter.gateways,
+                &adapter.default_gateways,
+            )
+        })
+        .ne(current.adapters.iter().map(|adapter| {
+            (
+                &adapter.id,
+                adapter.interface_index,
+                adapter.ipv6_interface_index,
+                adapter.status,
+                &adapter.addresses,
+                &adapter.gateways,
+                &adapter.default_gateways,
+            )
+        }))
 }
 
 fn process_identity_changed(previous: &EndpointSnapshot, current: &EndpointSnapshot) -> bool {
-    previous.processes != current.processes
-}
-
-fn update_adapter_dto(state: &mut SessionState) {
-    state.snapshot.adapter_status = map_collection_status(state.adapters.status);
-    state.snapshot.adapter_reason = state
-        .adapters
-        .reason
-        .as_deref()
-        .map(|reason| truncate_reason(reason.to_string(), 256));
-    state.snapshot.adapters_truncated = state.adapters.truncated;
-    state.snapshot.adapters = state.adapters.adapters.iter().map(adapter_dto).collect();
-    if state.adapters.status != CollectionStatus::Available {
-        state.snapshot.status = map_collection_status(state.adapters.status);
-    } else if state.snapshot.status != NetworkCollectionStatus::Stopped {
-        state.snapshot.status = NetworkCollectionStatus::Available;
-    }
-}
-
-fn update_endpoint_dto(state: &mut SessionState) {
-    state.snapshot.endpoint_status = map_endpoint_status(state.endpoints.status);
-    state.snapshot.endpoint_reason = state
-        .endpoints
-        .reason
-        .as_deref()
-        .map(|reason| truncate_reason(reason.to_string(), 256));
-    state.snapshot.endpoints_truncated = state.endpoints.truncated;
-    state.snapshot.sky_processes = state
-        .endpoints
-        .processes
-        .iter()
-        .map(|process| NetworkProcessDto {
-            pid: process.pid,
-            executable_name: process.executable_name.clone(),
-        })
-        .collect();
-    state.snapshot.tcp_connections = state
-        .endpoints
-        .tcp
-        .iter()
-        .map(|connection| NetworkTcpDto {
-            process_pid: connection.process.pid,
-            local_address: connection.local_address.display(),
-            local_port: connection.local_port,
-            remote_address: connection.remote_address.map(NetworkAddress::display),
-            remote_port: connection.remote_port,
-            state: format!("{:?}", connection.state),
-        })
-        .collect();
-    state.snapshot.udp_local_bindings = state
-        .endpoints
-        .udp
-        .iter()
-        .map(|binding| NetworkUdpDto {
-            process_pid: binding.process.pid,
-            local_address: binding.local_address.display(),
-            local_port: binding.local_port,
-        })
-        .collect();
-}
-
-fn adapter_dto(adapter: &NetworkAdapter) -> NetworkAdapterDto {
-    NetworkAdapterDto {
-        id: adapter.id.clone(),
-        interface_index: adapter.interface_index,
-        name: adapter.name.clone(),
-        status: match adapter.status {
-            network::InterfaceStatus::Up => NetworkInterfaceStatus::Up,
-            network::InterfaceStatus::Down => NetworkInterfaceStatus::Down,
-            network::InterfaceStatus::Unknown => NetworkInterfaceStatus::Unknown,
-        },
-        link_speed_bps: adapter.link_speed_bps,
-        addresses: adapter
-            .addresses
-            .iter()
-            .map(|address| NetworkAddressDto {
-                address: address.address.display(),
-                family: if address.address.ip.is_ipv4() {
-                    "IPv4"
-                } else {
-                    "IPv6"
-                }
-                .into(),
-                prefix_length: Some(address.prefix_length),
-            })
-            .collect(),
-        gateways: adapter
-            .gateways
-            .iter()
-            .map(|address| NetworkAddressDto {
-                address: address.display(),
-                family: if address.ip.is_ipv4() { "IPv4" } else { "IPv6" }.into(),
-                prefix_length: None,
-            })
-            .collect(),
-    }
-}
-
-fn map_collection_status(status: CollectionStatus) -> NetworkCollectionStatus {
-    match status {
-        CollectionStatus::Available => NetworkCollectionStatus::Available,
-        CollectionStatus::Unavailable => NetworkCollectionStatus::Unavailable,
-        CollectionStatus::PermissionDenied => NetworkCollectionStatus::PermissionDenied,
-        CollectionStatus::Error => NetworkCollectionStatus::Error,
-    }
-}
-
-fn map_endpoint_status(status: EndpointStatus) -> NetworkEndpointStatus {
-    match status {
-        EndpointStatus::NotObserved => NetworkEndpointStatus::NotObserved,
-        EndpointStatus::Observed => NetworkEndpointStatus::Observed,
-        EndpointStatus::Partial => NetworkEndpointStatus::Partial,
-        EndpointStatus::Ambiguous => NetworkEndpointStatus::Ambiguous,
-        EndpointStatus::Unverified => NetworkEndpointStatus::Unverified,
-        EndpointStatus::PermissionDenied => NetworkEndpointStatus::PermissionDenied,
-        EndpointStatus::Unavailable => NetworkEndpointStatus::Unavailable,
-        EndpointStatus::Error => NetworkEndpointStatus::Error,
-    }
-}
-
-fn empty_snapshot(
-    id: &str,
-    generation: u64,
-    status: NetworkCollectionStatus,
-) -> NetworkSnapshotDto {
-    NetworkSnapshotDto {
-        session_id: id.to_string(),
-        generation,
-        sequence: 0,
-        captured_at_ms: unix_time_ms(),
-        sample_age_ms: 0,
-        status,
-        adapter_status: NetworkCollectionStatus::Idle,
-        adapter_reason: None,
-        adapters_truncated: false,
-        adapters: Vec::new(),
-        endpoint_status: NetworkEndpointStatus::NotObserved,
-        endpoint_reason: None,
-        endpoints_truncated: false,
-        sky_processes: Vec::new(),
-        tcp_connections: Vec::new(),
-        udp_local_bindings: Vec::new(),
-        gateway_probe: empty_probe(),
-        external_probe: empty_probe(),
-    }
-}
-
-fn empty_probe() -> NetworkProbeDto {
-    NetworkProbeDto {
-        state: NetworkProbeState::Idle,
-        target_address: None,
-        source_address: None,
-        route_gateway_address: None,
-        reason: None,
-        successful_count: 0,
-        eligible_attempt_count: 0,
-        timeout_count: 0,
-        unreachable_count: 0,
-        error_count: 0,
-        canceled_count: 0,
-        latest_success_ms: None,
-        latest_success_at_ms: None,
-        p50_ms: None,
-        p95_ms: None,
-        p95_minus_p50_ms: None,
-        timeout_rate_percent: None,
-        samples: Vec::new(),
-    }
+    previous.status != current.status
+        || previous.processes != current.processes
+        || previous.truncated != current.truncated
+        || previous.observed_remote_addresses() != current.observed_remote_addresses()
 }
 
 fn empty_adapters() -> AdapterSnapshot {
@@ -1084,13 +1144,6 @@ fn empty_endpoints() -> EndpointSnapshot {
     }
 }
 
-fn refresh_snapshot_time(state: &mut SessionState, now: Instant) {
-    state.snapshot.sequence = state.sequence;
-    state.snapshot.captured_at_ms = unix_time_ms();
-    state.snapshot.sample_age_ms =
-        u64::try_from(now.duration_since(state.last_observation).as_millis()).unwrap_or(u64::MAX);
-}
-
 fn unix_time_ms() -> u64 {
     u64::try_from(
         SystemTime::now()
@@ -1108,6 +1161,218 @@ fn truncate_reason(reason: String, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::{
+        NetworkProbeOutcome, NetworkSnapshotDto, NetworkSnapshotRequest, NetworkStartDto,
+        NetworkStopRequest,
+    };
+    use crate::native_runtime::NativeDesktopRuntime;
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::mpsc;
+
+    static NEXT_TEST_ROOT: AtomicU64 = AtomicU64::new(1);
+
+    #[derive(Clone)]
+    struct ControlledClock {
+        monotonic_origin: Instant,
+        offset_ms: Arc<AtomicU64>,
+    }
+
+    impl ControlledClock {
+        fn new() -> Self {
+            Self {
+                monotonic_origin: Instant::now(),
+                offset_ms: Arc::new(AtomicU64::new(0)),
+            }
+        }
+
+        fn advance(&self, amount: Duration) {
+            let milliseconds = u64::try_from(amount.as_millis()).unwrap_or(u64::MAX);
+            self.offset_ms.fetch_add(milliseconds, Ordering::SeqCst);
+        }
+
+        fn offset(&self) -> Duration {
+            Duration::from_millis(self.offset_ms.load(Ordering::SeqCst))
+        }
+    }
+
+    struct ControlledNetworkBackend {
+        clock: ControlledClock,
+        adapters: AdapterSnapshot,
+        endpoints: EndpointSnapshot,
+        route: Route,
+        outcomes: Mutex<VecDeque<ProbeOutcome>>,
+        probe_count: AtomicU64,
+        advance_clock_on_route_ms: AtomicU64,
+        pause_next_route: AtomicBool,
+        route_entered: AtomicBool,
+        release_route: AtomicBool,
+        panic_on_adapter_collection: AtomicBool,
+    }
+
+    impl NetworkBackend for ControlledNetworkBackend {
+        fn now(&self) -> Instant {
+            self.clock.monotonic_origin + self.clock.offset()
+        }
+
+        fn wall_now(&self) -> SystemTime {
+            UNIX_EPOCH + self.clock.offset()
+        }
+
+        fn awake_time_100ns(&self) -> Result<u64, String> {
+            Ok(u64::try_from(self.clock.offset().as_nanos() / 100).unwrap_or(u64::MAX))
+        }
+
+        fn collect_adapters(&self) -> AdapterSnapshot {
+            assert!(
+                !self
+                    .panic_on_adapter_collection
+                    .swap(false, Ordering::SeqCst),
+                "controlled adapter collector panic"
+            );
+            self.adapters.clone()
+        }
+
+        fn collect_endpoints(&self) -> EndpointSnapshot {
+            self.endpoints.clone()
+        }
+
+        fn route_to(
+            &self,
+            adapter: &NetworkAdapter,
+            target: NetworkAddress,
+        ) -> Result<Route, String> {
+            if self.pause_next_route.swap(false, Ordering::SeqCst) {
+                self.route_entered.store(true, Ordering::SeqCst);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !self.release_route.load(Ordering::SeqCst) {
+                    if Instant::now() >= deadline {
+                        return Err("controlled route barrier timed out".into());
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+            let route_delay = self.advance_clock_on_route_ms.swap(0, Ordering::SeqCst);
+            if route_delay > 0 {
+                self.clock.advance(Duration::from_millis(route_delay));
+            }
+            if adapter.id != self.route.interface_id || target != self.route.destination {
+                return Err("controlled route does not match the requested target".into());
+            }
+            Ok(self.route.clone())
+        }
+
+        fn probe_icmp(&self, route: &Route, timeout_ms: u32) -> ProbeOutcome {
+            assert_eq!(route, &self.route);
+            assert_eq!(timeout_ms, MAX_PROBE_TIMEOUT_MS);
+            self.probe_count.fetch_add(1, Ordering::SeqCst);
+            self.outcomes
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(ProbeOutcome::timeout)
+        }
+
+        fn probe_interval(&self) -> Duration {
+            if self.probe_count.load(Ordering::SeqCst) >= 7 {
+                Duration::from_secs(3_600)
+            } else {
+                PROBE_INTERVAL
+            }
+        }
+    }
+
+    struct TestRoot(PathBuf);
+
+    impl Drop for TestRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn create_test_root() -> TestRoot {
+        let suffix = NEXT_TEST_ROOT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "sky-network-inspector-{}-{suffix}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).expect("create isolated runtime test root");
+        TestRoot(root)
+    }
+
+    fn controlled_backend() -> (Arc<ControlledNetworkBackend>, ControlledClock) {
+        let adapter_id = "luid-0000000000000001".to_string();
+        let target = NetworkAddress::new("192.0.2.1".parse().unwrap());
+        let source = NetworkAddress::new("192.0.2.2".parse().unwrap());
+        let clock = ControlledClock::new();
+        let backend = Arc::new(ControlledNetworkBackend {
+            clock: clock.clone(),
+            adapters: AdapterSnapshot {
+                status: CollectionStatus::Available,
+                adapters: vec![NetworkAdapter {
+                    id: adapter_id.clone(),
+                    interface_index: 1,
+                    ipv6_interface_index: 1,
+                    name: "Controlled adapter".into(),
+                    status: network::InterfaceStatus::Up,
+                    link_speed_bps: Some(1_000_000_000),
+                    addresses: vec![network::AdapterAddress {
+                        address: source,
+                        prefix_length: 24,
+                    }],
+                    gateways: vec![target],
+                    default_gateways: vec![target],
+                }],
+                truncated: false,
+                reason: None,
+            },
+            endpoints: EndpointSnapshot {
+                status: EndpointStatus::NotObserved,
+                processes: Vec::new(),
+                tcp: Vec::new(),
+                udp: Vec::new(),
+                truncated: false,
+                reason: None,
+            },
+            route: Route {
+                destination: target,
+                interface_id: adapter_id,
+                interface_index: 1,
+                source,
+                gateway: Some(target),
+            },
+            outcomes: Mutex::new(VecDeque::from([
+                ProbeOutcome::reply(10.0),
+                ProbeOutcome::reply(11.0),
+                ProbeOutcome::reply(12.0),
+                ProbeOutcome::reply(13.0),
+                ProbeOutcome::reply(14.0),
+                ProbeOutcome::timeout(),
+                ProbeOutcome::error("controlled native API failure", Some(5)),
+            ])),
+            probe_count: AtomicU64::new(0),
+            advance_clock_on_route_ms: AtomicU64::new(0),
+            pause_next_route: AtomicBool::new(false),
+            route_entered: AtomicBool::new(false),
+            release_route: AtomicBool::new(false),
+            panic_on_adapter_collection: AtomicBool::new(false),
+        });
+        (backend, clock)
+    }
+
+    fn dispatch_snapshot(runtime: &NativeDesktopRuntime, session_id: &str) -> NetworkSnapshotDto {
+        serde_json::from_value(
+            runtime
+                .dispatch(
+                    "network.snapshot",
+                    serde_json::json!({"sessionId": session_id}),
+                )
+                .expect("native network snapshot dispatch"),
+        )
+        .expect("native network snapshot DTO")
+    }
 
     #[test]
     fn session_identifiers_are_bounded_and_hex_only() {
@@ -1136,7 +1401,7 @@ mod tests {
     #[test]
     fn ipc_shapes_reject_unknown_fields_and_unknown_actions() {
         assert!(
-            validate_snapshot_request_value(&serde_json::json!({
+            serde_json::from_value::<NetworkSnapshotRequest>(serde_json::json!({
                 "sessionId": "0123456789abcdef0123456789abcdef",
                 "action": {
                     "kind": "start_external",
@@ -1148,21 +1413,26 @@ mod tests {
             .is_ok()
         );
         assert!(
-            validate_snapshot_request_value(&serde_json::json!({
+            serde_json::from_value::<NetworkSnapshotRequest>(serde_json::json!({
                 "sessionId": "0123456789abcdef0123456789abcdef",
                 "extra": true
             }))
             .is_err()
         );
         assert!(
-            validate_snapshot_request_value(&serde_json::json!({
+            serde_json::from_value::<NetworkSnapshotRequest>(serde_json::json!({
                 "sessionId": "0123456789abcdef0123456789abcdef",
-                "action": { "kind": "start_gateway", "adapter_id": "luid-1" }
+                "action": {
+                    "kind": "start_gateway",
+                    "adapterId": "luid-1",
+                    "targetAddress": "192.0.2.1",
+                    "payload": "unexpected"
+                }
             }))
             .is_err()
         );
         assert!(
-            validate_stop_request_value(&serde_json::json!({
+            serde_json::from_value::<NetworkStopRequest>(serde_json::json!({
                 "sessionId": "0123456789abcdef0123456789abcdef",
                 "session_id": "second-field"
             }))
@@ -1202,13 +1472,562 @@ mod tests {
 
     #[test]
     fn lifecycle_start_is_deliberate_duplicate_rejected_and_stop_idempotent() {
-        let service = NetworkInspectorService::new();
+        let activity = ActivityCoordinator::default();
+        let service = NetworkInspectorService::new(activity.clone());
         let started = service.start().unwrap();
         assert_eq!(started.snapshot.status, NetworkCollectionStatus::Collecting);
         assert!(service.start().is_err());
+        assert!(matches!(
+            activity.reserve_playback("blocked-by-inspector"),
+            Err(crate::app_state::ActivityReservationError::NetworkInspectorActive)
+        ));
         let stopped = service.stop(&started.session_id).unwrap();
         assert!(stopped.stopped);
         assert!(service.stop(&started.session_id).unwrap().stopped);
         assert!(service.snapshot(&started.session_id, None).is_err());
+        assert!(activity.reserve_playback("available-after-drain").is_ok());
+        let restarted = service
+            .start()
+            .expect("temporary stop must keep service reusable");
+        service.stop(&restarted.session_id).unwrap();
+        service.shutdown();
+        assert!(
+            service.start().is_err(),
+            "shutdown must permanently close the service"
+        );
+    }
+
+    #[test]
+    fn retirement_marks_session_before_blocking_and_releases_lifecycle_lock() {
+        let service = Arc::new(NetworkInspectorService::default());
+        let started = service.start().unwrap();
+        let shared = Arc::clone(
+            &service
+                .state
+                .lock()
+                .unwrap()
+                .active
+                .as_ref()
+                .unwrap()
+                .shared,
+        );
+        let gate = shared.probe_gate.lock().unwrap();
+        let stop_service = Arc::clone(&service);
+        let session_id = started.session_id.clone();
+        let stop = thread::spawn(move || stop_service.stop(&session_id));
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let state = service.state.try_lock().expect(
+                "retirement must not hold the service lifecycle mutex while waiting for probe quiescence",
+            );
+            if state.retiring.as_deref() == Some(&started.session_id) {
+                assert!(state.active.is_none());
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "retirement did not publish its ownership transfer"
+            );
+            drop(state);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(service.snapshot(&started.session_id, None).is_err());
+
+        let second_stop_service = Arc::clone(&service);
+        let second_session_id = started.session_id.clone();
+        let (acknowledged, acknowledgement) = mpsc::channel();
+        let second_stop = thread::spawn(move || {
+            let _ = acknowledged.send(second_stop_service.stop(&second_session_id));
+        });
+        assert!(
+            acknowledgement
+                .recv_timeout(Duration::from_millis(25))
+                .is_err(),
+            "concurrent stop must wait until the owned worker is joined"
+        );
+
+        drop(gate);
+        let stopped = stop.join().unwrap().unwrap();
+        assert!(stopped.stopped);
+        assert!(
+            acknowledgement
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap()
+                .stopped
+        );
+        second_stop.join().unwrap();
+        assert!(service.state.lock().unwrap().retiring.is_none());
+        let successor = service.start().unwrap();
+        assert_ne!(successor.session_id, started.session_id);
+        assert!(service.stop(&started.session_id).is_err());
+        service.stop(&successor.session_id).unwrap();
+        service.shutdown();
+    }
+
+    #[test]
+    fn permanent_shutdown_closes_admission_before_joining_the_worker() {
+        let service = Arc::new(NetworkInspectorService::default());
+        let started = service.start().unwrap();
+        let shared = Arc::clone(
+            &service
+                .state
+                .lock()
+                .unwrap()
+                .active
+                .as_ref()
+                .unwrap()
+                .shared,
+        );
+        let gate = shared.probe_gate.lock().unwrap();
+        let shutdown_service = Arc::clone(&service);
+        let shutdown = thread::spawn(move || shutdown_service.shutdown());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let state = service.state.try_lock().expect(
+                "shutdown must release lifecycle ownership before waiting for probe quiescence",
+            );
+            if state.closed {
+                assert!(state.retiring.is_some());
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "shutdown did not close admission"
+            );
+            drop(state);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            service.start().is_err(),
+            "closed service must reject a racing start"
+        );
+        assert!(service.snapshot(&started.session_id, None).is_err());
+        drop(gate);
+        shutdown.join().unwrap();
+        let state = service.state.lock().unwrap();
+        assert!(state.closed);
+        assert!(state.active.is_none());
+        assert!(state.retiring.is_none());
+    }
+
+    #[test]
+    fn terminal_worker_panic_is_projected_and_joined_before_successor_start() {
+        let activity = ActivityCoordinator::default();
+        let (backend, _) = controlled_backend();
+        backend
+            .panic_on_adapter_collection
+            .store(true, Ordering::SeqCst);
+        let service = NetworkInspectorService::with_backend(activity, backend);
+        let first = service.start().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let terminal = loop {
+            match service.snapshot(&first.session_id, None) {
+                Ok(snapshot) if snapshot.status == NetworkCollectionStatus::Error => {
+                    break snapshot;
+                }
+                Ok(_) | Err(_) => {}
+            }
+            assert!(
+                Instant::now() < deadline,
+                "worker failure was not projected"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(terminal.gateway_probe.state, NetworkProbeState::Error);
+        assert!(
+            terminal
+                .adapter_reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("observer stopped unexpectedly"))
+        );
+
+        let successor = service
+            .start()
+            .expect("a new session starts after the panicked worker is joined");
+        assert_ne!(successor.session_id, first.session_id);
+        assert!(service.stop(&first.session_id).is_err());
+        service.stop(&successor.session_id).unwrap();
+        service.shutdown();
+    }
+
+    #[test]
+    fn lost_heartbeat_expires_and_joins_before_a_successor_is_admitted() {
+        let activity = ActivityCoordinator::default();
+        let (backend, clock) = controlled_backend();
+        let service = NetworkInspectorService::with_backend(activity, backend);
+        let first = service.start().unwrap();
+        clock.advance(HEARTBEAT_TIMEOUT + Duration::from_millis(1));
+        assert!(service.snapshot(&first.session_id, None).is_err());
+
+        let successor = service
+            .start()
+            .expect("expired worker is retired before a successor starts");
+        assert_ne!(successor.session_id, first.session_id);
+        assert!(service.stop(&first.session_id).is_err());
+        service.stop(&successor.session_id).unwrap();
+        service.shutdown();
+    }
+
+    #[test]
+    fn heartbeat_expiring_during_route_resolution_prevents_the_probe_send() {
+        let activity = ActivityCoordinator::default();
+        let (backend, clock) = controlled_backend();
+        backend.advance_clock_on_route_ms.store(
+            u64::try_from((HEARTBEAT_TIMEOUT + Duration::from_millis(1)).as_millis()).unwrap(),
+            Ordering::SeqCst,
+        );
+        let service = NetworkInspectorService::with_backend(activity, backend.clone());
+        let started = service.start().expect("start controlled service");
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let snapshot = service
+                .snapshot(&started.session_id, None)
+                .expect("heartbeat is refreshed while waiting for initial observation");
+            if !snapshot.adapters.is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "adapter observation did not complete"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        service
+            .snapshot(
+                &started.session_id,
+                Some(NetworkProbeAction::StartGateway {
+                    adapter_id: "luid-0000000000000001".into(),
+                    target_address: "192.0.2.1".into(),
+                }),
+            )
+            .expect("dispatch a current gateway target");
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while clock.offset() <= HEARTBEAT_TIMEOUT {
+            assert!(
+                Instant::now() < deadline,
+                "route resolution did not exercise the expired-heartbeat path"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        let shared = service
+            .state
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .unwrap()
+            .shared
+            .clone();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if shared.state.lock().unwrap().finished {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expired probe admission did not retire"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(backend.probe_count.load(Ordering::SeqCst), 0);
+        assert!(service.snapshot(&started.session_id, None).is_err());
+
+        let successor = service
+            .start()
+            .expect("expired worker is joined before service reuse");
+        service.stop(&successor.session_id).unwrap();
+        service.shutdown();
+    }
+
+    #[test]
+    fn drain_during_route_resolution_cancels_the_send_before_it_reaches_the_adapter() {
+        let activity = ActivityCoordinator::default();
+        let (backend, _) = controlled_backend();
+        let service = Arc::new(NetworkInspectorService::with_backend(
+            activity,
+            backend.clone(),
+        ));
+        let started = service.start().expect("start controlled service");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let snapshot = service
+                .snapshot(&started.session_id, None)
+                .expect("initial observation is active");
+            if !snapshot.adapters.is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "adapter observation did not complete"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        backend.pause_next_route.store(true, Ordering::SeqCst);
+        service
+            .snapshot(
+                &started.session_id,
+                Some(NetworkProbeAction::StartGateway {
+                    adapter_id: "luid-0000000000000001".into(),
+                    target_address: "192.0.2.1".into(),
+                }),
+            )
+            .expect("dispatch a current gateway target");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !backend.route_entered.load(Ordering::SeqCst) {
+            assert!(
+                Instant::now() < deadline,
+                "worker did not enter route resolution"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        let shared = service
+            .state
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .unwrap()
+            .shared
+            .clone();
+        let stopping_service = Arc::clone(&service);
+        let session_id = started.session_id.clone();
+        let (stopped_sender, stopped_receiver) = mpsc::channel();
+        let stopping = thread::spawn(move || {
+            let _ = stopped_sender.send(stopping_service.stop(&session_id));
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !shared.state.lock().unwrap().canceled {
+            assert!(
+                Instant::now() < deadline,
+                "stop did not cancel the owned session"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(backend.probe_count.load(Ordering::SeqCst), 0);
+        assert!(
+            stopped_receiver
+                .recv_timeout(Duration::from_millis(25))
+                .is_err(),
+            "stop must retain ownership until its worker exits"
+        );
+
+        backend.release_route.store(true, Ordering::SeqCst);
+        assert!(
+            stopped_receiver
+                .recv_timeout(Duration::from_secs(2))
+                .expect("stop completes after route resolution is released")
+                .unwrap()
+                .stopped
+        );
+        stopping.join().unwrap();
+        assert_eq!(backend.probe_count.load(Ordering::SeqCst), 0);
+        service.shutdown();
+    }
+
+    #[test]
+    fn native_dispatch_projects_controlled_probe_series_and_freshness() {
+        let root = create_test_root();
+        let activity = ActivityCoordinator::default();
+        let mut runtime =
+            NativeDesktopRuntime::from_install_root_with_activity(root.0.clone(), activity.clone())
+                .expect("native runtime");
+        let (backend, clock) = controlled_backend();
+        runtime.network_inspector = Arc::new(NetworkInspectorService::with_backend(
+            activity,
+            backend.clone(),
+        ));
+
+        let started: NetworkStartDto = serde_json::from_value(
+            runtime
+                .dispatch("network.start", serde_json::json!({}))
+                .expect("network.start production dispatch"),
+        )
+        .expect("network start DTO");
+        let id = started.session_id;
+        assert!(started.snapshot.gateway_probe.samples.is_empty());
+
+        let wait_until = |mut predicate: Box<dyn FnMut(&NetworkSnapshotDto) -> bool>| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                let snapshot = dispatch_snapshot(&runtime, &id);
+                if predicate(&snapshot) {
+                    return snapshot;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "native worker did not reach expected state"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let available = wait_until(Box::new(|snapshot| {
+            snapshot.status == NetworkCollectionStatus::Available && !snapshot.adapters.is_empty()
+        }));
+        assert_eq!(available.adapters[0].id, "luid-0000000000000001");
+
+        assert!(
+            runtime
+                .dispatch(
+                    "network.snapshot",
+                    serde_json::json!({"sessionId": id, "unexpected": true})
+                )
+                .is_err()
+        );
+        runtime
+            .dispatch(
+                "network.snapshot",
+                serde_json::json!({
+                    "sessionId": id,
+                    "action": {
+                        "kind": "start_gateway",
+                        "adapterId": "luid-0000000000000001",
+                        "targetAddress": "192.0.2.1"
+                    }
+                }),
+            )
+            .expect("dispatch user-started gateway action");
+        wait_until(Box::new(|snapshot| {
+            snapshot.gateway_probe.state == NetworkProbeState::Running
+        }));
+
+        let mut projected = wait_until(Box::new(|snapshot| {
+            !snapshot.gateway_probe.samples.is_empty()
+        }));
+        for sample_count in 2..=7 {
+            clock.advance(PROBE_INTERVAL);
+            projected = wait_until(Box::new(move |snapshot| {
+                snapshot.gateway_probe.samples.len() >= sample_count
+            }));
+        }
+        assert_eq!(backend.probe_count.load(Ordering::SeqCst), 7);
+        assert_eq!(projected.gateway_probe.successful_count, 5);
+        assert_eq!(projected.gateway_probe.timeout_count, 1);
+        assert_eq!(projected.gateway_probe.error_count, 1);
+        assert_eq!(projected.gateway_probe.eligible_attempt_count, 6);
+        assert_eq!(projected.gateway_probe.p50_ms, Some(12.0));
+        assert_eq!(projected.gateway_probe.p95_ms, Some(13.8));
+        assert!(projected.gateway_probe.timeout_rate_percent.is_some());
+        assert_eq!(
+            projected.gateway_probe.samples[5].outcome,
+            NetworkProbeOutcome::Timeout
+        );
+        assert_eq!(
+            projected.gateway_probe.samples[6].outcome,
+            NetworkProbeOutcome::Error
+        );
+
+        for _ in 0..13 {
+            clock.advance(Duration::from_secs(5));
+            projected = dispatch_snapshot(&runtime, &id);
+            assert_eq!(projected.gateway_probe.state, NetworkProbeState::Running);
+        }
+        assert!(projected.gateway_probe.samples.is_empty());
+        assert_eq!(projected.gateway_probe.successful_count, 0);
+        assert_eq!(projected.gateway_probe.timeout_count, 0);
+        assert_eq!(projected.gateway_probe.error_count, 0);
+
+        runtime
+            .dispatch(
+                "network.snapshot",
+                serde_json::json!({
+                    "sessionId": id,
+                    "action": {"kind": "stop_gateway"}
+                }),
+            )
+            .expect("dispatch probe stop");
+        let stopped_probe = wait_until(Box::new(|snapshot| {
+            snapshot.gateway_probe.state == NetworkProbeState::Stopped
+        }));
+        assert!(stopped_probe.gateway_probe.samples.is_empty());
+        clock.advance(Duration::from_secs(2));
+        dispatch_snapshot(&runtime, &id);
+        assert_eq!(backend.probe_count.load(Ordering::SeqCst), 7);
+
+        let stopped: crate::commands::NetworkStopDto = serde_json::from_value(
+            runtime
+                .dispatch("network.stop", serde_json::json!({"sessionId": id}))
+                .expect("network.stop production dispatch"),
+        )
+        .expect("network stop DTO");
+        assert!(stopped.stopped);
+        runtime.shutdown();
+    }
+
+    #[test]
+    fn snapshot_projects_live_probe_series_age_statistics_and_observation_time() {
+        let start = Instant::now();
+        let mut state = SessionState {
+            status: NetworkCollectionStatus::Available,
+            terminal_reason: None,
+            adapters: empty_adapters(),
+            adapter_observed: true,
+            endpoints: empty_endpoints(),
+            probes: [ProbeRuntime::new(start), ProbeRuntime::new(start)],
+            pending_actions: VecDeque::new(),
+            heartbeat_at: start,
+            session_started: start,
+            last_observation: start,
+            captured_at_ms: 40_000,
+            canceled: false,
+            finished: false,
+            sequence: 9,
+        };
+        let target = NetworkAddress::new("192.0.2.8".parse().unwrap());
+        let source = NetworkAddress::new("192.0.2.2".parse().unwrap());
+        let gateway = NetworkAddress::new("192.0.2.1".parse().unwrap());
+        let probe = &mut state.probes[0];
+        probe.reset("luid-0000000000000001".into(), target, start);
+        probe.route = Some(Route {
+            destination: target,
+            interface_id: "luid-0000000000000001".into(),
+            interface_index: 3,
+            source,
+            gateway: Some(gateway),
+        });
+        probe.samples.push_back(ProbeRecord {
+            elapsed_ms: 800,
+            captured_at_ms: 40_800,
+            outcome: ProbeOutcomeKind::Reply,
+            round_trip_ms: Some(12.5),
+        });
+        probe.samples.push_back(ProbeRecord {
+            elapsed_ms: 900,
+            captured_at_ms: 40_900,
+            outcome: ProbeOutcomeKind::Timeout,
+            round_trip_ms: None,
+        });
+
+        let projected = project_snapshot(
+            &state,
+            "0123456789abcdef0123456789abcdef",
+            4,
+            start,
+            start + Duration::from_millis(1_250),
+        );
+        assert_eq!(projected.sequence, 9);
+        assert_eq!(projected.captured_at_ms, 40_000);
+        assert_eq!(projected.sample_age_ms, 1_250);
+        assert_eq!(projected.gateway_probe.state, NetworkProbeState::Running);
+        assert_eq!(
+            projected.gateway_probe.target_address.as_deref(),
+            Some("192.0.2.8")
+        );
+        assert_eq!(
+            projected.gateway_probe.source_address.as_deref(),
+            Some("192.0.2.2")
+        );
+        assert_eq!(
+            projected.gateway_probe.route_gateway_address.as_deref(),
+            Some("192.0.2.1")
+        );
+        assert_eq!(projected.gateway_probe.successful_count, 1);
+        assert_eq!(projected.gateway_probe.timeout_count, 1);
+        assert_eq!(projected.gateway_probe.samples[0].age_ms, 450);
+        assert_eq!(projected.gateway_probe.samples[1].age_ms, 350);
     }
 }

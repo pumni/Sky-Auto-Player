@@ -472,6 +472,7 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
   let networkGeneration = 0;
   let networkSequence = 0;
   let networkSnapshot: NetworkSnapshot | null = null;
+  let networkLastStoppedId: string | null = null;
   const likedSongIds = new Set<string>();
   const playlistMembership = new Map<string, Set<string>>();
   const localRows = new Map<string, SearchResult['items'][number]>([
@@ -1741,10 +1742,14 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
       return networkSnapshot;
     },
     async networkStop(request: NetworkStopRequest): Promise<NetworkStop> {
+      if (!networkSessionId && request.sessionId === networkLastStoppedId) {
+        return { sessionId: request.sessionId, stopped: true };
+      }
       if (!networkSessionId || request.sessionId !== networkSessionId) {
         throw new Error('Network Inspector session is stale or stopped.');
       }
       const stoppedId = networkSessionId;
+      networkLastStoppedId = stoppedId;
       networkSessionId = null;
       networkSnapshot = null;
       return { sessionId: stoppedId, stopped: true };

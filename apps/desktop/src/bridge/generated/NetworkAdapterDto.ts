@@ -2,4 +2,4 @@
 import type { NetworkAddressDto } from "./NetworkAddressDto";
 import type { NetworkInterfaceStatus } from "./NetworkInterfaceStatus";
 
-export type NetworkAdapterDto = { id: string, interfaceIndex: number, name: string, status: NetworkInterfaceStatus, linkSpeedBps: number | null, addresses: Array<NetworkAddressDto>, gateways: Array<NetworkAddressDto>, };
+export type NetworkAdapterDto = { id: string, interfaceIndex: number, name: string, status: NetworkInterfaceStatus, linkSpeedBps: number | null, addresses: Array<NetworkAddressDto>, gateways: Array<NetworkAddressDto>, defaultGateways: Array<NetworkAddressDto>, };

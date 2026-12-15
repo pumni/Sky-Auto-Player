@@ -24,13 +24,13 @@ export function UtilityHeader({
       className="flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full min-w-0 flex-none items-center justify-between gap-2 border-b border-[color:var(--connected-tab-border,var(--border))] bg-surface pl-0 pr-1"
     >
       <TabsList aria-label="Utility views" variant="connected" activateOnFocus>
-        <TabsTrigger value="details">
+        <TabsTrigger value="details" className="px-2">
           <span>Details</span>
         </TabsTrigger>
-        <TabsTrigger value="diagnostics">
+        <TabsTrigger value="diagnostics" className="px-2">
           <span>Runtime</span>
         </TabsTrigger>
-        <TabsTrigger value="network">
+        <TabsTrigger value="network" className="px-2">
           <span>Network</span>
         </TabsTrigger>
       </TabsList>

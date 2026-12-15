@@ -28,6 +28,7 @@ describe('mock bridge timing contracts', () => {
 
     const stopped = await bridge.networkStop({ sessionId: started.sessionId });
     expect(stopped).toEqual({ sessionId: started.sessionId, stopped: true });
+    expect(await bridge.networkStop({ sessionId: started.sessionId })).toEqual(stopped);
     await expect(bridge.networkSnapshot({ sessionId: started.sessionId })).rejects.toThrow('stale');
   });
 
