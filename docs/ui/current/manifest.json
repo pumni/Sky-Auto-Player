@@ -1,14 +1,14 @@
 {
   "status": "captured",
-  "source_sha": "0faa101e9a6c092233428d5a5654dc659aac9cd5",
-  "desktop_tree_sha": "0f706c75e932f54b2694d895782c0219382d4362",
-  "captured_at_utc": "2026-12-16T12:48:14.853Z",
+  "source_sha": "bf3db1325cd9d4b497588993d133f53e98399cbe",
+  "desktop_tree_sha": "1c840639fc595227a0e77fc9ff37a0000b74220a",
+  "captured_at_utc": "2026-12-16T15:51:17.388Z",
   "environment": "Playwright Chromium with deterministic desktop mock bridge; not native Tauri/Windows",
   "generated_by": "bun run ui:refresh (apps/desktop)",
   "targeted_evidence": {
     "directory": "vqc/",
-    "source_sha": "0faa101e9a6c092233428d5a5654dc659aac9cd5",
-    "desktop_tree_sha": "0f706c75e932f54b2694d895782c0219382d4362",
+    "source_sha": "bf3db1325cd9d4b497588993d133f53e98399cbe",
+    "desktop_tree_sha": "1c840639fc595227a0e77fc9ff37a0000b74220a",
     "scenes": [
       "tooltip-open.png",
       "scrollbar-idle-workbench.png",

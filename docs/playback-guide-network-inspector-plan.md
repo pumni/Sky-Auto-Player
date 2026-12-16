@@ -81,3 +81,40 @@ The Windows result covers one machine, its IPv4 default route, five local gatewa
 The superseded arbitrary target and consent flow, per-sample/chart presentation, UDP local-bind collection, unused adapter/address/process/interface/UDP and sample/outcome DTOs, related mock/test fixtures, ETW test-only feature/permission wiring, and EStats experiment remain retired. Seven generated DTO files/exports were removed; the retained IPC supports only explicit inspector lifecycle and the bounded local-gateway action. No ETW source was restored, no EStats was enabled, and no driver, service, privilege, network change, dependency, or alternate controller was added. The deleted ETW feasibility implementation and sanitized evidence remain available only through immutable reviewed history [d17de1e](https://github.com/pumni/Sky-Auto-Player/blob/d17de1efc5549a065c57ce789e858153120f91ed/crates/sky_native_adapters/src/network/windows/etw_qualification.rs).
 
 No physical input, ReceiveOnly session, or gameplay automation ran. Monitoring remains excluded during Auto Player physical dispatch; no coexistence qualification is claimed. Hosted CI is queried against the exact pushed package head and reported in the PR handoff without waiting on pending checks. The owner retains reduced-scope acceptance and all merge/release authority.
+
+## WP3 final correctness and UX correction
+
+This entry records the focused corrections requested in the Leader review on PR #725. It supersedes the unresolved presentation and gateway-eligibility findings only; accepted Guide layout, shared ScrollArea, reduced product scope, and React session ownership remain in place.
+
+### Finding resolution
+
+- **Native gateway authority:** Rust now derives `NetworkGatewayEligibilityDto` from fresh adapter, endpoint, and per-endpoint route observations. It validates every raw attributed Established TCP row before display deduplication, including process incarnation, unique adapter/source/default gateway, route freshness and family-specific interface index, complete endpoint identity, truncation, and gateway-versus-observed-peer address. The renderer receives the native eligibility and submits only its eligibility ID or a Stop intent. Rust revalidates at action admission, queued application, before each send, and before publishing each measurement. The React `resolveGatewayCandidate`, `NetworkProbeIdentity`, `probeIdentity`, and eligibility-change synchronization/auto-stop path are retired.
+- **Status meaning:** `endpointObserved` separates idle/waiting from an observed empty list. A zero peer count is shown only for a measured, complete empty result; an unobserved or truncated list is unknown. The UI distinguishes waiting, collecting, observing, unavailable/stale identity, stopped, and last-observed history. Historical views omit local-test results and actions, while Stop remains available for a live probe if eligibility disappears.
+- **Concise presentation:** Remote peers are deduplicated by address and port for display, with two representative rows and one disclosure for the remainder. The shared interface and game-metric limitation appear once; per-peer source/route details appear only in the disclosure without repeating the common interface. This is display-only deduplication and does not reduce the raw rows used by Rust policy.
+- **Guide links:** A new external-link attempt clears an earlier failure; the existing request-ID fence prevents an older result from overwriting a newer attempt. A successful retry also clears its error.
+- **Preserved scope:** Strict IPC still rejects unknown start-action fields. Native cancellation, route checks, generation fencing, lifecycle acknowledgements, and existing activity exclusion remain. No dependency, privilege, playback-engine change, or retired diagnostics path was added. External diagnostics, UDP inventory, ETW, and EStats remain retired.
+
+### Revision-bound visual evidence
+
+`bun run ui:refresh` from `apps/desktop` passed against desktop source commit [`bf3db1325cd9d4b497588993d133f53e98399cbe`](https://github.com/pumni/Sky-Auto-Player/commit/bf3db1325cd9d4b497588993d133f53e98399cbe). It emitted six canonical captures and 49 targeted captures. [The manifest](ui/current/manifest.json) records desktop tree `1c840639fc595227a0e77fc9ff37a0000b74220a` and the deterministic Chromium/mock environment. The capture checks the stopped state as “Stopped” / “Last observed” and verifies that historical local-test controls are absent.
+
+Reviewed evidence includes the [Guide in dark](ui/current/vqc/playback-guide-dark-1366x768.png), [Guide in light](ui/current/vqc/playback-guide-light-1366x768.png), [compact scrolled Guide](ui/current/vqc/playback-guide-compact-scrolled-640x320.png), [idle Network state](ui/current/vqc/network-idle-1366x768.png), [compact populated Network state](ui/current/vqc/network-populated-compact-640x448.png), [expanded peers and route context](ui/current/vqc/network-populated-compact-scrolled-640x448.png), [mock measured state](ui/current/vqc/network-measured-compact-640x448.png), [mock error state](ui/current/vqc/network-error-compact-640x448.png), and [stopped historical state](ui/current/vqc/network-stopped-compact-640x448.png). All images are browser mock renders; they are not native Windows/Tauri or local-gateway qualification.
+
+### Checks and limits
+
+- `cargo fmt --all -- --check`, `cargo xtask bindings generate`, focused Network/Guide Vitest (39 tests), and focused native Network tests (25 tests) passed.
+- `cargo xtask check desktop-native` passed, including native desktop feature checks and all three generated-binding profiles with no drift. `cargo xtask check desktop` with `SKY_DESKTOP_SKIP_BROWSER=1` passed its desktop checks (611 Vitest tests, tooling 18/18, TypeScript, lint, formatting, and build).
+- The browser-enabled canonical run did not finish green under the available runner load. The first run had 184/188 E2E cases pass, including an outdated stopped-state scroll expectation that was corrected. A later two-worker full run passed 187/188; its sole failure was the reduced-motion overlay interruption test, which passed when rerun alone. Focused connected-tab, palette/theme, and corrected Network cases passed 4/4. The final `bun run ui:refresh` capture scenario passed 1/1. All 188 browser cases passed in a full or isolated run, but there was no single all-green full-suite run.
+- `cargo xtask check static` passed after the evidence update, including `docs-integrity`. `git diff --check` passed before committing the capture and plan changes.
+- No native local-gateway or physical/ReceiveOnly qualification was run for this correction. The committed captures use mock data and do not establish native timing or gameplay/network-quality evidence. Reviewed CI #2424 belongs to the specified baseline revision, not this final correction head.
+
+### WP3 retirement inventory
+
+| Retired path | Surviving owner/evidence |
+| --- | --- |
+| React gateway/route eligibility resolver and duplicated route identity state | Rust candidate resolution, eligibility ID, strict action admission, revalidation before send/publication, and native stale/conflict/truncation/peer/incarnation tests |
+| Frontend eligibility-change probe synchronization and automatic stop path | Existing native stop safety plus explicit user Stop intent; Stop remains visible for an active live probe |
+| Duplicate peer rows, repeated route labels, and repeated game-metric limitation | Display-only peer dedupe, one representative list/disclosure, common interface once, and independent raw-row native eligibility checks |
+| Misleading idle zero and historical local-test section/results | `endpointObserved`, truncation-aware count rendering, observed-empty test, collecting-state test, and stopped/historical capture assertion |
+| Sticky Guide external-link error after retry | Retry/success clearing with request-ID ordering test |
+| Former arbitrary target/consent, external diagnostics, UDP inventory, ETW, and EStats mechanisms | Remain retired per the existing inventory above; this correction restores none of them |
