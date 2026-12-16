@@ -56,6 +56,8 @@ const vqcScreenshots = {
   'playback-guide-dark-1366x768.png': 'candidate-playback-guide-dark-1366x768.png',
   'playback-guide-light-1366x768.png': 'candidate-playback-guide-light-1366x768.png',
   'playback-guide-compact-640x320.png': 'candidate-playback-guide-compact-640x320.png',
+  'playback-guide-compact-scrolled-640x320.png':
+    'candidate-playback-guide-compact-scrolled-640x320.png',
   'network-idle-1366x768.png': 'candidate-network-idle-1366x768.png',
   'network-populated-1366x768.png': 'candidate-network-populated-1366x768.png',
   'network-populated-compact-640x448.png': 'candidate-network-populated-compact-640x448.png',
@@ -238,6 +240,8 @@ const vqcRows = {
     'Playback Guide compact recommendations in Graphite Light at 1366x768',
   'playback-guide-compact-640x320.png':
     'Playback Guide with its single shared viewport scrolling at 640x320 in Graphite Dark',
+  'playback-guide-compact-scrolled-640x320.png':
+    'Playback Guide recommended settings after scrolling its single shared viewport at 640x320 in Graphite Dark',
   'network-idle-1366x768.png':
     'Network Inspector before explicit monitoring at 1366x768 in Graphite Dark',
   'network-populated-1366x768.png':

@@ -630,8 +630,16 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
     await openApp(page, { width: 640, height: 320 });
     await page.getByRole('button', { name: 'Playback guide' }).click();
-    await expect(page.getByRole('dialog', { name: 'Playback guide' })).toBeVisible();
+    const guide = page.getByRole('dialog', { name: 'Playback guide' });
+    await expect(guide).toBeVisible();
     await capture(page, 'candidate-playback-guide-compact-640x320.png');
+    const compactRecommendation = guide.getByText(
+      'Best settings in my testing so far. Multiplayer synchronization is still under investigation; results may vary.',
+      { exact: true },
+    );
+    await compactRecommendation.scrollIntoViewIfNeeded();
+    await expect(compactRecommendation).toBeVisible();
+    await capture(page, 'candidate-playback-guide-compact-scrolled-640x320.png');
   }
 
   if (shouldCapture('network-idle')) {
@@ -649,7 +657,7 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     );
     await network.getByRole('button', { name: 'Start inspection' }).click();
     await expect(network.getByRole('status').first()).toHaveText('Observing');
-    await expect(network.getByText('[2001:db8::1]:443')).toBeVisible();
+    await expect(network.getByText('[2001:db8::1]:443', { exact: true })).toBeVisible();
     await capture(page, 'candidate-network-populated-1366x768.png');
   }
 
@@ -662,7 +670,9 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     await network.getByRole('button', { name: 'Start inspection' }).click();
     await expect(network.getByRole('status').first()).toHaveText('Observing');
     await network.getByText('Show all observed TCP peers · 24').click();
-    await expect(network.getByText('[2001:db8::18]:466')).toBeVisible();
+    const longPeer = network.getByText('[2001:db8::18]:466');
+    await expect(longPeer).toBeVisible();
+    await longPeer.scrollIntoViewIfNeeded();
     await capture(page, 'candidate-network-populated-compact-640x448.png');
   }
 
@@ -673,8 +683,10 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
       'mockNetworkInspector=measured',
     );
     await network.getByRole('button', { name: 'Start inspection' }).click();
+    const attemptCount = network.getByText('Last 60 seconds · 6 measured attempts');
+    await expect(attemptCount).toBeVisible();
+    await attemptCount.scrollIntoViewIfNeeded();
     await expect(network.getByText('42.7 ms')).toBeVisible();
-    await expect(network.getByText('Last 60 seconds · 6 measured attempts')).toBeVisible();
     await capture(page, 'candidate-network-measured-compact-640x448.png');
   }
 
@@ -685,9 +697,11 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
       'mockNetworkInspector=error',
     );
     await network.getByRole('button', { name: 'Start inspection' }).click();
-    await expect(network.getByRole('alert')).toContainText(
-      'The operating system declined the local gateway test.',
-    );
+    const errorReason = network.getByText('The operating system declined the local gateway test.', {
+      exact: true,
+    });
+    await expect(errorReason).toBeVisible();
+    await errorReason.scrollIntoViewIfNeeded();
     await capture(page, 'candidate-network-error-compact-640x448.png');
   }
 
