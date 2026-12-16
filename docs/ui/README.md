@@ -10,7 +10,8 @@ To replace them after a reviewed UI change, run from `apps/desktop/`:
 bun run ui:refresh
 ```
 
-This executes the existing opt-in Playwright visual capture, checks the six canonical PNGs and the
+This executes the existing opt-in Playwright visual capture, checks the six canonical PNGs, both
+new feature surfaces, and the
 targeted VQC-R2 interaction, compact-layout, and palette evidence, then updates `current/`, its
 manifest, and the source-tagged [VQC-R2 evidence set](current/vqc/README.md). It requires the
 desktop source/build/test tree, Bun pin, and shared process-session runner input to be committed

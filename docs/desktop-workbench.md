@@ -79,32 +79,43 @@ Connected tabs use equal flexible widths and allow labels to shrink within their
 labels use a scoped 6 px horizontal inset so the actual text fits the 640×448 Chromium fallback
 viewport while preserving the shared connected-tab styling in other consumers.
 
-The Network tab lazily mounts one vertical scroll viewport. One application-owned
-`NetworkInspectorSession` controller owns its stable external-store snapshot and native session
-independently of React subscribers; the view integrates it with `useSyncExternalStore`. The
-controller starts only after the user activates Start inspection, polls snapshots at one second,
-and requests native retirement when the tab changes, the pane collapses or closes, the WebView
-becomes hidden, or the app shuts down. It keeps the session ID until Rust acknowledges stop, and
-offers retry after a failed acknowledgment. After an acknowledged stop, the last projection stays
-available for the returning view as a historical snapshot across every section; source/sample
-times and ages freeze, probe states are labeled last observed, and probe actions disappear. Dispose
-clears the retained snapshot; a new start replaces it. The native worker expires a disconnected
-session after ten seconds without a heartbeat. Sky may remain foreground during passive process
-and endpoint observation, and manual gameplay is allowed after the owner's scope authorization.
-Auto Player physical playback still blocks inspection start; playback start retires and joins an
-inspector session before the playback service starts. Concurrent monitoring and physical playback
-remain unqualified; inspection stays excluded during physical dispatch. Rust owns collection,
-validation, statistics, action admission and native lifecycle. The UI presents independent adapter,
-endpoint, and per-route capture time and age. It shows a few TCP peers first and keeps the remaining
-rows expandable; local TCP and UDP binds remain details. Probe actions
-require explicit target selection and exact-target authorization. Consent is revoked when the target,
-adapter, selected gateway or observed adapter/route identity changes, with queued/running external
-probes stopped after any pending start. The standard-user product scope is observed TCP peers,
-local UDP binds, OS route predictions and separately authorized local/reference ICMP. It does not
-show remote UDP peers, Sky room-server identity, per-peer activity, or game transport RTT/loss/jitter.
-After stop, route capture time and age freeze with the rest of the historical snapshot.
-The worker compares monotonic elapsed time with Windows awake-time to discard a session after
-suspend/resume, so suspended intervals cannot become network loss samples.
+The Network tab lazily mounts one vertical viewport using the shared `ScrollArea` primitive. One
+application-owned `NetworkInspectorSession` controller owns its stable external-store snapshot and
+native session independently of React subscribers; the view integrates it with
+`useSyncExternalStore`. Monitoring starts only after the user activates Start inspection. The
+controller polls snapshots at one second and requests native retirement when the tab changes, the
+pane collapses or closes, the WebView becomes hidden, or the app shuts down. It keeps the session ID
+until Rust acknowledges stop and offers retry after a failed acknowledgment. After an acknowledged
+stop, the last snapshot remains available as historical state and local-test actions disappear. A
+new explicit start replaces it. The native worker expires a disconnected session after ten seconds
+without a heartbeat.
+
+The standard-user dashboard presents Sky observation state, a count of unique attributed remote TCP
+peers, up to two representative rows, and a compact disclosure for all peers with source/interface
+route context where available. It does not present local TCP or UDP inventories, process IDs, local
+ephemeral ports, interface indexes, capture timestamps, repeated age text, or per-sample probe
+records. A single limitation states that game-server ping, loss, and jitter are unavailable. TCP
+owner-table results do not identify the Sky room server or remote UDP peers.
+
+The only secondary diagnostic is an explicitly started local gateway test. It is offered only when
+a fresh route for an attributed established TCP peer resolves one gateway and interface. Rust binds
+the action to that source and peer, revalidates route and identity before sends, and stops on route,
+adapter, peer, session, or heartbeat changes. The worker-owned route cache is limited to 128 endpoint
+rows, refreshes at most 32 distinct routes per endpoint cycle, and treats values older than five
+seconds as stale. Cancelled batches are not published. Rust computes rolling 60-second median RTT,
+timeout rate, and RTT spread; median and spread require five successful samples, while timeout rate
+requires five eligible attempts. These values describe only the local gateway, not Sky gameplay.
+
+Sky may remain foreground during observation, but Auto Player physical dispatch and Network
+inspection remain mutually exclusive. Monitoring during physical dispatch has not been qualified.
+Rust owns collection, route freshness, validation, statistics, action admission, cancellation, and
+retirement. The worker compares monotonic elapsed time with Windows awake-time to discard a session
+after suspend/resume, so suspended intervals cannot become network loss samples.
+
+Playback Guide remains in the title bar immediately after Reload library and before Settings. Its
+shared Dialog and ScrollArea present the approved compact PC performance, network stability, and
+playback-settings copy; the four existing external destinations still open only through the
+allowlisted opener bridge.
 
 Secondary Runtime views (`Performance`, `Timing`, `Events`) use a compact 32 px `line` tab strip with
 an inset 6 px rounded neutral hover surface above the independent selection underline. Symmetric 3 px

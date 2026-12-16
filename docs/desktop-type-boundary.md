@@ -88,18 +88,18 @@ focus qualification, or cleanup behavior. Playback pause commands carry the fron
 generation, and the native status, acknowledgment, and playback event projections expose the current
 generation and pending Resume bit. The generated bridge types remain the contract owner.
 Network Inspector uses the generated `network_start`, `network_snapshot`, and `network_stop`
-commands. Rust DTOs define adapter, endpoint, session, and probe actions; `cargo xtask bindings
-generate` derives the exact command name list from the IPC contract and emits the checked
-request/response DTO map. Adapter, endpoint, and per-peer route status, last capture time, and age
-are projected independently from the native source clocks, so a fresh adapter sample cannot make
-an older endpoint or route result look current. Historical snapshots freeze those ages at the last
-native projection. The UI formats those fields and chart summaries; Rust remains
-authoritative for collection, target and route validation, probe statistics, action admission,
-terminal status, and native session retirement.
-The standard-user Inspector presents observed Sky TCP peers, UDP local binds, source-bound OS route
-predictions, and user-started bounded ICMP results. It does not present remote UDP peers, per-peer
-activity, a Sky room-server identity, or game transport RTT/loss/jitter. Browser mocks do not
-qualify Windows collection behavior.
+commands. Rust DTOs define session lifecycle, observed remote TCP peers, per-peer route context,
+and the source-bound local gateway action. `cargo xtask bindings generate` derives the exact
+command name list from the IPC contract and emits the checked request/response DTO map. The native
+observer owns bounded collection, route-cache freshness, target validation, rolling gateway-test
+statistics, action admission, terminal status, and session retirement. IPC projects only meaningful
+fresh/stale route and endpoint status; it omits process IDs, local ephemeral ports, interface indexes,
+capture timestamps, and per-sample probe records. Historical snapshots freeze the last projection
+and disable actions until a new explicit inspection starts. The UI presents no chart or game-server
+quality score. The local test is available only for a fresh, uniquely resolved gateway tied to an
+attributed established TCP peer; its aggregate RTT, timeout rate, and RTT spread describe only that
+local gateway. The standard-user product does not identify the Sky room server or remote UDP peers,
+or qualify game transport RTT/loss/jitter. Browser mocks do not qualify Windows collection behavior.
 
 ## Regression coverage and commands
 

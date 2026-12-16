@@ -58,32 +58,33 @@ termination-capable handle is test-only and can target only the project's identi
 ReceiveOnly sink.
 
 The optional Network Inspector starts only on explicit user request and is a standard-user local
-observer. Its supported scope is observed Sky TCP peers, UDP local binds, OS route context, and
-separately authorized local/reference ICMP diagnostics. It cannot identify a Sky room server or
-observe remote UDP peers, per-peer activity, or Sky transport RTT/loss/jitter. Process attribution
-uses only `PROCESS_QUERY_LIMITED_INFORMATION` to check the Sky executable basename and process
-incarnation; it does not authenticate the publisher. Windows-selected default-route gateways are
-read from the local route table and shown separately from configured adapter gateways. ICMP Echo
-is sent only for a user-selected active default-route gateway or a user-entered literal unicast
-address after explicit authorization. Each echo has a 1 s timeout and carries no user payload.
-The observer does not read game memory, capture packet payloads, decode the game protocol, use ETW
-or TCP EStats, or request elevation. Its read-only route context uses `GetBestRoute2` with the
-observed local TCP source address and its validated adapter LUID/index; this predicts the current
-operating-system route and does not confirm the path used by an existing connection. Default
-gateways come from the bounded `GetIpForwardTable2` result, released with `FreeMibTable`. The
-Windows adapter imports are source-scoped to
+observer. It presents observed Sky TCP peers, their source-bound OS route context, and one optional
+local gateway test. Passive observation emits no network traffic. The local test is available only
+when a fresh route for an attributed, established Sky TCP peer resolves one gateway and interface;
+it sends bounded ICMP Echo requests to that gateway only. It cannot target the observed remote peer,
+an arbitrary address, or a selected game endpoint. A route or connection identity change stops the
+test, and only Rust-owned rolling aggregate statistics cross IPC. This does not identify a Sky room
+server or remote UDP peer, or qualify Sky game-server RTT, loss, or jitter. Process attribution uses
+only `PROCESS_QUERY_LIMITED_INFORMATION` to check the Sky executable basename and process
+incarnation; it does not authenticate the publisher. The observer does not read game memory,
+capture packet payloads, decode the game protocol, use ETW or TCP EStats, or request elevation. Its
+read-only route context uses `GetBestRoute2` with the observed local TCP source and remote
+destination plus the validated adapter LUID/index. That predicts the current operating-system route
+and does not confirm the path used by an existing connection. Default gateways come from the
+bounded `GetIpForwardTable2` result, released with `FreeMibTable`. The Windows adapter imports are
+source-scoped to
 `crates/sky_native_adapters/src/network/windows.rs`,
 `crates/sky_native_adapters/src/network/windows/routes.rs`, and
 `crates/sky_native_adapters/src/network/windows/icmp.rs`; each has a separate exact API-symbol
-set for local adapter/owner-table discovery, route query, and ICMP observation. Route mutation,
-ETW, EStats and arbitrary socket APIs remain outside the product allowlist. There is no test-only
-tracing permission or tracing feature in the candidate. Sanitized feasibility evidence is recorded
-in the [implementation plan](docs/playback-guide-network-inspector-plan.md) and preserved at its
-immutable reviewed Git revision. The security audit rejects other symbols in these modules and all
-such effects elsewhere. Network inspection stops and joins before
-playback or update handoff, cannot start during physical playback or update installation, and
-remains reusable after temporary playback drains. Permanent application shutdown closes the
-service.
+set for adapter/owner-table discovery, route query, and ICMP observation. UDP local-bind inventory,
+route mutation, arbitrary-target probing, ETW, EStats, and arbitrary socket APIs are outside the
+supported product path. The failed ETW feasibility implementation, experimental permissions, and
+test-only feature wiring are retired; sanitized evidence remains revision-bound in the
+[implementation record](docs/playback-guide-network-inspector-plan.md) and immutable Git history.
+The security audit rejects other symbols in these modules and all such effects elsewhere. Network
+inspection stops and joins before playback or update handoff, cannot start during physical playback
+or update installation, and remains reusable after temporary playback drains. Permanent application
+shutdown closes the service.
 
 ## Auditing
 

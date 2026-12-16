@@ -10,6 +10,7 @@ changed behavior; follow its source/test references only as needed.
 | Windows tests, timing evidence and authorization | [Playback verification](playback-verification.md) |
 | Native input engine closeout evidence | [Immutable archive links](HISTORY.md#lean-native-input-engine-evidence-archive); current requirements remain in [Playback verification](playback-verification.md) |
 | Desktop behavior, layout and preparation UI | [Workbench](desktop-workbench.md) |
+| Playback Guide and Network Inspector scope and WP3 evidence | [Corrective plan](playback-guide-network-inspector-plan.md), [product specification](playback-guide-network-inspector-spec.md) |
 | Desktop frontend stack and type boundary | [Type boundary](desktop-type-boundary.md) |
 | App commands, browser runners and worktree isolation | [JavaScript tooling](desktop-tooling.md) |
 | Visual UI work | [Visual reference](ui/README.md) (check capture SHA) |

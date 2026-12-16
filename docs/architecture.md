@@ -129,11 +129,13 @@ subscription, queue, publisher, and fail-closed behavior are unchanged.
   `NativePlaybackService`; the qualified worker and sender boundaries are
   unchanged.
 - `native_runtime/network.rs` owns inspector session admission, bounded
-  collection, and retirement; `network/projection.rs` derives snapshot DTOs
-  from the canonical native observations, including each route query's capture
-  time and age. Windows source-bound route selection, read-only default-route
-  table, adapter and owner-table collection, and user-requested ICMP probes are implemented in
-  `sky_native_adapters/src/network/windows/`, with no playback-engine coupling.
+  collection, the single attributed local gateway test, and retirement;
+  `network/projection.rs` derives compact snapshot DTOs from canonical native
+  observations and projects route freshness without exposing capture times or
+  per-sample probe records. Windows source-bound route selection, the read-only
+  default-route table, adapter and owner-table collection, and user-requested
+  local gateway ICMP are implemented in `sky_native_adapters/src/network/windows/`,
+  with no playback-engine coupling.
 - `commands.rs` retains the actual Tauri command handlers and shared dispatch
   helpers. Capability DTOs live under `commands/` and are explicitly re-exported
   through their existing `commands::Type` paths. The production
