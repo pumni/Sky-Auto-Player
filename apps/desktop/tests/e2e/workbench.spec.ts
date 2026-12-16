@@ -707,9 +707,9 @@ test('populated Network Inspector stays responsive and restores its scroll posit
   await expect(network.getByRole('status').first()).toHaveText('Observing');
   await expect(network.getByText('Remote TCP peers')).toBeVisible();
   await expect(network.getByText('[2001:db8::1]:443', { exact: true })).toBeVisible();
-  await expect(network.getByText('Show all observed TCP peers · 24')).toBeVisible();
+  await expect(network.getByText('Show remaining TCP peers · 22')).toBeVisible();
 
-  await network.getByText('Show all observed TCP peers · 24').click();
+  await network.getByText('Show remaining TCP peers · 22').click();
   await network.getByText('About these connections').click();
   const viewport = network;
   const scrollArea = network.locator('xpath=..');
@@ -734,9 +734,18 @@ test('populated Network Inspector stays responsive and restores its scroll posit
   await inspector.getByRole('tab', { name: 'Runtime' }).click();
   await expect(inspector).toHaveAttribute('aria-label', 'Utility: Diagnostics');
   await inspector.getByRole('tab', { name: 'Network' }).click();
+  await expect(network.getByText('Last observed')).toBeVisible();
+  await expect(network.getByRole('heading', { name: 'Local connection test' })).toHaveCount(0);
+  const restoredScrollLimit = await viewport.evaluate(
+    (element) => element.scrollHeight - element.clientHeight,
+  );
+  const expectedRestoredScrollTop = Math.min(originalScrollTop, restoredScrollLimit);
   await expect
     .poll(() => viewport.evaluate((element) => element.scrollTop))
-    .toBeGreaterThanOrEqual(originalScrollTop - 1);
+    .toBeGreaterThanOrEqual(expectedRestoredScrollTop - 1);
+  await expect
+    .poll(() => viewport.evaluate((element) => element.scrollTop))
+    .toBeLessThanOrEqual(expectedRestoredScrollTop + 1);
 
   const horizontalOverflow = await viewport.evaluate(
     (element) => element.scrollWidth - element.clientWidth,

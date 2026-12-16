@@ -684,7 +684,7 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     await network.getByRole('button', { name: 'Start inspection' }).click();
     await expect(network.getByRole('status').first()).toHaveText('Observing');
     await capture(page, 'candidate-network-populated-compact-640x448.png');
-    await network.getByText('Show all observed TCP peers · 24').click();
+    await network.getByText('Show remaining TCP peers · 22').click();
     const longPeer = network.getByText('[2001:db8::18]:466');
     await expect(longPeer).toBeVisible();
     await longPeer.scrollIntoViewIfNeeded();
@@ -729,9 +729,10 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     await network.getByRole('button', { name: 'Start inspection' }).click();
     await expect(network.getByRole('status').first()).toHaveText('Observing');
     await network.getByRole('button', { name: 'Stop inspection' }).click();
-    await expect(network.getByText('Historical')).toBeVisible();
+    await expect(network.getByText('Last observed')).toBeVisible();
     await expect(network.getByRole('status').first()).toHaveText('Stopped');
     await expect(network.getByRole('button', { name: 'Start test' })).toHaveCount(0);
+    await expect(network.getByRole('heading', { name: 'Local connection test' })).toHaveCount(0);
     await capture(page, 'candidate-network-stopped-compact-640x448.png');
   }
 });

@@ -16,14 +16,6 @@ interface NetworkInspectorViewProps {
   active: boolean;
 }
 
-interface GatewayCandidate {
-  adapterId: string;
-  gatewayAddress: string;
-  sourceAddress: string;
-  remoteAddress: string;
-  remotePort: number;
-}
-
 export function NetworkInspectorView({ session, active }: NetworkInspectorViewProps) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const snapshot = state.snapshot;
@@ -31,15 +23,22 @@ export function NetworkInspectorView({ session, active }: NetworkInspectorViewPr
     snapshot?.tcpConnections.filter(
       (connection) => connection.remoteAddress !== null && connection.remotePort !== null,
     ) ?? [];
-  const remotePeers = [
-    ...new Map(remoteConnections.map((connection) => [peerKey(connection), connection])).values(),
-  ];
+  const peersByAddress = new Map<string, (typeof remoteConnections)[number]>();
+  for (const connection of remoteConnections) {
+    const key = `${connection.remoteAddress}|${connection.remotePort}`;
+    const previous = peersByAddress.get(key);
+    if (!previous || (previous.state !== 'Established' && connection.state === 'Established')) {
+      peersByAddress.set(key, connection);
+    }
+  }
+  const remotePeers = [...peersByAddress.values()];
   const representativePeers = remotePeers.slice(0, 2);
-  const gatewayCandidate = resolveGatewayCandidate(
-    remotePeers.filter((connection) => connection.state.toLowerCase() === 'established'),
-  );
+  const sharedInterface = sharedInterfaceName(remotePeers);
   const probe = snapshot?.gatewayProbe ?? null;
   const probeActive = probe !== null && ['starting', 'running', 'stopping'].includes(probe.state);
+  const hasEndpointObservation = snapshot?.endpointObserved ?? false;
+  const showLocalTest =
+    !state.snapshotHistorical && snapshot !== null && (hasEndpointObservation || probeActive);
 
   useEffect(() => {
     const updateAvailability = () => {
@@ -66,36 +65,20 @@ export function NetworkInspectorView({ session, active }: NetworkInspectorViewPr
     return () => window.clearInterval(timer);
   }, [active, session, state.phase, state.sessionId]);
 
-  useEffect(() => {
-    if (!probeActive || !probe || !state.probeIdentity) return;
-    const current = gatewayCandidate
-      ? [
-          gatewayCandidate.adapterId,
-          gatewayCandidate.gatewayAddress,
-          gatewayCandidate.sourceAddress,
-          gatewayCandidate.remoteAddress,
-          gatewayCandidate.remotePort,
-        ].join('|')
-      : null;
-    const running = [
-      state.probeIdentity?.adapterId,
-      state.probeIdentity?.targetAddress,
-      state.probeIdentity?.sourceAddress,
-      state.probeIdentity?.remoteAddress,
-      state.probeIdentity?.remotePort,
-    ].join('|');
-    if (current === null || current !== running) {
-      session.action({ kind: 'stop_gateway' });
-    }
-  }, [gatewayCandidate, probe, probeActive, session, state.probeIdentity]);
-
   const inspectionActive = ['starting', 'running', 'retiring', 'retirement_failed'].includes(
     state.phase,
   );
   const isObserving = state.phase === 'running' && !state.snapshotHistorical;
-  const skyState = describeSkyState(snapshot, state.phase);
+  const skyState = describeSkyState(
+    snapshot,
+    state.phase,
+    state.snapshotHistorical,
+    hasEndpointObservation,
+  );
   const statusTone: StatusBadgeTone =
-    skyState === 'Sky connected' ? 'success' : skyState === 'Unavailable' ? 'warning' : 'neutral';
+    skyState === 'Unavailable' || skyState === 'Identity unavailable' || skyState === 'Stale'
+      ? 'warning'
+      : 'neutral';
 
   return (
     <ScrollAreaRoot className="min-h-0 min-w-0 flex-1">
@@ -114,7 +97,7 @@ export function NetworkInspectorView({ session, active }: NetworkInspectorViewPr
                 tone={inspectionTone(state.phase, state.snapshotHistorical)}
                 role="status"
               >
-                {inspectionLabel(state.phase, isObserving, state.snapshotHistorical)}
+                {inspectionLabel(state.phase, isObserving, state.snapshotHistorical, snapshot)}
               </StatusBadge>
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -129,8 +112,12 @@ export function NetworkInspectorView({ session, active }: NetworkInspectorViewPr
               <StatusBadge tone={statusTone} appearance="plain">
                 {skyState}
               </StatusBadge>
-              {state.snapshotHistorical && <span className="text-text-tertiary">Historical</span>}
             </div>
+            {!snapshot && (
+              <p className="m-0 text-text-tertiary">
+                Start inspection to check current Sky connections.
+              </p>
+            )}
             {state.error && (
               <p className="m-0 break-words text-danger" role="alert">
                 {state.error}
@@ -138,149 +125,168 @@ export function NetworkInspectorView({ session, active }: NetworkInspectorViewPr
             )}
           </header>
 
-          <section className="grid min-w-0 gap-2" aria-labelledby="network-peers-title">
-            <div className="flex min-w-0 items-baseline justify-between gap-2">
-              <h3 id="network-peers-title" className="m-0 text-sm font-semibold text-foreground">
-                Remote TCP peers
-              </h3>
-              <span className="shrink-0 tabular-nums" aria-live="polite">
-                {remotePeers.length}
-              </span>
-            </div>
-            {representativePeers.length > 0 ? (
-              <ul className="m-0 grid min-w-0 gap-1.5 p-0">
-                {representativePeers.map((connection) => (
-                  <li
-                    className="grid min-w-0 gap-1 rounded-control border border-border bg-background px-2 py-1.5"
-                    key={peerKey(connection)}
-                  >
-                    <div className="flex min-w-0 items-start justify-between gap-2">
-                      <span className="min-w-0 break-all font-medium text-foreground">
-                        {formatEndpoint(connection.remoteAddress!, connection.remotePort!)}
-                      </span>
-                      <span className="shrink-0 text-text-tertiary">{connection.state}</span>
-                    </div>
-                    <RouteContext connection={connection} />
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="m-0 text-text-tertiary">
-                {snapshot
-                  ? peerEmptyMessage(snapshot.endpointStatus, state.snapshotHistorical)
-                  : 'Start inspection to check for Sky connections.'}
-              </p>
-            )}
-            {remotePeers.length > representativePeers.length && (
-              <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
-                <summary className="cursor-pointer font-medium text-foreground">
-                  Show all observed TCP peers · {remotePeers.length}
-                </summary>
-                <ul className="m-0 grid min-w-0 gap-2 py-2 pl-4">
-                  {remotePeers.map((connection) => (
-                    <li className="grid min-w-0 gap-1 break-all" key={peerKey(connection)}>
-                      <span className="font-medium text-foreground">
-                        {formatEndpoint(connection.remoteAddress!, connection.remotePort!)} ·{' '}
-                        {connection.state}
-                      </span>
-                      <RouteContext connection={connection} />
+          {snapshot && (
+            <section className="grid min-w-0 gap-2" aria-labelledby="network-peers-title">
+              <div className="flex min-w-0 items-baseline justify-between gap-2">
+                <h3 id="network-peers-title" className="m-0 text-sm font-semibold text-foreground">
+                  Remote TCP peers
+                </h3>
+                <span className="shrink-0 tabular-nums" aria-live="polite">
+                  {peerCountLabel(snapshot, hasEndpointObservation, remotePeers.length)}
+                </span>
+              </div>
+              {sharedInterface && (
+                <p className="m-0 text-text-tertiary">Interface: {sharedInterface}</p>
+              )}
+              {representativePeers.length > 0 ? (
+                <ul className="m-0 grid min-w-0 gap-1.5 p-0">
+                  {representativePeers.map((connection) => (
+                    <li
+                      className="grid min-w-0 gap-1 rounded-control border border-border bg-background px-2 py-1.5"
+                      key={peerKey(connection)}
+                    >
+                      <div className="flex min-w-0 items-start justify-between gap-2">
+                        <span className="min-w-0 break-all font-medium text-foreground">
+                          {formatEndpoint(connection.remoteAddress!, connection.remotePort!)}
+                        </span>
+                        <span className="shrink-0 text-text-tertiary">{connection.state}</span>
+                      </div>
                     </li>
                   ))}
                 </ul>
+              ) : (
+                <p className="m-0 text-text-tertiary">
+                  {peerEmptyMessage(snapshot, hasEndpointObservation, state.snapshotHistorical)}
+                </p>
+              )}
+              {snapshot.endpointStatus === 'partial' && snapshot.endpointReason && (
+                <p className="m-0 text-text-tertiary" role="status">
+                  {snapshot.endpointReason}
+                </p>
+              )}
+              {snapshot.endpointTruncated && (
+                <p className="m-0 text-text-tertiary" role="status">
+                  The native endpoint limit was reached; this peer list is incomplete.
+                </p>
+              )}
+              {remotePeers.length > representativePeers.length && (
+                <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
+                  <summary className="cursor-pointer font-medium text-foreground">
+                    Show remaining TCP peers · {remotePeers.length - representativePeers.length}
+                  </summary>
+                  <ul className="m-0 grid min-w-0 gap-2 py-2 pl-4">
+                    {remotePeers.slice(representativePeers.length).map((connection) => (
+                      <li className="grid min-w-0 gap-1 break-all" key={peerKey(connection)}>
+                        <span className="font-medium text-foreground">
+                          {formatEndpoint(connection.remoteAddress!, connection.remotePort!)} ·{' '}
+                          {connection.state}
+                        </span>
+                        <RouteContext
+                          connection={connection}
+                          includeInterface={sharedInterface === null}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              <details className="min-w-0">
+                <summary className="w-fit cursor-pointer text-text-tertiary underline decoration-dotted underline-offset-2">
+                  About these connections
+                </summary>
+                <p className="mb-0 mt-1 leading-5">
+                  TCP peers are observed while the room/UDP peer is not identified.
+                </p>
               </details>
-            )}
-            <details className="min-w-0">
-              <summary className="w-fit cursor-pointer text-text-tertiary underline decoration-dotted underline-offset-2">
-                About these connections
-              </summary>
-              <p className="mb-0 mt-1 leading-5">
-                TCP peers are observed while the room/UDP peer is not identified.
-              </p>
-            </details>
-            <p className="m-0 text-text-tertiary">Game server ping, loss and jitter unavailable.</p>
-          </section>
-
-          <section
-            className="grid min-w-0 gap-2 border-t border-border pt-3"
-            aria-labelledby="network-local-test-title"
-          >
-            <div className="flex min-w-0 items-center justify-between gap-2">
-              <h3
-                id="network-local-test-title"
-                className="m-0 text-sm font-semibold text-foreground"
-              >
-                Local connection test
-              </h3>
-              {isObserving && gatewayCandidate && probe && probeActive ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={state.probeAction?.intent === 'stop'}
-                  onClick={() => session.action({ kind: 'stop_gateway' })}
-                >
-                  Stop test
-                </Button>
-              ) : isObserving && gatewayCandidate ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={state.probeAction?.intent === 'start'}
-                  onClick={() =>
-                    session.action({
-                      kind: 'start_gateway',
-                      adapterId: gatewayCandidate.adapterId,
-                      targetAddress: gatewayCandidate.gatewayAddress,
-                      sourceAddress: gatewayCandidate.sourceAddress,
-                      remoteAddress: gatewayCandidate.remoteAddress,
-                      remotePort: gatewayCandidate.remotePort,
-                    })
-                  }
-                >
-                  Start test
-                </Button>
-              ) : null}
-            </div>
-            {gatewayCandidate ? (
-              <p className="m-0 break-all text-text-tertiary">
-                Measures the local gateway {formatEndpoint(gatewayCandidate.gatewayAddress, null)}.
-              </p>
-            ) : (
               <p className="m-0 text-text-tertiary">
-                A single gateway tied to an observed source is unavailable.
+                Game server ping, loss and jitter unavailable.
               </p>
-            )}
-            {probe && probe.state !== 'idle' && (
-              <>
-                {probe.state === 'running' && probe.eligibleAttemptCount > 0 ? (
-                  <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
-                    <dt>Median RTT</dt>
-                    <dd className="m-0 tabular-nums text-foreground">{formatMs(probe.p50Ms)}</dd>
-                    <dt>Timeouts</dt>
-                    <dd className="m-0 tabular-nums text-foreground">
-                      {formatPercent(probe.timeoutRatePercent)} · {probe.timeoutCount}/
-                      {probe.eligibleAttemptCount}
-                    </dd>
-                    <dt>RTT spread</dt>
-                    <dd className="m-0 tabular-nums text-foreground">
-                      {formatMs(probe.p95MinusP50Ms)}
-                    </dd>
-                  </dl>
-                ) : (
-                  <p className="m-0">{probeLabel(probe.state)}</p>
-                )}
-                {probe.reason && (
-                  <p className="m-0 break-words text-text-tertiary" role="status">
-                    {probe.reason}
-                  </p>
-                )}
-                {probe.state === 'running' && probe.eligibleAttemptCount > 0 && (
-                  <p className="m-0 text-[11px] text-text-tertiary">
-                    Last 60 seconds · {probe.eligibleAttemptCount} measured attempts
-                  </p>
-                )}
-              </>
-            )}
-          </section>
+            </section>
+          )}
+
+          {snapshot && showLocalTest && (
+            <section
+              className="grid min-w-0 gap-2 border-t border-border pt-3"
+              aria-labelledby="network-local-test-title"
+            >
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <h3
+                  id="network-local-test-title"
+                  className="m-0 text-sm font-semibold text-foreground"
+                >
+                  Local connection test
+                </h3>
+                {isObserving && probeActive ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={state.probeAction?.intent === 'stop'}
+                    onClick={() => session.action({ kind: 'stop_gateway' })}
+                  >
+                    Stop test
+                  </Button>
+                ) : isObserving && snapshot.gatewayEligibility.available ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      state.probeAction?.intent === 'start' ||
+                      snapshot.gatewayEligibility.eligibilityId === null
+                    }
+                    onClick={() => {
+                      const eligibilityId = snapshot.gatewayEligibility.eligibilityId;
+                      if (eligibilityId !== null) {
+                        session.action({ kind: 'start_gateway', eligibilityId });
+                      }
+                    }}
+                  >
+                    Start test
+                  </Button>
+                ) : null}
+              </div>
+              {snapshot.gatewayEligibility.available && snapshot.gatewayEligibility.targetLabel ? (
+                <p className="m-0 break-all text-text-tertiary">
+                  Measures the local gateway{' '}
+                  {formatEndpoint(snapshot.gatewayEligibility.targetLabel, null)}.
+                </p>
+              ) : snapshot.gatewayEligibility.reason ? (
+                <p className="m-0 text-text-tertiary">{snapshot.gatewayEligibility.reason}</p>
+              ) : null}
+              {probe && probe.state !== 'idle' && (
+                <>
+                  {probe.state === 'running' && probe.eligibleAttemptCount > 0 ? (
+                    <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
+                      <dt>Median RTT</dt>
+                      <dd className="m-0 tabular-nums text-foreground">{formatMs(probe.p50Ms)}</dd>
+                      <dt>Timeouts</dt>
+                      <dd className="m-0 tabular-nums text-foreground">
+                        {formatPercent(probe.timeoutRatePercent)} · {probe.timeoutCount}/
+                        {probe.eligibleAttemptCount}
+                      </dd>
+                      <dt>RTT spread</dt>
+                      <dd className="m-0 tabular-nums text-foreground">
+                        {formatMs(probe.p95MinusP50Ms)}
+                      </dd>
+                    </dl>
+                  ) : probe.state === 'running' ? (
+                    <p className="m-0">Collecting samples…</p>
+                  ) : (
+                    <p className="m-0">{probeLabel(probe.state)}</p>
+                  )}
+                  {probe.reason && (
+                    <p className="m-0 break-words text-text-tertiary" role="status">
+                      {probe.reason}
+                    </p>
+                  )}
+                  {probe.state === 'running' && probe.eligibleAttemptCount > 0 && (
+                    <p className="m-0 text-[11px] text-text-tertiary">
+                      Last 60 seconds · {probe.eligibleAttemptCount} measured attempts
+                    </p>
+                  )}
+                </>
+              )}
+            </section>
+          )}
         </ScrollAreaContent>
       </ScrollAreaViewport>
       <ScrollAreaScrollbar orientation="vertical">
@@ -290,99 +296,130 @@ export function NetworkInspectorView({ session, active }: NetworkInspectorViewPr
   );
 }
 
-function resolveGatewayCandidate(
-  connections: NetworkSnapshot['tcpConnections'],
-): GatewayCandidate | null {
-  if (connections.length === 0) return null;
-  const candidates = connections.map((connection) => {
-    const route = connection.routeContext;
-    if (
-      route.status !== 'available' ||
-      !route.interfaceId ||
-      !route.gatewayAddress ||
-      !route.sourceAddress ||
-      !connection.remoteAddress ||
-      connection.remotePort === null
-    ) {
-      return null;
-    }
-    return {
-      adapterId: route.interfaceId,
-      gatewayAddress: route.gatewayAddress,
-      sourceAddress: route.sourceAddress,
-      remoteAddress: connection.remoteAddress,
-      remotePort: connection.remotePort,
-    };
-  });
-  if (candidates.some((candidate) => candidate === null)) return null;
-  const resolved = candidates as GatewayCandidate[];
-  const identity = new Set(
-    resolved.map((candidate) => `${candidate.adapterId}|${candidate.gatewayAddress}`),
-  );
-  return identity.size === 1 ? resolved[0]! : null;
-}
-
 function peerKey(connection: NetworkSnapshot['tcpConnections'][number]): string {
-  return [
-    connection.remoteAddress,
-    connection.remotePort,
-    connection.state,
-    connection.routeContext.interfaceId,
-    connection.routeContext.sourceAddress,
-    connection.routeContext.gatewayAddress,
-  ].join('|');
+  return `${connection.remoteAddress}|${connection.remotePort}`;
 }
 
-function RouteContext({ connection }: { connection: NetworkSnapshot['tcpConnections'][number] }) {
+function peerCountLabel(
+  snapshot: NetworkSnapshot,
+  hasObservation: boolean,
+  peerCount: number,
+): string | number {
+  if (!hasObservation || snapshot.endpointTruncated) return '—';
+  if (
+    snapshot.endpointStatus === 'not_observed' ||
+    snapshot.endpointStatus === 'observed' ||
+    snapshot.endpointStatus === 'partial'
+  ) {
+    return peerCount;
+  }
+  return '—';
+}
+
+function sharedInterfaceName(connections: NetworkSnapshot['tcpConnections']): string | null {
+  if (connections.length === 0) return null;
+  const routes = connections.map((connection) => connection.routeContext);
+  if (
+    routes.some(
+      (route) => route.status !== 'available' || !route.interfaceId || !route.interfaceName,
+    )
+  ) {
+    return null;
+  }
+  const identities = new Set(routes.map((route) => `${route.interfaceId}|${route.interfaceName}`));
+  return identities.size === 1 ? (routes[0]?.interfaceName ?? null) : null;
+}
+
+function RouteContext({
+  connection,
+  includeInterface,
+}: {
+  connection: NetworkSnapshot['tcpConnections'][number];
+  includeInterface: boolean;
+}) {
   const route = connection.routeContext;
-  if (route.status !== 'available' || !route.interfaceName || !route.sourceAddress) return null;
-  return (
-    <span className="text-text-tertiary">
-      {route.interfaceName} · source {route.sourceAddress}
-      {route.gatewayAddress ? ` · gateway ${formatEndpoint(route.gatewayAddress, null)}` : ''}
-    </span>
-  );
+  if (
+    route.status !== 'available' ||
+    !route.sourceAddress ||
+    (includeInterface && !route.interfaceName)
+  ) {
+    return null;
+  }
+  const details = [
+    ...(includeInterface && route.interfaceName ? [route.interfaceName] : []),
+    `source ${route.sourceAddress}`,
+    ...(route.gatewayAddress ? [`gateway ${formatEndpoint(route.gatewayAddress, null)}`] : []),
+  ];
+  return <span className="text-text-tertiary">{details.join(' · ')}</span>;
 }
 
-function describeSkyState(snapshot: NetworkSnapshot | null, phase: string): string {
+function describeSkyState(
+  snapshot: NetworkSnapshot | null,
+  phase: string,
+  historical: boolean,
+  hasObservation: boolean,
+): string {
+  if (historical) return snapshot && hasObservation ? 'Last observed' : 'Not checked';
   if (!snapshot) {
     if (phase === 'starting' || phase === 'running') return 'Waiting for observation';
     if (phase === 'terminal' || phase === 'retirement_failed') return 'Unavailable';
     return 'Not checked';
   }
+  if (!hasObservation) return 'Waiting for observation';
   switch (snapshot.endpointStatus) {
     case 'observed':
     case 'partial':
-      return 'Sky connected';
+      return 'Sky detected';
     case 'not_observed':
-      return 'Sky not detected';
+      return 'Not observed';
     case 'ambiguous':
     case 'unverified':
-      return 'Unavailable';
+      return 'Identity unavailable';
+    case 'stale':
+      return 'Stale';
     case 'permission_denied':
     case 'unavailable':
     case 'error':
-    case 'stale':
       return 'Unavailable';
   }
 }
 
-function peerEmptyMessage(status: NetworkSnapshot['endpointStatus'], historical: boolean): string {
-  if (status === 'not_observed') {
+function peerEmptyMessage(
+  snapshot: NetworkSnapshot,
+  hasObservation: boolean,
+  historical: boolean,
+): string {
+  if (!hasObservation) {
     return historical
-      ? 'No remote TCP peers were observed before inspection stopped.'
-      : 'Sky is not running or has no observed remote TCP peers.';
+      ? 'No network observation was captured before inspection stopped.'
+      : 'Waiting for the first network observation.';
   }
-  if (status === 'ambiguous' || status === 'unverified')
-    return 'Sky process could not be attributed.';
-  if (status === 'stale') return 'Connection observations are stale.';
-  if (status === 'permission_denied') return 'Connection observations are unavailable.';
-  if (status === 'unavailable' || status === 'error') return 'Connection observations unavailable.';
-  return 'No remote TCP peers observed.';
+  if (snapshot.endpointStatus === 'not_observed') {
+    return historical
+      ? 'No Sky process was observed before inspection stopped.'
+      : 'No Sky process was observed.';
+  }
+  if (snapshot.endpointStatus === 'ambiguous' || snapshot.endpointStatus === 'unverified') {
+    return 'Sky process identity could not be verified.';
+  }
+  if (snapshot.endpointStatus === 'stale') return 'Connection observations are stale.';
+  if (snapshot.endpointStatus === 'permission_denied') {
+    return 'Connection observations are unavailable.';
+  }
+  if (snapshot.endpointStatus === 'unavailable' || snapshot.endpointStatus === 'error') {
+    return 'Connection observations are unavailable.';
+  }
+  return 'Sky detected, but no remote TCP peers were observed.';
 }
 
-function inspectionLabel(phase: string, observing: boolean, historical: boolean): string {
+function inspectionLabel(
+  phase: string,
+  observing: boolean,
+  historical: boolean,
+  snapshot: NetworkSnapshot | null,
+): string {
   if (historical) return 'Stopped';
+  if (phase === 'running' && snapshot?.status === 'collecting') return 'Collecting';
   if (phase === 'running' && observing) return 'Observing';
   if (phase === 'starting') return 'Starting';
   if (phase === 'retiring') return 'Stopping';
@@ -406,7 +443,7 @@ function probeLabel(state: string): string {
   if (state === 'stopped') return 'Local test stopped';
   if (state === 'unavailable') return 'Local test unavailable';
   if (state === 'error') return 'Local test failed';
-  return 'Local test idle';
+  return 'Local test unavailable';
 }
 
 function formatAddress(address: string): string {

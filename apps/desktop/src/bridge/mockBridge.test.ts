@@ -19,14 +19,10 @@ describe('mock bridge timing contracts', () => {
         sessionId: started.sessionId,
         action: {
           kind: 'start_gateway',
-          adapterId: 'luid-10',
-          targetAddress: '192.0.2.1',
-          sourceAddress: '192.0.2.2',
-          remoteAddress: '198.51.100.42',
-          remotePort: 443,
+          eligibilityId: 1,
         },
       }),
-    ).rejects.toThrow('observed Sky TCP peer');
+    ).rejects.toThrow('native gateway eligibility changed');
 
     const stopped = await bridge.networkStop({ sessionId: started.sessionId });
     expect(stopped).toEqual({ sessionId: started.sessionId, stopped: true });
@@ -39,6 +35,12 @@ describe('mock bridge timing contracts', () => {
       networkSnapshotFixture: {
         status: 'available',
         endpointStatus: 'observed',
+        gatewayEligibility: {
+          available: true,
+          eligibilityId: 7,
+          targetLabel: '192.0.2.1',
+          reason: null,
+        },
         tcpConnections: [
           {
             remoteAddress: '198.51.100.42',
@@ -61,11 +63,7 @@ describe('mock bridge timing contracts', () => {
       sessionId: started.sessionId,
       action: {
         kind: 'start_gateway',
-        adapterId: 'luid-10',
-        targetAddress: '192.0.2.1',
-        sourceAddress: '192.0.2.2',
-        remoteAddress: '198.51.100.42',
-        remotePort: 443,
+        eligibilityId: 7,
       },
     });
     expect(accepted.gatewayProbe.state).toBe('starting');
@@ -93,22 +91,24 @@ describe('mock bridge timing contracts', () => {
         sessionId: terminalStart.sessionId,
         action: {
           kind: 'start_gateway',
-          adapterId: 'luid-10',
-          targetAddress: '192.0.2.1',
-          sourceAddress: '192.0.2.2',
-          remoteAddress: '198.51.100.42',
-          remotePort: 443,
+          eligibilityId: 7,
         },
       }),
     ).rejects.toThrow('has finished');
     await terminalBridge.networkStop({ sessionId: terminalStart.sessionId });
   });
 
-  it('rejects a local test action that targets the observed remote peer', async () => {
+  it('accepts only the current native gateway eligibility identity', async () => {
     const bridge = createMockBridge({
       networkSnapshotFixture: {
         status: 'available',
         endpointStatus: 'observed',
+        gatewayEligibility: {
+          available: true,
+          eligibilityId: 7,
+          targetLabel: '192.0.2.1',
+          reason: null,
+        },
         tcpConnections: [
           {
             remoteAddress: '198.51.100.42',
@@ -132,14 +132,15 @@ describe('mock bridge timing contracts', () => {
         sessionId: started.sessionId,
         action: {
           kind: 'start_gateway',
-          adapterId: 'luid-10',
-          targetAddress: '198.51.100.42',
-          sourceAddress: '192.0.2.2',
-          remoteAddress: '198.51.100.42',
-          remotePort: 443,
+          eligibilityId: 6,
         },
       }),
-    ).rejects.toThrow('cannot target an observed Sky peer');
+    ).rejects.toThrow('native gateway eligibility changed');
+    const accepted = await bridge.networkSnapshot({
+      sessionId: started.sessionId,
+      action: { kind: 'start_gateway', eligibilityId: 7 },
+    });
+    expect(accepted.gatewayProbe.targetAddress).toBe('192.0.2.1');
     await bridge.networkStop({ sessionId: started.sessionId });
   });
 

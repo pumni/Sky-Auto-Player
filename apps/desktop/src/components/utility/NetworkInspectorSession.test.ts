@@ -5,11 +5,7 @@ import { NetworkInspectorSession } from './NetworkInspectorSession';
 
 const gatewayAction = {
   kind: 'start_gateway',
-  adapterId: 'luid-10',
-  targetAddress: '192.0.2.1',
-  sourceAddress: '192.0.2.2',
-  remoteAddress: '198.51.100.42',
-  remotePort: 443,
+  eligibilityId: 7,
 } as const;
 
 function createGatewayBridge() {
@@ -17,17 +13,23 @@ function createGatewayBridge() {
     networkSnapshotFixture: {
       status: 'available',
       endpointStatus: 'observed',
+      gatewayEligibility: {
+        available: true,
+        eligibilityId: gatewayAction.eligibilityId,
+        targetLabel: '192.0.2.1',
+        reason: null,
+      },
       tcpConnections: [
         {
-          remoteAddress: gatewayAction.remoteAddress,
-          remotePort: gatewayAction.remotePort,
+          remoteAddress: '198.51.100.42',
+          remotePort: 443,
           state: 'Established',
           routeContext: {
             status: 'available',
-            interfaceId: gatewayAction.adapterId,
+            interfaceId: 'luid-10',
             interfaceName: 'Test Ethernet',
-            sourceAddress: gatewayAction.sourceAddress,
-            gatewayAddress: gatewayAction.targetAddress,
+            sourceAddress: '192.0.2.2',
+            gatewayAddress: '192.0.2.1',
             reason: null,
           },
         },

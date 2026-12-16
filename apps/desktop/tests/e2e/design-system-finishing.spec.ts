@@ -907,7 +907,7 @@ test('Network Inspector uses the shared viewport and retains responsive scrollin
   await verifyFeatureScrollViewport(page, viewport, false);
 
   await page.setViewportSize({ width: 640, height: 448 });
-  await network.getByText('Show all observed TCP peers · 24').click();
+  await network.getByText('Show remaining TCP peers · 22').click();
   await verifyFeatureScrollViewport(page, viewport, true);
   const darkThumbColor = await networkScrollArea.evaluate((element) =>
     getComputedStyle(element).getPropertyValue('--scrollbar-thumb').trim(),

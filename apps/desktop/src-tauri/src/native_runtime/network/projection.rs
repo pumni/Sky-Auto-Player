@@ -46,6 +46,8 @@ pub(super) fn project_snapshot(
             .reason
             .as_ref()
             .map(|reason| super::truncate_reason(reason.clone(), 256)),
+        endpoint_observed: endpoint_age.is_some(),
+        endpoint_truncated: state.endpoints.truncated,
         tcp_connections: state
             .endpoints
             .tcp
@@ -67,6 +69,7 @@ pub(super) fn project_snapshot(
                 }
             })
             .collect(),
+        gateway_eligibility: super::project_gateway_eligibility(state, now),
         gateway_probe: project_probe(&state.probe, elapsed_ms),
     }
 }
@@ -132,7 +135,10 @@ fn project_probe(probe: &ProbeRuntime, now_elapsed_ms: u64) -> NetworkProbeDto {
     let stats = network::probe_statistics(&samples, now_elapsed_ms);
     NetworkProbeDto {
         state: probe.state,
-        target_address: probe.target.map(NetworkAddress::display),
+        target_address: probe
+            .candidate
+            .as_ref()
+            .map(|candidate| candidate.target.display()),
         reason: probe.reason.clone(),
         successful_count: stats.successful_count as u32,
         eligible_attempt_count: stats.eligible_attempt_count as u32,

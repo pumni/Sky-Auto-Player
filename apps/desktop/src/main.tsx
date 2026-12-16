@@ -56,6 +56,14 @@ const mockNetworkSnapshotFixture: Partial<
         status: 'available',
         endpointStatus: 'partial',
         endpointReason: null,
+        endpointObserved: true,
+        endpointTruncated: false,
+        gatewayEligibility: {
+          available: true,
+          eligibilityId: 1,
+          targetLabel: 'fe80::2%12',
+          reason: null,
+        },
         tcpConnections: mockNetworkPeers,
         ...(mockNetworkMode === 'measured'
           ? {

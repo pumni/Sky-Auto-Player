@@ -74,16 +74,8 @@ pub struct NetworkSnapshotRequest {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NetworkProbeAction {
     StartGateway {
-        #[serde(rename = "adapterId")]
-        adapter_id: String,
-        #[serde(rename = "targetAddress")]
-        target_address: String,
-        #[serde(rename = "sourceAddress")]
-        source_address: String,
-        #[serde(rename = "remoteAddress")]
-        remote_address: String,
-        #[serde(rename = "remotePort")]
-        remote_port: u16,
+        #[serde(rename = "eligibilityId")]
+        eligibility_id: u64,
     },
     StopGateway,
 }
@@ -99,16 +91,8 @@ pub struct NetworkStopRequest {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum StrictNetworkProbeAction {
     StartGateway {
-        #[serde(rename = "adapterId")]
-        adapter_id: String,
-        #[serde(rename = "targetAddress")]
-        target_address: String,
-        #[serde(rename = "sourceAddress")]
-        source_address: String,
-        #[serde(rename = "remoteAddress")]
-        remote_address: String,
-        #[serde(rename = "remotePort")]
-        remote_port: u16,
+        #[serde(rename = "eligibilityId")]
+        eligibility_id: u64,
     },
     StopGateway,
 }
@@ -116,19 +100,9 @@ enum StrictNetworkProbeAction {
 impl From<StrictNetworkProbeAction> for NetworkProbeAction {
     fn from(action: StrictNetworkProbeAction) -> Self {
         match action {
-            StrictNetworkProbeAction::StartGateway {
-                adapter_id,
-                target_address,
-                source_address,
-                remote_address,
-                remote_port,
-            } => Self::StartGateway {
-                adapter_id,
-                target_address,
-                source_address,
-                remote_address,
-                remote_port,
-            },
+            StrictNetworkProbeAction::StartGateway { eligibility_id } => {
+                Self::StartGateway { eligibility_id }
+            }
             StrictNetworkProbeAction::StopGateway => Self::StopGateway,
         }
     }
@@ -209,8 +183,21 @@ pub struct NetworkSnapshotDto {
     pub terminal_reason: Option<String>,
     pub endpoint_status: NetworkEndpointStatus,
     pub endpoint_reason: Option<String>,
+    pub endpoint_observed: bool,
+    pub endpoint_truncated: bool,
     pub tcp_connections: Vec<NetworkTcpDto>,
+    pub gateway_eligibility: NetworkGatewayEligibilityDto,
     pub gateway_probe: NetworkProbeDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkGatewayEligibilityDto {
+    pub available: bool,
+    pub eligibility_id: Option<u64>,
+    pub target_label: Option<String>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

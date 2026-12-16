@@ -44,11 +44,16 @@ function PlaybackGuideContent() {
 
   function openLink(url: string) {
     const requestId = ++requestSequence.current;
-    void openExternalUrl(url).catch(() => {
-      if (mounted.current && requestSequence.current === requestId) {
-        setLinkError({ url, requestId });
-      }
-    });
+    setLinkError(null);
+    void openExternalUrl(url)
+      .then(() => {
+        if (mounted.current && requestSequence.current === requestId) setLinkError(null);
+      })
+      .catch(() => {
+        if (mounted.current && requestSequence.current === requestId) {
+          setLinkError({ url, requestId });
+        }
+      });
   }
 
   const currentLinkError = linkError;

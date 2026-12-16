@@ -76,6 +76,20 @@ describe('PlaybackGuideDialog', () => {
     expect(screen.getByRole('heading', { name: 'Playback Guide' })).toBeInTheDocument();
   });
 
+  it('clears a link error when the user retries successfully', async () => {
+    openUrlMock.mockRejectedValueOnce(new Error('blocked'));
+    render(<PlaybackGuideDialog open onOpenChange={() => undefined} />);
+    const link = screen.getByRole('button', { name: /FAST.com/ });
+    fireEvent.click(link);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+
+    fireEvent.click(link);
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(link).not.toHaveAttribute('aria-describedby');
+    });
+  });
+
   it('fences a late opener failure after the guide closes and reopens', async () => {
     let rejectOpen!: (error: Error) => void;
     openUrlMock.mockReturnValueOnce(

@@ -81,7 +81,15 @@ function emptyNetworkSnapshot(sessionId: string, generation: number): NetworkSna
     terminalReason: null,
     endpointStatus: 'not_observed',
     endpointReason: null,
+    endpointObserved: false,
+    endpointTruncated: false,
     tcpConnections: [],
+    gatewayEligibility: {
+      available: false,
+      eligibilityId: null,
+      targetLabel: null,
+      reason: null,
+    },
     gatewayProbe: emptyNetworkProbe(),
   };
 }
@@ -114,9 +122,18 @@ function acceptMockNetworkAction(
     return snapshot;
   }
 
-  if (action.kind === 'start_gateway') validateMockGatewayAction(snapshot, action);
+  if (
+    action.kind === 'start_gateway' &&
+    (!snapshot.gatewayEligibility.available ||
+      snapshot.gatewayEligibility.eligibilityId !== action.eligibilityId)
+  ) {
+    throw new Error(
+      'The native gateway eligibility changed. Refresh inspection before starting a local test.',
+    );
+  }
   pendingActions.push({ action });
-  const targetAddress = action.kind === 'start_gateway' ? action.targetAddress : undefined;
+  const targetAddress =
+    action.kind === 'start_gateway' ? snapshot.gatewayEligibility.targetLabel : undefined;
   const nextProbe = {
     ...current,
     state: intent === 'start' ? ('starting' as const) : ('stopping' as const),
@@ -145,47 +162,6 @@ function applyMockNetworkAction(
   };
 }
 
-function validateMockGatewayAction(
-  snapshot: NetworkSnapshot,
-  action: Extract<NetworkProbeAction, { kind: 'start_gateway' }>,
-): void {
-  if (action.targetAddress === action.remoteAddress) {
-    throw new Error('A local gateway test cannot target an observed Sky peer.');
-  }
-  const eligibleConnections = snapshot.tcpConnections.filter(
-    (connection) =>
-      connection.state.toLowerCase() === 'established' &&
-      connection.remoteAddress !== null &&
-      connection.remotePort !== null,
-  );
-  if (eligibleConnections.length === 0) {
-    throw new Error('A local gateway test requires an observed Sky TCP peer.');
-  }
-  const routes = eligibleConnections.map((connection) => connection.routeContext);
-  if (
-    routes.some(
-      (route) =>
-        route.status !== 'available' ||
-        !route.interfaceId ||
-        !route.gatewayAddress ||
-        !route.sourceAddress,
-    )
-  ) {
-    throw new Error('A single local gateway tied to an observed source is unavailable.');
-  }
-  const candidates = new Set(routes.map((route) => `${route.interfaceId}|${route.gatewayAddress}`));
-  const match = eligibleConnections.find(
-    (connection) =>
-      connection.remoteAddress === action.remoteAddress &&
-      connection.remotePort === action.remotePort &&
-      connection.routeContext.sourceAddress === action.sourceAddress &&
-      connection.routeContext.interfaceId === action.adapterId &&
-      connection.routeContext.gatewayAddress === action.targetAddress,
-  );
-  if (candidates.size !== 1 || !match) {
-    throw new Error('The observed connection route changed. Refresh before starting a local test.');
-  }
-}
 const MOCK_NATIVE: Bootstrap['native_build'] = {
   native_build_commit: 'mock-native-build',
   native_version: '3.5.0-mock',

@@ -1,8 +1,8 @@
 use super::opaque_native_id;
 use crate::app_state::{ActivityCoordinator, NetworkInspectorActivityLease};
 use crate::commands::{
-    NetworkCollectionStatus, NetworkProbeAction, NetworkProbeState, NetworkSnapshotDto,
-    NetworkStartDto, NetworkStopDto,
+    NetworkCollectionStatus, NetworkGatewayEligibilityDto, NetworkProbeAction, NetworkProbeState,
+    NetworkSnapshotDto, NetworkStartDto, NetworkStopDto,
 };
 #[cfg(test)]
 use sky_native_adapters::network::ProbeOutcomeKind;
@@ -31,7 +31,6 @@ const ENDPOINT_STALE_AFTER: Duration = Duration::from_secs(6);
 const ENDPOINT_ROUTE_CACHE_TTL: Duration = Duration::from_secs(5);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(10);
 const SUSPEND_TOLERANCE: Duration = Duration::from_secs(2);
-const MAX_ADAPTER_ID_LENGTH: usize = 32;
 
 pub(super) struct NetworkInspectorService {
     state: Mutex<ServiceState>,
@@ -134,6 +133,8 @@ struct SessionState {
     endpoints: EndpointSnapshot,
     endpoint_routes: Vec<EndpointRouteObservation>,
     probe: ProbeRuntime,
+    gateway_eligibility_id: u64,
+    gateway_candidate_identity: Option<GatewayCandidateIdentity>,
     pending_actions: VecDeque<QueuedProbeAction>,
     adapter_observed_at: Option<Instant>,
     endpoint_observed_at: Option<Instant>,
@@ -144,7 +145,7 @@ struct SessionState {
     sequence: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct TcpEndpointKey {
     process_pid: u32,
     process_incarnation: u64,
@@ -217,9 +218,7 @@ struct EndpointRouteObservation {
 struct ProbeRuntime {
     state: NetworkProbeState,
     reason: Option<String>,
-    adapter_id: Option<String>,
-    peer: Option<ProbePeer>,
-    target: Option<NetworkAddress>,
+    candidate: Option<GatewayCandidate>,
     route: Option<Route>,
     samples: VecDeque<ProbeRecord>,
     next_probe_at: Instant,
@@ -228,11 +227,29 @@ struct ProbeRuntime {
     pending_action: Option<ProbeActionIntent>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ProbePeer {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GatewayRouteBinding {
+    endpoint: TcpEndpointKey,
+    interface_id: String,
+    interface_index: u32,
     source_address: NetworkAddress,
-    remote_address: NetworkAddress,
-    remote_port: u16,
+    gateway_address: NetworkAddress,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GatewayCandidateIdentity {
+    adapters: AdapterRouteSetIdentity,
+    target: NetworkAddress,
+    source: NetworkAddress,
+    routes: Vec<GatewayRouteBinding>,
+}
+
+#[derive(Clone, Debug)]
+struct GatewayCandidate {
+    adapter: NetworkAdapter,
+    target: NetworkAddress,
+    source: NetworkAddress,
+    identity: GatewayCandidateIdentity,
 }
 
 struct QueuedProbeAction {
@@ -321,6 +338,8 @@ impl NetworkInspectorService {
                 endpoints: empty_endpoints(),
                 endpoint_routes: Vec::new(),
                 probe: ProbeRuntime::new(now),
+                gateway_eligibility_id: 0,
+                gateway_candidate_identity: None,
                 pending_actions: VecDeque::new(),
                 adapter_observed_at: None,
                 endpoint_observed_at: None,
@@ -569,9 +588,7 @@ impl ProbeRuntime {
         Self {
             state: NetworkProbeState::Idle,
             reason: None,
-            adapter_id: None,
-            peer: None,
-            target: None,
+            candidate: None,
             route: None,
             samples: VecDeque::new(),
             next_probe_at: now,
@@ -581,11 +598,9 @@ impl ProbeRuntime {
         }
     }
 
-    fn reset(&mut self, adapter_id: String, target: NetworkAddress, peer: ProbePeer, now: Instant) {
+    fn reset(&mut self, candidate: GatewayCandidate, now: Instant) {
         self.series_id = self.series_id.wrapping_add(1);
-        self.adapter_id = Some(adapter_id);
-        self.target = Some(target);
-        self.peer = Some(peer);
+        self.candidate = Some(candidate);
         self.route = None;
         self.samples.clear();
         self.next_probe_at = now;
@@ -597,9 +612,7 @@ impl ProbeRuntime {
     fn clear(&mut self, state: NetworkProbeState) {
         self.series_id = self.series_id.wrapping_add(1);
         self.action_generation = self.action_generation.wrapping_add(1);
-        self.adapter_id = None;
-        self.peer = None;
-        self.target = None;
+        self.candidate = None;
         self.route = None;
         self.samples.clear();
         self.state = state;
@@ -611,7 +624,7 @@ impl ProbeRuntime {
         self.series_id = self.series_id.wrapping_add(1);
         self.action_generation = self.action_generation.wrapping_add(1);
         self.route = None;
-        self.peer = None;
+        self.candidate = None;
         self.samples.clear();
         self.state = NetworkProbeState::Stopped;
         self.reason = Some(reason.to_owned());
@@ -759,7 +772,7 @@ fn observe_endpoint_routes_with(
             continue;
         };
 
-        cache.entries.insert(endpoint.clone(), route.clone());
+        cache.entries.insert(endpoint, route.clone());
         output[index] = Some(EndpointRouteObservation {
             endpoint,
             observed_at: Some(route.observed_at),
@@ -929,6 +942,7 @@ fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>
                     map_collection_status(state.adapters.status)
                 };
                 state.adapter_observed_at = Some(backend.now());
+                refresh_gateway_eligibility(&mut state, backend.now());
                 state.sequence = state.sequence.saturating_add(1);
                 next_adapter = backend.now() + ADAPTER_INTERVAL;
             }
@@ -973,12 +987,13 @@ fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>
                     )
                 {
                     state.probe.stop_with_reason(
-                        "The observed connection identity changed. The local test stopped.",
+                        "The observed connection eligibility changed. The local test stopped.",
                     );
                 }
                 state.endpoints = endpoints;
                 state.endpoint_routes = endpoint_routes;
                 state.endpoint_observed_at = Some(backend.now());
+                refresh_gateway_eligibility(&mut state, backend.now());
                 state.sequence = state.sequence.saturating_add(1);
                 next_endpoint = backend.now() + ENDPOINT_INTERVAL;
             }
@@ -1041,43 +1056,18 @@ fn apply_action(shared: &SharedSession, queued: QueuedProbeAction, now: Instant)
     }
     state.probe.pending_action = None;
     match queued.action {
-        NetworkProbeAction::StartGateway {
-            adapter_id,
-            target_address,
-            source_address,
-            remote_address,
-            remote_port,
-        } => {
-            let Some(adapter) = state
-                .adapters
-                .adapters
-                .iter()
-                .find(|item| item.id == adapter_id)
-            else {
-                return set_probe_error(&mut state, "The connection route is no longer available.");
+        NetworkProbeAction::StartGateway { eligibility_id } => {
+            let candidate = match current_gateway_candidate(&state, now) {
+                Ok(candidate) if eligibility_id == state.gateway_eligibility_id => candidate,
+                Ok(_) => {
+                    return set_probe_error(
+                        &mut state,
+                        "The observed route changed. Refresh inspection before starting a local test.",
+                    );
+                }
+                Err(reason) => return set_probe_error(&mut state, reason),
             };
-            let (Ok(target), Ok(source), Ok(remote)) = (
-                parse_network_address(&target_address),
-                parse_network_address(&source_address),
-                parse_network_address(&remote_address),
-            ) else {
-                return set_probe_error(&mut state, "The local connection test target is invalid.");
-            };
-            if validate_gateway_target(&target, adapter).is_err() {
-                return set_probe_error(&mut state, "The local gateway is no longer available.");
-            }
-            let peer = ProbePeer {
-                source_address: source,
-                remote_address: remote,
-                remote_port,
-            };
-            if validate_observed_gateway(&state, &adapter_id, target, peer, now).is_err() {
-                return set_probe_error(
-                    &mut state,
-                    "The observed connection or its gateway changed. Start a new local test from the current route.",
-                );
-            }
-            state.probe.reset(adapter_id, target, peer, now);
+            state.probe.reset(candidate, now);
         }
         NetworkProbeAction::StopGateway => state.probe.clear(NetworkProbeState::Stopped),
     }
@@ -1089,21 +1079,6 @@ fn queue_action(state: &mut SessionState, action: NetworkProbeAction) -> Result<
     let intent = match &action {
         NetworkProbeAction::StartGateway { .. } => ProbeActionIntent::Start,
         NetworkProbeAction::StopGateway => ProbeActionIntent::Stop,
-    };
-    let start_peer = match &action {
-        NetworkProbeAction::StartGateway {
-            source_address,
-            remote_address,
-            remote_port,
-            ..
-        } => Some(ProbePeer {
-            source_address: parse_network_address(source_address)
-                .map_err(|_| "The observed source address is invalid.".to_string())?,
-            remote_address: parse_network_address(remote_address)
-                .map_err(|_| "The observed peer address is invalid.".to_string())?,
-            remote_port: *remote_port,
-        }),
-        NetworkProbeAction::StopGateway => None,
     };
     if let Some(pending) = state.probe.pending_action {
         match (pending, intent) {
@@ -1137,18 +1112,9 @@ fn queue_action(state: &mut SessionState, action: NetworkProbeAction) -> Result<
     probe.action_generation = probe.action_generation.wrapping_add(1);
     probe.pending_action = Some(intent);
     match (&action, intent) {
-        (
-            NetworkProbeAction::StartGateway {
-                adapter_id,
-                target_address,
-                ..
-            },
-            ProbeActionIntent::Start,
-        ) => {
+        (NetworkProbeAction::StartGateway { .. }, ProbeActionIntent::Start) => {
             probe.series_id = probe.series_id.wrapping_add(1);
-            probe.adapter_id = Some(adapter_id.clone());
-            probe.target = parse_network_address(target_address).ok();
-            probe.peer = start_peer;
+            probe.candidate = None;
             probe.route = None;
             probe.samples.clear();
             probe.state = NetworkProbeState::Starting;
@@ -1179,82 +1145,255 @@ fn set_probe_error(state: &mut SessionState, reason: &str) -> bool {
     true
 }
 
-fn validate_observed_gateway(
+fn resolve_gateway_candidate(
     state: &SessionState,
-    adapter_id: &str,
-    target: NetworkAddress,
-    peer: ProbePeer,
     now: Instant,
-) -> Result<(), ()> {
-    if target == peer.remote_address {
-        return Err(());
+) -> Result<GatewayCandidate, &'static str> {
+    if state
+        .adapter_observed_at
+        .is_none_or(|observed| now.saturating_duration_since(observed) > ADAPTER_STALE_AFTER)
+    {
+        return Err("Current adapter information is unavailable.");
     }
-    let connection = state
+    if state.adapters.status != CollectionStatus::Available || state.adapters.truncated {
+        return Err("The current adapter list is incomplete.");
+    }
+    if state
+        .endpoint_observed_at
+        .is_none_or(|observed| now.saturating_duration_since(observed) > ENDPOINT_STALE_AFTER)
+    {
+        return Err("Waiting for a current Sky connection observation.");
+    }
+    if !matches!(
+        state.endpoints.status,
+        EndpointStatus::Observed | EndpointStatus::Partial
+    ) {
+        return Err("Sky process identity is not currently available.");
+    }
+    if state.endpoints.truncated {
+        return Err("The Sky TCP endpoint list is truncated, so one gateway cannot be confirmed.");
+    }
+
+    let established = state
         .endpoints
         .tcp
         .iter()
-        .find(|connection| {
-            connection.state == TcpState::Established
-                && connection.local_address == peer.source_address
-                && connection.remote_address == Some(peer.remote_address)
-                && connection.remote_port == Some(peer.remote_port)
-        })
-        .ok_or(())?;
-    let endpoint = TcpEndpointKey::from(connection);
-    let route = state
-        .endpoint_routes
-        .iter()
-        .find(|route| route.endpoint == endpoint)
-        .ok_or(())?;
-    if route.context.status != EndpointRouteStatus::Available
-        || route.context.interface_id.as_deref() != Some(adapter_id)
-        || route.context.source_address != Some(peer.source_address)
-        || route.context.gateway_address != Some(target)
-        || route.observed_at.is_none_or(|observed| {
-            now.saturating_duration_since(observed) > ENDPOINT_ROUTE_CACHE_TTL
-        })
-    {
-        return Err(());
+        .filter(|connection| connection.state == TcpState::Established)
+        .collect::<Vec<_>>();
+    let Some(first) = established.first() else {
+        return Err("No established Sky TCP peer is available for a local test.");
+    };
+    let process = &first.process;
+    if established.iter().any(|connection| {
+        connection.process.pid != process.pid
+            || connection.process.creation_time_filetime != process.creation_time_filetime
+    }) {
+        return Err("Sky process identity changed during the current observation.");
     }
-    Ok(())
+
+    let mut selected_adapter: Option<NetworkAdapter> = None;
+    let mut selected_target = None;
+    let mut selected_source = None;
+    let mut routes = Vec::with_capacity(established.len());
+    for connection in established {
+        let Some(remote) = connection.remote_address else {
+            return Err("An established Sky TCP peer has no confirmed remote address.");
+        };
+        if connection.remote_port.is_none_or(|port| port == 0)
+            || remote.ip.is_unspecified()
+            || remote.ip.is_multicast()
+            || matches!(remote.ip, IpAddr::V4(address) if address.is_broadcast())
+            || connection.local_address.ip.is_unspecified()
+        {
+            return Err("An established Sky TCP peer has incomplete route identity.");
+        }
+
+        let endpoint = TcpEndpointKey::from(connection);
+        let mut matching_routes = state
+            .endpoint_routes
+            .iter()
+            .filter(|route| route.endpoint == endpoint);
+        let Some(route) = matching_routes.next() else {
+            return Err("A current route is missing for an established Sky TCP peer.");
+        };
+        if matching_routes.next().is_some()
+            || route.observed_at.is_none_or(|observed| {
+                now.saturating_duration_since(observed) > ENDPOINT_ROUTE_CACHE_TTL
+            })
+            || route.context.status != EndpointRouteStatus::Available
+        {
+            return Err("A current route is unavailable for an established Sky TCP peer.");
+        }
+
+        let interface_id = route
+            .context
+            .interface_id
+            .as_deref()
+            .ok_or("A current route has no confirmed interface identity.")?;
+        let mut matching_adapters = state
+            .adapters
+            .adapters
+            .iter()
+            .filter(|adapter| adapter.id == interface_id);
+        let adapter = matching_adapters
+            .next()
+            .ok_or("A current route interface is unavailable.")?;
+        if matching_adapters.next().is_some() {
+            return Err("The current route interface identity is ambiguous.");
+        }
+        let expected_index = if connection.local_address.ip.is_ipv4() {
+            adapter.interface_index
+        } else {
+            adapter.ipv6_interface_index
+        };
+        let Some(source) = route.context.source_address else {
+            return Err("A current route has no confirmed source address.");
+        };
+        let Some(interface_index) = route.context.interface_index else {
+            return Err("A current route has no confirmed interface index.");
+        };
+        let Some(gateway) = route.context.gateway_address else {
+            return Err("A current route has no confirmed gateway.");
+        };
+        if interface_index != expected_index || source != connection.local_address {
+            return Err("A current route does not match its Sky TCP source and interface.");
+        }
+        validate_gateway_target(&gateway, adapter)
+            .map_err(|_| "A current route gateway is not a usable default gateway.")?;
+
+        if selected_adapter
+            .as_ref()
+            .is_some_and(|current| current.id != adapter.id)
+            || selected_target.is_some_and(|current| current != gateway)
+            || selected_source.is_some_and(|current| current != source)
+        {
+            return Err(
+                "Established Sky TCP peers do not share one current gateway and source route.",
+            );
+        }
+        selected_adapter.get_or_insert_with(|| adapter.clone());
+        selected_target = Some(gateway);
+        selected_source = Some(source);
+        routes.push(GatewayRouteBinding {
+            endpoint,
+            interface_id: interface_id.to_owned(),
+            interface_index,
+            source_address: source,
+            gateway_address: gateway,
+        });
+    }
+
+    let target = selected_target.expect("a selected gateway exists for each established peer");
+    if state
+        .endpoints
+        .tcp
+        .iter()
+        .filter_map(|connection| connection.remote_address)
+        .any(|remote| remote.ip == target.ip)
+    {
+        return Err("The local gateway matches an observed Sky peer and cannot be tested.");
+    }
+    routes.sort_by_key(|route| {
+        let endpoint = route.endpoint;
+        (
+            endpoint.process_pid,
+            endpoint.process_incarnation,
+            endpoint.local_address,
+            endpoint.local_port,
+            endpoint.remote_address,
+            endpoint.remote_port,
+            endpoint.state,
+        )
+    });
+    let adapter = selected_adapter.expect("a selected adapter exists for each established peer");
+    let identity = GatewayCandidateIdentity {
+        adapters: adapter_route_identity(&state.adapters),
+        target,
+        source: selected_source.expect("a selected source exists for each established peer"),
+        routes,
+    };
+    Ok(GatewayCandidate {
+        adapter,
+        target,
+        source: identity.source,
+        identity,
+    })
+}
+
+fn refresh_gateway_eligibility(state: &mut SessionState, now: Instant) {
+    let identity = resolve_gateway_candidate(state, now)
+        .ok()
+        .map(|candidate| candidate.identity);
+    if identity != state.gateway_candidate_identity {
+        state.gateway_candidate_identity = identity;
+        state.gateway_eligibility_id = state.gateway_eligibility_id.wrapping_add(1).max(1);
+    }
+}
+
+fn current_gateway_candidate(
+    state: &SessionState,
+    now: Instant,
+) -> Result<GatewayCandidate, &'static str> {
+    let candidate = resolve_gateway_candidate(state, now)?;
+    if state.gateway_candidate_identity.as_ref() != Some(&candidate.identity) {
+        return Err("The observed route changed. Refresh inspection before starting a local test.");
+    }
+    Ok(candidate)
+}
+
+fn project_gateway_eligibility(state: &SessionState, now: Instant) -> NetworkGatewayEligibilityDto {
+    match current_gateway_candidate(state, now) {
+        Ok(candidate) => NetworkGatewayEligibilityDto {
+            available: true,
+            eligibility_id: Some(state.gateway_eligibility_id),
+            target_label: Some(candidate.target.display()),
+            reason: None,
+        },
+        Err(reason) => NetworkGatewayEligibilityDto {
+            available: false,
+            eligibility_id: None,
+            target_label: None,
+            reason: Some(reason.to_owned()),
+        },
+    }
 }
 
 fn run_probe(shared: &SharedSession, backend: &dyn NetworkBackend) {
-    let (adapter, target, peer, series_id) = {
+    let (candidate, series_id) = {
         let Ok(state) = shared.state.lock() else {
             return;
         };
         let probe = &state.probe;
-        let (Some(adapter_id), Some(target), Some(peer)) =
-            (&probe.adapter_id, probe.target, probe.peer)
-        else {
+        let Some(expected) = probe.candidate.as_ref() else {
             return;
         };
-        let Some(adapter) = state
-            .adapters
-            .adapters
-            .iter()
-            .find(|item| item.id == *adapter_id)
-            .cloned()
-        else {
-            drop(state);
-            if let Ok(mut state) = shared.state.lock() {
-                set_probe_error(&mut state, "The observed connection route is unavailable.");
+        let candidate = match current_gateway_candidate(&state, backend.now()) {
+            Ok(candidate) if candidate.identity == expected.identity => candidate,
+            _ => {
+                drop(state);
+                stop_probe_for_route_change(
+                    shared,
+                    "The observed connection eligibility changed. The local test stopped.",
+                );
+                return;
             }
-            return;
         };
-        if validate_observed_gateway(&state, adapter_id, target, peer, backend.now()).is_err() {
-            drop(state);
-            stop_probe_for_route_change(
-                shared,
-                "The observed connection or gateway changed. The local test stopped.",
-            );
-            return;
-        }
-        (adapter, target, peer, probe.series_id)
+        (candidate, probe.series_id)
+    };
+    let adapter = candidate.adapter.clone();
+    let target = candidate.target;
+    let expected_index = if target.ip.is_ipv4() {
+        adapter.interface_index
+    } else {
+        adapter.ipv6_interface_index
     };
     let route = match backend.route_to(&adapter, target) {
-        Ok(route) if route.interface_id == adapter.id && route.source == peer.source_address => {
+        Ok(route)
+            if route.destination == target
+                && route.interface_id == adapter.id
+                && route.interface_index == expected_index
+                && route.source == candidate.source =>
+        {
             route
         }
         Ok(_) => {
@@ -1301,7 +1440,7 @@ fn run_probe(shared: &SharedSession, backend: &dyn NetworkBackend) {
             return;
         }
     };
-    if !probe_is_current(shared, series_id, &adapter, target, peer, backend.now()) {
+    if !probe_is_current(shared, series_id, &candidate, backend.now()) {
         return;
     }
     let outcome = {
@@ -1309,7 +1448,7 @@ fn run_probe(shared: &SharedSession, backend: &dyn NetworkBackend) {
             .probe_gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !probe_is_current(shared, series_id, &adapter, target, peer, backend.now()) {
+        if !probe_is_current(shared, series_id, &candidate, backend.now()) {
             return;
         }
         backend.probe_icmp(&route, MAX_PROBE_TIMEOUT_MS)
@@ -1337,10 +1476,13 @@ fn run_probe(shared: &SharedSession, backend: &dyn NetworkBackend) {
     if state.canceled || state.probe.series_id != series_id {
         return;
     }
-    if validate_observed_gateway(&state, &adapter.id, target, peer, probe_finished).is_err() {
+    if !matches!(
+        current_gateway_candidate(&state, probe_finished),
+        Ok(current) if current.identity == candidate.identity
+    ) {
         stop_probe_in_state(
             &mut state,
-            "The observed connection or gateway changed. The local test stopped.",
+            "The observed connection eligibility changed. The local test stopped.",
         );
         return;
     }
@@ -1390,9 +1532,7 @@ fn stop_probe_in_state(state: &mut SessionState, reason: &str) {
 fn probe_is_current(
     shared: &SharedSession,
     series_id: u64,
-    adapter: &NetworkAdapter,
-    target: NetworkAddress,
-    peer: ProbePeer,
+    expected: &GatewayCandidate,
     now: Instant,
 ) -> bool {
     let Ok(mut state) = shared.state.lock() else {
@@ -1410,14 +1550,28 @@ fn probe_is_current(
         shared.wake.notify_all();
         return false;
     }
-    !state.canceled
-        && !state.finished
-        && state.probe.series_id == series_id
-        && state.probe.state == NetworkProbeState::Running
-        && state.probe.target == Some(target)
-        && state.probe.adapter_id.as_deref() == Some(adapter.id.as_str())
-        && state.probe.peer == Some(peer)
-        && validate_observed_gateway(&state, &adapter.id, target, peer, now).is_ok()
+    if state.canceled
+        || state.finished
+        || state.probe.series_id != series_id
+        || state.probe.state != NetworkProbeState::Running
+        || state
+            .probe
+            .candidate
+            .as_ref()
+            .is_none_or(|candidate| candidate.identity != expected.identity)
+    {
+        return false;
+    }
+    match current_gateway_candidate(&state, now) {
+        Ok(candidate) if candidate.identity == expected.identity => true,
+        _ => {
+            stop_probe_in_state(
+                &mut state,
+                "The observed connection eligibility changed. The local test stopped.",
+            );
+            false
+        }
+    }
 }
 
 fn duration_from_100ns(ticks: u64) -> Duration {
@@ -1457,61 +1611,21 @@ fn validate_action(
     now: Instant,
 ) -> Result<(), String> {
     match action {
-        NetworkProbeAction::StartGateway {
-            adapter_id,
-            target_address,
-            source_address,
-            remote_address,
-            remote_port,
-        } => {
-            validate_adapter_id(adapter_id)?;
-            if [target_address, source_address, remote_address]
-                .iter()
-                .any(|address| address.len() > 45)
-                || *remote_port == 0
-            {
-                return Err("The local connection test target is invalid.".into());
+        NetworkProbeAction::StartGateway { eligibility_id } => {
+            if *eligibility_id != state.gateway_eligibility_id {
+                return Err(
+                    "The observed route changed. Refresh inspection before starting a local test."
+                        .into(),
+                );
             }
-            let adapter = state
-                .adapters
-                .adapters
-                .iter()
-                .find(|item| &item.id == adapter_id)
-                .ok_or_else(|| "The observed connection route is unavailable.".to_string())?;
-            let target = parse_network_address(target_address)
-                .map_err(|_| "The local gateway address is invalid.".to_string())?;
-            let source = parse_network_address(source_address)
-                .map_err(|_| "The observed source address is invalid.".to_string())?;
-            let remote = parse_network_address(remote_address)
-                .map_err(|_| "The observed peer address is invalid.".to_string())?;
-            validate_gateway_target(&target, adapter)?;
-            validate_observed_gateway(
-                state,
-                adapter_id,
-                target,
-                ProbePeer {
-                    source_address: source,
-                    remote_address: remote,
-                    remote_port: *remote_port,
-                },
-                now,
-            )
-            .map_err(|()| {
-                "The observed connection route changed. Refresh the inspection before starting a local test."
-                    .to_string()
-            })?;
+            current_gateway_candidate(state, now)
+                .map(|_| ())
+                .map_err(str::to_owned)?;
         }
         NetworkProbeAction::StopGateway => {}
     }
     Ok(())
 }
-fn validate_adapter_id(id: &str) -> Result<(), String> {
-    if id.is_empty() || id.len() > MAX_ADAPTER_ID_LENGTH || !id.starts_with("luid-") {
-        return Err("The adapter identifier is invalid.".into());
-    }
-    Ok(())
-}
-
 fn validate_gateway_target(
     target: &NetworkAddress,
     adapter: &NetworkAdapter,
@@ -1551,53 +1665,8 @@ fn validate_session_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_network_address(value: &str) -> Result<NetworkAddress, String> {
-    if let Some((address, scope)) = value.rsplit_once('%') {
-        if scope.is_empty() || scope.len() > 10 {
-            return Err("invalid IPv6 scope".into());
-        }
-        let ip = address
-            .parse::<IpAddr>()
-            .map_err(|error| error.to_string())?;
-        let address = NetworkAddress::new(ip);
-        if !address.ip.is_ipv6() {
-            return Err("scope is only valid on IPv6".into());
-        }
-        let scope_id = scope.parse::<u32>().map_err(|error| error.to_string())?;
-        Ok(NetworkAddress::with_scope(address.ip, scope_id))
-    } else {
-        Ok(NetworkAddress::new(
-            value.parse::<IpAddr>().map_err(|error| error.to_string())?,
-        ))
-    }
-}
-
 fn adapter_identity_changed(previous: &AdapterSnapshot, current: &AdapterSnapshot) -> bool {
-    previous
-        .adapters
-        .iter()
-        .map(|adapter| {
-            (
-                &adapter.id,
-                adapter.interface_index,
-                adapter.ipv6_interface_index,
-                adapter.status,
-                &adapter.addresses,
-                &adapter.gateways,
-                &adapter.default_gateways,
-            )
-        })
-        .ne(current.adapters.iter().map(|adapter| {
-            (
-                &adapter.id,
-                adapter.interface_index,
-                adapter.ipv6_interface_index,
-                adapter.status,
-                &adapter.addresses,
-                &adapter.gateways,
-                &adapter.default_gateways,
-            )
-        }))
+    adapter_route_identity(previous) != adapter_route_identity(current)
 }
 
 fn process_identity_changed(previous: &EndpointSnapshot, current: &EndpointSnapshot) -> bool {
@@ -1670,7 +1739,7 @@ mod tests {
     struct ControlledNetworkBackend {
         clock: ControlledClock,
         adapters: AdapterSnapshot,
-        endpoints: EndpointSnapshot,
+        endpoints: Mutex<EndpointSnapshot>,
         route: Route,
         outcomes: Mutex<VecDeque<ProbeOutcome>>,
         probe_count: AtomicU64,
@@ -1722,7 +1791,7 @@ mod tests {
         }
 
         fn collect_endpoints(&self) -> EndpointSnapshot {
-            self.endpoints.clone()
+            self.endpoints.lock().unwrap().clone()
         }
 
         fn route_to_destination(
@@ -1834,7 +1903,7 @@ mod tests {
                 truncated: false,
                 reason: None,
             },
-            endpoints: EndpointSnapshot {
+            endpoints: Mutex::new(EndpointSnapshot {
                 status: EndpointStatus::Observed,
                 tcp: vec![TcpConnection {
                     process: network::SkyProcessIdentity {
@@ -1850,7 +1919,7 @@ mod tests {
                 }],
                 truncated: false,
                 reason: None,
-            },
+            }),
             route: Route {
                 destination: target,
                 interface_id: adapter_id,
@@ -1892,12 +1961,115 @@ mod tests {
         .expect("native network snapshot DTO")
     }
 
+    fn eligible_test_state(now: Instant) -> SessionState {
+        let adapter_id = "luid-0000000000000001".to_owned();
+        let target = NetworkAddress::new("10.0.0.1".parse().unwrap());
+        let source = NetworkAddress::new("10.0.0.4".parse().unwrap());
+        let endpoint = TcpConnection {
+            process: network::SkyProcessIdentity {
+                pid: 77,
+                creation_time_filetime: 88,
+                executable_name: "Sky.exe".into(),
+            },
+            local_address: source,
+            local_port: 51_234,
+            remote_address: Some(NetworkAddress::new("198.51.100.42".parse().unwrap())),
+            remote_port: Some(443),
+            state: TcpState::Established,
+        };
+        let adapters = AdapterSnapshot {
+            status: CollectionStatus::Available,
+            adapters: vec![NetworkAdapter {
+                id: adapter_id.clone(),
+                interface_index: 1,
+                ipv6_interface_index: 1,
+                name: "Controlled adapter".into(),
+                status: InterfaceStatus::Up,
+                link_speed_bps: Some(1_000_000_000),
+                addresses: vec![network::AdapterAddress {
+                    address: source,
+                    prefix_length: 24,
+                }],
+                gateways: vec![target],
+                default_gateways: vec![target],
+            }],
+            truncated: false,
+            reason: None,
+        };
+        let endpoints = EndpointSnapshot {
+            status: EndpointStatus::Observed,
+            tcp: vec![endpoint.clone()],
+            truncated: false,
+            reason: None,
+        };
+        let mut state = SessionState {
+            status: NetworkCollectionStatus::Available,
+            terminal_reason: None,
+            adapters,
+            endpoints,
+            endpoint_routes: vec![EndpointRouteObservation {
+                endpoint: TcpEndpointKey::from(&endpoint),
+                observed_at: Some(now),
+                context: EndpointRoute {
+                    status: EndpointRouteStatus::Available,
+                    interface_id: Some(adapter_id),
+                    interface_name: Some("Controlled adapter".into()),
+                    interface_index: Some(1),
+                    source_address: Some(source),
+                    gateway_address: Some(target),
+                    reason: None,
+                },
+            }],
+            probe: ProbeRuntime::new(now),
+            gateway_eligibility_id: 0,
+            gateway_candidate_identity: None,
+            pending_actions: VecDeque::new(),
+            adapter_observed_at: Some(now),
+            endpoint_observed_at: Some(now),
+            heartbeat_at: now,
+            session_started: now,
+            canceled: false,
+            finished: false,
+            sequence: 0,
+        };
+        refresh_gateway_eligibility(&mut state, now);
+        state
+    }
+
+    fn append_test_peer(
+        state: &mut SessionState,
+        now: Instant,
+        remote: &str,
+        gateway: NetworkAddress,
+        local_port: u16,
+    ) {
+        let original = state.endpoints.tcp[0].clone();
+        let endpoint = TcpConnection {
+            local_port,
+            remote_address: Some(NetworkAddress::new(remote.parse().unwrap())),
+            remote_port: Some(443),
+            ..original
+        };
+        state.endpoints.tcp.push(endpoint.clone());
+        state.endpoint_routes.push(EndpointRouteObservation {
+            endpoint: TcpEndpointKey::from(&endpoint),
+            observed_at: Some(now),
+            context: EndpointRoute {
+                status: EndpointRouteStatus::Available,
+                interface_id: Some(state.adapters.adapters[0].id.clone()),
+                interface_name: Some(state.adapters.adapters[0].name.clone()),
+                interface_index: Some(state.adapters.adapters[0].interface_index),
+                source_address: Some(endpoint.local_address),
+                gateway_address: Some(gateway),
+                reason: None,
+            },
+        });
+    }
+
     #[test]
     fn session_identifiers_are_bounded_and_hex_only() {
         assert!(validate_session_id("0123456789abcdef0123456789abcdef").is_ok());
         assert!(validate_session_id("not-a-session").is_err());
-        assert!(validate_adapter_id("luid-0000000000000001").is_ok());
-        assert!(validate_adapter_id("arbitrary").is_err());
     }
 
     #[test]
@@ -1933,6 +2105,25 @@ mod tests {
         assert!(
             serde_json::from_value::<NetworkSnapshotRequest>(serde_json::json!({
                 "sessionId": "0123456789abcdef0123456789abcdef",
+                "action": {
+                    "kind": "start_gateway",
+                    "eligibilityId": 7,
+                    "adapterId": "luid-0000000000000001",
+                    "targetAddress": "10.0.0.1"
+                }
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<NetworkSnapshotRequest>(serde_json::json!({
+                "sessionId": "0123456789abcdef0123456789abcdef",
+                "action": {"kind": "start_gateway", "adapterId": "luid-0000000000000001"}
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<NetworkSnapshotRequest>(serde_json::json!({
+                "sessionId": "0123456789abcdef0123456789abcdef",
                 "extra": true
             }))
             .is_err()
@@ -1957,14 +2148,21 @@ mod tests {
                 "sessionId": "0123456789abcdef0123456789abcdef",
                 "action": {
                     "kind": "start_gateway",
-                    "adapterId": "luid-1",
-                    "targetAddress": "192.0.2.1",
-                    "sourceAddress": "192.0.2.2",
-                    "remoteAddress": "198.51.100.42",
-                    "remotePort": 443
+                    "eligibilityId": 17
                 }
             }))
             .is_ok()
+        );
+        assert!(
+            serde_json::from_value::<NetworkSnapshotRequest>(serde_json::json!({
+                "sessionId": "0123456789abcdef0123456789abcdef",
+                "action": {
+                    "kind": "start_gateway",
+                    "eligibilityId": 17,
+                    "targetAddress": "198.51.100.42"
+                }
+            }))
+            .is_err()
         );
         assert!(
             serde_json::from_value::<NetworkStopRequest>(serde_json::json!({
@@ -1973,6 +2171,118 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[test]
+    fn gateway_eligibility_requires_fresh_complete_native_route_evidence() {
+        let now = Instant::now();
+        let state = eligible_test_state(now);
+        let candidate = resolve_gateway_candidate(&state, now).expect("single observed route");
+        assert_eq!(
+            candidate.target,
+            NetworkAddress::new("10.0.0.1".parse().unwrap())
+        );
+        assert_eq!(candidate.identity.routes.len(), 1);
+
+        let mut missing_route = eligible_test_state(now);
+        missing_route.endpoint_routes.clear();
+        assert!(resolve_gateway_candidate(&missing_route, now).is_err());
+
+        let mut stale_route = eligible_test_state(now);
+        stale_route.endpoint_routes[0].observed_at =
+            Some(now - ENDPOINT_ROUTE_CACHE_TTL - Duration::from_millis(1));
+        assert!(resolve_gateway_candidate(&stale_route, now).is_err());
+
+        let mut stale_endpoints = eligible_test_state(now);
+        stale_endpoints.endpoint_observed_at =
+            Some(now - ENDPOINT_STALE_AFTER - Duration::from_millis(1));
+        assert!(resolve_gateway_candidate(&stale_endpoints, now).is_err());
+
+        let mut stale_adapters = eligible_test_state(now);
+        stale_adapters.adapter_observed_at =
+            Some(now - ADAPTER_STALE_AFTER - Duration::from_millis(1));
+        assert!(resolve_gateway_candidate(&stale_adapters, now).is_err());
+
+        let mut truncated_endpoints = eligible_test_state(now);
+        truncated_endpoints.endpoints.truncated = true;
+        assert!(resolve_gateway_candidate(&truncated_endpoints, now).is_err());
+
+        let mut truncated_adapters = eligible_test_state(now);
+        truncated_adapters.adapters.truncated = true;
+        assert!(resolve_gateway_candidate(&truncated_adapters, now).is_err());
+
+        let mut partial_other_processes = eligible_test_state(now);
+        partial_other_processes.endpoints.status = EndpointStatus::Partial;
+        assert!(resolve_gateway_candidate(&partial_other_processes, now).is_ok());
+    }
+
+    #[test]
+    fn gateway_eligibility_rejects_conflicting_routes_and_any_observed_peer_alias() {
+        let now = Instant::now();
+        let mut conflicting = eligible_test_state(now);
+        let second_gateway = NetworkAddress::new("10.0.0.2".parse().unwrap());
+        conflicting.adapters.adapters[0]
+            .default_gateways
+            .push(second_gateway);
+        conflicting.adapters.adapters[0]
+            .gateways
+            .push(second_gateway);
+        append_test_peer(
+            &mut conflicting,
+            now,
+            "203.0.113.19",
+            second_gateway,
+            51_235,
+        );
+        assert!(resolve_gateway_candidate(&conflicting, now).is_err());
+
+        let mut aliases_another_peer = eligible_test_state(now);
+        let gateway = NetworkAddress::new("10.0.0.1".parse().unwrap());
+        append_test_peer(&mut aliases_another_peer, now, "10.0.0.1", gateway, 51_236);
+        assert!(resolve_gateway_candidate(&aliases_another_peer, now).is_err());
+    }
+
+    #[test]
+    fn process_incarnation_and_queued_start_identity_are_fenced_natively() {
+        let now = Instant::now();
+        let mut state = eligible_test_state(now);
+        let old_id = state.gateway_eligibility_id;
+        state.endpoints.tcp[0].process.creation_time_filetime = 99;
+        state.endpoint_routes[0].endpoint = TcpEndpointKey::from(&state.endpoints.tcp[0]);
+        refresh_gateway_eligibility(&mut state, now);
+        assert_ne!(state.gateway_eligibility_id, old_id);
+        assert!(
+            validate_action(
+                &state,
+                &NetworkProbeAction::StartGateway {
+                    eligibility_id: old_id,
+                },
+                now,
+            )
+            .is_err()
+        );
+
+        state.probe.action_generation = 1;
+        state.probe.pending_action = Some(ProbeActionIntent::Start);
+        let shared = SharedSession {
+            state: Mutex::new(state),
+            wake: Condvar::new(),
+            probe_gate: Mutex::new(()),
+        };
+        assert!(apply_action(
+            &shared,
+            QueuedProbeAction {
+                generation: 1,
+                intent: ProbeActionIntent::Start,
+                action: NetworkProbeAction::StartGateway {
+                    eligibility_id: old_id,
+                },
+            },
+            now,
+        ));
+        let state = shared.state.lock().unwrap();
+        assert_eq!(state.probe.state, NetworkProbeState::Error);
+        assert!(state.probe.candidate.is_none());
     }
 
     #[test]
@@ -2268,16 +2578,16 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(5));
         }
+        let eligibility_id = service
+            .snapshot(&started.session_id, None)
+            .expect("current observation remains available")
+            .gateway_eligibility
+            .eligibility_id
+            .expect("controlled gateway eligibility");
         service
             .snapshot(
                 &started.session_id,
-                Some(NetworkProbeAction::StartGateway {
-                    adapter_id: "luid-0000000000000001".into(),
-                    target_address: "10.0.0.1".into(),
-                    source_address: "10.0.0.4".into(),
-                    remote_address: "198.51.100.42".into(),
-                    remote_port: 443,
-                }),
+                Some(NetworkProbeAction::StartGateway { eligibility_id }),
             )
             .expect("dispatch a current gateway target");
 
@@ -2345,17 +2655,17 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(5));
         }
+        let eligibility_id = service
+            .snapshot(&started.session_id, None)
+            .expect("current observation remains available")
+            .gateway_eligibility
+            .eligibility_id
+            .expect("controlled gateway eligibility");
         backend.pause_next_route.store(true, Ordering::SeqCst);
         service
             .snapshot(
                 &started.session_id,
-                Some(NetworkProbeAction::StartGateway {
-                    adapter_id: "luid-0000000000000001".into(),
-                    target_address: "10.0.0.1".into(),
-                    source_address: "10.0.0.4".into(),
-                    remote_address: "198.51.100.42".into(),
-                    remote_port: 443,
-                }),
+                Some(NetworkProbeAction::StartGateway { eligibility_id }),
             )
             .expect("dispatch a current gateway target");
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -2431,18 +2741,18 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(5));
         }
+        let eligibility_id = service
+            .snapshot(&started.session_id, None)
+            .expect("current observation remains available")
+            .gateway_eligibility
+            .eligibility_id
+            .expect("controlled gateway eligibility");
 
         backend.pause_next_route.store(true, Ordering::SeqCst);
         let accepted = service
             .snapshot(
                 &started.session_id,
-                Some(NetworkProbeAction::StartGateway {
-                    adapter_id: "luid-0000000000000001".into(),
-                    target_address: "10.0.0.1".into(),
-                    source_address: "10.0.0.4".into(),
-                    remote_address: "198.51.100.42".into(),
-                    remote_port: 443,
-                }),
+                Some(NetworkProbeAction::StartGateway { eligibility_id }),
             )
             .expect("dispatch a current gateway target");
         assert_eq!(accepted.gateway_probe.state, NetworkProbeState::Starting);
@@ -2476,6 +2786,86 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(backend.probe_count.load(Ordering::SeqCst), 0);
+        service.stop(&started.session_id).unwrap();
+        service.shutdown();
+    }
+
+    #[test]
+    fn a_new_sky_peer_stops_the_active_gateway_test_before_another_send() {
+        let activity = ActivityCoordinator::default();
+        let (backend, clock) = controlled_backend();
+        let service = NetworkInspectorService::with_backend(activity, backend.clone());
+        let started = service.start().expect("start controlled service");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let eligible = loop {
+            let snapshot = service
+                .snapshot(&started.session_id, None)
+                .expect("active inspection snapshot");
+            if snapshot.gateway_eligibility.available {
+                break snapshot;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "gateway eligibility was not projected"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+        let eligibility_id = eligible
+            .gateway_eligibility
+            .eligibility_id
+            .expect("native eligibility identity");
+        service
+            .snapshot(
+                &started.session_id,
+                Some(NetworkProbeAction::StartGateway { eligibility_id }),
+            )
+            .expect("admit native gateway test intent");
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while backend.probe_count.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < deadline, "gateway test did not start");
+            thread::sleep(Duration::from_millis(2));
+        }
+        let sends_before_new_peer = backend.probe_count.load(Ordering::SeqCst);
+        {
+            let mut endpoints = backend.endpoints.lock().unwrap();
+            let first = endpoints.tcp[0].clone();
+            endpoints.tcp.push(TcpConnection {
+                local_port: first.local_port + 1,
+                remote_address: Some(NetworkAddress::new("203.0.113.19".parse().unwrap())),
+                ..first
+            });
+        }
+        clock.advance(ENDPOINT_INTERVAL);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let snapshot = service
+                .snapshot(&started.session_id, None)
+                .expect("active inspection remains available after test invalidation");
+            if snapshot.gateway_probe.state == NetworkProbeState::Stopped {
+                assert!(
+                    snapshot
+                        .gateway_probe
+                        .reason
+                        .as_deref()
+                        .is_some_and(|reason| reason.contains("eligibility changed"))
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "new peer did not stop the test");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            backend.probe_count.load(Ordering::SeqCst),
+            sends_before_new_peer
+        );
+        clock.advance(PROBE_INTERVAL * 4);
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            backend.probe_count.load(Ordering::SeqCst),
+            sends_before_new_peer
+        );
         service.stop(&started.session_id).unwrap();
         service.shutdown();
     }
@@ -2524,6 +2914,31 @@ mod tests {
             available.tcp_connections[0].route_context.status,
             crate::commands::NetworkRouteStatus::Available
         );
+        assert!(available.gateway_eligibility.available);
+        assert_eq!(
+            available.gateway_eligibility.target_label.as_deref(),
+            Some("10.0.0.1")
+        );
+        let eligibility_id = available
+            .gateway_eligibility
+            .eligibility_id
+            .expect("native eligibility identity");
+        assert!(
+            runtime
+                .dispatch(
+                    "network.snapshot",
+                    serde_json::json!({
+                        "sessionId": id,
+                        "action": {
+                            "kind": "start_gateway",
+                            "eligibilityId": eligibility_id.saturating_sub(1)
+                        }
+                    })
+                )
+                .is_err(),
+            "native dispatch must reject a stale eligibility identity"
+        );
+        assert_eq!(backend.probe_count.load(Ordering::SeqCst), 0);
 
         assert!(
             runtime
@@ -2541,11 +2956,7 @@ mod tests {
                         "sessionId": id,
                         "action": {
                             "kind": "start_gateway",
-                            "adapterId": "luid-0000000000000001",
-                            "targetAddress": "10.0.0.1",
-                            "sourceAddress": "10.0.0.4",
-                            "remoteAddress": "198.51.100.42",
-                            "remotePort": 443
+                            "eligibilityId": eligibility_id
                         }
                     }),
                 )
@@ -3020,6 +3431,8 @@ mod tests {
             }],
             endpoint_observed_at: Some(start),
             probe: ProbeRuntime::new(start),
+            gateway_eligibility_id: 0,
+            gateway_candidate_identity: None,
             pending_actions: VecDeque::new(),
             heartbeat_at: start,
             session_started: start,
@@ -3029,18 +3442,35 @@ mod tests {
         };
         let target = NetworkAddress::new("10.0.0.1".parse().unwrap());
         let source = NetworkAddress::new("10.0.0.4".parse().unwrap());
-        let peer_address = NetworkAddress::new("198.51.100.42".parse().unwrap());
-        let probe = &mut state.probe;
-        probe.reset(
-            "luid-0000000000000001".into(),
-            target,
-            ProbePeer {
-                source_address: source,
-                remote_address: peer_address,
-                remote_port: 443,
+        let candidate = GatewayCandidate {
+            adapter: NetworkAdapter {
+                id: "luid-0000000000000001".into(),
+                interface_index: 7,
+                ipv6_interface_index: 7,
+                name: "Wi-Fi".into(),
+                status: InterfaceStatus::Up,
+                link_speed_bps: None,
+                addresses: Vec::new(),
+                gateways: vec![target],
+                default_gateways: vec![target],
             },
-            start,
-        );
+            target,
+            source,
+            identity: GatewayCandidateIdentity {
+                adapters: adapter_route_identity(&state.adapters),
+                target,
+                source,
+                routes: vec![GatewayRouteBinding {
+                    endpoint: TcpEndpointKey::from(&endpoint),
+                    interface_id: "luid-0000000000000001".into(),
+                    interface_index: 7,
+                    source_address: source,
+                    gateway_address: target,
+                }],
+            },
+        };
+        let probe = &mut state.probe;
+        probe.reset(candidate, start);
         probe.route = Some(Route {
             destination: target,
             interface_id: "luid-0000000000000001".into(),
@@ -3074,6 +3504,7 @@ mod tests {
             projected.endpoint_status,
             crate::commands::NetworkEndpointStatus::Observed
         );
+        assert!(projected.endpoint_observed);
         assert_eq!(projected.gateway_probe.state, NetworkProbeState::Running);
         assert_eq!(
             projected.gateway_probe.target_address.as_deref(),
@@ -3151,6 +3582,8 @@ mod tests {
             endpoint_routes: Vec::new(),
             endpoint_observed_at: Some(start),
             probe: ProbeRuntime::new(start),
+            gateway_eligibility_id: 0,
+            gateway_candidate_identity: None,
             pending_actions: VecDeque::new(),
             heartbeat_at: start,
             session_started: start,
@@ -3172,5 +3605,6 @@ mod tests {
             crate::commands::NetworkEndpointStatus::Observed
         );
         assert_eq!(snapshot.tcp_connections.len(), 0);
+        assert!(snapshot.endpoint_observed);
     }
 }
