@@ -2,15 +2,34 @@ use crate::network::{
     AdapterSnapshot, EndpointRoute, EndpointRouteStatus, InterfaceStatus, NetworkAdapter,
     NetworkAddress, Route,
 };
+use std::ffi::c_void;
 use std::net::{IpAddr, Ipv4Addr};
 use std::ptr;
-use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NOT_FOUND, ERROR_SUCCESS};
-use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NOT_FOUND, ERROR_SUCCESS,
+};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    FreeMibTable, GetBestRoute2, GetIpForwardTable2, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
+};
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::Networking::WinSock::{
-    AF_INET, AF_INET6, IN_ADDR, IN_ADDR_0, IN6_ADDR, IN6_ADDR_0, SOCKADDR_IN, SOCKADDR_IN6,
-    SOCKADDR_IN6_0, SOCKADDR_INET,
+    AF_INET, AF_INET6, AF_UNSPEC, IN_ADDR, IN_ADDR_0, IN6_ADDR, IN6_ADDR_0, SOCKADDR_IN,
+    SOCKADDR_IN6, SOCKADDR_IN6_0, SOCKADDR_INET,
 };
+
+const MAX_ROUTE_TABLE_ENTRIES: u32 = 4096;
+
+struct OwnedRouteTable(*mut MIB_IPFORWARD_TABLE2);
+
+impl Drop for OwnedRouteTable {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: GetIpForwardTable2 allocated this table, and this owner
+            // frees it exactly once after all row reads have completed.
+            unsafe { FreeMibTable(self.0.cast::<c_void>()) };
+        }
+    }
+}
 
 pub fn route_to(adapter: &NetworkAdapter, destination: NetworkAddress) -> Result<Route, String> {
     if adapter.status != InterfaceStatus::Up {
@@ -42,6 +61,9 @@ pub fn route_to(adapter: &NetworkAdapter, destination: NetworkAddress) -> Result
     } else {
         adapter.ipv6_interface_index
     };
+    if expected_index == 0 {
+        return Err("Selected adapter has no interface index for this address family.".into());
+    }
     // SAFETY: GetBestRoute2 initialized the route LUID on success, and the
     // selected LUID was constructed by luid_from_adapter_id.
     let selected_luid = unsafe { route.InterfaceLuid.Value };
@@ -64,27 +86,80 @@ pub fn route_to(adapter: &NetworkAdapter, destination: NetworkAddress) -> Result
 
 pub fn route_to_destination(
     adapters: &AdapterSnapshot,
+    source: NetworkAddress,
     destination: NetworkAddress,
 ) -> EndpointRoute {
+    if source.ip.is_unspecified()
+        || source.ip.is_multicast()
+        || source.ip.is_ipv4() != destination.ip.is_ipv4()
+        || destination.ip.is_unspecified()
+        || destination.ip.is_multicast()
+        || matches!(destination.ip, IpAddr::V4(address) if address.is_broadcast())
+    {
+        return EndpointRoute {
+            status: EndpointRouteStatus::NotApplicable,
+            interface_name: None,
+            interface_index: None,
+            source_address: None,
+            gateway_address: None,
+            reason: Some(
+                "The TCP row does not contain a usable unicast source and destination.".into(),
+            ),
+        };
+    }
+    let Some(adapter) = adapters.adapters.iter().find(|adapter| {
+        adapter.status == InterfaceStatus::Up
+            && adapter
+                .addresses
+                .iter()
+                .any(|address| address.address == source)
+    }) else {
+        return EndpointRoute::unavailable(
+            "The observed TCP source address is not assigned to a current active adapter.",
+        );
+    };
+    let expected_index = if destination.ip.is_ipv4() {
+        adapter.interface_index
+    } else {
+        adapter.ipv6_interface_index
+    };
+    if expected_index == 0 {
+        return EndpointRoute::unavailable(
+            "The observed TCP source adapter has no interface index for this address family.",
+        );
+    }
+    if matches!(destination.ip, IpAddr::V6(address) if address.is_unicast_link_local())
+        && destination.scope_id != 0
+        && destination.scope_id != expected_index
+    {
+        return EndpointRoute::unavailable(
+            "The observed TCP destination scope does not match its local source interface.",
+        );
+    }
+    let Some(interface_luid) = luid_from_adapter_id(&adapter.id) else {
+        return EndpointRoute::unavailable("The observed TCP source adapter identity is invalid.");
+    };
     let destination_address = sockaddr_inet(destination);
+    let source_address = sockaddr_inet(source);
     let mut route = MIB_IPFORWARD_ROW2::default();
-    let mut source = SOCKADDR_INET::default();
-    // SAFETY: the destination and both outputs are initialized. Null LUID and
-    // source select the operating system's best route without sending traffic.
+    let mut best_source = SOCKADDR_INET::default();
+    // SAFETY: the active adapter LUID/index, observed local source, and
+    // destination are initialized. The read-only query sends no traffic.
     let result = unsafe {
         GetBestRoute2(
-            ptr::null(),
-            0,
-            ptr::null(),
+            &interface_luid,
+            expected_index,
+            &source_address,
             &destination_address,
             0,
             &mut route,
-            &mut source,
+            &mut best_source,
         )
     };
     if result != ERROR_SUCCESS {
         let status = match result {
             ERROR_NOT_FOUND => EndpointRouteStatus::NoRoute,
+            ERROR_FILE_NOT_FOUND => EndpointRouteStatus::Unavailable,
             ERROR_ACCESS_DENIED => EndpointRouteStatus::PermissionDenied,
             _ => EndpointRouteStatus::Error,
         };
@@ -98,7 +173,7 @@ pub fn route_to_destination(
         };
     }
 
-    let Some(source_address) = sockaddr_address(&source) else {
+    let Some(best_source_address) = sockaddr_address(&best_source) else {
         return EndpointRoute {
             status: EndpointRouteStatus::Error,
             interface_name: None,
@@ -108,89 +183,96 @@ pub fn route_to_destination(
             reason: Some("Windows did not return a usable route source address.".into()),
         };
     };
-    let interface_index = route.InterfaceIndex;
-    let interface_name = adapters.adapters.iter().find_map(|adapter| {
-        let index = if destination.ip.is_ipv4() {
-            adapter.interface_index
-        } else {
-            adapter.ipv6_interface_index
-        };
-        (index == interface_index).then(|| adapter.name.clone())
-    });
+    // SAFETY: GetBestRoute2 initialized the route LUID on success.
+    let selected_luid = unsafe { route.InterfaceLuid.Value };
+    // SAFETY: the LUID was constructed from the selected adapter's stable ID.
+    let expected_luid = unsafe { interface_luid.Value };
+    if selected_luid != expected_luid || route.InterfaceIndex != expected_index {
+        return EndpointRoute::unavailable(
+            "Windows route resolution selected a different interface than the observed source.",
+        );
+    }
+    if best_source_address != source {
+        return EndpointRoute::unavailable(
+            "Windows did not preserve the observed TCP source address for this route prediction.",
+        );
+    }
     EndpointRoute {
         status: EndpointRouteStatus::Available,
-        interface_name,
-        interface_index: Some(interface_index),
-        source_address: Some(source_address),
+        interface_name: Some(adapter.name.clone()),
+        interface_index: Some(expected_index),
+        source_address: Some(best_source_address),
         gateway_address: sockaddr_gateway(&route.NextHop),
         reason: None,
     }
 }
 
 pub(super) fn collect_default_routes() -> (Vec<(u64, NetworkAddress)>, Option<String>) {
-    let candidates = [
-        (
-            "IPv4",
-            NetworkAddress::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
-        ),
-        (
-            "IPv6",
-            NetworkAddress::new(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)),
-        ),
-    ];
+    let mut table = ptr::null_mut();
+    // SAFETY: `table` is a valid output pointer and AF_UNSPEC requests only
+    // the local IPv4/IPv6 forwarding table. The table contains no traffic data.
+    let result = unsafe { GetIpForwardTable2(AF_UNSPEC, &mut table) };
+    if result == ERROR_NOT_FOUND {
+        return (Vec::new(), None);
+    }
+    if result != ERROR_SUCCESS {
+        return (
+            Vec::new(),
+            Some(format!(
+                "GetIpForwardTable2 returned Windows error {result}."
+            )),
+        );
+    }
+    if table.is_null() {
+        return (
+            Vec::new(),
+            Some("GetIpForwardTable2 succeeded without returning a route table.".into()),
+        );
+    }
+
+    let table = OwnedRouteTable(table);
+    // SAFETY: the non-null pointer is the table returned by GetIpForwardTable2.
+    let count = unsafe { (*table.0).NumEntries };
+    if count > MAX_ROUTE_TABLE_ENTRIES {
+        return (
+            Vec::new(),
+            Some(format!(
+                "Windows route table exceeded the {MAX_ROUTE_TABLE_ENTRIES}-row safety bound."
+            )),
+        );
+    }
+    // SAFETY: the API owns a table with `count` initialized rows. The field
+    // address respects the SDK structure's alignment padding, and the row
+    // count has been checked against the explicit processing bound.
+    let rows = unsafe {
+        std::slice::from_raw_parts(
+            ptr::addr_of!((*table.0).Table).cast::<MIB_IPFORWARD_ROW2>(),
+            count as usize,
+        )
+    };
     let mut routes = Vec::new();
-    let mut failures = Vec::new();
-    for (family, destination) in candidates {
-        match default_route_for(destination) {
-            Ok(Some(route)) => routes.push(route),
-            Ok(None) => {}
-            Err(reason) => failures.push(format!("{family} default route: {reason}")),
+    for row in rows {
+        let Some(prefix) = sockaddr_address(&row.DestinationPrefix.Prefix) else {
+            continue;
+        };
+        if row.DestinationPrefix.PrefixLength != 0 || !prefix.ip.is_unspecified() {
+            continue;
+        }
+        let Some(gateway) = sockaddr_gateway(&row.NextHop) else {
+            continue;
+        };
+        if gateway.ip.is_multicast() || gateway.ip.is_ipv4() != prefix.ip.is_ipv4() {
+            continue;
+        }
+        // SAFETY: GetIpForwardTable2 initialized the route LUID in each row.
+        let interface_luid = unsafe { row.InterfaceLuid.Value };
+        if interface_luid != 0 {
+            routes.push((interface_luid, gateway));
         }
     }
     routes.sort_unstable();
     routes.dedup();
-    let reason = (!failures.is_empty()).then(|| failures.join(" "));
-    (routes, reason)
-}
-
-fn default_route_for(destination: NetworkAddress) -> Result<Option<(u64, NetworkAddress)>, String> {
-    let expected_ip = destination.ip;
-    let destination_address = sockaddr_inet(destination);
-    let mut route = MIB_IPFORWARD_ROW2::default();
-    let mut source = SOCKADDR_INET::default();
-    // SAFETY: the destination and both output structures are initialized and
-    // valid for the read-only operating-system route query.
-    let result = unsafe {
-        GetBestRoute2(
-            ptr::null(),
-            0,
-            ptr::null(),
-            &destination_address,
-            0,
-            &mut route,
-            &mut source,
-        )
-    };
-    if result != ERROR_SUCCESS {
-        if result == ERROR_NOT_FOUND {
-            return Ok(None);
-        }
-        return Err(format!("GetBestRoute2 returned Windows error {result}."));
-    }
-    let prefix = sockaddr_address(&route.DestinationPrefix.Prefix)
-        .ok_or_else(|| "Windows returned an invalid default-route prefix.".to_string())?;
-    let source = sockaddr_address(&source)
-        .ok_or_else(|| "Windows did not return a source for the default route.".to_string())?;
-    if route.DestinationPrefix.PrefixLength != 0
-        || prefix.ip != expected_ip
-        || source.ip.is_ipv4() != expected_ip.is_ipv4()
-    {
-        return Err("the selected route is not a default route".into());
-    }
-    let gateway = sockaddr_gateway(&route.NextHop);
-    // SAFETY: GetBestRoute2 initialized the route LUID on success.
-    let interface_luid = unsafe { route.InterfaceLuid.Value };
-    Ok(gateway.map(|gateway| (interface_luid, gateway)))
+    (routes, None)
 }
 
 fn luid_from_adapter_id(id: &str) -> Option<NET_LUID_LH> {

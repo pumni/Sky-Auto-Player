@@ -73,6 +73,8 @@ const mockNetworkSnapshotFixture: Partial<
             interfaceIndex: 12,
             sourceAddress: 'fe80::1%12',
             gatewayAddress: 'fe80::2%12',
+            capturedAtMs: Date.now(),
+            ageMs: 0,
             reason: null,
           },
         })),

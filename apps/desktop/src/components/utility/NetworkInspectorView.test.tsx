@@ -56,9 +56,29 @@ function populatedNetworkFixture(): Partial<
           interfaceIndex: 3,
           sourceAddress: 'fe80::1%12',
           gatewayAddress: 'fe80::2%12',
+          capturedAtMs: 1_700_000_000_250,
+          ageMs: 250,
           reason: null,
         },
       },
+      ...Array.from({ length: 23 }, (_, index): NetworkSnapshot['tcpConnections'][number] => ({
+        processPid: 42,
+        localAddress: 'fe80::1%12',
+        localPort: 4_569 + index,
+        remoteAddress: `2001:db8::${index + 3}`,
+        remotePort: 447,
+        state: 'established',
+        routeContext: {
+          status: 'not_observed',
+          interfaceName: null,
+          interfaceIndex: null,
+          sourceAddress: null,
+          gatewayAddress: null,
+          capturedAtMs: null,
+          ageMs: null,
+          reason: null,
+        },
+      })),
     ],
     udpLocalBindings: [{ processPid: 42, localAddress: '::', localPort: 4568 }],
     gatewayProbe: {
@@ -258,16 +278,38 @@ describe('NetworkInspectorView', () => {
     expect(screen.getByText(/Local endpoint \[fe80::1%12\]:4567/)).toBeInTheDocument();
     expect(screen.getByText(/Remote endpoint \[2001:db8::42\]:443/)).toBeInTheDocument();
     expect(screen.getByText('OS route prediction · available')).toBeInTheDocument();
+    expect(screen.getAllByText(/Captured .* · age 250 ms/)).toHaveLength(1);
     expect(screen.getByText(/Interface Test adapter with a long name/)).toBeInTheDocument();
     expect(
-      screen.getByText(
-        /Per-endpoint send\/receive activity and game RTT, loss and jitter are unavailable/,
-      ),
+      screen.getByText(/Remote UDP peers, per-peer activity, Sky room-server identity/),
     ).toBeInTheDocument();
     expect(screen.getByText(/UDP local bind · \[::\]:4568/)).toBeInTheDocument();
     expect(screen.getByText(/One source is unavailable/)).toBeInTheDocument();
     const chart = screen.getByRole('img', { name: /Gateway probe RTT for the last 60 seconds/ });
     expect(chart.querySelector('path')?.getAttribute('d')?.match(/M/g)).toHaveLength(2);
+  });
+
+  it('keeps a short Sky peer list primary and expands only the remaining rows', async () => {
+    const bridge = createMockBridge({ networkSnapshotFixture: populatedNetworkFixture() });
+    const session = new NetworkInspectorSession(bridge);
+    const view = render(<NetworkInspectorView session={session} active />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start inspection' }));
+    await screen.findByRole('button', { name: 'Stop inspection' });
+
+    const skySection = view.container.querySelector<HTMLElement>(
+      'section[aria-labelledby="network-sky-title"]',
+    );
+    expect(skySection).not.toBeNull();
+    if (!skySection) throw new Error('Sky connection section is missing');
+    expect(skySection.querySelectorAll('article')).toHaveLength(3);
+    const additional = within(skySection).getByText('Additional observed TCP peers · 21');
+    const fourthPeer = within(skySection).getByText(/\[2001:db8::5\]:447/);
+    expect(additional).toBeInTheDocument();
+    expect(fourthPeer).not.toBeVisible();
+
+    fireEvent.click(additional);
+    expect(fourthPeer).toBeVisible();
+    expect(skySection.querySelectorAll('article')).toHaveLength(3);
   });
 
   it('keys diagnostic consent to this session, adapter identity, and exact target', async () => {
@@ -494,6 +536,7 @@ describe('NetworkInspectorView', () => {
     expect(
       screen.getByText(/Sky endpoint observations: Historical · Partial observation/),
     ).toBeInTheDocument();
+    expect(screen.getAllByText(/Historical · OS route prediction · available/).length).toBe(1);
     expect(session.getSnapshot().stoppedAtMs).not.toBeNull();
   });
 

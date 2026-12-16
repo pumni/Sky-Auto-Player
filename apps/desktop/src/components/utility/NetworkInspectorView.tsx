@@ -81,6 +81,12 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const [form, dispatch] = useReducer(formReducer, EMPTY_FORM);
   const snapshot = state.snapshot;
+  const remoteConnections =
+    snapshot?.tcpConnections.filter(
+      (connection) => connection.remoteAddress !== null && connection.remotePort !== null,
+    ) ?? [];
+  const visibleRemoteConnections = remoteConnections.slice(0, 3);
+  const additionalRemoteConnections = remoteConnections.slice(visibleRemoteConnections.length);
   const formBelongsToSnapshot =
     snapshot !== null &&
     form.sessionId === snapshot.sessionId &&
@@ -243,9 +249,11 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
           </span>
         </div>
         <p className="m-0 leading-5">
-          These are locally observed Sky.exe TCP endpoints. Process attribution uses the executable
-          name and process incarnation; it does not authenticate the publisher or identify endpoint
-          roles. Payloads and process memory are not read.
+          Standard-user scope: observed TCP peers, local UDP binds, and read-only OS route
+          predictions. Remote UDP peers, per-peer activity, Sky room-server identity, game RTT,
+          loss, and jitter are unavailable. Process attribution uses the executable name and
+          incarnation; it does not authenticate the publisher. Payloads and process memory are not
+          read.
         </p>
         <SourceFreshness
           title="Sky endpoint observations"
@@ -256,27 +264,59 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
           historical={state.snapshotHistorical}
         />
         <div className="grid min-w-0 gap-2">
-          {snapshot?.tcpConnections.some(
-            (connection) => connection.remoteAddress && connection.remotePort !== null,
-          ) ? (
-            snapshot.tcpConnections
-              .filter((connection) => connection.remoteAddress && connection.remotePort !== null)
-              .map((connection) => (
+          {visibleRemoteConnections.length > 0 ? (
+            <>
+              <p className="m-0">
+                {remoteConnections.length} observed TCP{' '}
+                {remoteConnections.length === 1 ? 'peer' : 'peers'}
+                {additionalRemoteConnections.length > 0
+                  ? ` · showing ${visibleRemoteConnections.length}; expand for the remaining ${additionalRemoteConnections.length}`
+                  : ''}
+              </p>
+              {visibleRemoteConnections.map((connection) => (
                 <article
                   className="grid min-w-0 gap-1 rounded-control border border-border bg-background p-2"
                   key={`${connection.processPid}-${connection.localAddress}:${connection.localPort}-${connection.remoteAddress}:${connection.remotePort}-${connection.state}`}
                 >
                   <p className="m-0 break-words font-medium text-foreground">
-                    {processName(snapshot, connection.processPid)} · PID {connection.processPid} ·{' '}
+                    {processName(snapshot, connection.processPid)} · PID {connection.processPid} ·
                     TCP {connection.state}
                   </p>
                   <p className="m-0 min-w-0 break-words">
                     Remote endpoint{' '}
                     {formatEndpoint(connection.remoteAddress!, connection.remotePort!)}
                   </p>
-                  <EndpointRouteContext context={connection.routeContext} />
+                  <EndpointRouteContext
+                    context={connection.routeContext}
+                    historical={state.snapshotHistorical}
+                  />
                 </article>
-              ))
+              ))}
+              {additionalRemoteConnections.length > 0 && (
+                <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
+                  <summary className="cursor-pointer py-1 font-medium text-foreground">
+                    Additional observed TCP peers · {additionalRemoteConnections.length}
+                  </summary>
+                  <ul className="m-0 grid min-w-0 gap-2 py-2 pl-5">
+                    {additionalRemoteConnections.map((connection) => (
+                      <li
+                        className="grid min-w-0 gap-1 break-words"
+                        key={`${connection.processPid}-${connection.localAddress}:${connection.localPort}-${connection.remoteAddress}:${connection.remotePort}-${connection.state}`}
+                      >
+                        <span>
+                          PID {connection.processPid} · TCP {connection.state} ·{' '}
+                          {formatEndpoint(connection.remoteAddress!, connection.remotePort!)}
+                        </span>
+                        <EndpointRouteContext
+                          context={connection.routeContext}
+                          historical={state.snapshotHistorical}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </>
           ) : snapshot?.endpointStatus === 'ambiguous' ||
             snapshot?.endpointStatus === 'unverified' ? (
             <p className="m-0">
@@ -291,6 +331,10 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
               TCP rows were observed, but no remote TCP endpoint is currently available; these rows
               may be listeners or other local state.
             </p>
+          ) : snapshot?.endpointStatus === 'partial' ? (
+            <p className="m-0">
+              This endpoint observation is partial and returned no attributed remote TCP peers.
+            </p>
           ) : (
             <p className="m-0">
               No attributed remote TCP endpoint was returned in this observation.
@@ -298,9 +342,8 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
           )}
         </div>
         <p className="m-0 leading-5">
-          Windows route context predicts the OS route for each destination. It does not confirm the
-          interface or path used by an existing connection. Per-endpoint send/receive activity and
-          game RTT, loss and jitter are unavailable.
+          Route results are predictions tied to the observed local TCP source address. They do not
+          confirm the path used by an existing connection.
         </p>
         <details className="min-w-0 rounded-control border border-border px-2 py-1.5">
           <summary className="cursor-pointer py-1 font-medium text-foreground">
@@ -335,7 +378,11 @@ export function NetworkInspectorView({ session, onGuideOpen, active }: NetworkIn
               </p>
             ))}
             {!snapshot?.tcpConnections.length && !snapshot?.udpLocalBindings.length && (
-              <p className="m-0">No local TCP state or UDP binds were returned.</p>
+              <p className="m-0">
+                {snapshot?.endpointStatus === 'not_observed'
+                  ? 'No local TCP or UDP rows have been observed yet.'
+                  : 'No local TCP state or UDP binds were returned in this observation.'}
+              </p>
             )}
             <p className="m-0">UDP owner-table entries are local binds, not remote peers.</p>
             {snapshot?.endpointsTruncated && <p className="m-0">Endpoint list reached 128 rows.</p>}
@@ -846,11 +893,26 @@ function SourceFreshness({
   );
 }
 
-function EndpointRouteContext({ context }: { context: NetworkRouteContextDto }) {
+function EndpointRouteContext({
+  context,
+  historical,
+}: {
+  context: NetworkRouteContextDto;
+  historical: boolean;
+}) {
   const status = routeStatus(context.status);
   return (
     <div className="grid min-w-0 gap-0.5 rounded-control bg-surface px-2 py-1.5">
-      <p className="m-0 break-words font-medium text-foreground">OS route prediction · {status}</p>
+      <p className="m-0 break-words font-medium text-foreground">
+        {historical ? 'Historical · ' : ''}OS route prediction · {status}
+      </p>
+      {context.capturedAtMs !== null && (
+        <p className="m-0 break-words text-[11px]">
+          Captured {formatClock(context.capturedAtMs)} · age{' '}
+          {context.ageMs === null ? 'unknown' : formatAge(context.ageMs)}
+          {historical ? ' at the last observation' : ''}
+        </p>
+      )}
       {context.interfaceName && (
         <p className="m-0 min-w-0 break-words">
           Interface {context.interfaceName}
@@ -982,8 +1044,12 @@ function routeStatus(status: NetworkRouteContextDto['status']): string {
       return 'not applicable';
     case 'lookup_limit':
       return 'lookup limit reached';
+    case 'invalidated':
+      return 'invalidated by route change';
     case 'available':
       return 'available';
+    case 'stale':
+      return 'stale';
     case 'no_route':
       return 'no route';
     case 'permission_denied':
@@ -1053,7 +1119,16 @@ function outcomeLabel(outcome: string): string {
 }
 
 function endpointSummary(snapshot: NetworkSnapshot | null): string {
-  if (!snapshot) return 'not observed';
+  if (!snapshot || snapshot.endpointStatus === 'not_observed') return 'not observed';
+  if (
+    snapshot.endpointStatus === 'ambiguous' ||
+    snapshot.endpointStatus === 'unverified' ||
+    snapshot.endpointStatus === 'permission_denied' ||
+    snapshot.endpointStatus === 'unavailable' ||
+    snapshot.endpointStatus === 'error'
+  ) {
+    return endpointStatus(snapshot.endpointStatus);
+  }
   return `${snapshot.tcpConnections.length} TCP · ${snapshot.udpLocalBindings.length} UDP local binds`;
 }
 

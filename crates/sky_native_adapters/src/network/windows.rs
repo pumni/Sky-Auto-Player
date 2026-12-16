@@ -29,8 +29,6 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId};
 
-#[cfg(test)]
-mod etw_qualification;
 mod icmp;
 mod routes;
 pub use icmp::probe_icmp;
@@ -1206,6 +1204,7 @@ mod tests {
             .expect("receive owned IPv4 TCP byte");
         let route4 = routes::route_to_destination(
             &collect_adapters(),
+            NetworkAddress::new(stream4.local_addr().expect("IPv4 source address").ip()),
             NetworkAddress::new(IpAddr::V4(Ipv4Addr::LOCALHOST)),
         );
         assert_eq!(route4.status, EndpointRouteStatus::Available);
@@ -1226,6 +1225,7 @@ mod tests {
                     .expect("receive owned IPv6 TCP byte");
                 let route6 = routes::route_to_destination(
                     &collect_adapters(),
+                    NetworkAddress::new(stream.local_addr().expect("IPv6 source address").ip()),
                     NetworkAddress::new(IpAddr::V6(Ipv6Addr::LOCALHOST)),
                 );
                 assert_eq!(route6.status, EndpointRouteStatus::Available);

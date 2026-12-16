@@ -129,7 +129,8 @@ async function readInspectorTabTextAlignment(page: Page) {
       range.selectNodeContents(tab);
       const text = range.getBoundingClientRect();
       const button = tab.getBoundingClientRect();
-      const content = tab.firstElementChild?.getBoundingClientRect();
+      const label = tab.firstElementChild;
+      const content = label?.getBoundingClientRect();
       const style = getComputedStyle(tab);
       return {
         label: tab.textContent?.trim() ?? '',
@@ -140,6 +141,10 @@ async function readInspectorTabTextAlignment(page: Page) {
         contentRect: content
           ? { x: content.x, y: content.y, width: content.width, height: content.height }
           : null,
+        labelClientWidth: label instanceof HTMLElement ? label.clientWidth : 0,
+        labelScrollWidth: label instanceof HTMLElement ? label.scrollWidth : 0,
+        paddingInlineStart: style.paddingInlineStart,
+        paddingInlineEnd: style.paddingInlineEnd,
         font: `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`,
       };
     }),
@@ -567,6 +572,20 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
           Math.abs(alignment.yOffset),
           `${state} tab text vertical-center offset ${alignment.yOffset}`,
         ).toBeLessThanOrEqual(1.5);
+        expect(
+          alignment.paddingInlineStart,
+          `${state} ${alignment.label} connected-tab start padding`,
+        ).toBe('6px');
+        expect(
+          alignment.paddingInlineEnd,
+          `${state} ${alignment.label} connected-tab end padding`,
+        ).toBe('6px');
+        expect(
+          alignment.labelScrollWidth,
+          `${state} ${alignment.label} label text does not clip`,
+        ).toBeLessThanOrEqual(alignment.labelClientWidth);
+        expect(alignment.contentRect).not.toBeNull();
+        expect(alignment.textRect.width).toBeLessThanOrEqual(alignment.contentRect?.width ?? 0);
       }
     };
     await expect(

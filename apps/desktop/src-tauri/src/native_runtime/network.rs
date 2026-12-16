@@ -8,7 +8,7 @@ use crate::commands::{
 use sky_native_adapters::network::ProbeOutcomeKind;
 use sky_native_adapters::network::{
     self, AdapterSnapshot, CollectionStatus, EndpointRoute, EndpointRouteStatus, EndpointSnapshot,
-    EndpointStatus, InterfaceStatus, MAX_ENDPOINT_ROUTE_LOOKUPS_PER_CYCLE,
+    EndpointStatus, InterfaceStatus, MAX_ENDPOINT_ROUTE_LOOKUPS_PER_CYCLE, MAX_ENDPOINTS,
     MAX_PROBE_REQUESTS_PER_SESSION, MAX_PROBE_SAMPLES_PER_TARGET, MAX_PROBE_TIMEOUT_MS,
     NetworkAdapter, NetworkAddress, ProbeOutcome, ProbeRecord, Route, TcpConnection, TcpState,
 };
@@ -50,9 +50,10 @@ trait NetworkBackend: Send + Sync {
     fn route_to_destination(
         &self,
         adapters: &AdapterSnapshot,
+        source: NetworkAddress,
         destination: NetworkAddress,
     ) -> EndpointRoute {
-        let _ = (adapters, destination);
+        let _ = (adapters, source, destination);
         EndpointRoute::unavailable("Route lookup is unavailable in this backend.")
     }
     fn route_to(&self, adapter: &NetworkAdapter, target: NetworkAddress) -> Result<Route, String>;
@@ -89,9 +90,10 @@ impl NetworkBackend for SystemNetworkBackend {
     fn route_to_destination(
         &self,
         adapters: &AdapterSnapshot,
+        source: NetworkAddress,
         destination: NetworkAddress,
     ) -> EndpointRoute {
-        network::route_to_destination(adapters, destination)
+        network::route_to_destination(adapters, source, destination)
     }
 
     fn route_to(&self, adapter: &NetworkAdapter, target: NetworkAddress) -> Result<Route, String> {
@@ -188,20 +190,31 @@ struct AdapterRouteSetIdentity {
     adapters: Vec<AdapterRouteIdentity>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct EndpointRouteCacheKey {
-    endpoint: TcpEndpointKey,
-    adapters: AdapterRouteSetIdentity,
-}
-
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct CachedEndpointRoute {
     observed_at: Instant,
+    captured_at_ms: u64,
     context: EndpointRoute,
+}
+
+#[derive(Default)]
+struct EndpointRouteCache {
+    adapter_identity: Option<AdapterRouteSetIdentity>,
+    entries: HashMap<TcpEndpointKey, CachedEndpointRoute>,
+    next_start_index: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct RouteQueryKey {
+    source: NetworkAddress,
+    destination: NetworkAddress,
 }
 
 #[derive(Clone, Debug)]
 struct EndpointRouteObservation {
     endpoint: TcpEndpointKey,
+    observed_at: Option<Instant>,
+    captured_at_ms: Option<u64>,
     context: EndpointRoute,
 }
 
@@ -607,55 +620,87 @@ impl ProbeRuntime {
 fn observe_endpoint_routes(
     endpoints: &EndpointSnapshot,
     adapters: &AdapterSnapshot,
-    cache: &mut HashMap<EndpointRouteCacheKey, CachedEndpointRoute>,
+    cache: &mut EndpointRouteCache,
     backend: &dyn NetworkBackend,
     now: Instant,
-) -> Vec<EndpointRouteObservation> {
-    observe_endpoint_routes_with(endpoints, adapters, cache, now, |destination| {
-        backend.route_to_destination(adapters, destination)
-    })
+    mut should_continue: impl FnMut() -> bool,
+) -> Option<Vec<EndpointRouteObservation>> {
+    observe_endpoint_routes_with(
+        endpoints,
+        adapters,
+        cache,
+        now,
+        |source, destination| {
+            let context = backend.route_to_destination(adapters, source, destination);
+            CachedEndpointRoute {
+                observed_at: backend.now(),
+                captured_at_ms: system_time_ms(backend.wall_now()),
+                context,
+            }
+        },
+        &mut should_continue,
+    )
 }
 
 fn observe_endpoint_routes_with(
     endpoints: &EndpointSnapshot,
     adapters: &AdapterSnapshot,
-    cache: &mut HashMap<EndpointRouteCacheKey, CachedEndpointRoute>,
+    cache: &mut EndpointRouteCache,
     now: Instant,
-    mut lookup: impl FnMut(NetworkAddress) -> EndpointRoute,
-) -> Vec<EndpointRouteObservation> {
+    mut lookup: impl FnMut(NetworkAddress, NetworkAddress) -> CachedEndpointRoute,
+    mut should_continue: impl FnMut() -> bool,
+) -> Option<Vec<EndpointRouteObservation>> {
     if !matches!(
         endpoints.status,
         EndpointStatus::Observed | EndpointStatus::Partial
     ) {
-        cache.clear();
-        return Vec::new();
+        cache.entries.clear();
+        cache.next_start_index = 0;
+        cache.adapter_identity = Some(adapter_route_identity(adapters));
+        return Some(Vec::new());
     }
 
     let adapter_identity = adapter_route_identity(adapters);
-    let endpoint_keys = endpoints
-        .tcp
+    if cache.adapter_identity.as_ref() != Some(&adapter_identity) {
+        cache.entries.clear();
+        cache.next_start_index = 0;
+        cache.adapter_identity = Some(adapter_identity);
+    }
+
+    let connections = endpoints.tcp.iter().take(MAX_ENDPOINTS).collect::<Vec<_>>();
+    let endpoint_keys = connections
         .iter()
-        .map(TcpEndpointKey::from)
+        .map(|connection| TcpEndpointKey::from(*connection))
         .collect::<HashSet<_>>();
-    cache.retain(|key, cached| {
-        key.adapters == adapter_identity
-            && endpoint_keys.contains(&key.endpoint)
-            && now.saturating_duration_since(cached.observed_at) <= ENDPOINT_ROUTE_CACHE_TTL
-    });
+    cache
+        .entries
+        .retain(|endpoint, _| endpoint_keys.contains(endpoint));
 
-    let mut output = Vec::with_capacity(endpoints.tcp.len());
-    let mut by_destination = HashMap::<NetworkAddress, EndpointRoute>::new();
+    if connections.is_empty() {
+        cache.next_start_index = 0;
+        return Some(Vec::new());
+    }
+
+    let mut output = vec![None; connections.len()];
+    let mut by_destination = HashMap::<RouteQueryKey, CachedEndpointRoute>::new();
     let mut lookup_count = 0;
+    let start_index = cache.next_start_index % connections.len();
+    let mut last_queried = None;
 
-    for connection in &endpoints.tcp {
+    for offset in 0..connections.len() {
+        let index = (start_index + offset) % connections.len();
+        let connection = connections[index];
         let endpoint = TcpEndpointKey::from(connection);
         let Some(destination) = endpoint.remote_address.filter(|address| {
             endpoint.remote_port.is_some_and(|port| port != 0)
                 && !address.ip.is_unspecified()
                 && !address.ip.is_multicast()
+                && !matches!(address.ip, IpAddr::V4(ip) if ip.is_broadcast())
         }) else {
-            output.push(EndpointRouteObservation {
+            output[index] = Some(EndpointRouteObservation {
                 endpoint,
+                observed_at: None,
+                captured_at_ms: None,
                 context: route_context(
                     EndpointRouteStatus::NotApplicable,
                     "This TCP row has no usable remote destination.",
@@ -664,47 +709,77 @@ fn observe_endpoint_routes_with(
             continue;
         };
 
-        let key = EndpointRouteCacheKey {
-            endpoint: endpoint.clone(),
-            adapters: adapter_identity.clone(),
-        };
-        if let Some(cached) = cache.get(&key) {
-            output.push(EndpointRouteObservation {
+        let cached = cache.entries.get(&endpoint).cloned();
+        if let Some(cached) = cached.as_ref().filter(|cached| {
+            now.saturating_duration_since(cached.observed_at) <= ENDPOINT_ROUTE_CACHE_TTL
+        }) {
+            output[index] = Some(EndpointRouteObservation {
                 endpoint,
+                observed_at: Some(cached.observed_at),
+                captured_at_ms: Some(cached.captured_at_ms),
                 context: cached.context.clone(),
             });
             continue;
         }
 
-        let context = if let Some(context) = by_destination.get(&destination) {
-            context.clone()
+        let query = RouteQueryKey {
+            source: connection.local_address,
+            destination,
+        };
+        let route = if let Some(route) = by_destination.get(&query) {
+            route.clone()
         } else if lookup_count < MAX_ENDPOINT_ROUTE_LOOKUPS_PER_CYCLE {
-            lookup_count += 1;
-            let mut context = lookup(destination);
-            if let Some(reason) = context.reason.take() {
-                context.reason = Some(truncate_reason(reason, 256));
+            if !should_continue() {
+                return None;
             }
-            by_destination.insert(destination, context.clone());
-            context
+            lookup_count += 1;
+            last_queried = Some(index);
+            let mut route = lookup(query.source, query.destination);
+            if let Some(reason) = route.context.reason.take() {
+                route.context.reason = Some(truncate_reason(reason, 256));
+            }
+            by_destination.insert(query, route.clone());
+            route
         } else {
-            route_context(
-                EndpointRouteStatus::LookupLimit,
-                "Route lookup limit reached for this endpoint observation.",
-            )
+            if let Some(cached) = cached {
+                output[index] = Some(EndpointRouteObservation {
+                    endpoint,
+                    observed_at: Some(cached.observed_at),
+                    captured_at_ms: Some(cached.captured_at_ms),
+                    context: cached.context,
+                });
+                continue;
+            }
+            output[index] = Some(EndpointRouteObservation {
+                endpoint,
+                observed_at: None,
+                captured_at_ms: None,
+                context: route_context(
+                    EndpointRouteStatus::LookupLimit,
+                    "Route lookup limit reached for this endpoint observation; this row is deferred.",
+                ),
+            });
+            continue;
         };
 
-        if context.status != EndpointRouteStatus::LookupLimit {
-            cache.insert(
-                key,
-                CachedEndpointRoute {
-                    observed_at: now,
-                    context: context.clone(),
-                },
-            );
-        }
-        output.push(EndpointRouteObservation { endpoint, context });
+        cache.entries.insert(endpoint.clone(), route.clone());
+        output[index] = Some(EndpointRouteObservation {
+            endpoint,
+            observed_at: Some(route.observed_at),
+            captured_at_ms: Some(route.captured_at_ms),
+            context: route.context,
+        });
     }
-    output
+
+    cache.next_start_index = last_queried
+        .map(|index| (index + 1) % connections.len())
+        .unwrap_or_else(|| (start_index + 1) % connections.len());
+    Some(
+        output
+            .into_iter()
+            .map(|observation| observation.expect("each endpoint receives a route observation"))
+            .collect(),
+    )
 }
 
 fn route_context(status: EndpointRouteStatus, reason: &str) -> EndpointRoute {
@@ -715,6 +790,17 @@ fn route_context(status: EndpointRouteStatus, reason: &str) -> EndpointRoute {
         source_address: None,
         gateway_address: None,
         reason: Some(reason.to_owned()),
+    }
+}
+
+fn invalidate_endpoint_routes(routes: &mut [EndpointRouteObservation]) {
+    for route in routes {
+        route.observed_at = None;
+        route.captured_at_ms = None;
+        route.context = route_context(
+            EndpointRouteStatus::Invalidated,
+            "Route prediction was invalidated after the adapter or default route changed.",
+        );
     }
 }
 
@@ -756,7 +842,7 @@ fn adapter_route_identity(adapters: &AdapterSnapshot) -> AdapterRouteSetIdentity
 fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>) {
     let mut next_adapter = backend.now();
     let mut next_endpoint = backend.now();
-    let mut endpoint_route_cache = HashMap::new();
+    let mut endpoint_route_cache = EndpointRouteCache::default();
     let mut previous_tick = backend.now();
     let mut previous_wall = backend.wall_now();
     let mut previous_awake = match backend.awake_time_100ns() {
@@ -826,6 +912,9 @@ fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>
                 if state.canceled {
                     continue;
                 }
+                if adapter_route_identity(&state.adapters) != adapter_route_identity(&adapters) {
+                    invalidate_endpoint_routes(&mut state.endpoint_routes);
+                }
                 if adapter_identity_changed(&state.adapters, &adapters) {
                     state.probes[0].stop_with_reason(
                         "The selected adapter identity changed. Start a new probe series after reviewing the current route.",
@@ -854,15 +943,27 @@ fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>
                 .map(|state| state.adapters.clone())
                 .unwrap_or_else(|_| empty_adapters());
             let endpoints = backend.collect_endpoints();
-            let endpoint_routes = observe_endpoint_routes(
+            if !worker_session_active(&shared, backend.now()) {
+                continue;
+            }
+            let Some(endpoint_routes) = observe_endpoint_routes(
                 &endpoints,
                 &adapters,
                 &mut endpoint_route_cache,
                 backend.as_ref(),
                 backend.now(),
-            );
+                || worker_session_active(&shared, backend.now()),
+            ) else {
+                continue;
+            };
+            if !worker_session_active(&shared, backend.now()) {
+                continue;
+            }
             if let Ok(mut state) = shared.state.lock() {
-                if state.canceled {
+                if state.canceled
+                    || backend.now().saturating_duration_since(state.heartbeat_at)
+                        > HEARTBEAT_TIMEOUT
+                {
                     continue;
                 }
                 if process_identity_changed(&state.endpoints, &endpoints) {
@@ -903,6 +1004,28 @@ fn inspector_worker(shared: Arc<SharedSession>, backend: Arc<dyn NetworkBackend>
             return;
         }
     }
+}
+
+fn worker_session_active(shared: &SharedSession, now: Instant) -> bool {
+    let Ok(mut state) = shared.state.lock() else {
+        return false;
+    };
+    if state.canceled || state.finished {
+        return false;
+    }
+    if now.saturating_duration_since(state.heartbeat_at) > HEARTBEAT_TIMEOUT {
+        state.canceled = true;
+        state.status = NetworkCollectionStatus::Stopped;
+        state.terminal_reason =
+            Some("Network inspection expired after its heartbeat timed out.".into());
+        state.probes[0].clear(NetworkProbeState::Stopped);
+        state.probes[1].clear(NetworkProbeState::Stopped);
+        state.finished = true;
+        state.sequence = state.sequence.saturating_add(1);
+        shared.wake.notify_all();
+        return false;
+    }
+    true
 }
 
 fn apply_action(shared: &SharedSession, queued: QueuedProbeAction, now: Instant) -> bool {
@@ -2536,7 +2659,10 @@ mod tests {
                 name: name.into(),
                 status: InterfaceStatus::Up,
                 link_speed_bps: Some(1_000_000),
-                addresses: Vec::new(),
+                addresses: vec![sky_native_adapters::network::AdapterAddress {
+                    address: NetworkAddress::new("127.0.0.1".parse().unwrap()),
+                    prefix_length: 8,
+                }],
                 gateways: Vec::new(),
                 default_gateways: Vec::new(),
             }],
@@ -2545,14 +2671,22 @@ mod tests {
         }
     }
 
-    fn available_endpoint_route(destination: NetworkAddress) -> EndpointRoute {
-        EndpointRoute {
-            status: EndpointRouteStatus::Available,
-            interface_name: Some("Owned test adapter".into()),
-            interface_index: Some(2),
-            source_address: Some(NetworkAddress::new("127.0.0.1".parse().unwrap())),
-            gateway_address: None,
-            reason: Some(format!("test route for {}", destination.display())),
+    fn available_endpoint_route(
+        source: NetworkAddress,
+        observed_at: Instant,
+        captured_at_ms: u64,
+    ) -> CachedEndpointRoute {
+        CachedEndpointRoute {
+            observed_at,
+            captured_at_ms,
+            context: EndpointRoute {
+                status: EndpointRouteStatus::Available,
+                interface_name: Some("Owned test adapter".into()),
+                interface_index: Some(2),
+                source_address: Some(source),
+                gateway_address: None,
+                reason: None,
+            },
         }
     }
 
@@ -2561,15 +2695,22 @@ mod tests {
         let started = Instant::now();
         let adapters = route_test_adapters("Owned adapter");
         let mut endpoints = route_test_endpoints(3);
-        let mut cache = HashMap::new();
+        let mut cache = EndpointRouteCache::default();
         let calls = AtomicU64::new(0);
-        let mut lookup = |destination| {
+        let mut lookup = |source, _destination| {
             calls.fetch_add(1, Ordering::SeqCst);
-            available_endpoint_route(destination)
+            available_endpoint_route(source, started, 40_000)
         };
 
-        let first =
-            observe_endpoint_routes_with(&endpoints, &adapters, &mut cache, started, &mut lookup);
+        let first = observe_endpoint_routes_with(
+            &endpoints,
+            &adapters,
+            &mut cache,
+            started,
+            &mut lookup,
+            || true,
+        )
+        .expect("complete route observation");
         assert_eq!(calls.load(Ordering::SeqCst), 3);
         assert!(
             first
@@ -2583,6 +2724,7 @@ mod tests {
             &mut cache,
             started + Duration::from_secs(1),
             &mut lookup,
+            || true,
         );
         assert_eq!(
             calls.load(Ordering::SeqCst),
@@ -2597,6 +2739,7 @@ mod tests {
             &mut cache,
             started + Duration::from_secs(2),
             &mut lookup,
+            || true,
         );
         assert_eq!(
             calls.load(Ordering::SeqCst),
@@ -2611,6 +2754,7 @@ mod tests {
             &mut cache,
             started + Duration::from_secs(3),
             &mut lookup,
+            || true,
         );
         assert_eq!(
             calls.load(Ordering::SeqCst),
@@ -2627,6 +2771,7 @@ mod tests {
             &mut cache,
             started + Duration::from_secs(4),
             &mut lookup,
+            || true,
         );
         assert_eq!(
             calls.load(Ordering::SeqCst),
@@ -2640,6 +2785,7 @@ mod tests {
             &mut cache,
             started + Duration::from_secs(10),
             &mut lookup,
+            || true,
         );
         assert_eq!(
             calls.load(Ordering::SeqCst),
@@ -2653,18 +2799,24 @@ mod tests {
         let started = Instant::now();
         let adapters = route_test_adapters("Owned adapter");
         let endpoints = route_test_endpoints(MAX_ENDPOINT_ROUTE_LOOKUPS_PER_CYCLE + 8);
-        let mut cache = HashMap::new();
+        let mut cache = EndpointRouteCache::default();
         let mut destinations = HashSet::new();
         let output = observe_endpoint_routes_with(
             &endpoints,
             &adapters,
             &mut cache,
             started,
-            |destination| {
+            |_, destination| {
                 destinations.insert(destination);
-                available_endpoint_route(destination)
+                available_endpoint_route(
+                    NetworkAddress::new("127.0.0.1".parse().unwrap()),
+                    started,
+                    40_000,
+                )
             },
-        );
+            || true,
+        )
+        .expect("complete bounded route observation");
         assert_eq!(output.len(), endpoints.tcp.len());
         assert_eq!(destinations.len(), MAX_ENDPOINT_ROUTE_LOOKUPS_PER_CYCLE);
         assert_eq!(
@@ -2677,23 +2829,134 @@ mod tests {
 
         let mut shared_destination = route_test_endpoints(2);
         shared_destination.tcp[1].remote_address = shared_destination.tcp[0].remote_address;
-        let mut shared_cache = HashMap::new();
+        let mut shared_cache = EndpointRouteCache::default();
         let shared_calls = AtomicU64::new(0);
         let _shared = observe_endpoint_routes_with(
             &shared_destination,
             &adapters,
             &mut shared_cache,
             started,
-            |_| {
+            |source, _| {
                 shared_calls.fetch_add(1, Ordering::SeqCst);
-                available_endpoint_route(NetworkAddress::new("198.51.100.1".parse().unwrap()))
+                available_endpoint_route(source, started, 40_000)
             },
-        );
+            || true,
+        )
+        .expect("complete shared-destination route observation");
         assert_eq!(
             shared_calls.load(Ordering::SeqCst),
             1,
             "one route is resolved per unique remote destination"
         );
+    }
+
+    #[test]
+    fn endpoint_route_lookup_rotates_fairly_across_the_128_row_bound() {
+        let started = Instant::now();
+        let adapters = route_test_adapters("Owned adapter");
+        let endpoints = route_test_endpoints(MAX_ENDPOINTS);
+        let mut cache = EndpointRouteCache::default();
+        let calls = AtomicU64::new(0);
+        let mut queried_destinations = HashSet::new();
+        let expected_cached = [32, 64, 96, 128, 128];
+        let expected_stale = [0, 0, 0, 32, 32];
+        let expected_deferred = [96, 64, 32, 0, 0];
+
+        for cycle in 0..5 {
+            let now = started + Duration::from_secs(cycle * 2);
+            let output = observe_endpoint_routes_with(
+                &endpoints,
+                &adapters,
+                &mut cache,
+                now,
+                |source, destination| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    queried_destinations.insert(destination);
+                    available_endpoint_route(source, now, cycle * 2_000)
+                },
+                || true,
+            )
+            .expect("complete fair route observation");
+            let cached = output
+                .iter()
+                .filter(|route| route.captured_at_ms.is_some())
+                .count();
+            let stale = output
+                .iter()
+                .filter(|route| {
+                    route.observed_at.is_some_and(|observed| {
+                        now.saturating_duration_since(observed) > ENDPOINT_ROUTE_CACHE_TTL
+                    })
+                })
+                .count();
+            let deferred = output
+                .iter()
+                .filter(|route| route.context.status == EndpointRouteStatus::LookupLimit)
+                .count();
+            assert_eq!(
+                cached, expected_cached[cycle as usize],
+                "route lookups advance across the bounded row set"
+            );
+            assert_eq!(
+                stale, expected_stale[cycle as usize],
+                "expired route observations retain their original age for stale projection"
+            );
+            assert_eq!(
+                deferred, expected_deferred[cycle as usize],
+                "uncached rows remain explicitly deferred until their rotating turn"
+            );
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            5 * MAX_ENDPOINT_ROUTE_LOOKUPS_PER_CYCLE as u64
+        );
+        assert_eq!(queried_destinations.len(), MAX_ENDPOINTS);
+    }
+
+    #[test]
+    fn canceled_route_batch_stops_before_the_next_native_lookup() {
+        let started = Instant::now();
+        let adapters = route_test_adapters("Owned adapter");
+        let endpoints = route_test_endpoints(MAX_ENDPOINT_ROUTE_LOOKUPS_PER_CYCLE);
+        let mut cache = EndpointRouteCache::default();
+        let calls = AtomicU64::new(0);
+        let output = observe_endpoint_routes_with(
+            &endpoints,
+            &adapters,
+            &mut cache,
+            started,
+            |source, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                available_endpoint_route(source, started, 40_000)
+            },
+            || calls.load(Ordering::SeqCst) < 3,
+        );
+        assert!(output.is_none(), "canceled route batch is not publishable");
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn adapter_change_marks_displayed_route_predictions_invalidated() {
+        let started = Instant::now();
+        let adapters = route_test_adapters("Owned adapter");
+        let endpoints = route_test_endpoints(1);
+        let mut cache = EndpointRouteCache::default();
+        let mut routes = observe_endpoint_routes_with(
+            &endpoints,
+            &adapters,
+            &mut cache,
+            started,
+            |source, _| available_endpoint_route(source, started, 40_000),
+            || true,
+        )
+        .expect("complete route observation");
+        assert_eq!(routes[0].context.status, EndpointRouteStatus::Available);
+        assert!(routes[0].captured_at_ms.is_some());
+
+        invalidate_endpoint_routes(&mut routes);
+        assert_eq!(routes[0].context.status, EndpointRouteStatus::Invalidated);
+        assert_eq!(routes[0].captured_at_ms, None);
+        assert_eq!(routes[0].observed_at, None);
     }
 
     #[test]
@@ -2725,6 +2988,8 @@ mod tests {
             },
             endpoint_routes: vec![EndpointRouteObservation {
                 endpoint: TcpEndpointKey::from(&endpoint),
+                observed_at: Some(start - Duration::from_secs(1)),
+                captured_at_ms: Some(39_000),
                 context: EndpointRoute {
                     status: EndpointRouteStatus::Available,
                     interface_name: Some("Wi-Fi".into()),
@@ -2808,6 +3073,29 @@ mod tests {
         assert_eq!(
             projected.tcp_connections[0].remote_address.as_deref(),
             Some("198.51.100.42")
+        );
+        assert_eq!(
+            projected.tcp_connections[0].route_context.captured_at_ms,
+            Some(39_000)
+        );
+        assert_eq!(
+            projected.tcp_connections[0].route_context.age_ms,
+            Some(2_250)
+        );
+        let stale_projection = project_snapshot(
+            &state,
+            "0123456789abcdef0123456789abcdef",
+            4,
+            start,
+            start + Duration::from_secs(6),
+        );
+        assert_eq!(
+            stale_projection.tcp_connections[0].route_context.status,
+            crate::commands::NetworkRouteStatus::Stale
+        );
+        assert_eq!(
+            stale_projection.tcp_connections[0].route_context.age_ms,
+            Some(7_000)
         );
         assert_eq!(
             projected.tcp_connections[0].route_context.status,

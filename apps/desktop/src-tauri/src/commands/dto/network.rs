@@ -46,7 +46,9 @@ pub enum NetworkRouteStatus {
     NotObserved,
     NotApplicable,
     LookupLimit,
+    Invalidated,
     Available,
+    Stale,
     NoRoute,
     PermissionDenied,
     Unavailable,
@@ -304,6 +306,8 @@ pub struct NetworkRouteContextDto {
     pub interface_index: Option<u32>,
     pub source_address: Option<String>,
     pub gateway_address: Option<String>,
+    pub captured_at_ms: Option<u64>,
+    pub age_ms: Option<u64>,
     pub reason: Option<String>,
 }
 

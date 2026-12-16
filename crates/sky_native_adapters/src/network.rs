@@ -229,6 +229,7 @@ pub struct Route {
 pub enum EndpointRouteStatus {
     NotApplicable,
     LookupLimit,
+    Invalidated,
     Available,
     NoRoute,
     PermissionDenied,
@@ -527,6 +528,7 @@ pub fn collect_sky_endpoints() -> EndpointSnapshot {
 #[cfg(not(windows))]
 pub fn route_to_destination(
     _adapters: &AdapterSnapshot,
+    _source: NetworkAddress,
     _destination: NetworkAddress,
 ) -> EndpointRoute {
     EndpointRoute::unavailable("Route lookup is available only on Windows.")

@@ -1,4 +1,4 @@
-use super::TcpEndpointKey;
+use super::{EndpointRouteObservation, TcpEndpointKey};
 use super::{ProbeRuntime, SessionState};
 use crate::commands::{
     NetworkAdapterDto, NetworkAddressDto, NetworkCollectionStatus, NetworkEndpointStatus,
@@ -7,8 +7,8 @@ use crate::commands::{
     NetworkTcpDto, NetworkUdpDto,
 };
 use sky_native_adapters::network::{
-    self, CollectionStatus, EndpointRoute, EndpointRouteStatus, EndpointStatus, NetworkAdapter,
-    NetworkAddress, ProbeOutcomeKind,
+    self, CollectionStatus, EndpointRouteStatus, EndpointStatus, NetworkAdapter, NetworkAddress,
+    ProbeOutcomeKind,
 };
 use std::time::Instant;
 
@@ -85,8 +85,7 @@ pub(super) fn project_snapshot(
                 let route = state
                     .endpoint_routes
                     .iter()
-                    .find(|observed| observed.endpoint == endpoint)
-                    .map(|observed| &observed.context);
+                    .find(|observed| observed.endpoint == endpoint);
                 NetworkTcpDto {
                     process_pid: connection.process.pid,
                     local_address: connection.local_address.display(),
@@ -94,7 +93,7 @@ pub(super) fn project_snapshot(
                     remote_address: connection.remote_address.map(NetworkAddress::display),
                     remote_port: connection.remote_port,
                     state: format!("{:?}", connection.state),
-                    route_context: project_endpoint_route(route),
+                    route_context: project_endpoint_route(route, now),
                 }
             })
             .collect(),
@@ -113,7 +112,10 @@ pub(super) fn project_snapshot(
     }
 }
 
-fn project_endpoint_route(route: Option<&EndpointRoute>) -> NetworkRouteContextDto {
+fn project_endpoint_route(
+    route: Option<&EndpointRouteObservation>,
+    now: Instant,
+) -> NetworkRouteContextDto {
     let Some(route) = route else {
         return NetworkRouteContextDto {
             status: NetworkRouteStatus::NotObserved,
@@ -121,24 +123,38 @@ fn project_endpoint_route(route: Option<&EndpointRoute>) -> NetworkRouteContextD
             interface_index: None,
             source_address: None,
             gateway_address: None,
+            captured_at_ms: None,
+            age_ms: None,
             reason: Some("Route context has not been observed yet.".into()),
         };
     };
-    NetworkRouteContextDto {
-        status: match route.status {
+    let age = route
+        .observed_at
+        .map(|observed| now.saturating_duration_since(observed));
+    let status = if age.is_some_and(|age| age > super::ENDPOINT_ROUTE_CACHE_TTL) {
+        NetworkRouteStatus::Stale
+    } else {
+        match route.context.status {
             EndpointRouteStatus::NotApplicable => NetworkRouteStatus::NotApplicable,
             EndpointRouteStatus::LookupLimit => NetworkRouteStatus::LookupLimit,
+            EndpointRouteStatus::Invalidated => NetworkRouteStatus::Invalidated,
             EndpointRouteStatus::Available => NetworkRouteStatus::Available,
             EndpointRouteStatus::NoRoute => NetworkRouteStatus::NoRoute,
             EndpointRouteStatus::PermissionDenied => NetworkRouteStatus::PermissionDenied,
             EndpointRouteStatus::Unavailable => NetworkRouteStatus::Unavailable,
             EndpointRouteStatus::Error => NetworkRouteStatus::Error,
-        },
-        interface_name: route.interface_name.clone(),
-        interface_index: route.interface_index,
-        source_address: route.source_address.map(NetworkAddress::display),
-        gateway_address: route.gateway_address.map(NetworkAddress::display),
+        }
+    };
+    NetworkRouteContextDto {
+        status,
+        interface_name: route.context.interface_name.clone(),
+        interface_index: route.context.interface_index,
+        source_address: route.context.source_address.map(NetworkAddress::display),
+        gateway_address: route.context.gateway_address.map(NetworkAddress::display),
+        captured_at_ms: route.captured_at_ms,
+        age_ms: age.map(duration_ms),
         reason: route
+            .context
             .reason
             .as_ref()
             .map(|reason| super::truncate_reason(reason.clone(), 256)),

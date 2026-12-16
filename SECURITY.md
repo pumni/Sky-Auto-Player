@@ -57,28 +57,30 @@ requests process-memory, thread, or termination rights. The native acceptance fi
 termination-capable handle is test-only and can target only the project's identity-verified
 ReceiveOnly sink.
 
-The optional Network Inspector starts only on explicit user request. Its Windows adapter reads
-local adapter configuration, TCP owner rows, and UDP local binds; process attribution uses only
-`PROCESS_QUERY_LIMITED_INFORMATION` to check the Sky executable basename and process incarnation.
-Windows-selected default-route gateways are shown separately from configured adapter gateways.
-ICMP Echo is sent only for a user-selected active default-route gateway or a user-entered literal
-unicast address after explicit authorization. Each echo has a 1 s timeout and carries no user
-payload. The observer does not read game memory, capture packet payloads, decode the game
-protocol, use ETW in the product, or request elevation. Its read-only route context uses
-`GetBestRoute2` to predict the operating-system route for an observed remote TCP destination; it
-does not confirm the path used by an existing connection. The Windows adapter imports are source-scoped to
+The optional Network Inspector starts only on explicit user request and is a standard-user local
+observer. Its supported scope is observed Sky TCP peers, UDP local binds, OS route context, and
+separately authorized local/reference ICMP diagnostics. It cannot identify a Sky room server or
+observe remote UDP peers, per-peer activity, or Sky transport RTT/loss/jitter. Process attribution
+uses only `PROCESS_QUERY_LIMITED_INFORMATION` to check the Sky executable basename and process
+incarnation; it does not authenticate the publisher. Windows-selected default-route gateways are
+read from the local route table and shown separately from configured adapter gateways. ICMP Echo
+is sent only for a user-selected active default-route gateway or a user-entered literal unicast
+address after explicit authorization. Each echo has a 1 s timeout and carries no user payload.
+The observer does not read game memory, capture packet payloads, decode the game protocol, use ETW
+or TCP EStats, or request elevation. Its read-only route context uses `GetBestRoute2` with the
+observed local TCP source address and its validated adapter LUID/index; this predicts the current
+operating-system route and does not confirm the path used by an existing connection. Default
+gateways come from the bounded `GetIpForwardTable2` result, released with `FreeMibTable`. The
+Windows adapter imports are source-scoped to
 `crates/sky_native_adapters/src/network/windows.rs`,
 `crates/sky_native_adapters/src/network/windows/routes.rs`, and
 `crates/sky_native_adapters/src/network/windows/icmp.rs`; each has a separate exact API-symbol
 set for local adapter/owner-table discovery, route query, and ICMP observation. Route mutation,
-ETW control and arbitrary socket APIs remain outside the product allowlist. A separate exact
-allowlist applies only to the ignored test harness at
-`crates/sky_native_adapters/src/network/windows/etw_qualification.rs`; it requires an additional
-local authorization token, uses a unique real-time test logger and owned loopback peers, and is not
-linked into production builds. Its narrow system trace must discard non-owned PID/tuple events and
-retain aggregate counters only. It does not authorize production ETW, application elevation,
-services, helpers, drivers, or network changes. The security audit rejects other symbols in these
-modules and all such effects elsewhere. Network inspection stops and joins before
+ETW, EStats and arbitrary socket APIs remain outside the product allowlist. There is no test-only
+tracing permission or tracing feature in the candidate. Sanitized feasibility evidence is recorded
+in the [implementation plan](docs/playback-guide-network-inspector-plan.md) and preserved at its
+immutable reviewed Git revision. The security audit rejects other symbols in these modules and all
+such effects elsewhere. Network inspection stops and joins before
 playback or update handoff, cannot start during physical playback or update installation, and
 remains reusable after temporary playback drains. Permanent application shutdown closes the
 service.

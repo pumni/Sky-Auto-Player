@@ -75,8 +75,9 @@ and side border, transparent when unselected and matching the Inspector frame wh
 10 px inset hover surface (4 px vertical, 3 px horizontal), without drawing a connected frame
 or changing selection or hit geometry. Connected labels use the same semibold weight in both
 states; frame and foreground express selection without changing intrinsic label width.
-Connected tabs use equal flexible widths and allow labels to shrink within their targets so the
-header fits the desktop Chromium fallback viewport.
+Connected tabs use equal flexible widths and allow labels to shrink within their targets. Inspector
+labels use a scoped 6 px horizontal inset so the actual text fits the 640×448 Chromium fallback
+viewport while preserving the shared connected-tab styling in other consumers.
 
 The Network tab lazily mounts one vertical scroll viewport. One application-owned
 `NetworkInspectorSession` controller owns its stable external-store snapshot and native session
@@ -92,13 +93,16 @@ session after ten seconds without a heartbeat. Sky may remain foreground during 
 and endpoint observation, and manual gameplay is allowed after the owner's scope authorization.
 Auto Player physical playback still blocks inspection start; playback start retires and joins an
 inspector session before the playback service starts. Concurrent monitoring and physical playback
-remain unqualified pending a separate performance gate. Rust owns
-collection, validation, statistics, action admission and native lifecycle. The UI presents
-independent adapter and endpoint freshness, and local TCP connections and UDP binds. Probe actions
+remain unqualified; inspection stays excluded during physical dispatch. Rust owns collection,
+validation, statistics, action admission and native lifecycle. The UI presents independent adapter,
+endpoint, and per-route capture time and age. It shows a few TCP peers first and keeps the remaining
+rows expandable; local TCP and UDP binds remain details. Probe actions
 require explicit target selection and exact-target authorization. Consent is revoked when the target,
 adapter, selected gateway or observed adapter/route identity changes, with queued/running external
-probes stopped after any pending start. The standard UI says remote UDP peers and game transport
-RTT/loss/jitter are unavailable.
+probes stopped after any pending start. The standard-user product scope is observed TCP peers,
+local UDP binds, OS route predictions and separately authorized local/reference ICMP. It does not
+show remote UDP peers, Sky room-server identity, per-peer activity, or game transport RTT/loss/jitter.
+After stop, route capture time and age freeze with the rest of the historical snapshot.
 The worker compares monotonic elapsed time with Windows awake-time to discard a session after
 suspend/resume, so suspended intervals cannot become network loss samples.
 
