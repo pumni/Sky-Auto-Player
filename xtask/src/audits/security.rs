@@ -189,6 +189,9 @@ const APPROVED_NETWORK_ICMP_WINDOWS_SYMBOLS: &[&str] = &[
 ];
 const APPROVED_NETWORK_ETW_TEST_WINDOWS_SYMBOLS: &[&str] = &[
     "core::GUID",
+    "Win32::Foundation::CloseHandle",
+    "Win32::Foundation::ERROR_ACCESS_DENIED",
+    "Win32::Foundation::ERROR_CTX_CLOSE_PENDING",
     "Win32::Foundation::ERROR_SUCCESS",
     "Win32::Foundation::FILETIME",
     "Win32::Foundation::GetLastError",
@@ -222,9 +225,14 @@ const APPROVED_NETWORK_ETW_TEST_WINDOWS_SYMBOLS: &[&str] = &[
     "Win32::System::Diagnostics::Etw::TRACE_LEVEL_VERBOSE",
     "Win32::System::Diagnostics::Etw::UdpIpGuid",
     "Win32::System::Diagnostics::Etw::WNODE_FLAG_TRACED_GUID",
+    "Win32::Security::GetTokenInformation",
+    "Win32::Security::TOKEN_ELEVATION",
+    "Win32::Security::TOKEN_QUERY",
+    "Win32::Security::TokenElevation",
     "Win32::System::Threading::GetCurrentProcess",
     "Win32::System::Threading::GetProcessHandleCount",
     "Win32::System::Threading::GetProcessTimes",
+    "Win32::System::Threading::OpenProcessToken",
 ];
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Finding {
@@ -670,7 +678,7 @@ mod tests {
 
     #[test]
     fn security_scopes_system_network_etw_to_the_exact_ignored_test() {
-        let source = "use windows_sys::core::GUID;\nuse windows_sys::Win32::Foundation::{ERROR_SUCCESS, FILETIME, GetLastError};\nuse windows_sys::Win32::System::Diagnostics::Etw::{CloseTrace, ControlTraceW, CONTROLTRACE_HANDLE, EnableTraceEx2, EVENT_CONTROL_CODE_DISABLE_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_HEADER_FLAG_CLASSIC_HEADER, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0, EVENT_TRACE_LOGFILEW_1, EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EVENT_TRACE_SYSTEM_LOGGER_MODE, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, PROPERTY_DATA_DESCRIPTOR, ProcessTrace, SYSTEM_IO_KW_NETWORK, StartTraceW, SystemIoProviderGuid, TdhGetProperty, TdhGetPropertySize, TRACE_LEVEL_VERBOSE, UdpIpGuid, WNODE_FLAG_TRACED_GUID};\nuse windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount, GetProcessTimes};\n";
+        let source = "use windows_sys::core::GUID;\nuse windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_CTX_CLOSE_PENDING, ERROR_SUCCESS, FILETIME, GetLastError};\nuse windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};\nuse windows_sys::Win32::System::Diagnostics::Etw::{CloseTrace, ControlTraceW, CONTROLTRACE_HANDLE, EnableTraceEx2, EVENT_CONTROL_CODE_DISABLE_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_HEADER_FLAG_CLASSIC_HEADER, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0, EVENT_TRACE_LOGFILEW_1, EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EVENT_TRACE_SYSTEM_LOGGER_MODE, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, PROPERTY_DATA_DESCRIPTOR, ProcessTrace, SYSTEM_IO_KW_NETWORK, StartTraceW, SystemIoProviderGuid, TdhGetProperty, TdhGetPropertySize, TRACE_LEVEL_VERBOSE, UdpIpGuid, WNODE_FLAG_TRACED_GUID};\nuse windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount, GetProcessTimes, OpenProcessToken};\n";
         assert!(
             scan_rust_text(Path::new(APPROVED_NETWORK_ETW_TEST_ADAPTER), source).is_empty(),
             "narrow ETW test fixture findings: {:?}",

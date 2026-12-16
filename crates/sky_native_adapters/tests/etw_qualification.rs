@@ -9,10 +9,17 @@ use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, FILETIME, GetLastError};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_CTX_CLOSE_PENDING, ERROR_SUCCESS, FILETIME,
+    GetLastError,
+};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+};
 use windows_sys::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_CONTROL_CODE_DISABLE_PROVIDER,
     EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_HEADER_FLAG_CLASSIC_HEADER, EVENT_RECORD,
@@ -24,7 +31,7 @@ use windows_sys::Win32::System::Diagnostics::Etw::{
     TdhGetPropertySize, UdpIpGuid, WNODE_FLAG_TRACED_GUID,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetProcessHandleCount, GetProcessTimes,
+    GetCurrentProcess, GetProcessHandleCount, GetProcessTimes, OpenProcessToken,
 };
 use windows_sys::core::GUID;
 
@@ -32,15 +39,31 @@ const AUTHORIZATION_ENV: &str = "SKY_ALLOW_SYSTEM_ETW_QUALIFICATION";
 const AUTHORIZATION_VALUE: &str = "I_AUTHORIZE_BOUNDED_TEST_TRACE";
 const MAX_TRACE_DURATION: Duration = Duration::from_secs(15);
 const MAX_EVENTS: u64 = 20_000;
+const CLEANUP_WAIT: Duration = Duration::from_secs(2);
 const MAX_PROPERTY_BYTES: u32 = 16;
 const TRACE_BUFFER_KB: u32 = 16;
 const TRACE_MIN_BUFFERS: u32 = 2;
 const TRACE_MAX_BUFFERS: u32 = 4;
 const DATAGRAM: [u8; 8] = *b"E1-owned";
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum IpFamily {
+    V4,
+    V6,
+}
+
+impl IpFamily {
+    fn label(self) -> &'static str {
+        match self {
+            Self::V4 => "IPv4",
+            Self::V6 => "IPv6",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct OwnedTuple {
-    family: &'static str,
+    family: IpFamily,
     local: SocketAddr,
     remote: SocketAddr,
 }
@@ -75,8 +98,12 @@ struct EventCounts {
     flows: Vec<FlowCounts>,
     callbacks: AtomicU64,
     foreign_pid_discarded: AtomicU64,
-    malformed_owned_events: AtomicU64,
-    unmatched_owned_pid_events: AtomicU64,
+    v4_schema_failures: AtomicU64,
+    v6_schema_failures: AtomicU64,
+    v4_malformed_events: AtomicU64,
+    v6_malformed_events: AtomicU64,
+    v4_unmatched_events: AtomicU64,
+    v6_unmatched_events: AtomicU64,
     over_budget: AtomicBool,
     event_versions: AtomicU64,
 }
@@ -90,21 +117,29 @@ impl EventCounts {
             flows,
             callbacks: AtomicU64::new(0),
             foreign_pid_discarded: AtomicU64::new(0),
-            malformed_owned_events: AtomicU64::new(0),
-            unmatched_owned_pid_events: AtomicU64::new(0),
+            v4_schema_failures: AtomicU64::new(0),
+            v6_schema_failures: AtomicU64::new(0),
+            v4_malformed_events: AtomicU64::new(0),
+            v6_malformed_events: AtomicU64::new(0),
+            v4_unmatched_events: AtomicU64::new(0),
+            v6_unmatched_events: AtomicU64::new(0),
             over_budget: AtomicBool::new(false),
             event_versions: AtomicU64::new(0),
         }
     }
 
-    fn accept(&self, event: *const EVENT_RECORD) {
+    fn accept(&self, context: &TraceContext, event: *const EVENT_RECORD) {
         let count = self.callbacks.fetch_add(1, Ordering::Relaxed) + 1;
         if count > MAX_EVENTS {
             self.over_budget.store(true, Ordering::Relaxed);
+            context.request_cancel(CancelReason::EventBudget);
+            return;
+        }
+        if context.elapsed() >= MAX_TRACE_DURATION {
+            context.request_cancel(CancelReason::DurationLimit);
             return;
         }
         if event.is_null() {
-            self.malformed_owned_events.fetch_add(1, Ordering::Relaxed);
             return;
         }
 
@@ -118,29 +153,38 @@ impl EventCounts {
             return;
         }
         let descriptor = record.EventHeader.EventDescriptor;
-        let direction = match descriptor.Id {
-            10 | 26 => Direction::Send,
-            11 | 27 => Direction::Receive,
-            _ => return,
-        };
-        if descriptor.Version >= 64 {
-            self.malformed_owned_events.fetch_add(1, Ordering::Relaxed);
+        let Some((family, _)) = opcode_family(descriptor.Opcode) else {
             return;
-        }
-        self.event_versions
-            .fetch_or(1_u64 << descriptor.Version, Ordering::Relaxed);
+        };
 
-        // Read only the documented PID first. Events from every other process
-        // are discarded before addresses, ports, or other fields are queried.
+        // The documented UDP payload PID identifies the owning process. Read it
+        // first, then discard foreign records before querying tuple properties.
         // SAFETY: event remains valid until this synchronous callback returns.
         let Some(pid) = (unsafe { property_u32(event, "PID") }) else {
-            self.malformed_owned_events.fetch_add(1, Ordering::Relaxed);
+            malformed_counter(self, family).fetch_add(1, Ordering::Relaxed);
             return;
         };
         if pid != self.owner_pid {
             self.foreign_pid_discarded.fetch_add(1, Ordering::Relaxed);
             return;
         }
+
+        let (family, direction) = match classify_udp_event(
+            pid,
+            self.owner_pid,
+            descriptor.Id,
+            descriptor.Opcode,
+            descriptor.Version,
+        ) {
+            EventClassification::ForeignProcess | EventClassification::Unrelated => return,
+            EventClassification::UnsupportedSchema(family) => {
+                schema_counter(self, family).fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            EventClassification::Supported { family, direction } => (family, direction),
+        };
+        self.event_versions
+            .fetch_or(1_u64 << descriptor.Version, Ordering::Relaxed);
 
         // SAFETY: each TDH lookup is bounded and reads only one metadata field.
         let (
@@ -151,15 +195,15 @@ impl EventCounts {
             Some(size),
         ) = (unsafe {
             (
-                property_ip(event, "saddr"),
-                property_ip(event, "daddr"),
-                property_u16(event, "sport"),
-                property_u16(event, "dport"),
+                property_ip(event, "saddr", family),
+                property_ip(event, "daddr", family),
+                property_port(event, "sport"),
+                property_port(event, "dport"),
                 property_u32(event, "size"),
             )
         })
         else {
-            self.malformed_owned_events.fetch_add(1, Ordering::Relaxed);
+            malformed_counter(self, family).fetch_add(1, Ordering::Relaxed);
             return;
         };
 
@@ -178,8 +222,7 @@ impl EventCounts {
             }
         });
         let Some(index) = index else {
-            self.unmatched_owned_pid_events
-                .fetch_add(1, Ordering::Relaxed);
+            unmatched_counter(self, family).fetch_add(1, Ordering::Relaxed);
             return;
         };
 
@@ -202,10 +245,162 @@ impl EventCounts {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Direction {
     Send,
     Receive,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EventClassification {
+    ForeignProcess,
+    Unrelated,
+    UnsupportedSchema(IpFamily),
+    Supported {
+        family: IpFamily,
+        direction: Direction,
+    },
+}
+
+fn opcode_family(opcode: u8) -> Option<(IpFamily, Direction)> {
+    match opcode {
+        10 => Some((IpFamily::V4, Direction::Send)),
+        11 => Some((IpFamily::V4, Direction::Receive)),
+        26 => Some((IpFamily::V6, Direction::Send)),
+        27 => Some((IpFamily::V6, Direction::Receive)),
+        _ => None,
+    }
+}
+
+fn classify_udp_event(
+    event_pid: u32,
+    owner_pid: u32,
+    id: u16,
+    opcode: u8,
+    version: u8,
+) -> EventClassification {
+    if event_pid != owner_pid {
+        return EventClassification::ForeignProcess;
+    }
+
+    let Some((family, direction)) = opcode_family(opcode) else {
+        return EventClassification::Unrelated;
+    };
+    let expected_version = match family {
+        IpFamily::V4 => 1,
+        IpFamily::V6 => 2,
+    };
+    if id != 0 || version != expected_version {
+        return EventClassification::UnsupportedSchema(family);
+    }
+    EventClassification::Supported { family, direction }
+}
+
+fn schema_counter(counts: &EventCounts, family: IpFamily) -> &AtomicU64 {
+    match family {
+        IpFamily::V4 => &counts.v4_schema_failures,
+        IpFamily::V6 => &counts.v6_schema_failures,
+    }
+}
+
+fn malformed_counter(counts: &EventCounts, family: IpFamily) -> &AtomicU64 {
+    match family {
+        IpFamily::V4 => &counts.v4_malformed_events,
+        IpFamily::V6 => &counts.v6_malformed_events,
+    }
+}
+
+fn unmatched_counter(counts: &EventCounts, family: IpFamily) -> &AtomicU64 {
+    match family {
+        IpFamily::V4 => &counts.v4_unmatched_events,
+        IpFamily::V6 => &counts.v6_unmatched_events,
+    }
+}
+
+fn close_trace_status_accepted(status: u32) -> bool {
+    matches!(status, ERROR_SUCCESS | ERROR_CTX_CLOSE_PENDING)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+enum CancelReason {
+    None = 0,
+    DurationLimit = 1,
+    EventBudget = 2,
+    FixtureDeadline = 3,
+}
+
+impl CancelReason {
+    fn from_raw(value: u8) -> Self {
+        match value {
+            1 => Self::DurationLimit,
+            2 => Self::EventBudget,
+            3 => Self::FixtureDeadline,
+            _ => Self::None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::DurationLimit => "duration_limit",
+            Self::EventBudget => "event_budget",
+            Self::FixtureDeadline => "fixture_deadline",
+        }
+    }
+}
+
+struct TraceContext {
+    counts: Arc<EventCounts>,
+    started_at: Instant,
+    cancel_reason: AtomicU8,
+}
+
+impl TraceContext {
+    fn new(counts: Arc<EventCounts>) -> Self {
+        Self {
+            counts,
+            started_at: Instant::now(),
+            cancel_reason: AtomicU8::new(CancelReason::None as u8),
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.started_at.elapsed()
+    }
+
+    fn deadline(&self) -> Instant {
+        self.started_at + MAX_TRACE_DURATION
+    }
+
+    fn request_cancel(&self, reason: CancelReason) {
+        if reason != CancelReason::None {
+            let _ = self.cancel_reason.compare_exchange(
+                CancelReason::None as u8,
+                reason as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+    }
+
+    fn reason(&self) -> CancelReason {
+        CancelReason::from_raw(self.cancel_reason.load(Ordering::Acquire))
+    }
+
+    fn check_limits(&self) -> CancelReason {
+        if self.elapsed() >= MAX_TRACE_DURATION {
+            self.request_cancel(CancelReason::DurationLimit);
+        } else if self.counts.callbacks.load(Ordering::Relaxed) > MAX_EVENTS {
+            self.counts.over_budget.store(true, Ordering::Relaxed);
+            self.request_cancel(CancelReason::EventBudget);
+        }
+        self.reason()
+    }
+
+    fn continue_buffer_processing(&self) -> bool {
+        self.check_limits() == CancelReason::None
+    }
 }
 
 unsafe fn property_bytes(event: *const EVENT_RECORD, name: &str) -> Option<Vec<u8>> {
@@ -243,45 +438,66 @@ unsafe fn property_u32(event: *const EVENT_RECORD, name: &str) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }
 
-unsafe fn property_u16(event: *const EVENT_RECORD, name: &str) -> Option<u16> {
-    // SAFETY: caller uses this only from the live ETW event callback.
-    let bytes = unsafe { property_bytes(event, name) }?;
-    Some(u16::from_le_bytes(bytes.try_into().ok()?))
+fn decode_mof_port(bytes: &[u8]) -> Option<u16> {
+    Some(u16::from_be_bytes(bytes.try_into().ok()?))
 }
 
-unsafe fn property_ip(event: *const EVENT_RECORD, name: &str) -> Option<IpAddr> {
+unsafe fn property_port(event: *const EVENT_RECORD, name: &str) -> Option<u16> {
     // SAFETY: caller uses this only from the live ETW event callback.
     let bytes = unsafe { property_bytes(event, name) }?;
-    match bytes.len() {
-        4 => Some(IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(bytes).ok()?))),
-        16 => Some(IpAddr::V6(Ipv6Addr::from(
+    decode_mof_port(&bytes)
+}
+
+fn decode_ip(family: IpFamily, bytes: &[u8]) -> Option<IpAddr> {
+    match (family, bytes.len()) {
+        (IpFamily::V4, 4) => Some(IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(bytes).ok()?))),
+        (IpFamily::V6, 16) => Some(IpAddr::V6(Ipv6Addr::from(
             <[u8; 16]>::try_from(bytes).ok()?,
         ))),
         _ => None,
     }
 }
 
+unsafe fn property_ip(event: *const EVENT_RECORD, name: &str, family: IpFamily) -> Option<IpAddr> {
+    // SAFETY: caller uses this only from the live ETW event callback.
+    let bytes = unsafe { property_bytes(event, name) }?;
+    decode_ip(family, &bytes)
+}
+
 unsafe extern "system" fn event_callback(event: *mut EVENT_RECORD) {
     if event.is_null() {
         return;
     }
-    // SAFETY: OpenTraceW's Context is retained from Arc::into_raw until after
-    // CloseTrace and ProcessTrace's consumer thread has joined.
-    let context = unsafe { (*event).UserContext.cast::<EventCounts>() };
+    // SAFETY: OpenTraceW's Context is retained until ProcessTrace returns.
+    let context = unsafe { (*event).UserContext.cast::<TraceContext>() };
     if context.is_null() {
         return;
     }
     // SAFETY: the callback context remains live through this synchronous call.
-    let counts = unsafe { &*context };
+    let trace_context = unsafe { &*context };
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        counts.accept(event.cast_const());
+        trace_context
+            .counts
+            .accept(trace_context, event.cast_const());
     }))
     .is_err()
     {
-        counts
-            .malformed_owned_events
-            .fetch_add(1, Ordering::Relaxed);
+        trace_context.request_cancel(CancelReason::FixtureDeadline);
     }
+}
+
+unsafe extern "system" fn buffer_callback(logfile: *mut EVENT_TRACE_LOGFILEW) -> u32 {
+    if logfile.is_null() {
+        return 0;
+    }
+    // SAFETY: ETW calls this with the live logfile passed to OpenTraceW.
+    let context = unsafe { (*logfile).Context.cast::<TraceContext>() };
+    if context.is_null() {
+        return 0;
+    }
+    // SAFETY: raw Arc context remains live until ProcessTrace returns.
+    let context = unsafe { &*context };
+    u32::from(context.continue_buffer_processing())
 }
 
 struct TraceProperties {
@@ -372,8 +588,14 @@ struct OwnedSession {
     enabled: bool,
 }
 
+#[derive(Clone, Copy)]
+struct EtwFailure {
+    phase: &'static str,
+    status: u32,
+}
+
 impl OwnedSession {
-    fn start() -> Result<Self, u32> {
+    fn start() -> Result<Self, EtwFailure> {
         let mut properties = TraceProperties::new();
         properties.initialize();
         let mut handle = CONTROLTRACE_HANDLE::default();
@@ -387,7 +609,10 @@ impl OwnedSession {
         };
         if status != ERROR_SUCCESS {
             // Do not inspect, attach to, query, or stop any pre-existing session.
-            return Err(status);
+            return Err(EtwFailure {
+                phase: "start_session",
+                status,
+            });
         }
         let mut session = Self {
             handle,
@@ -409,7 +634,10 @@ impl OwnedSession {
             )
         };
         if status != ERROR_SUCCESS {
-            return Err(status);
+            return Err(EtwFailure {
+                phase: "enable_network_provider",
+                status,
+            });
         }
         session.enabled = true;
         Ok(session)
@@ -485,10 +713,11 @@ impl Drop for OwnedSession {
 struct TraceRun {
     session: Option<OwnedSession>,
     consumer_handle: Option<PROCESSTRACE_HANDLE>,
-    consumer: Option<JoinHandle<u32>>,
+    consumer: Option<JoinHandle<()>>,
+    consumer_result: Option<Receiver<u32>>,
     consumer_status: Option<u32>,
-    raw_context: Option<*const EventCounts>,
-    counts: Arc<EventCounts>,
+    raw_context: Option<*const TraceContext>,
+    context: Arc<TraceContext>,
     started_at: Instant,
     consumer_ready: Arc<AtomicBool>,
 }
@@ -503,13 +732,14 @@ struct TraceSummary {
     log_buffers_lost: u32,
     realtime_buffers_lost: u32,
     buffers: u32,
+    context_released: bool,
 }
 
 impl TraceRun {
-    fn start(counts: Arc<EventCounts>) -> Result<Self, u32> {
+    fn start(context: Arc<TraceContext>) -> Result<Self, EtwFailure> {
         let started_at = Instant::now();
         let session = OwnedSession::start()?;
-        let raw_context = Arc::into_raw(counts.clone());
+        let raw_context = Arc::into_raw(context.clone());
         let mut logfile = EVENT_TRACE_LOGFILEW {
             LoggerName: session.properties.logger_name.as_ptr().cast_mut(),
             Context: raw_context.cast_mut().cast::<c_void>(),
@@ -519,9 +749,10 @@ impl TraceRun {
             Anonymous2: EVENT_TRACE_LOGFILEW_1 {
                 EventRecordCallback: Some(event_callback),
             },
+            BufferCallback: Some(buffer_callback),
             ..EVENT_TRACE_LOGFILEW::default()
         };
-        // SAFETY: logger name and callback context remain live through ProcessTrace join.
+        // SAFETY: logger name and callback context remain live through ProcessTrace completion.
         let handle = unsafe { OpenTraceW(&mut logfile) };
         if handle.Value == u64::MAX {
             // SAFETY: OpenTraceW failed before invoking callbacks; read its error immediately.
@@ -529,16 +760,21 @@ impl TraceRun {
             // SAFETY: no callback can use this Arc because OpenTraceW failed.
             unsafe { drop(Arc::from_raw(raw_context)) };
             drop(session);
-            return Err(error);
+            return Err(EtwFailure {
+                phase: "open_consumer",
+                status: error,
+            });
         }
         let consumer_ready = Arc::new(AtomicBool::new(false));
         let ready = consumer_ready.clone();
+        let (consumer_sender, consumer_result) = mpsc::channel();
         let consumer = match thread::Builder::new()
             .name("sky-e1-etw-consumer".into())
             .spawn(move || {
                 ready.store(true, Ordering::Release);
                 // SAFETY: valid handle from OpenTraceW; cleanup closes it after stopping the session.
-                unsafe { ProcessTrace(&handle, 1, ptr::null(), ptr::null()) }
+                let status = unsafe { ProcessTrace(&handle, 1, ptr::null(), ptr::null()) };
+                let _ = consumer_sender.send(status);
             }) {
             Ok(consumer) => consumer,
             Err(_) => {
@@ -547,36 +783,47 @@ impl TraceRun {
                 // SAFETY: the consumer never started and cannot call the callback.
                 unsafe { drop(Arc::from_raw(raw_context)) };
                 drop(session);
-                return Err(8);
+                return Err(EtwFailure {
+                    phase: "spawn_consumer",
+                    status: 8,
+                });
             }
         };
         Ok(Self {
             session: Some(session),
             consumer_handle: Some(handle),
             consumer: Some(consumer),
+            consumer_result: Some(consumer_result),
             consumer_status: None,
             raw_context: Some(raw_context),
-            counts,
+            context,
             started_at,
             consumer_ready,
         })
     }
 
     fn wait_for_consumer(&self) {
-        let deadline = (Instant::now() + Duration::from_secs(1))
-            .min(self.started_at + MAX_TRACE_DURATION - Duration::from_secs(2));
-        while !self.consumer_ready.load(Ordering::Acquire) && Instant::now() < deadline {
+        let deadline = (Instant::now() + Duration::from_secs(1)).min(self.context.deadline());
+        while !self.consumer_ready.load(Ordering::Acquire)
+            && Instant::now() < deadline
+            && self.context.check_limits() == CancelReason::None
+        {
             thread::sleep(Duration::from_millis(5));
         }
-        assert!(self.consumer_ready.load(Ordering::Acquire));
     }
 
     fn wait_for_owned_events(&self) {
-        let deadline = (Instant::now() + Duration::from_secs(3))
-            .min(self.started_at + MAX_TRACE_DURATION - Duration::from_secs(1));
-        while !self.counts.all_flows_observed() && Instant::now() < deadline {
+        let deadline = (Instant::now() + Duration::from_secs(3)).min(self.context.deadline());
+        while !self.context.counts.all_flows_observed()
+            && Instant::now() < deadline
+            && self.context.check_limits() == CancelReason::None
+        {
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    fn deadline(&self) -> Instant {
+        self.context.deadline()
     }
 
     fn finish(mut self) -> TraceSummary {
@@ -589,6 +836,7 @@ impl TraceRun {
         let (events_lost, log_buffers_lost, realtime_buffers_lost, buffers) = session.losses();
         let close_status = self.close_consumer();
         let process_trace_status = self.consumer_status;
+        let context_released = self.raw_context.is_none();
         self.session.take();
         TraceSummary {
             elapsed_ms: self.started_at.elapsed().as_millis(),
@@ -600,25 +848,48 @@ impl TraceRun {
             log_buffers_lost,
             realtime_buffers_lost,
             buffers,
+            context_released,
         }
     }
 
     fn close_consumer(&mut self) -> u32 {
-        let close_status = self
-            .consumer_handle
-            .take()
-            .map(|handle| {
-                // SAFETY: this is the consumer handle opened by this TraceRun only.
-                unsafe { CloseTrace(handle) }
-            })
-            .unwrap_or(ERROR_SUCCESS);
-        if let Some(consumer) = self.consumer.take() {
-            self.consumer_status = consumer.join().ok();
-            if let Some(raw_context) = self.raw_context.take() {
-                // SAFETY: the consumer joined, so no callback can use this Arc pointer.
-                unsafe { drop(Arc::from_raw(raw_context)) };
+        let mut close_status = ERROR_SUCCESS;
+        if let Some(handle) = self.consumer_handle.as_ref().copied() {
+            // SAFETY: this is the consumer handle opened by this TraceRun only.
+            close_status = unsafe { CloseTrace(handle) };
+            if close_trace_status_accepted(close_status) {
+                // ERROR_CTX_CLOSE_PENDING means queued buffers are draining.
+                self.consumer_handle = None;
+            } else if let Some(session) = self.session.as_mut() {
+                // Retry after stopping the owned logger; the operation is bounded.
+                let _ = session.disable();
+                let _ = session.stop();
+                thread::sleep(Duration::from_millis(25));
+                // SAFETY: retry this owned consumer handle after requesting owned-session stop.
+                let retry = unsafe { CloseTrace(handle) };
+                if close_trace_status_accepted(retry) {
+                    close_status = retry;
+                    self.consumer_handle = None;
+                }
             }
         }
+
+        if let Some(receiver) = self.consumer_result.take() {
+            match receiver.recv_timeout(CLEANUP_WAIT) {
+                Ok(status) => {
+                    self.consumer_status = Some(status);
+                    if let Some(raw_context) = self.raw_context.take() {
+                        // SAFETY: ProcessTrace returned before signaling; callbacks can no longer use context.
+                        unsafe { drop(Arc::from_raw(raw_context)) };
+                    }
+                }
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                    // The worker is detached below. Keep its callback Arc alive to prevent UAF.
+                }
+            }
+        }
+        // Dropping JoinHandle detaches a still-running worker without blocking this test.
+        self.consumer.take();
         close_status
     }
 }
@@ -639,29 +910,24 @@ struct UdpDestination {
 }
 
 struct UdpFamily {
-    label: &'static str,
+    family: IpFamily,
     sender: UdpSocket,
     sender_address: SocketAddr,
     destinations: Vec<UdpDestination>,
 }
 
 impl UdpFamily {
-    fn bind(address: IpAddr, label: &'static str, destination_count: usize) -> io::Result<Self> {
-        let timeout = Some(Duration::from_secs(1));
+    fn bind(family: IpFamily, address: IpAddr, destination_count: usize) -> io::Result<Self> {
         let sender = UdpSocket::bind(SocketAddr::new(address, 0))?;
-        sender.set_read_timeout(timeout)?;
-        sender.set_write_timeout(timeout)?;
         let sender_address = sender.local_addr()?;
         let mut destinations = Vec::with_capacity(destination_count);
         for _ in 0..destination_count {
             let socket = UdpSocket::bind(SocketAddr::new(address, 0))?;
-            socket.set_read_timeout(timeout)?;
-            socket.set_write_timeout(timeout)?;
             let address = socket.local_addr()?;
             destinations.push(UdpDestination { socket, address });
         }
         Ok(Self {
-            label,
+            family,
             sender,
             sender_address,
             destinations,
@@ -672,30 +938,28 @@ impl UdpFamily {
         self.destinations
             .iter()
             .map(|destination| OwnedTuple {
-                family: match self.label {
-                    "IPv4" if destination.address.port() == self.destinations[0].address.port() => {
-                        "IPv4-destination-1"
-                    }
-                    "IPv4" => "IPv4-destination-2",
-                    _ => "IPv6-destination-1",
-                },
+                family: self.family,
                 local: self.sender_address,
                 remote: destination.address,
             })
             .collect()
     }
 
-    fn exercise(&self) -> io::Result<()> {
+    fn exercise_until(&self, deadline: Instant) -> io::Result<()> {
         let mut buffer = [0_u8; DATAGRAM.len()];
         for destination in &self.destinations {
+            set_io_deadline(&self.sender, deadline, true)?;
             self.sender.send_to(&DATAGRAM, destination.address)?;
+            set_io_deadline(&destination.socket, deadline, false)?;
             let (received, source) = destination.socket.recv_from(&mut buffer)?;
             if received != DATAGRAM.len() || source != self.sender_address {
                 return Err(io::Error::other(
                     "owned UDP request did not match its fixture",
                 ));
             }
+            set_io_deadline(&destination.socket, deadline, true)?;
             destination.socket.send_to(&DATAGRAM, self.sender_address)?;
+            set_io_deadline(&self.sender, deadline, false)?;
             let (received, source) = self.sender.recv_from(&mut buffer)?;
             if received != DATAGRAM.len() || source != destination.address {
                 return Err(io::Error::other(
@@ -707,36 +971,83 @@ impl UdpFamily {
     }
 }
 
+fn set_io_deadline(socket: &UdpSocket, deadline: Instant, write: bool) -> io::Result<()> {
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "fixture deadline elapsed"))?;
+    let timeout = Some(remaining.min(Duration::from_secs(1)));
+    if write {
+        socket.set_write_timeout(timeout)
+    } else {
+        socket.set_read_timeout(timeout)
+    }
+}
+
 struct OwnedUdpPeers {
-    ipv4: UdpFamily,
-    ipv6: UdpFamily,
+    ipv4: Result<UdpFamily, io::ErrorKind>,
+    ipv6: Result<UdpFamily, io::ErrorKind>,
 }
 
 impl OwnedUdpPeers {
-    fn create() -> io::Result<Self> {
-        Ok(Self {
-            ipv4: UdpFamily::bind(IpAddr::V4(Ipv4Addr::LOCALHOST), "IPv4", 2)?,
-            ipv6: UdpFamily::bind(IpAddr::V6(Ipv6Addr::LOCALHOST), "IPv6", 1)?,
-        })
+    fn create() -> Self {
+        Self {
+            ipv4: UdpFamily::bind(IpFamily::V4, IpAddr::V4(Ipv4Addr::LOCALHOST), 2)
+                .map_err(|error| error.kind()),
+            ipv6: UdpFamily::bind(IpFamily::V6, IpAddr::V6(Ipv6Addr::LOCALHOST), 1)
+                .map_err(|error| error.kind()),
+        }
     }
 
     fn tuples(&self) -> Vec<OwnedTuple> {
-        let mut tuples = self.ipv4.tuples();
-        tuples.extend(self.ipv6.tuples());
+        let mut tuples = self
+            .ipv4
+            .as_ref()
+            .map_or_else(|_| Vec::new(), UdpFamily::tuples);
+        tuples.extend(
+            self.ipv6
+                .as_ref()
+                .map_or_else(|_| Vec::new(), UdpFamily::tuples),
+        );
         tuples
     }
 
-    fn exercise(&self) -> io::Result<()> {
-        self.ipv4.exercise()?;
-        self.ipv6.exercise()
+    fn exercise_until(&self, deadline: Instant) -> (Option<io::ErrorKind>, Option<io::ErrorKind>) {
+        let ipv4 = self.ipv4.as_ref().map_or(None, |family| {
+            family
+                .exercise_until(deadline)
+                .err()
+                .map(|error| error.kind())
+        });
+        let ipv6 = self.ipv6.as_ref().map_or(None, |family| {
+            family
+                .exercise_until(deadline)
+                .err()
+                .map(|error| error.kind())
+        });
+        (ipv4, ipv6)
     }
 }
 
 impl EventCounts {
     fn all_flows_observed(&self) -> bool {
-        self.flows.iter().all(|flow| {
-            flow.send.load(Ordering::Relaxed) > 0 && flow.receive.load(Ordering::Relaxed) > 0
-        })
+        !self.flows.is_empty()
+            && self.flows.iter().all(|flow| {
+                flow.send.load(Ordering::Relaxed) > 0 && flow.receive.load(Ordering::Relaxed) > 0
+            })
+    }
+
+    fn family_flows_observed(&self, family: IpFamily) -> bool {
+        let matching = self
+            .tuples
+            .iter()
+            .zip(&self.flows)
+            .filter(|(tuple, _)| tuple.family == family)
+            .collect::<Vec<_>>();
+        !matching.is_empty()
+            && matching.iter().all(|(_, flow)| {
+                flow.send.load(Ordering::Relaxed) > 0 && flow.receive.load(Ordering::Relaxed) > 0
+            })
     }
 }
 
@@ -779,29 +1090,133 @@ fn same_guid(left: &GUID, right: &GUID) -> bool {
         && left.data4 == right.data4
 }
 
+fn is_process_elevated() -> io::Result<bool> {
+    let mut token = std::ptr::null_mut();
+    // SAFETY: output pointer is valid and GetCurrentProcess returns a process pseudo-handle.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut returned = 0_u32;
+    // SAFETY: elevation is writable for its declared size; token is closed below.
+    let result = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        )
+    };
+    let error = (result == 0).then(io::Error::last_os_error);
+    // SAFETY: token was returned by OpenProcessToken and is owned by this function.
+    unsafe { CloseHandle(token) };
+    if let Some(error) = error {
+        Err(error)
+    } else {
+        Ok(elevation.TokenIsElevated != 0)
+    }
+}
+
+fn family_status(
+    family: IpFamily,
+    peers: &OwnedUdpPeers,
+    counts: &EventCounts,
+    traffic_error: Option<io::ErrorKind>,
+    trace_clean: bool,
+) -> String {
+    let peer = match family {
+        IpFamily::V4 => &peers.ipv4,
+        IpFamily::V6 => &peers.ipv6,
+    };
+    if let Err(error) = peer {
+        return format!("{}=NOT_RUN(peer_bind_error:{error:?})", family.label());
+    }
+    let schemas = schema_counter(counts, family).load(Ordering::Relaxed);
+    let malformed = malformed_counter(counts, family).load(Ordering::Relaxed);
+    let unmatched = unmatched_counter(counts, family).load(Ordering::Relaxed);
+    if schemas > 0 || malformed > 0 {
+        return format!(
+            "{}=SCHEMA_FAILURE(unsupported:{schemas},malformed:{malformed})",
+            family.label()
+        );
+    }
+    if let Some(error) = traffic_error {
+        return format!("{}=NOT_QUALIFIED(peer_io_error:{error:?})", family.label());
+    }
+    if counts.family_flows_observed(family) && unmatched == 0 && trace_clean {
+        return format!("{}=QUALIFIED", family.label());
+    }
+    format!(
+        "{}=NOT_QUALIFIED(attributed_flows:{},unmatched:{unmatched})",
+        family.label(),
+        counts
+            .tuples
+            .iter()
+            .zip(&counts.flows)
+            .filter(|(tuple, flow)| {
+                tuple.family == family
+                    && flow.send.load(Ordering::Relaxed) > 0
+                    && flow.receive.load(Ordering::Relaxed) > 0
+            })
+            .count(),
+    )
+}
+
 #[test]
-#[ignore = "requires explicit owner authorization and an elevated test shell"]
+#[ignore = "requires explicit owner authorization and a voluntarily elevated test shell"]
 fn test_only_system_io_udp_metadata_qualification() {
     if std::env::var(AUTHORIZATION_ENV).as_deref() != Ok(AUTHORIZATION_VALUE) {
         println!("ETW_QUALIFICATION=NOT_RUN reason=authorization_token_absent");
-        return;
+        panic!("authorization token absent; no ETW work was attempted");
+    }
+    match is_process_elevated() {
+        Ok(true) => {}
+        Ok(false) => {
+            println!("ETW_QUALIFICATION=NOT_RUN reason=process_not_elevated");
+            panic!("process is not elevated; no ETW work was attempted");
+        }
+        Err(error) => {
+            println!(
+                "ETW_QUALIFICATION=NOT_RUN reason=elevation_query_failed kind={:?}",
+                error.kind()
+            );
+            panic!("could not verify process elevation; no ETW work was attempted");
+        }
     }
 
-    let peers = OwnedUdpPeers::create().expect("create owned IPv4/IPv6 loopback peers");
-    let counts = Arc::new(EventCounts::new(peers.tuples()));
+    let peers = OwnedUdpPeers::create();
+    let tuples = peers.tuples();
+    if tuples.is_empty() {
+        println!(
+            "ETW_QUALIFICATION=NOT_RUN IPv4=NOT_RUN IPv6=NOT_RUN reason=no_owned_loopback_peer"
+        );
+        panic!("neither loopback address family could create an owned peer");
+    }
+    let counts = Arc::new(EventCounts::new(tuples));
+    let context = Arc::new(TraceContext::new(counts.clone()));
     let resources_before = process_resources().expect("read process resource baseline");
-    let trace = match TraceRun::start(counts.clone()) {
+    let trace = match TraceRun::start(context.clone()) {
         Ok(trace) => trace,
-        Err(status) => {
-            println!("ETW_QUALIFICATION=START_FAILED win32_status={status} traffic_sent=false");
-            panic!("the authorized system trace could not start");
+        Err(failure) => {
+            if failure.status == ERROR_ACCESS_DENIED {
+                println!(
+                    "ETW_QUALIFICATION=ACCESS_DENIED phase={} win32_status={} IPv4=NOT_RUN IPv6=NOT_RUN traffic_sent=false",
+                    failure.phase, failure.status
+                );
+            } else {
+                println!(
+                    "ETW_QUALIFICATION=NOT_QUALIFIED phase={} win32_status={} IPv4=NOT_RUN IPv6=NOT_RUN traffic_sent=false",
+                    failure.phase, failure.status
+                );
+            }
+            panic!("owned ETW session did not start cleanly");
         }
     };
     trace.wait_for_consumer();
-    peers
-        .exercise()
-        .expect("exchange only owned loopback UDP datagrams");
+    let (ipv4_io_error, ipv6_io_error) = peers.exercise_until(trace.deadline());
     trace.wait_for_owned_events();
+    let cancel_reason = context.check_limits();
     let summary = trace.finish();
     let resources_after = process_resources().expect("read process resource result");
     let incarnation_stable = resources_before.creation_100ns == resources_after.creation_100ns;
@@ -809,15 +1224,30 @@ fn test_only_system_io_udp_metadata_qualification() {
         .cpu_100ns
         .saturating_sub(resources_before.cpu_100ns)
         / 10;
+    let trace_clean = cancel_reason == CancelReason::None
+        && !counts.over_budget.load(Ordering::Relaxed)
+        && summary.events_lost == 0
+        && summary.log_buffers_lost == 0
+        && summary.realtime_buffers_lost == 0
+        && summary.disable_status == ERROR_SUCCESS
+        && summary.stop_status == ERROR_SUCCESS
+        && close_trace_status_accepted(summary.close_status)
+        && summary.process_trace_status == Some(ERROR_SUCCESS)
+        && summary.context_released
+        && summary.elapsed_ms <= MAX_TRACE_DURATION.as_millis();
 
+    let ipv4_status = family_status(IpFamily::V4, &peers, &counts, ipv4_io_error, trace_clean);
+    let ipv6_status = family_status(IpFamily::V6, &peers, &counts, ipv6_io_error, trace_clean);
     let flows = counts
         .tuples
         .iter()
         .zip(&counts.flows)
         .map(|(tuple, flow)| {
             format!(
-                "{}(send:{},recv:{},size_count:{},size_total:{},size_min:{},size_max:{},size_equals_payload:{})",
-                tuple.family,
+                "{}({}->{},send:{},recv:{},size_count:{},size_total:{},size_min:{},size_max:{},size_equals_payload:{})",
+                tuple.family.label(),
+                tuple.local.port(),
+                tuple.remote.port(),
                 flow.send.load(Ordering::Relaxed),
                 flow.receive.load(Ordering::Relaxed),
                 flow.size_count.load(Ordering::Relaxed),
@@ -830,13 +1260,20 @@ fn test_only_system_io_udp_metadata_qualification() {
         .collect::<Vec<_>>()
         .join(";");
     println!(
-        "ETW_QUALIFICATION=RESULT elapsed_ms={} flows=[{}] callbacks={} foreign_pid_discarded={} malformed_owned_events={} unmatched_owned_pid_events={} event_version_mask=0x{:x} over_budget={} events_lost={} log_buffers_lost={} realtime_buffers_lost={} buffers={} disable_status={} stop_status={} close_status={} process_trace_status={:?} process_incarnation_stable={} handles_before={} handles_after={} process_cpu_delta_us={}",
+        "ETW_QUALIFICATION=RESULT {} {} elapsed_ms={} cancel_reason={} flows=[{}] callbacks={} foreign_pid_discarded={} v4_schema_failures={} v6_schema_failures={} v4_malformed={} v6_malformed={} v4_unmatched={} v6_unmatched={} event_version_mask=0x{:x} over_budget={} events_lost={} log_buffers_lost={} realtime_buffers_lost={} buffers={} disable_status={} stop_status={} close_status={} process_trace_status={:?} context_released={} process_incarnation_stable={} handles_before={} handles_after={} process_cpu_delta_us={}",
+        ipv4_status,
+        ipv6_status,
         summary.elapsed_ms,
+        cancel_reason.label(),
         flows,
         counts.callbacks.load(Ordering::Relaxed),
         counts.foreign_pid_discarded.load(Ordering::Relaxed),
-        counts.malformed_owned_events.load(Ordering::Relaxed),
-        counts.unmatched_owned_pid_events.load(Ordering::Relaxed),
+        counts.v4_schema_failures.load(Ordering::Relaxed),
+        counts.v6_schema_failures.load(Ordering::Relaxed),
+        counts.v4_malformed_events.load(Ordering::Relaxed),
+        counts.v6_malformed_events.load(Ordering::Relaxed),
+        counts.v4_unmatched_events.load(Ordering::Relaxed),
+        counts.v6_unmatched_events.load(Ordering::Relaxed),
         counts.event_versions.load(Ordering::Relaxed),
         counts.over_budget.load(Ordering::Relaxed),
         summary.events_lost,
@@ -847,6 +1284,7 @@ fn test_only_system_io_udp_metadata_qualification() {
         summary.stop_status,
         summary.close_status,
         summary.process_trace_status,
+        summary.context_released,
         incarnation_stable,
         resources_before.handles,
         resources_after.handles,
@@ -855,19 +1293,129 @@ fn test_only_system_io_udp_metadata_qualification() {
 
     assert!(incarnation_stable, "test process identity changed");
     assert!(
+        trace_clean,
+        "trace limits or cleanup requirements were not met"
+    );
+    assert!(
         counts.all_flows_observed(),
         "not all owned UDP tuples were attributed"
     );
-    assert!(!counts.over_budget.load(Ordering::Relaxed));
-    assert_eq!(counts.malformed_owned_events.load(Ordering::Relaxed), 0);
-    assert_eq!(counts.unmatched_owned_pid_events.load(Ordering::Relaxed), 0);
-    assert_eq!(summary.events_lost, 0);
-    assert_eq!(summary.log_buffers_lost, 0);
-    assert_eq!(summary.realtime_buffers_lost, 0);
-    assert_eq!(summary.disable_status, ERROR_SUCCESS);
-    assert_eq!(summary.stop_status, ERROR_SUCCESS);
-    assert_eq!(summary.close_status, ERROR_SUCCESS);
-    assert_eq!(summary.process_trace_status, Some(ERROR_SUCCESS));
-    assert!(summary.elapsed_ms <= MAX_TRACE_DURATION.as_millis());
+    assert_eq!(ipv4_status, "IPv4=QUALIFIED");
+    assert_eq!(ipv6_status, "IPv6=QUALIFIED");
     assert_eq!(resources_after.handles, resources_before.handles);
+}
+
+#[cfg(test)]
+mod deterministic_decoding_tests {
+    use super::*;
+
+    #[test]
+    fn classic_udp_events_are_classified_by_opcode_and_supported_schema() {
+        assert_eq!(
+            classify_udp_event(7, 7, 0, 10, 1),
+            EventClassification::Supported {
+                family: IpFamily::V4,
+                direction: Direction::Send
+            }
+        );
+        assert_eq!(
+            classify_udp_event(7, 7, 10, 0, 1),
+            EventClassification::Unrelated,
+            "classic event IDs must not substitute for EventDescriptor.Opcode"
+        );
+        assert_eq!(
+            classify_udp_event(7, 7, 0, 11, 1),
+            EventClassification::Supported {
+                family: IpFamily::V4,
+                direction: Direction::Receive
+            }
+        );
+        assert_eq!(
+            classify_udp_event(7, 7, 0, 26, 2),
+            EventClassification::Supported {
+                family: IpFamily::V6,
+                direction: Direction::Send
+            }
+        );
+        assert_eq!(
+            classify_udp_event(7, 7, 0, 27, 2),
+            EventClassification::Supported {
+                family: IpFamily::V6,
+                direction: Direction::Receive
+            }
+        );
+        assert_eq!(
+            classify_udp_event(7, 7, 10, 10, 1),
+            EventClassification::UnsupportedSchema(IpFamily::V4)
+        );
+        assert_eq!(
+            classify_udp_event(7, 7, 0, 10, 2),
+            EventClassification::UnsupportedSchema(IpFamily::V4)
+        );
+        assert_eq!(
+            classify_udp_event(7, 7, 0, 26, 1),
+            EventClassification::UnsupportedSchema(IpFamily::V6)
+        );
+        assert_eq!(
+            classify_udp_event(7, 7, 0, 1, 1),
+            EventClassification::Unrelated
+        );
+    }
+
+    #[test]
+    fn foreign_process_is_discarded_before_schema_decoding() {
+        assert_eq!(
+            classify_udp_event(8, 7, u16::MAX, 10, u8::MAX),
+            EventClassification::ForeignProcess
+        );
+    }
+
+    #[test]
+    fn mof_ports_are_network_order_and_require_two_bytes() {
+        assert_eq!(decode_mof_port(&[0x12, 0x34]), Some(4660));
+        assert_ne!(decode_mof_port(&[0x12, 0x34]), Some(0x3412));
+        assert_eq!(decode_mof_port(&[0x12]), None);
+        assert_eq!(decode_mof_port(&[0x12, 0x34, 0x56]), None);
+    }
+
+    #[test]
+    fn addresses_require_the_classified_ip_family_width() {
+        assert_eq!(
+            decode_ip(IpFamily::V4, &[127, 0, 0, 1]),
+            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
+        );
+        assert_eq!(decode_ip(IpFamily::V4, &[0; 16]), None);
+        assert_eq!(decode_ip(IpFamily::V6, &[0; 4]), None);
+        assert_eq!(
+            decode_ip(IpFamily::V6, &Ipv6Addr::LOCALHOST.octets()),
+            Some(IpAddr::V6(Ipv6Addr::LOCALHOST))
+        );
+    }
+
+    #[test]
+    fn duration_and_event_budget_cancel_buffer_processing() {
+        let expired = TraceContext {
+            counts: Arc::new(EventCounts::new(Vec::new())),
+            started_at: Instant::now()
+                .checked_sub(MAX_TRACE_DURATION)
+                .expect("15 seconds can be subtracted from the monotonic clock"),
+            cancel_reason: AtomicU8::new(CancelReason::None as u8),
+        };
+        assert!(!expired.continue_buffer_processing());
+        assert_eq!(expired.reason(), CancelReason::DurationLimit);
+
+        let counts = Arc::new(EventCounts::new(Vec::new()));
+        counts.callbacks.store(MAX_EVENTS + 1, Ordering::Relaxed);
+        let over_budget = TraceContext::new(counts.clone());
+        assert!(!over_budget.continue_buffer_processing());
+        assert_eq!(over_budget.reason(), CancelReason::EventBudget);
+        assert!(counts.over_budget.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn close_trace_pending_is_accepted_as_async_completion() {
+        assert!(close_trace_status_accepted(ERROR_SUCCESS));
+        assert!(close_trace_status_accepted(ERROR_CTX_CLOSE_PENDING));
+        assert!(!close_trace_status_accepted(ERROR_ACCESS_DENIED));
+    }
 }

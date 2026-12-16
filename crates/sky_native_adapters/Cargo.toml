@@ -23,7 +23,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_Etw", "Win32_System_Time"] }
+windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_Diagnostics_Etw", "Win32_System_Time"] }
 
 [lints]
 workspace = true
