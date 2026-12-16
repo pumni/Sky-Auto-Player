@@ -79,9 +79,11 @@ async function installStorageWriteCounter(page: Page) {
 }
 
 interface FrameObservationAction {
-  kind: 'reverseNavigator' | 'pointerTakeover';
-  minWidth: number;
-  maxWidth: number;
+  kind: 'reverseNavigator' | 'pointerTakeover' | 'paneToggle';
+  minWidth?: number;
+  maxWidth?: number;
+  pane?: 'navigator' | 'inspector';
+  selector?: string;
 }
 
 interface FrameObservationDiagnostics {
@@ -147,7 +149,10 @@ function startFrameObservation(
           actionObserved: boolean,
         ): FrameObservationDiagnostics => {
           const nav = document.querySelector<HTMLElement>('[data-pane="navigator"]');
-          const activeFlexBasisAnimation = findFlexBasisAnimation(nav ?? null);
+          const util = document.querySelector<HTMLElement>('[data-pane="inspector"]');
+          const animationPane =
+            frameAction?.kind === 'paneToggle' && frameAction.pane === 'inspector' ? util : nav;
+          const activeFlexBasisAnimation = findFlexBasisAnimation(animationPane ?? null);
           const effect = activeFlexBasisAnimation?.effect;
           const currentTime = activeFlexBasisAnimation?.currentTime;
           return {
@@ -155,10 +160,25 @@ function startFrameObservation(
             elapsedMs: Math.round((now - start) * 10) / 10,
             sampleCount: samples.length,
             observedWidths: samples
-              .filter((frame) => frame.navTransitioning)
+              .filter((frame) =>
+                frameAction?.kind === 'paneToggle' && frameAction.pane === 'inspector'
+                  ? frame.utilTransitioning
+                  : frame.navTransitioning,
+              )
               .slice(-8)
-              .map((frame) => Math.round(frame.navWidth * 100) / 100),
-            transitioning: sample ? sample.navTransitioning : null,
+              .map(
+                (frame) =>
+                  Math.round(
+                    frameAction?.kind === 'paneToggle' && frameAction.pane === 'inspector'
+                      ? frame.utilWidth * 100
+                      : frame.navWidth * 100,
+                  ) / 100,
+              ),
+            transitioning: sample
+              ? frameAction?.kind === 'paneToggle' && frameAction.pane === 'inspector'
+                ? sample.utilTransitioning
+                : sample.navTransitioning
+              : null,
             activeFlexBasisAnimation: activeFlexBasisAnimation
               ? {
                   playState: activeFlexBasisAnimation.playState,
@@ -231,8 +251,13 @@ function startFrameObservation(
               count: textState(item.querySelector<HTMLElement>('[data-slot="library-nav-count"]')),
             })),
           };
-          if (frameAction && sample.navTransitioning && actionWindowStartedAt === null) {
+          const frameActionTransitioning =
+            frameAction?.kind === 'paneToggle' && frameAction.pane === 'inspector'
+              ? sample.utilTransitioning
+              : sample.navTransitioning;
+          if (frameAction && frameActionTransitioning && actionWindowStartedAt === null) {
             actionWindowStartedAt = now;
+            if (frameAction.kind === 'paneToggle') actionAt = now;
           }
           let positionedPointerAnimation = false;
           if (
@@ -251,12 +276,13 @@ function startFrameObservation(
           }
           if (
             frameAction &&
+            frameAction.kind !== 'paneToggle' &&
             actionAt === null &&
             (frameAction.kind !== 'pointerTakeover' || animationPausedAtMs !== null) &&
             !positionedPointerAnimation &&
             sample.navTransitioning &&
-            sample.navWidth > frameAction.minWidth &&
-            sample.navWidth < frameAction.maxWidth
+            sample.navWidth > (frameAction.minWidth ?? 0) &&
+            sample.navWidth < (frameAction.maxWidth ?? Number.POSITIVE_INFINITY)
           ) {
             if (frameAction.kind === 'reverseNavigator') {
               const expand = document.querySelector<HTMLButtonElement>(
@@ -320,7 +346,8 @@ function startFrameObservation(
             now - actionWindowStartedAt < actionObservationLimitMs;
           const keepSampling = frameAction
             ? actionAt !== null
-              ? frameAction.kind === 'reverseNavigator' && now - actionAt < ms
+              ? (frameAction.kind === 'reverseNavigator' || frameAction.kind === 'paneToggle') &&
+                now - actionAt < ms
               : actionWindowOpen
             : now - start < ms;
           if (keepSampling) {
@@ -333,6 +360,13 @@ function startFrameObservation(
             });
           }
         };
+        if (frameAction?.kind === 'paneToggle') {
+          const toggle = frameAction.selector
+            ? document.querySelector<HTMLButtonElement>(frameAction.selector)
+            : null;
+          if (!toggle) throw new Error(`Pane toggle not found: ${frameAction.selector ?? ''}`);
+          toggle.click();
+        }
         requestAnimationFrame(step);
       }),
     {
@@ -409,8 +443,17 @@ async function clickCollapseAndObserveFrameAction(
   return result;
 }
 
-async function sampleFramesFor(page: Page, durationMs: number): Promise<FrameSample[]> {
-  const { frames } = await startFrameObservation(page, durationMs).waitForAction();
+async function sampleFramesFor(
+  page: Page,
+  durationMs: number,
+  pane: 'navigator' | 'inspector',
+  selector: string,
+): Promise<FrameSample[]> {
+  const { frames } = await startFrameObservation(page, durationMs, {
+    kind: 'paneToggle',
+    pane,
+    selector,
+  }).waitForAction();
   return frames;
 }
 
@@ -472,8 +515,14 @@ test('explicit pane toggles animate monotonically in both directions with anchor
   });
 
   // 1. Navigator collapse: prove nontrivial intermediate widths, monotonic decrease, non-overlap, and 24px icon anchor
-  const navCollapsePromise = sampleFramesFor(page, 320);
-  await page.getByRole('button', { name: 'Collapse library navigator' }).click();
+  const navCollapseButton = page.getByRole('button', { name: 'Collapse library navigator' });
+  await expect(navCollapseButton).toBeVisible();
+  const navCollapsePromise = sampleFramesFor(
+    page,
+    320,
+    'navigator',
+    'button[aria-label="Collapse library navigator"]',
+  );
   const navCollapseFrames = await navCollapsePromise;
   assertFrameBoundsAndNonOverlap(navCollapseFrames);
   assertPrimaryTextVisibility(navCollapseFrames);
@@ -511,8 +560,14 @@ test('explicit pane toggles animate monotonically in both directions with anchor
   expect(await page.evaluate(() => Reflect.get(window, '__wp2PrefWrites'))).toBe(1);
 
   // 2. Inspector collapse: prove nontrivial intermediate widths, monotonic decrease, and outer-right 24px rail anchor
-  const utilCollapsePromise = sampleFramesFor(page, 320);
-  await page.getByRole('button', { name: 'Collapse Inspector' }).click();
+  const utilCollapseButton = page.getByRole('button', { name: 'Collapse Inspector' });
+  await expect(utilCollapseButton).toBeVisible();
+  const utilCollapsePromise = sampleFramesFor(
+    page,
+    320,
+    'inspector',
+    'button[aria-label="Collapse Inspector"]',
+  );
   const utilCollapseFrames = await utilCollapsePromise;
   assertFrameBoundsAndNonOverlap(utilCollapseFrames);
   const utilCollapseIntermediate = utilCollapseFrames.filter(
@@ -540,8 +595,14 @@ test('explicit pane toggles animate monotonically in both directions with anchor
   expect(await page.evaluate(() => Reflect.get(window, '__wp2PrefWrites'))).toBe(2);
 
   // 3. Navigator expand & Inspector expand: prove nontrivial monotonic increase in both panes
-  const navExpandPromise = sampleFramesFor(page, 320);
-  await page.getByRole('button', { name: 'Expand library navigator' }).click();
+  const navExpandButton = page.getByRole('button', { name: 'Expand library navigator' });
+  await expect(navExpandButton).toBeVisible();
+  const navExpandPromise = sampleFramesFor(
+    page,
+    320,
+    'navigator',
+    'button[aria-label="Expand library navigator"]',
+  );
   const navExpandFrames = await navExpandPromise;
   assertFrameBoundsAndNonOverlap(navExpandFrames);
   assertPrimaryTextVisibility(navExpandFrames);
@@ -563,8 +624,14 @@ test('explicit pane toggles animate monotonically in both directions with anchor
   await expect(library.getByRole('button', { name: /^Built-in Songs\s*\d+$/ })).toBeVisible();
   await expect(library.getByRole('button', { name: /^Liked Songs\s*\d+$/ })).toBeVisible();
 
-  const utilExpandPromise = sampleFramesFor(page, 320);
-  await page.getByRole('button', { name: 'Expand Inspector' }).click();
+  const utilExpandButton = page.getByRole('button', { name: 'Expand Inspector' });
+  await expect(utilExpandButton).toBeVisible();
+  const utilExpandPromise = sampleFramesFor(
+    page,
+    320,
+    'inspector',
+    'button[aria-label="Expand Inspector"]',
+  );
   const utilExpandFrames = await utilExpandPromise;
   assertFrameBoundsAndNonOverlap(utilExpandFrames);
   expect(

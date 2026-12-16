@@ -62,22 +62,13 @@ function emptyNetworkProbe(): NetworkProbeDto {
   return {
     state: 'idle',
     targetAddress: null,
-    sourceAddress: null,
-    routeGatewayAddress: null,
     reason: null,
     successfulCount: 0,
     eligibleAttemptCount: 0,
     timeoutCount: 0,
-    unreachableCount: 0,
-    errorCount: 0,
-    canceledCount: 0,
-    latestSuccessMs: null,
-    latestSuccessAtMs: null,
     p50Ms: null,
-    p95Ms: null,
     p95MinusP50Ms: null,
     timeoutRatePercent: null,
-    samples: [],
   };
 }
 
@@ -88,27 +79,14 @@ function emptyNetworkSnapshot(sessionId: string, generation: number): NetworkSna
     sequence: 0,
     status: 'collecting',
     terminalReason: null,
-    adapterStatus: 'idle',
-    adapterReason: null,
-    adapterCapturedAtMs: null,
-    adapterAgeMs: null,
-    adaptersTruncated: false,
-    adapters: [],
     endpointStatus: 'not_observed',
     endpointReason: null,
-    endpointCapturedAtMs: null,
-    endpointAgeMs: null,
-    endpointsTruncated: false,
-    skyProcesses: [],
     tcpConnections: [],
-    udpLocalBindings: [],
     gatewayProbe: emptyNetworkProbe(),
-    externalProbe: emptyNetworkProbe(),
   };
 }
 
 interface PendingMockNetworkAction {
-  probe: 'gateway' | 'external';
   action: NetworkProbeAction;
 }
 
@@ -117,34 +95,28 @@ function acceptMockNetworkAction(
   action: NetworkProbeAction,
   pendingActions: PendingMockNetworkAction[],
 ): NetworkSnapshot {
-  const probe = action.kind.endsWith('gateway') ? 'gateway' : 'external';
-  const intent = action.kind.startsWith('start_') ? 'start' : 'stop';
-  if (action.kind === 'start_external' && !action.authorized) {
-    throw new Error('Confirm that you are authorized to probe this address.');
-  }
-  const pending = pendingActions.find((item) => item.probe === probe);
+  const intent = action.kind === 'start_gateway' ? 'start' : 'stop';
+  const pending = pendingActions[0];
   if (pending) {
-    const pendingIntent = pending.action.kind.startsWith('start_') ? 'start' : 'stop';
+    const pendingIntent = pending.action.kind === 'start_gateway' ? 'start' : 'stop';
     if (pendingIntent === 'stop' || (pendingIntent === 'start' && intent === 'start')) {
       if (pendingIntent === intent) return snapshot;
-      throw new Error('Wait for the accepted probe stop before starting another series.');
+      throw new Error('Wait for the accepted local test stop before starting another test.');
     }
-    pendingActions.splice(pendingActions.indexOf(pending), 1);
+    pendingActions.shift();
   }
 
-  const current = probe === 'gateway' ? snapshot.gatewayProbe : snapshot.externalProbe;
+  const current = snapshot.gatewayProbe;
   if (intent === 'start' && (current.state === 'running' || current.state === 'stopping')) {
-    throw new Error('Stop the current probe before starting another series.');
+    throw new Error('Stop the current local test before starting another test.');
   }
   if (intent === 'stop' && !['running', 'starting', 'stopping'].includes(current.state)) {
     return snapshot;
   }
 
-  pendingActions.push({ probe, action });
-  const targetAddress =
-    action.kind === 'start_gateway' || action.kind === 'start_external'
-      ? action.targetAddress
-      : undefined;
+  if (action.kind === 'start_gateway') validateMockGatewayAction(snapshot, action);
+  pendingActions.push({ action });
+  const targetAddress = action.kind === 'start_gateway' ? action.targetAddress : undefined;
   const nextProbe = {
     ...current,
     state: intent === 'start' ? ('starting' as const) : ('stopping' as const),
@@ -154,24 +126,65 @@ function acceptMockNetworkAction(
   return {
     ...snapshot,
     sequence: snapshot.sequence + 1,
-    ...(probe === 'gateway' ? { gatewayProbe: nextProbe } : { externalProbe: nextProbe }),
+    gatewayProbe: nextProbe,
   };
 }
 
 function applyMockNetworkAction(
   snapshot: NetworkSnapshot,
-  { action, probe }: PendingMockNetworkAction,
+  { action }: PendingMockNetworkAction,
 ): NetworkSnapshot {
-  const result = { ...snapshot };
-  const target = probe === 'gateway' ? snapshot.gatewayProbe : snapshot.externalProbe;
-  const nextProbe = action.kind.startsWith('start_')
-    ? { ...target, state: 'running' as const }
-    : { ...emptyNetworkProbe(), state: 'stopped' as const };
+  const nextProbe =
+    action.kind === 'start_gateway'
+      ? { ...snapshot.gatewayProbe, state: 'running' as const }
+      : { ...emptyNetworkProbe(), state: 'stopped' as const };
   return {
-    ...result,
+    ...snapshot,
     sequence: snapshot.sequence + 1,
-    ...(probe === 'gateway' ? { gatewayProbe: nextProbe } : { externalProbe: nextProbe }),
+    gatewayProbe: nextProbe,
   };
+}
+
+function validateMockGatewayAction(
+  snapshot: NetworkSnapshot,
+  action: Extract<NetworkProbeAction, { kind: 'start_gateway' }>,
+): void {
+  if (action.targetAddress === action.remoteAddress) {
+    throw new Error('A local gateway test cannot target an observed Sky peer.');
+  }
+  const eligibleConnections = snapshot.tcpConnections.filter(
+    (connection) =>
+      connection.state.toLowerCase() === 'established' &&
+      connection.remoteAddress !== null &&
+      connection.remotePort !== null,
+  );
+  if (eligibleConnections.length === 0) {
+    throw new Error('A local gateway test requires an observed Sky TCP peer.');
+  }
+  const routes = eligibleConnections.map((connection) => connection.routeContext);
+  if (
+    routes.some(
+      (route) =>
+        route.status !== 'available' ||
+        !route.interfaceId ||
+        !route.gatewayAddress ||
+        !route.sourceAddress,
+    )
+  ) {
+    throw new Error('A single local gateway tied to an observed source is unavailable.');
+  }
+  const candidates = new Set(routes.map((route) => `${route.interfaceId}|${route.gatewayAddress}`));
+  const match = eligibleConnections.find(
+    (connection) =>
+      connection.remoteAddress === action.remoteAddress &&
+      connection.remotePort === action.remotePort &&
+      connection.routeContext.sourceAddress === action.sourceAddress &&
+      connection.routeContext.interfaceId === action.adapterId &&
+      connection.routeContext.gatewayAddress === action.targetAddress,
+  );
+  if (candidates.size !== 1 || !match) {
+    throw new Error('The observed connection route changed. Refresh before starting a local test.');
+  }
 }
 const MOCK_NATIVE: Bootstrap['native_build'] = {
   native_build_commit: 'mock-native-build',

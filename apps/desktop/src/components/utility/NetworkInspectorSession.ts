@@ -18,14 +18,19 @@ export interface PendingNetworkProbeAction {
   requestId: number;
 }
 
+export type NetworkProbeIdentity = Omit<
+  Extract<NetworkProbeAction, { kind: 'start_gateway' }>,
+  'kind'
+>;
+
 export interface NetworkInspectorSessionState {
   phase: NetworkInspectorPhase;
   sessionId: string | null;
   snapshot: NetworkSnapshot | null;
   snapshotHistorical: boolean;
   stoppedAtMs: number | null;
-  gatewayAction: PendingNetworkProbeAction | null;
-  externalAction: PendingNetworkProbeAction | null;
+  probeAction: PendingNetworkProbeAction | null;
+  probeIdentity: NetworkProbeIdentity | null;
   error: string | null;
 }
 
@@ -35,8 +40,8 @@ const initialState: NetworkInspectorSessionState = {
   snapshot: null,
   snapshotHistorical: false,
   stoppedAtMs: null,
-  gatewayAction: null,
-  externalAction: null,
+  probeAction: null,
+  probeIdentity: null,
   error: null,
 };
 
@@ -94,8 +99,8 @@ export class NetworkInspectorSession {
       snapshot: null,
       snapshotHistorical: false,
       stoppedAtMs: null,
-      gatewayAction: null,
-      externalAction: null,
+      probeAction: null,
+      probeIdentity: null,
       error: null,
     });
 
@@ -154,8 +159,8 @@ export class NetworkInspectorSession {
       this.terminalRetirement || this.isTerminalSnapshot(this.state.snapshot);
     this.publish({
       phase: 'retiring',
-      gatewayAction: null,
-      externalAction: null,
+      probeAction: null,
+      probeIdentity: null,
       error: this.retirementContextError,
     });
 
@@ -192,8 +197,8 @@ export class NetworkInspectorSession {
         snapshot: null,
         snapshotHistorical: false,
         stoppedAtMs: null,
-        gatewayAction: null,
-        externalAction: null,
+        probeAction: null,
+        probeIdentity: null,
         error: null,
       });
       return Promise.resolve(true);
@@ -212,8 +217,8 @@ export class NetworkInspectorSession {
         snapshot: null,
         snapshotHistorical: false,
         stoppedAtMs: null,
-        gatewayAction: null,
-        externalAction: null,
+        probeAction: null,
+        probeIdentity: null,
       });
       return Promise.resolve(true);
     }
@@ -234,23 +239,36 @@ export class NetworkInspectorSession {
       return;
     }
 
-    const isGateway = action.kind.endsWith('gateway');
-    const field = isGateway ? 'gatewayAction' : 'externalAction';
-    const intent = action.kind.startsWith('start_') ? 'start' : 'stop';
-    const current = this.state[field];
+    const intent = action.kind === 'start_gateway' ? 'start' : 'stop';
+    const current = this.state.probeAction;
     if (current?.intent === 'stop' || (current?.intent === 'start' && intent === 'start')) return;
 
-    const probe = isGateway
-      ? this.state.snapshot?.gatewayProbe
-      : this.state.snapshot?.externalProbe;
+    const probe = this.state.snapshot?.gatewayProbe;
     if (!probe || (intent === 'start' && probe.state === 'running')) return;
     if (intent === 'stop' && probe.state === 'stopped' && !current) return;
 
     const requestId = ++this.actionSequence;
-    this.publish({ [field]: { intent, requestId }, error: null });
+    const identity =
+      action.kind === 'start_gateway'
+        ? {
+            adapterId: action.adapterId,
+            targetAddress: action.targetAddress,
+            sourceAddress: action.sourceAddress,
+            remoteAddress: action.remoteAddress,
+            remotePort: action.remotePort,
+          }
+        : this.state.probeIdentity;
+    this.publish({
+      probeAction: { intent, requestId },
+      probeIdentity: identity,
+      error: null,
+    });
 
     void this.enqueue(async () => {
-      if (!this.isCurrentSession(id, generation) || this.state[field]?.requestId !== requestId) {
+      if (
+        !this.isCurrentSession(id, generation) ||
+        this.state.probeAction?.requestId !== requestId
+      ) {
         return;
       }
       this.actionRequestInFlight = true;
@@ -261,13 +279,13 @@ export class NetworkInspectorSession {
           await this.beginTerminalRetirement(id, generation, snapshot);
           return;
         }
-        const pending = this.state[field];
+        const pending = this.state.probeAction;
+        const probeState = snapshot.gatewayProbe.state;
         this.publish({
           snapshot,
-          [field]:
-            pending?.requestId === requestId
-              ? reconcileAction(pending, probeState(snapshot, isGateway))
-              : pending,
+          probeAction:
+            pending?.requestId === requestId ? reconcileAction(pending, probeState) : pending,
+          probeIdentity: isProbeFinished(probeState) ? null : this.state.probeIdentity,
           error: null,
         });
       } catch (error) {
@@ -277,18 +295,19 @@ export class NetworkInspectorSession {
           this.state.phase === 'running' &&
           this.generation === generation
         ) {
-          const pending = this.state[field];
+          const pending = this.state.probeAction;
           this.publish({
-            [field]: pending?.requestId === requestId ? null : pending,
+            probeAction: pending?.requestId === requestId ? null : pending,
+            probeIdentity: intent === 'start' ? null : this.state.probeIdentity,
             error: message,
           });
-          // The native action may have taken effect before its acknowledgement was lost.
-          // Queue retirement behind this command, but do not await it from the command queue.
+          // An action may have taken effect before its acknowledgement was lost.
+          // Retire the owned observer behind this command and require stop acknowledgement.
           void this.stop(
-            `Probe action acknowledgement failed; inspection is being retired. ${message}`,
+            `Local test action acknowledgement failed; inspection is being retired. ${message}`,
           );
         } else if (this.state.sessionId === id && this.state.phase === 'retiring') {
-          const reason = `Probe action acknowledgement failed during retirement: ${message}`;
+          const reason = `Local test action acknowledgement failed during retirement: ${message}`;
           this.retirementContextError = this.retirementContextError ?? reason;
           this.publish({ error: this.retirementContextError });
         }
@@ -297,7 +316,6 @@ export class NetworkInspectorSession {
       }
     });
   }
-
   poll(): void {
     const id = this.state.sessionId;
     const generation = this.generation;
@@ -324,8 +342,10 @@ export class NetworkInspectorSession {
         }
         this.publish({
           snapshot,
-          gatewayAction: reconcileAction(this.state.gatewayAction, snapshot.gatewayProbe.state),
-          externalAction: reconcileAction(this.state.externalAction, snapshot.externalProbe.state),
+          probeAction: reconcileAction(this.state.probeAction, snapshot.gatewayProbe.state),
+          probeIdentity: isProbeFinished(snapshot.gatewayProbe.state)
+            ? null
+            : this.state.probeIdentity,
           error: null,
         });
       } catch (error) {
@@ -377,8 +397,8 @@ export class NetworkInspectorSession {
     this.publish({
       phase: 'retiring',
       snapshot,
-      gatewayAction: null,
-      externalAction: null,
+      probeAction: null,
+      probeIdentity: null,
       error: snapshot.terminalReason,
     });
     await this.retireOwnedSession(id, snapshot.terminalReason ?? undefined);
@@ -429,8 +449,8 @@ export class NetworkInspectorSession {
       snapshot: pendingBridge || this.disposed ? null : this.state.snapshot,
       snapshotHistorical: !pendingBridge && !this.disposed && this.state.snapshot !== null,
       stoppedAtMs: !pendingBridge && !this.disposed && this.state.snapshot ? Date.now() : null,
-      gatewayAction: null,
-      externalAction: null,
+      probeAction: null,
+      probeIdentity: null,
       error: error ?? null,
     });
   }
@@ -448,8 +468,8 @@ export class NetworkInspectorSession {
       snapshot: terminal ? this.state.snapshot : null,
       snapshotHistorical: terminal && this.state.snapshot !== null,
       stoppedAtMs: terminal && this.state.snapshot ? Date.now() : null,
-      gatewayAction: null,
-      externalAction: null,
+      probeAction: null,
+      probeIdentity: null,
       error,
     });
   }
@@ -487,8 +507,8 @@ function reconcileAction(
   return null;
 }
 
-function probeState(snapshot: NetworkSnapshot, gateway: boolean) {
-  return gateway ? snapshot.gatewayProbe.state : snapshot.externalProbe.state;
+function isProbeFinished(state: NetworkSnapshot['gatewayProbe']['state']): boolean {
+  return state === 'idle' || state === 'stopped' || state === 'unavailable' || state === 'error';
 }
 
 function errorMessage(error: unknown): string {

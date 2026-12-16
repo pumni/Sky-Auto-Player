@@ -9,7 +9,7 @@ afterEach(() => {
 });
 
 describe('mock bridge timing contracts', () => {
-  it('keeps Network Inspector lifecycle explicit and rejects stale sessions and unconfirmed probes', async () => {
+  it('keeps Network Inspector lifecycle explicit and rejects stale sessions and unobserved local tests', async () => {
     const bridge = createMockBridge();
     const started = await bridge.networkStart();
     expect(started.snapshot.status).toBe('collecting');
@@ -18,13 +18,15 @@ describe('mock bridge timing contracts', () => {
       bridge.networkSnapshot({
         sessionId: started.sessionId,
         action: {
-          kind: 'start_external',
+          kind: 'start_gateway',
           adapterId: 'luid-10',
-          targetAddress: '203.0.113.10',
-          authorized: false,
+          targetAddress: '192.0.2.1',
+          sourceAddress: '192.0.2.2',
+          remoteAddress: '198.51.100.42',
+          remotePort: 443,
         },
       }),
-    ).rejects.toThrow('authorized');
+    ).rejects.toThrow('observed Sky TCP peer');
 
     const stopped = await bridge.networkStop({ sessionId: started.sessionId });
     expect(stopped).toEqual({ sessionId: started.sessionId, stopped: true });
@@ -33,7 +35,27 @@ describe('mock bridge timing contracts', () => {
   });
 
   it('models accepted probe actions and terminal snapshots before native retirement', async () => {
-    const bridge = createMockBridge();
+    const bridge = createMockBridge({
+      networkSnapshotFixture: {
+        status: 'available',
+        endpointStatus: 'observed',
+        tcpConnections: [
+          {
+            remoteAddress: '198.51.100.42',
+            remotePort: 443,
+            state: 'Established',
+            routeContext: {
+              status: 'available',
+              interfaceId: 'luid-10',
+              interfaceName: 'Ethernet',
+              sourceAddress: '192.0.2.2',
+              gatewayAddress: '192.0.2.1',
+              reason: null,
+            },
+          },
+        ],
+      },
+    });
     const started = await bridge.networkStart();
     const accepted = await bridge.networkSnapshot({
       sessionId: started.sessionId,
@@ -41,6 +63,9 @@ describe('mock bridge timing contracts', () => {
         kind: 'start_gateway',
         adapterId: 'luid-10',
         targetAddress: '192.0.2.1',
+        sourceAddress: '192.0.2.2',
+        remoteAddress: '198.51.100.42',
+        remotePort: 443,
       },
     });
     expect(accepted.gatewayProbe.state).toBe('starting');
@@ -66,10 +91,56 @@ describe('mock bridge timing contracts', () => {
     await expect(
       terminalBridge.networkSnapshot({
         sessionId: terminalStart.sessionId,
-        action: { kind: 'start_gateway', adapterId: 'luid-10', targetAddress: '192.0.2.1' },
+        action: {
+          kind: 'start_gateway',
+          adapterId: 'luid-10',
+          targetAddress: '192.0.2.1',
+          sourceAddress: '192.0.2.2',
+          remoteAddress: '198.51.100.42',
+          remotePort: 443,
+        },
       }),
     ).rejects.toThrow('has finished');
     await terminalBridge.networkStop({ sessionId: terminalStart.sessionId });
+  });
+
+  it('rejects a local test action that targets the observed remote peer', async () => {
+    const bridge = createMockBridge({
+      networkSnapshotFixture: {
+        status: 'available',
+        endpointStatus: 'observed',
+        tcpConnections: [
+          {
+            remoteAddress: '198.51.100.42',
+            remotePort: 443,
+            state: 'Established',
+            routeContext: {
+              status: 'available',
+              interfaceId: 'luid-10',
+              interfaceName: 'Ethernet',
+              sourceAddress: '192.0.2.2',
+              gatewayAddress: '192.0.2.1',
+              reason: null,
+            },
+          },
+        ],
+      },
+    });
+    const started = await bridge.networkStart();
+    await expect(
+      bridge.networkSnapshot({
+        sessionId: started.sessionId,
+        action: {
+          kind: 'start_gateway',
+          adapterId: 'luid-10',
+          targetAddress: '198.51.100.42',
+          sourceAddress: '192.0.2.2',
+          remoteAddress: '198.51.100.42',
+          remotePort: 443,
+        },
+      }),
+    ).rejects.toThrow('cannot target an observed Sky peer');
+    await bridge.networkStop({ sessionId: started.sessionId });
   });
 
   it('projects nominal hold from the request playback configuration', async () => {

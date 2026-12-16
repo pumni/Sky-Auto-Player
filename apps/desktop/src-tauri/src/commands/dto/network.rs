@@ -18,15 +18,6 @@ pub enum NetworkCollectionStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
-pub enum NetworkInterfaceStatus {
-    Up,
-    Down,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
 pub enum NetworkEndpointStatus {
     NotObserved,
     Observed,
@@ -68,17 +59,6 @@ pub enum NetworkProbeState {
     Error,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum NetworkProbeOutcome {
-    Reply,
-    Timeout,
-    Unreachable,
-    Error,
-    Canceled,
-}
-
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -98,16 +78,14 @@ pub enum NetworkProbeAction {
         adapter_id: String,
         #[serde(rename = "targetAddress")]
         target_address: String,
+        #[serde(rename = "sourceAddress")]
+        source_address: String,
+        #[serde(rename = "remoteAddress")]
+        remote_address: String,
+        #[serde(rename = "remotePort")]
+        remote_port: u16,
     },
     StopGateway,
-    StartExternal {
-        #[serde(rename = "adapterId")]
-        adapter_id: String,
-        #[serde(rename = "targetAddress")]
-        target_address: String,
-        authorized: bool,
-    },
-    StopExternal,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -125,16 +103,14 @@ enum StrictNetworkProbeAction {
         adapter_id: String,
         #[serde(rename = "targetAddress")]
         target_address: String,
+        #[serde(rename = "sourceAddress")]
+        source_address: String,
+        #[serde(rename = "remoteAddress")]
+        remote_address: String,
+        #[serde(rename = "remotePort")]
+        remote_port: u16,
     },
     StopGateway,
-    StartExternal {
-        #[serde(rename = "adapterId")]
-        adapter_id: String,
-        #[serde(rename = "targetAddress")]
-        target_address: String,
-        authorized: bool,
-    },
-    StopExternal,
 }
 
 impl From<StrictNetworkProbeAction> for NetworkProbeAction {
@@ -143,21 +119,17 @@ impl From<StrictNetworkProbeAction> for NetworkProbeAction {
             StrictNetworkProbeAction::StartGateway {
                 adapter_id,
                 target_address,
+                source_address,
+                remote_address,
+                remote_port,
             } => Self::StartGateway {
                 adapter_id,
                 target_address,
+                source_address,
+                remote_address,
+                remote_port,
             },
             StrictNetworkProbeAction::StopGateway => Self::StopGateway,
-            StrictNetworkProbeAction::StartExternal {
-                adapter_id,
-                target_address,
-                authorized,
-            } => Self::StartExternal {
-                adapter_id,
-                target_address,
-                authorized,
-            },
-            StrictNetworkProbeAction::StopExternal => Self::StopExternal,
         }
     }
 }
@@ -235,62 +207,16 @@ pub struct NetworkSnapshotDto {
     pub sequence: u64,
     pub status: NetworkCollectionStatus,
     pub terminal_reason: Option<String>,
-    pub adapter_status: NetworkCollectionStatus,
-    pub adapter_reason: Option<String>,
-    pub adapter_captured_at_ms: Option<u64>,
-    pub adapter_age_ms: Option<u64>,
-    pub adapters_truncated: bool,
-    pub adapters: Vec<NetworkAdapterDto>,
     pub endpoint_status: NetworkEndpointStatus,
     pub endpoint_reason: Option<String>,
-    pub endpoint_captured_at_ms: Option<u64>,
-    pub endpoint_age_ms: Option<u64>,
-    pub endpoints_truncated: bool,
-    pub sky_processes: Vec<NetworkProcessDto>,
     pub tcp_connections: Vec<NetworkTcpDto>,
-    pub udp_local_bindings: Vec<NetworkUdpDto>,
     pub gateway_probe: NetworkProbeDto,
-    pub external_probe: NetworkProbeDto,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct NetworkAdapterDto {
-    pub id: String,
-    pub interface_index: u32,
-    pub name: String,
-    pub status: NetworkInterfaceStatus,
-    pub link_speed_bps: Option<u64>,
-    pub addresses: Vec<NetworkAddressDto>,
-    pub gateways: Vec<NetworkAddressDto>,
-    pub default_gateways: Vec<NetworkAddressDto>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct NetworkAddressDto {
-    pub address: String,
-    pub family: String,
-    pub prefix_length: Option<u8>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct NetworkProcessDto {
-    pub pid: u32,
-    pub executable_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkTcpDto {
-    pub process_pid: u32,
-    pub local_address: String,
-    pub local_port: u16,
     pub remote_address: Option<String>,
     pub remote_port: Option<u16>,
     pub state: String,
@@ -302,22 +228,11 @@ pub struct NetworkTcpDto {
 #[serde(rename_all = "camelCase")]
 pub struct NetworkRouteContextDto {
     pub status: NetworkRouteStatus,
+    pub interface_id: Option<String>,
     pub interface_name: Option<String>,
-    pub interface_index: Option<u32>,
     pub source_address: Option<String>,
     pub gateway_address: Option<String>,
-    pub captured_at_ms: Option<u64>,
-    pub age_ms: Option<u64>,
     pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct NetworkUdpDto {
-    pub process_pid: u32,
-    pub local_address: String,
-    pub local_port: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -326,29 +241,11 @@ pub struct NetworkUdpDto {
 pub struct NetworkProbeDto {
     pub state: NetworkProbeState,
     pub target_address: Option<String>,
-    pub source_address: Option<String>,
-    pub route_gateway_address: Option<String>,
     pub reason: Option<String>,
     pub successful_count: u32,
     pub eligible_attempt_count: u32,
     pub timeout_count: u32,
-    pub unreachable_count: u32,
-    pub error_count: u32,
-    pub canceled_count: u32,
-    pub latest_success_ms: Option<f64>,
-    pub latest_success_at_ms: Option<u64>,
     pub p50_ms: Option<f64>,
-    pub p95_ms: Option<f64>,
     pub p95_minus_p50_ms: Option<f64>,
     pub timeout_rate_percent: Option<f64>,
-    pub samples: Vec<NetworkProbeSampleDto>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct NetworkProbeSampleDto {
-    pub age_ms: u64,
-    pub outcome: NetworkProbeOutcome,
-    pub round_trip_ms: Option<f64>,
 }

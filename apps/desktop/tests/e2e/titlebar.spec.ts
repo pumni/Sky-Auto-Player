@@ -47,7 +47,7 @@ test('titlebar icon actions expose their update, reload, guide, and settings gui
   await guide.click();
   const guideDialog = page.getByRole('dialog', { name: 'Playback guide' });
   await expect(guideDialog.getByRole('heading', { name: 'Playback Guide' })).toBeVisible();
-  await expect(guideDialog.getByText(/maintain a stable 60 FPS/)).toBeVisible();
+  await expect(guideDialog.getByText(/keep the game at a stable 60 FPS/)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(guideDialog).toBeHidden();
   await page.mouse.move(0, 0);

@@ -98,6 +98,7 @@ pub fn route_to_destination(
     {
         return EndpointRoute {
             status: EndpointRouteStatus::NotApplicable,
+            interface_id: None,
             interface_name: None,
             interface_index: None,
             source_address: None,
@@ -165,6 +166,7 @@ pub fn route_to_destination(
         };
         return EndpointRoute {
             status,
+            interface_id: None,
             interface_name: None,
             interface_index: None,
             source_address: None,
@@ -176,6 +178,7 @@ pub fn route_to_destination(
     let Some(best_source_address) = sockaddr_address(&best_source) else {
         return EndpointRoute {
             status: EndpointRouteStatus::Error,
+            interface_id: None,
             interface_name: None,
             interface_index: Some(route.InterfaceIndex),
             source_address: None,
@@ -199,6 +202,7 @@ pub fn route_to_destination(
     }
     EndpointRoute {
         status: EndpointRouteStatus::Available,
+        interface_id: Some(adapter.id.clone()),
         interface_name: Some(adapter.name.clone()),
         interface_index: Some(expected_index),
         source_address: Some(best_source_address),

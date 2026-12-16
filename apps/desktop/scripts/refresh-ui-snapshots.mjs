@@ -53,6 +53,15 @@ const vqcScreenshots = {
   'recovery-light-800x560.png': 'candidate-recovery-light-800x560.png',
   'update-dark-800x560.png': 'candidate-update-dark-800x560.png',
   'update-light-800x560.png': 'candidate-update-light-800x560.png',
+  'playback-guide-dark-1366x768.png': 'candidate-playback-guide-dark-1366x768.png',
+  'playback-guide-light-1366x768.png': 'candidate-playback-guide-light-1366x768.png',
+  'playback-guide-compact-640x320.png': 'candidate-playback-guide-compact-640x320.png',
+  'network-idle-1366x768.png': 'candidate-network-idle-1366x768.png',
+  'network-populated-1366x768.png': 'candidate-network-populated-1366x768.png',
+  'network-populated-compact-640x448.png': 'candidate-network-populated-compact-640x448.png',
+  'network-measured-compact-640x448.png': 'candidate-network-measured-compact-640x448.png',
+  'network-error-compact-640x448.png': 'candidate-network-error-compact-640x448.png',
+  'network-stopped-compact-640x448.png': 'candidate-network-stopped-compact-640x448.png',
 };
 
 function git(args) {
@@ -128,6 +137,15 @@ const run = spawnSync(
         'recovery-light',
         'update-dark',
         'update-light',
+        'playback-guide-dark',
+        'playback-guide-light',
+        'playback-guide-compact',
+        'network-idle',
+        'network-populated',
+        'network-populated-compact',
+        'network-measured-compact',
+        'network-error-compact',
+        'network-stopped-compact',
         'light',
         ...['graphite', 'aurora', 'minimalist', 'slate', 'cyberpunk', 'classic'].flatMap(
           (palette) => [`palette-${palette}`, `workbench-${palette}`],
@@ -214,6 +232,23 @@ const vqcRows = {
     'Actionable target_not_found playback recovery alert in Graphite Light at 800x560',
   'update-dark-800x560.png': 'Update dialog with release notes in Graphite Dark at 800x560',
   'update-light-800x560.png': 'Update dialog with release notes in Graphite Light at 800x560',
+  'playback-guide-dark-1366x768.png':
+    'Playback Guide compact recommendations in Graphite Dark at 1366x768',
+  'playback-guide-light-1366x768.png':
+    'Playback Guide compact recommendations in Graphite Light at 1366x768',
+  'playback-guide-compact-640x320.png':
+    'Playback Guide with its single shared viewport scrolling at 640x320 in Graphite Dark',
+  'network-idle-1366x768.png':
+    'Network Inspector before explicit monitoring at 1366x768 in Graphite Dark',
+  'network-populated-1366x768.png':
+    'Active mock Sky observation with representative IPv6 TCP peers at 1366x768 in Graphite Dark',
+  'network-populated-compact-640x448.png':
+    'Compact mock Sky observation with expanded IPv6 TCP peers and route context at 640x448',
+  'network-measured-compact-640x448.png':
+    'Mock local gateway RTT, timeout rate, and spread at 640x448; this is not native ICMP evidence',
+  'network-error-compact-640x448.png': 'Mock local gateway test error at 640x448 in Graphite Dark',
+  'network-stopped-compact-640x448.png':
+    'Stopped historical mock Sky observation at 640x448 in Graphite Dark',
 };
 const vqcReadme = [
   '# VQC-R2 visual evidence',

@@ -14,15 +14,27 @@ describe('PlaybackGuideDialog', () => {
   it('renders the approved offline copy and opens links only on user activation', async () => {
     render(<PlaybackGuideDialog open onOpenChange={() => undefined} />);
     expect(screen.getByRole('heading', { name: 'Playback Guide' })).toBeInTheDocument();
-    expect(screen.getByText(/maintain a stable 60 FPS/)).toBeInTheDocument();
-    expect(screen.getByText(/Timing Margin: 0 ms/)).toBeInTheDocument();
+    expect(
+      screen.getByText('Music clear for you but not for others? Try these settings.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Meet Sky’s recommended PC requirements and keep the game at a stable 60 FPS.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Timing Margin')).toBeInTheDocument();
+    expect(screen.getByText('0 ms')).toBeInTheDocument();
+    expect(screen.getAllByRole('region', { name: 'Playback guide recommendations' })).toHaveLength(
+      1,
+    );
+    expect(document.querySelectorAll('[data-slot="scroll-area-viewport"]')).toHaveLength(1);
     expect(openUrlMock).not.toHaveBeenCalled();
 
     const actions = [
-      screen.getByRole('button', { name: /Official Steam system requirements/ }),
-      screen.getByRole('button', { name: /FAST.com/ }),
-      screen.getByRole('button', { name: /Cloudflare Speed Test/ }),
-      screen.getByRole('button', { name: /Waveform Bufferbloat Test/ }),
+      screen.getByRole('button', { name: /Steam system requirements/ }),
+      screen.getByRole('button', { name: 'FAST.com — Speed' }),
+      screen.getByRole('button', { name: 'Cloudflare — Latency & jitter' }),
+      screen.getByRole('button', { name: 'Waveform — Bufferbloat' }),
     ];
     expect(actions).toHaveLength(4);
     for (const action of actions) {
@@ -42,7 +54,7 @@ describe('PlaybackGuideDialog', () => {
 
   it('uses native buttons without adding a WebView destination or custom link keyboard emulation', async () => {
     render(<PlaybackGuideDialog open onOpenChange={() => undefined} />);
-    const action = screen.getByRole('button', { name: /Official Steam system requirements/ });
+    const action = screen.getByRole('button', { name: /Steam system requirements/ });
     expect(action).toHaveAttribute('type', 'button');
     expect(action).not.toHaveAttribute('href');
     action.focus();

@@ -214,7 +214,6 @@ export function App({ bridge }: AppProps) {
             />
             <Workbench
               networkInspector={networkInspector}
-              onGuideOpen={openGuide}
               useStore={useStore}
               utilityTriggerRef={utilityTriggerRef}
             />

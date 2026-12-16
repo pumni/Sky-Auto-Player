@@ -3,6 +3,39 @@ import { createMockBridge } from '../../bridge/mockBridge';
 import type { NetworkStart } from '../../bridge/DesktopBridge';
 import { NetworkInspectorSession } from './NetworkInspectorSession';
 
+const gatewayAction = {
+  kind: 'start_gateway',
+  adapterId: 'luid-10',
+  targetAddress: '192.0.2.1',
+  sourceAddress: '192.0.2.2',
+  remoteAddress: '198.51.100.42',
+  remotePort: 443,
+} as const;
+
+function createGatewayBridge() {
+  return createMockBridge({
+    networkSnapshotFixture: {
+      status: 'available',
+      endpointStatus: 'observed',
+      tcpConnections: [
+        {
+          remoteAddress: gatewayAction.remoteAddress,
+          remotePort: gatewayAction.remotePort,
+          state: 'Established',
+          routeContext: {
+            status: 'available',
+            interfaceId: gatewayAction.adapterId,
+            interfaceName: 'Test Ethernet',
+            sourceAddress: gatewayAction.sourceAddress,
+            gatewayAddress: gatewayAction.targetAddress,
+            reason: null,
+          },
+        },
+      ],
+    },
+  });
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((resolvePromise) => {
@@ -15,7 +48,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('NetworkInspectorSession app-owned lifecycle', () => {
   it('keeps native state when React subscribers detach and reconnect', async () => {
-    const bridge = createMockBridge();
+    const bridge = createGatewayBridge();
     const session = new NetworkInspectorSession(bridge);
     const networkStop = vi.spyOn(bridge, 'networkStop');
     session.setAvailable(true);
@@ -179,7 +212,7 @@ describe('NetworkInspectorSession app-owned lifecycle', () => {
   });
 
   it('supersedes queued starts with one bounded stop intent per probe', async () => {
-    const bridge = createMockBridge();
+    const bridge = createGatewayBridge();
     const networkSnapshot = vi.spyOn(bridge, 'networkSnapshot');
     const session = new NetworkInspectorSession(bridge);
     session.setAvailable(true);
@@ -187,7 +220,7 @@ describe('NetworkInspectorSession app-owned lifecycle', () => {
     await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('running'));
 
     for (let index = 0; index < 100; index += 1) {
-      session.action({ kind: 'start_gateway', adapterId: 'adapter', targetAddress: '192.0.2.1' });
+      session.action(gatewayAction);
     }
     session.action({ kind: 'stop_gateway' });
     await vi.waitFor(() => expect(networkSnapshot).toHaveBeenCalledOnce());
@@ -195,7 +228,7 @@ describe('NetworkInspectorSession app-owned lifecycle', () => {
       sessionId: session.getSnapshot().sessionId,
       action: { kind: 'stop_gateway' },
     });
-    expect(session.getSnapshot().gatewayAction).toBeNull();
+    expect(session.getSnapshot().probeAction).toBeNull();
     expect(session.getSnapshot().snapshot?.gatewayProbe.state).toBe('idle');
     await session.dispose();
   });
@@ -203,7 +236,7 @@ describe('NetworkInspectorSession app-owned lifecycle', () => {
   it.each(['start', 'stop'] as const)(
     'retires the owned session when a probe %s acknowledgement is uncertain and retries failed retirement',
     async (intent) => {
-      const bridge = createMockBridge();
+      const bridge = createGatewayBridge();
       const session = new NetworkInspectorSession(bridge);
       const networkSnapshot = vi.spyOn(bridge, 'networkSnapshot');
       const originalStop = bridge.networkStop.bind(bridge);
@@ -217,7 +250,7 @@ describe('NetworkInspectorSession app-owned lifecycle', () => {
       const sessionId = session.getSnapshot().sessionId;
 
       if (intent === 'stop') {
-        session.action({ kind: 'start_gateway', adapterId: 'adapter', targetAddress: '192.0.2.1' });
+        session.action(gatewayAction);
         await vi.waitFor(() => expect(session.getSnapshot().snapshot?.sequence).toBeGreaterThan(0));
         session.poll();
         await vi.waitFor(() =>
@@ -228,11 +261,7 @@ describe('NetworkInspectorSession app-owned lifecycle', () => {
       networkSnapshot.mockRejectedValueOnce(
         new Error(`native probe ${intent} acknowledgement was lost`),
       );
-      session.action(
-        intent === 'start'
-          ? { kind: 'start_gateway', adapterId: 'adapter', targetAddress: '192.0.2.1' }
-          : { kind: 'stop_gateway' },
-      );
+      session.action(intent === 'start' ? gatewayAction : { kind: 'stop_gateway' });
 
       await vi.waitFor(() => expect(session.getSnapshot().phase).toBe('retirement_failed'));
       expect(session.getSnapshot()).toMatchObject({ sessionId, phase: 'retirement_failed' });
@@ -275,7 +304,7 @@ describe('NetworkInspectorSession app-owned lifecycle', () => {
     expect(networkStop).toHaveBeenCalledWith({ sessionId: terminalSnapshot?.sessionId });
     const snapshotCalls = networkSnapshot.mock.calls.length;
     session.poll();
-    session.action({ kind: 'start_gateway', adapterId: 'adapter', targetAddress: '192.0.2.1' });
+    session.action(gatewayAction);
     await Promise.resolve();
     expect(networkSnapshot).toHaveBeenCalledTimes(snapshotCalls);
     expect(session.getSnapshot().snapshot).toBe(terminalSnapshot);

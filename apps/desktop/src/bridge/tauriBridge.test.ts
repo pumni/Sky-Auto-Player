@@ -62,10 +62,12 @@ describe('Tauri command bridge', () => {
     const bridge = createTauriBridge();
     const sessionId = 'a'.repeat(32);
     const action = {
-      kind: 'start_external',
+      kind: 'start_gateway',
       adapterId: 'luid-10',
-      targetAddress: '203.0.113.10',
-      authorized: true,
+      targetAddress: '192.0.2.1',
+      sourceAddress: '192.0.2.2',
+      remoteAddress: '198.51.100.42',
+      remotePort: 443,
     } as const;
 
     await bridge.networkStart();

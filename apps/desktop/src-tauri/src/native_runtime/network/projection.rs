@@ -1,14 +1,10 @@
-use super::{EndpointRouteObservation, TcpEndpointKey};
-use super::{ProbeRuntime, SessionState};
+use super::{EndpointRouteObservation, ProbeRuntime, SessionState, TcpEndpointKey};
 use crate::commands::{
-    NetworkAdapterDto, NetworkAddressDto, NetworkCollectionStatus, NetworkEndpointStatus,
-    NetworkInterfaceStatus, NetworkProbeDto, NetworkProbeOutcome, NetworkProbeSampleDto,
-    NetworkProcessDto, NetworkRouteContextDto, NetworkRouteStatus, NetworkSnapshotDto,
-    NetworkTcpDto, NetworkUdpDto,
+    NetworkCollectionStatus, NetworkEndpointStatus, NetworkProbeDto, NetworkRouteContextDto,
+    NetworkRouteStatus, NetworkSnapshotDto, NetworkTcpDto,
 };
 use sky_native_adapters::network::{
-    self, CollectionStatus, EndpointRouteStatus, EndpointStatus, NetworkAdapter, NetworkAddress,
-    ProbeOutcomeKind,
+    self, CollectionStatus, EndpointRouteStatus, EndpointStatus, NetworkAddress,
 };
 use std::time::Instant;
 
@@ -40,20 +36,6 @@ pub(super) fn project_snapshot(
             .terminal_reason
             .as_ref()
             .map(|reason| super::truncate_reason(reason.clone(), 256)),
-        adapter_status: match adapter_age {
-            None => NetworkCollectionStatus::Idle,
-            Some(age) if age > super::ADAPTER_STALE_AFTER => NetworkCollectionStatus::Stale,
-            Some(_) => map_collection_status(state.adapters.status),
-        },
-        adapter_reason: state
-            .adapters
-            .reason
-            .as_ref()
-            .map(|reason| super::truncate_reason(reason.clone(), 256)),
-        adapter_captured_at_ms: state.adapter_captured_at_ms,
-        adapter_age_ms: adapter_age.map(duration_ms),
-        adapters_truncated: state.adapters.truncated,
-        adapters: state.adapters.adapters.iter().map(adapter_dto).collect(),
         endpoint_status: match endpoint_age {
             None => NetworkEndpointStatus::NotObserved,
             Some(age) if age > super::ENDPOINT_STALE_AFTER => NetworkEndpointStatus::Stale,
@@ -64,22 +46,13 @@ pub(super) fn project_snapshot(
             .reason
             .as_ref()
             .map(|reason| super::truncate_reason(reason.clone(), 256)),
-        endpoint_captured_at_ms: state.endpoint_captured_at_ms,
-        endpoint_age_ms: endpoint_age.map(duration_ms),
-        endpoints_truncated: state.endpoints.truncated,
-        sky_processes: state
-            .endpoints
-            .processes
-            .iter()
-            .map(|process| NetworkProcessDto {
-                pid: process.pid,
-                executable_name: process.executable_name.clone(),
-            })
-            .collect(),
         tcp_connections: state
             .endpoints
             .tcp
             .iter()
+            .filter(|connection| {
+                connection.remote_address.is_some() && connection.remote_port.is_some()
+            })
             .map(|connection| {
                 let endpoint = TcpEndpointKey::from(connection);
                 let route = state
@@ -87,45 +60,30 @@ pub(super) fn project_snapshot(
                     .iter()
                     .find(|observed| observed.endpoint == endpoint);
                 NetworkTcpDto {
-                    process_pid: connection.process.pid,
-                    local_address: connection.local_address.display(),
-                    local_port: connection.local_port,
                     remote_address: connection.remote_address.map(NetworkAddress::display),
                     remote_port: connection.remote_port,
                     state: format!("{:?}", connection.state),
-                    route_context: project_endpoint_route(route, now),
+                    route_context: project_endpoint_route(connection.local_address, route, now),
                 }
             })
             .collect(),
-        udp_local_bindings: state
-            .endpoints
-            .udp
-            .iter()
-            .map(|binding| NetworkUdpDto {
-                process_pid: binding.process.pid,
-                local_address: binding.local_address.display(),
-                local_port: binding.local_port,
-            })
-            .collect(),
-        gateway_probe: project_probe(&state.probes[0], elapsed_ms),
-        external_probe: project_probe(&state.probes[1], elapsed_ms),
+        gateway_probe: project_probe(&state.probe, elapsed_ms),
     }
 }
 
 fn project_endpoint_route(
+    local_source: NetworkAddress,
     route: Option<&EndpointRouteObservation>,
     now: Instant,
 ) -> NetworkRouteContextDto {
     let Some(route) = route else {
         return NetworkRouteContextDto {
             status: NetworkRouteStatus::NotObserved,
+            interface_id: None,
             interface_name: None,
-            interface_index: None,
             source_address: None,
             gateway_address: None,
-            captured_at_ms: None,
-            age_ms: None,
-            reason: Some("Route context has not been observed yet.".into()),
+            reason: None,
         };
     };
     let age = route
@@ -145,24 +103,23 @@ fn project_endpoint_route(
             EndpointRouteStatus::Error => NetworkRouteStatus::Error,
         }
     };
+    let source_address = route.context.source_address;
+    let interface_id = (status == NetworkRouteStatus::Available
+        && source_address == Some(local_source))
+    .then(|| route.context.interface_id.clone())
+    .flatten();
     NetworkRouteContextDto {
         status,
+        interface_id,
         interface_name: route.context.interface_name.clone(),
-        interface_index: route.context.interface_index,
-        source_address: route.context.source_address.map(NetworkAddress::display),
+        source_address: source_address.map(NetworkAddress::display),
         gateway_address: route.context.gateway_address.map(NetworkAddress::display),
-        captured_at_ms: route.captured_at_ms,
-        age_ms: age.map(duration_ms),
         reason: route
             .context
             .reason
             .as_ref()
             .map(|reason| super::truncate_reason(reason.clone(), 256)),
     }
-}
-
-fn duration_ms(duration: std::time::Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn project_probe(probe: &ProbeRuntime, now_elapsed_ms: u64) -> NetworkProbeDto {
@@ -176,85 +133,13 @@ fn project_probe(probe: &ProbeRuntime, now_elapsed_ms: u64) -> NetworkProbeDto {
     NetworkProbeDto {
         state: probe.state,
         target_address: probe.target.map(NetworkAddress::display),
-        source_address: probe.route.as_ref().map(|route| route.source.display()),
-        route_gateway_address: probe
-            .route
-            .as_ref()
-            .and_then(|route| route.gateway)
-            .map(NetworkAddress::display),
         reason: probe.reason.clone(),
         successful_count: stats.successful_count as u32,
         eligible_attempt_count: stats.eligible_attempt_count as u32,
         timeout_count: stats.timeout_count as u32,
-        unreachable_count: stats.unreachable_count as u32,
-        error_count: stats.error_count as u32,
-        canceled_count: stats.canceled_count as u32,
-        latest_success_ms: stats.latest_success_ms,
-        latest_success_at_ms: stats.latest_success_at_ms,
         p50_ms: stats.p50_ms,
-        p95_ms: stats.p95_ms,
         p95_minus_p50_ms: stats.p95_minus_p50_ms,
         timeout_rate_percent: stats.timeout_rate_percent,
-        samples: samples
-            .iter()
-            .map(|sample| NetworkProbeSampleDto {
-                age_ms: now_elapsed_ms.saturating_sub(sample.elapsed_ms),
-                outcome: match sample.outcome {
-                    ProbeOutcomeKind::Reply => NetworkProbeOutcome::Reply,
-                    ProbeOutcomeKind::Timeout => NetworkProbeOutcome::Timeout,
-                    ProbeOutcomeKind::Unreachable => NetworkProbeOutcome::Unreachable,
-                    ProbeOutcomeKind::Error => NetworkProbeOutcome::Error,
-                    ProbeOutcomeKind::Canceled => NetworkProbeOutcome::Canceled,
-                },
-                round_trip_ms: sample.round_trip_ms,
-            })
-            .collect(),
-    }
-}
-
-fn adapter_dto(adapter: &NetworkAdapter) -> NetworkAdapterDto {
-    NetworkAdapterDto {
-        id: adapter.id.clone(),
-        interface_index: adapter.interface_index,
-        name: adapter.name.clone(),
-        status: match adapter.status {
-            network::InterfaceStatus::Up => NetworkInterfaceStatus::Up,
-            network::InterfaceStatus::Down => NetworkInterfaceStatus::Down,
-            network::InterfaceStatus::Unknown => NetworkInterfaceStatus::Unknown,
-        },
-        link_speed_bps: adapter.link_speed_bps,
-        addresses: adapter
-            .addresses
-            .iter()
-            .map(|address| NetworkAddressDto {
-                address: address.address.display(),
-                family: if address.address.ip.is_ipv4() {
-                    "IPv4"
-                } else {
-                    "IPv6"
-                }
-                .into(),
-                prefix_length: Some(address.prefix_length),
-            })
-            .collect(),
-        gateways: adapter
-            .gateways
-            .iter()
-            .map(|address| NetworkAddressDto {
-                address: address.display(),
-                family: if address.ip.is_ipv4() { "IPv4" } else { "IPv6" }.into(),
-                prefix_length: None,
-            })
-            .collect(),
-        default_gateways: adapter
-            .default_gateways
-            .iter()
-            .map(|address| NetworkAddressDto {
-                address: address.display(),
-                family: if address.ip.is_ipv4() { "IPv4" } else { "IPv6" }.into(),
-                prefix_length: None,
-            })
-            .collect(),
     }
 }
 

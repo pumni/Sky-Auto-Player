@@ -1,6 +1,14 @@
 import { ExternalLink } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { EXTERNAL_URLS, openExternalUrl } from '../../platform/externalLinks';
+import {
+  ScrollAreaContent,
+  ScrollAreaRoot,
+  ScrollAreaScrollbar,
+  ScrollAreaThumb,
+  ScrollAreaViewport,
+} from '../ui/scroll-area';
+import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
 
 interface PlaybackGuideDialogProps {
@@ -50,100 +58,94 @@ function PlaybackGuideContent() {
       <div className="border-b border-border px-5 py-4 pr-12">
         <DialogTitle className="text-lg leading-6">Playback Guide</DialogTitle>
       </div>
-      <div className="min-h-0 overflow-y-auto px-5 py-4 text-sm leading-6 text-text-secondary">
-        <p className="mt-0">
-          If your music sounds clear on your own device but less clear to other players, try the
-          following recommendations.
-        </p>
+      <ScrollAreaRoot className="min-h-0 min-w-0">
+        <ScrollAreaViewport
+          className="size-full"
+          tabIndex={0}
+          role="region"
+          aria-label="Playback guide recommendations"
+          data-playback-guide-viewport
+        >
+          <ScrollAreaContent className="px-5 py-4 text-sm leading-6 text-text-secondary">
+            <p className="mb-4 mt-0">Music clear for you but not for others? Try these settings.</p>
 
-        <section className="mt-5" aria-labelledby="guide-performance">
-          <h3 id="guide-performance" className="m-0 text-sm font-semibold text-foreground">
-            1. Ensure stable PC performance
-          </h3>
-          <p className="mb-2 mt-1">
-            Aim to meet Sky&apos;s recommended system requirements on Steam and maintain a stable 60
-            FPS. Lower graphics settings if necessary. Meeting the recommended hardware requirements
-            does not guarantee stable performance.
-          </p>
-          <p className="m-0 text-xs leading-5 text-text-tertiary">
-            Compact reference: Intel Core i5-8400 / AMD Ryzen 5 1600; GTX 1060 / Radeon RX 580; 8 GB
-            RAM; at least 2 GB VRAM; Vulkan 1.3 drivers. Steam is the authority. Sky Auto Player
-            still requires Windows 11.
-          </p>
-          <GuideLink
-            url={EXTERNAL_URLS.steam}
-            onClick={openLink}
-            error={currentLinkError?.url === EXTERNAL_URLS.steam ? currentLinkError : null}
-          >
-            Official Steam system requirements
-          </GuideLink>
-        </section>
+            <section className="mb-4" aria-labelledby="guide-performance">
+              <h3 id="guide-performance" className="m-0 text-sm font-semibold text-foreground">
+                1. PC performance
+              </h3>
+              <p className="mb-2 mt-1">
+                Meet Sky’s recommended PC requirements and keep the game at a stable 60 FPS.
+              </p>
+              <GuideLink
+                url={EXTERNAL_URLS.steam}
+                onClick={openLink}
+                error={currentLinkError?.url === EXTERNAL_URLS.steam ? currentLinkError : null}
+              >
+                Steam system requirements
+              </GuideLink>
+            </section>
 
-        <section className="mt-5" aria-labelledby="guide-connection">
-          <h3 id="guide-connection" className="m-0 text-sm font-semibold text-foreground">
-            2. Check your Internet connection
-          </h3>
-          <p className="mb-2 mt-1">
-            Connection stability matters as well as speed. Check latency, latency under load, jitter
-            and probe loss. Use Ethernet if possible and avoid heavy uploads or downloads while
-            performing. Run speed tests before playback.
-          </p>
-          <ul className="my-2 grid list-disc gap-1 pl-5">
-            <li>
-              <GuideLink
-                url={EXTERNAL_URLS.fast}
-                onClick={openLink}
-                error={currentLinkError?.url === EXTERNAL_URLS.fast ? currentLinkError : null}
-              >
-                FAST.com
-              </GuideLink>{' '}
-              measures speed and loaded/unloaded latency; choose “Show more info” for latency.
-            </li>
-            <li>
-              <GuideLink
-                url={EXTERNAL_URLS.cloudflare}
-                onClick={openLink}
-                error={currentLinkError?.url === EXTERNAL_URLS.cloudflare ? currentLinkError : null}
-              >
-                Cloudflare Speed Test
-              </GuideLink>{' '}
-              reports latency, jitter and probe loss.
-            </li>
-            <li>
-              <GuideLink
-                url={EXTERNAL_URLS.waveform}
-                onClick={openLink}
-                error={currentLinkError?.url === EXTERNAL_URLS.waveform ? currentLinkError : null}
-              >
-                Waveform Bufferbloat Test
-              </GuideLink>{' '}
-              measures latency under load.
-            </li>
-          </ul>
-          <p className="mb-0 mt-2">
-            These tests measure their own destinations, not the Sky game server.
-          </p>
-        </section>
+            <section className="mb-4" aria-labelledby="guide-connection">
+              <h3 id="guide-connection" className="m-0 text-sm font-semibold text-foreground">
+                2. Network stability
+              </h3>
+              <p className="mb-2 mt-1">
+                Use Ethernet if possible. Avoid heavy uploads or downloads while playing. Test your
+                connection before playback.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <GuideLink
+                  url={EXTERNAL_URLS.fast}
+                  onClick={openLink}
+                  error={currentLinkError?.url === EXTERNAL_URLS.fast ? currentLinkError : null}
+                >
+                  FAST.com — Speed
+                </GuideLink>
+                <GuideLink
+                  url={EXTERNAL_URLS.cloudflare}
+                  onClick={openLink}
+                  error={
+                    currentLinkError?.url === EXTERNAL_URLS.cloudflare ? currentLinkError : null
+                  }
+                >
+                  Cloudflare — Latency &amp; jitter
+                </GuideLink>
+                <GuideLink
+                  url={EXTERNAL_URLS.waveform}
+                  onClick={openLink}
+                  error={currentLinkError?.url === EXTERNAL_URLS.waveform ? currentLinkError : null}
+                >
+                  Waveform — Bufferbloat
+                </GuideLink>
+              </div>
+              <p className="mb-0 mt-2 text-xs leading-5 text-text-tertiary">
+                These tests do not measure the Sky server.
+              </p>
+            </section>
 
-        <section className="mb-1 mt-5" aria-labelledby="guide-settings">
-          <h3 id="guide-settings" className="m-0 text-sm font-semibold text-foreground">
-            3. Try the recommended playback settings
-          </h3>
-          <p className="mb-2 mt-1">
-            Based on my testing, these settings have provided the best listening experience so far:
-            In-game FPS: 60; Target FPS in Sky Auto Player: 60; Timing Margin: 0 ms.
-          </p>
-          <p className="mb-2 mt-0">
-            Timing Margin adds extra key-hold time and can help compensate for some timing
-            instability; it cannot fix network latency or guarantee note registration during long
-            frame stalls. Use 0 ms as a starting point when the game maintains stable 60 FPS.
-          </p>
-          <p className="mb-0 mt-0">
-            I am continuing to investigate how Sky synchronizes music between players. Results may
-            vary.
-          </p>
-        </section>
-      </div>
+            <section aria-labelledby="guide-settings">
+              <h3 id="guide-settings" className="m-0 text-sm font-semibold text-foreground">
+                3. Recommended playback settings
+              </h3>
+              <dl className="my-2 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
+                <dt>Game FPS</dt>
+                <dd className="m-0 font-medium text-foreground">60</dd>
+                <dt>Target FPS</dt>
+                <dd className="m-0 font-medium text-foreground">60</dd>
+                <dt>Timing Margin</dt>
+                <dd className="m-0 font-medium text-foreground">0 ms</dd>
+              </dl>
+              <p className="mb-0 mt-2 text-xs leading-5 text-text-tertiary">
+                Best settings in my testing so far. Multiplayer synchronization is still under
+                investigation; results may vary.
+              </p>
+            </section>
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollAreaScrollbar orientation="vertical" aria-hidden="true">
+          <ScrollAreaThumb />
+        </ScrollAreaScrollbar>
+      </ScrollAreaRoot>
     </>
   );
 }
@@ -158,20 +160,22 @@ interface GuideLinkProps {
 function GuideLink({ url, children, onClick, error }: GuideLinkProps) {
   const errorId = `guide-link-error-${error?.requestId ?? 'none'}`;
   return (
-    <span className="inline">
-      <button
+    <span className="inline-grid min-w-0 gap-1">
+      <Button
         type="button"
-        className="inline-flex items-center gap-1 border-0 bg-transparent p-0 font-medium text-accent-ink underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+        variant="outline"
+        size="sm"
+        className="h-auto min-h-8 justify-start whitespace-normal py-1 text-left text-xs leading-4 text-accent-ink"
         onClick={() => onClick(url)}
         {...(error ? { 'aria-describedby': errorId } : {})}
       >
         {children}
-        <ExternalLink className="size-3.5" aria-hidden="true" />
-      </button>
+        <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
+      </Button>
       {error && (
         <span
           id={errorId}
-          className="mt-1 block break-words rounded-control border border-border bg-background p-2 text-xs text-text-secondary"
+          className="max-w-full break-words text-xs text-text-secondary"
           role="alert"
         >
           Could not open the browser. You can visit {error.url} manually.

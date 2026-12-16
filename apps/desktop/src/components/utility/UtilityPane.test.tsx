@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createMockBridge } from '../../bridge/mockBridge';
 import { createDesktopStore } from '../../state/store';
 import { NetworkInspectorSession } from './NetworkInspectorSession';
@@ -14,7 +14,7 @@ function useNetworkOwner() {
   return networkInspector;
 }
 
-function Fixture({ store, onGuideOpen }: { store: DesktopStore; onGuideOpen?: () => void }) {
+function Fixture({ store }: { store: DesktopStore }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const networkInspector = useNetworkOwner();
   return (
@@ -24,7 +24,6 @@ function Fixture({ store, onGuideOpen }: { store: DesktopStore; onGuideOpen?: ()
       </button>
       <UtilityPane
         networkInspector={networkInspector}
-        {...(onGuideOpen ? { onGuideOpen } : {})}
         presentationMode="docked"
         utilityTriggerRef={triggerRef}
         useStore={store}
@@ -58,17 +57,15 @@ describe('UtilityPane', () => {
     expect(screen.getByRole('tab', { name: 'Runtime' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('opens Network Inspector without a selected song and links to the Playback Guide', async () => {
+  it('opens Network Inspector without a selected song and keeps monitoring opt-in', async () => {
     const store = createOpenStore();
-    const onGuideOpen = vi.fn();
-    render(<Fixture store={store} onGuideOpen={onGuideOpen} />);
+    render(<Fixture store={store} />);
 
     fireEvent.click(screen.getByRole('tab', { name: 'Network' }));
     await waitFor(() => expect(store.getState().utility.activeView).toBe('network'));
-    expect(await screen.findByText('Not observed yet')).toBeInTheDocument();
-    expect(screen.getByText(/Game payloads and process memory are not read/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Open Playback Guide' }));
-    expect(onGuideOpen).toHaveBeenCalledOnce();
+    expect(await screen.findByText('Not checked')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start inspection' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /Playback Guide/ })).not.toBeInTheDocument();
   });
 
   it('keeps keyboard tab selection and close focus restoration intact', async () => {

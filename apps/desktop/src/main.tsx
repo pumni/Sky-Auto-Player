@@ -34,55 +34,58 @@ const mockStartResponseDelay = Number(mockParams.get('mockStartResponseDelayMs')
 const mockStatusQueryFailures = Number(mockParams.get('mockStatusQueryFailures'));
 const mockResumePendingCount = Number(mockParams.get('mockResumePendingCount'));
 const mockStartFailureCode = mockParams.get('mockStartFailure');
+const mockNetworkMode = mockParams.get('mockNetworkInspector');
+const mockNetworkPeers = Array.from({ length: 24 }, (_, index) => ({
+  remoteAddress: `2001:db8::${(index + 1).toString(16)}`,
+  remotePort: 443 + index,
+  state: 'Established',
+  routeContext: {
+    status: 'available' as const,
+    interfaceId: 'luid-0000000000000001',
+    interfaceName: 'Test Ethernet',
+    sourceAddress: 'fe80::1%12',
+    gatewayAddress: 'fe80::2%12',
+    reason: null,
+  },
+}));
 const mockNetworkSnapshotFixture: Partial<
   Omit<NetworkSnapshot, 'sessionId' | 'generation' | 'sequence'>
 > | null =
-  mockParams.get('mockNetworkInspector') === 'populated'
+  mockNetworkMode === 'populated' || mockNetworkMode === 'measured' || mockNetworkMode === 'error'
     ? {
         status: 'available',
-        adapterStatus: 'available',
-        adapterCapturedAtMs: Date.now(),
-        adapterAgeMs: 0,
-        adapters: [
-          {
-            id: 'luid-0000000000000001',
-            interfaceIndex: 12,
-            name: 'Populated test Ethernet adapter',
-            status: 'up',
-            linkSpeedBps: 1_000_000_000,
-            addresses: [{ address: 'fe80::1%12', family: 'IPv6', prefixLength: 64 }],
-            gateways: [{ address: 'fe80::2%12', family: 'IPv6', prefixLength: null }],
-            defaultGateways: [{ address: 'fe80::2%12', family: 'IPv6', prefixLength: null }],
-          },
-        ],
         endpointStatus: 'partial',
-        endpointReason: 'Some local owner rows are unavailable in this browser fixture.',
-        endpointCapturedAtMs: Date.now(),
-        endpointAgeMs: 0,
-        skyProcesses: [{ pid: 4242, executableName: 'SkyClient.exe' }],
-        tcpConnections: Array.from({ length: 24 }, (_, index) => ({
-          processPid: 4242,
-          localAddress: 'fe80::1%12',
-          localPort: 45_000 + index,
-          remoteAddress: `2001:db8::${(index + 1).toString(16)}`,
-          remotePort: 443 + index,
-          state: 'established',
-          routeContext: {
-            status: 'available',
-            interfaceName: 'Populated test Ethernet adapter',
-            interfaceIndex: 12,
-            sourceAddress: 'fe80::1%12',
-            gatewayAddress: 'fe80::2%12',
-            capturedAtMs: Date.now(),
-            ageMs: 0,
-            reason: null,
-          },
-        })),
-        udpLocalBindings: Array.from({ length: 12 }, (_, index) => ({
-          processPid: 4242,
-          localAddress: '::',
-          localPort: 46_000 + index,
-        })),
+        endpointReason: null,
+        tcpConnections: mockNetworkPeers,
+        ...(mockNetworkMode === 'measured'
+          ? {
+              gatewayProbe: {
+                state: 'running' as const,
+                targetAddress: 'fe80::2%12',
+                reason: null,
+                successfulCount: 5,
+                eligibleAttemptCount: 6,
+                timeoutCount: 1,
+                p50Ms: 42.7,
+                p95MinusP50Ms: 8.6,
+                timeoutRatePercent: 16.67,
+              },
+            }
+          : mockNetworkMode === 'error'
+            ? {
+                gatewayProbe: {
+                  state: 'error' as const,
+                  targetAddress: 'fe80::2%12',
+                  reason: 'The operating system declined the local gateway test.',
+                  successfulCount: 0,
+                  eligibleAttemptCount: 0,
+                  timeoutCount: 0,
+                  p50Ms: null,
+                  p95MinusP50Ms: null,
+                  timeoutRatePercent: null,
+                },
+              }
+            : {}),
       }
     : null;
 const mockStartFailures: Record<string, { code: string; message: string }> = {

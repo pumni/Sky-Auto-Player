@@ -15,6 +15,7 @@ async function openApp(
   viewport: { width: number; height: number },
   navigatorPreference: 'expanded' | 'collapsed' = 'expanded',
   utilityOpen = false,
+  query = '',
 ) {
   await page.setViewportSize(viewport);
   await page.addInitScript(
@@ -33,7 +34,7 @@ async function openApp(
     },
     { key: workbenchPreferenceKey, preference: navigatorPreference, openUtility: utilityOpen },
   );
-  await page.goto('/?mockPlaybackDurationMs=120000&mockStartDelayMs=10');
+  await page.goto(`/?${query ? `${query}&` : ''}mockPlaybackDurationMs=120000&mockStartDelayMs=10`);
   await expect(page.locator('[data-app-shell]')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite');
   await expect(page.getByText('500 songs', { exact: true })).toBeVisible();
@@ -92,6 +93,20 @@ async function openRuntimeDiagnostics(page: Page) {
   await inspector.getByRole('tab', { name: 'Runtime' }).click();
   await expect(page.getByRole('region', { name: 'Utility: Diagnostics' })).toBeVisible();
   return inspector;
+}
+
+async function openNetworkInspector(
+  page: Page,
+  viewport: { width: number; height: number },
+  fixture = '',
+) {
+  await openApp(page, viewport, 'expanded', true, fixture);
+  const inspector = page.locator('#utility-inspector');
+  await expect(inspector).toBeVisible();
+  await inspector.getByRole('tab', { name: 'Network' }).click();
+  const network = inspector.getByRole('region', { name: 'Network Inspector' });
+  await expect(network).toBeVisible();
+  return network;
 }
 
 async function capture(page: Page, name: string, movePointer = true) {
@@ -597,5 +612,97 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
       await expect(updateDialog).toContainText('Version 4.0.0-alpha.2-mock is available');
       await capture(page, `candidate-update-${mode}-800x560.png`);
     }
+  }
+
+  for (const mode of ['dark', 'light'] as const) {
+    const view = `playback-guide-${mode}`;
+    if (!shouldCapture(view)) continue;
+    await page.emulateMedia({ colorScheme: mode, reducedMotion: 'no-preference' });
+    await openApp(page, { width: 1366, height: 768 });
+    await page.getByRole('button', { name: 'Playback guide' }).click();
+    const guide = page.getByRole('dialog', { name: 'Playback guide' });
+    await expect(guide.getByRole('heading', { name: 'Playback Guide' })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-color-mode', mode);
+    await capture(page, `candidate-playback-guide-${mode}-1366x768.png`);
+  }
+
+  if (shouldCapture('playback-guide-compact')) {
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+    await openApp(page, { width: 640, height: 320 });
+    await page.getByRole('button', { name: 'Playback guide' }).click();
+    await expect(page.getByRole('dialog', { name: 'Playback guide' })).toBeVisible();
+    await capture(page, 'candidate-playback-guide-compact-640x320.png');
+  }
+
+  if (shouldCapture('network-idle')) {
+    const network = await openNetworkInspector(page, { width: 1366, height: 768 });
+    await expect(network.getByText('Not checked')).toBeVisible();
+    await expect(network.getByRole('button', { name: 'Start inspection' })).toBeVisible();
+    await capture(page, 'candidate-network-idle-1366x768.png');
+  }
+
+  if (shouldCapture('network-populated')) {
+    const network = await openNetworkInspector(
+      page,
+      { width: 1366, height: 768 },
+      'mockNetworkInspector=populated',
+    );
+    await network.getByRole('button', { name: 'Start inspection' }).click();
+    await expect(network.getByRole('status').first()).toHaveText('Observing');
+    await expect(network.getByText('[2001:db8::1]:443')).toBeVisible();
+    await capture(page, 'candidate-network-populated-1366x768.png');
+  }
+
+  if (shouldCapture('network-populated-compact')) {
+    const network = await openNetworkInspector(
+      page,
+      { width: 640, height: 448 },
+      'mockNetworkInspector=populated',
+    );
+    await network.getByRole('button', { name: 'Start inspection' }).click();
+    await expect(network.getByRole('status').first()).toHaveText('Observing');
+    await network.getByText('Show all observed TCP peers · 24').click();
+    await expect(network.getByText('[2001:db8::18]:466')).toBeVisible();
+    await capture(page, 'candidate-network-populated-compact-640x448.png');
+  }
+
+  if (shouldCapture('network-measured-compact')) {
+    const network = await openNetworkInspector(
+      page,
+      { width: 640, height: 448 },
+      'mockNetworkInspector=measured',
+    );
+    await network.getByRole('button', { name: 'Start inspection' }).click();
+    await expect(network.getByText('42.7 ms')).toBeVisible();
+    await expect(network.getByText('Last 60 seconds · 6 measured attempts')).toBeVisible();
+    await capture(page, 'candidate-network-measured-compact-640x448.png');
+  }
+
+  if (shouldCapture('network-error-compact')) {
+    const network = await openNetworkInspector(
+      page,
+      { width: 640, height: 448 },
+      'mockNetworkInspector=error',
+    );
+    await network.getByRole('button', { name: 'Start inspection' }).click();
+    await expect(network.getByRole('alert')).toContainText(
+      'The operating system declined the local gateway test.',
+    );
+    await capture(page, 'candidate-network-error-compact-640x448.png');
+  }
+
+  if (shouldCapture('network-stopped-compact')) {
+    const network = await openNetworkInspector(
+      page,
+      { width: 640, height: 448 },
+      'mockNetworkInspector=populated',
+    );
+    await network.getByRole('button', { name: 'Start inspection' }).click();
+    await expect(network.getByRole('status').first()).toHaveText('Observing');
+    await network.getByRole('button', { name: 'Stop inspection' }).click();
+    await expect(network.getByText('Historical')).toBeVisible();
+    await expect(network.getByRole('status').first()).toHaveText('Stopped');
+    await expect(network.getByRole('button', { name: 'Start test' })).toHaveCount(0);
+    await capture(page, 'candidate-network-stopped-compact-640x448.png');
   }
 });

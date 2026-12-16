@@ -44,7 +44,6 @@ import {
 
 interface WorkbenchProps {
   networkInspector: NetworkInspectorSession;
-  onGuideOpen: () => void;
   utilityTriggerRef: RefObject<HTMLButtonElement | null>;
   useStore: DesktopStoreHook;
 }
@@ -97,12 +96,7 @@ function useWorkbenchWidth(workbenchRef: RefObject<HTMLElement | null>): Workben
   return measurement;
 }
 
-export function Workbench({
-  networkInspector,
-  onGuideOpen,
-  utilityTriggerRef,
-  useStore,
-}: WorkbenchProps) {
+export function Workbench({ networkInspector, utilityTriggerRef, useStore }: WorkbenchProps) {
   const workbenchRef = useRef<HTMLElement>(null);
   const navigatorSeparatorRef = useRef<HTMLDivElement>(null);
   const utilitySeparatorRef = useRef<HTMLDivElement>(null);
@@ -538,7 +532,6 @@ export function Workbench({
           >
             <UtilityPane
               networkInspector={networkInspector}
-              onGuideOpen={onGuideOpen}
               presentationMode={utilityOverlayPresented ? 'overlay' : 'docked'}
               isExiting={!utility.open && utilityOverlayPresented}
               collapsed={utilityDocked && layout.utilityCollapsed}

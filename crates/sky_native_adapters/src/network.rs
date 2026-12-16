@@ -3,7 +3,6 @@
 //! Pure address policy and probe statistics live here. Windows calls are
 //! isolated in `windows.rs`; this module never sends traffic by itself.
 
-use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
 #[cfg(windows)]
@@ -15,22 +14,15 @@ pub const MAX_ENDPOINT_ROUTE_LOOKUPS_PER_CYCLE: usize = 32;
 pub const MAX_PROCESS_CANDIDATES: usize = 128;
 pub const MAX_TABLE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_PROBE_TIMEOUT_MS: u32 = 1_000;
-pub const MAX_PROBE_REQUESTS_PER_SESSION: usize = 2;
+pub const MAX_PROBE_REQUESTS_PER_SESSION: usize = 1;
 pub const MAX_PROBE_SAMPLES_PER_TARGET: usize = 900;
 pub const PROBE_WINDOW_MS: u64 = 60_000;
 
-pub fn cap_endpoint_rows(
-    tcp: &mut Vec<TcpConnection>,
-    udp: &mut Vec<UdpBinding>,
-    truncated: &mut bool,
-) {
-    if tcp.len().saturating_add(udp.len()) <= MAX_ENDPOINTS {
-        return;
+pub fn cap_tcp_rows(tcp: &mut Vec<TcpConnection>, truncated: &mut bool) {
+    if tcp.len() > MAX_ENDPOINTS {
+        tcp.truncate(MAX_ENDPOINTS);
+        *truncated = true;
     }
-    let retained_tcp = tcp.len().min(MAX_ENDPOINTS);
-    tcp.truncate(retained_tcp);
-    udp.truncate(MAX_ENDPOINTS - retained_tcp);
-    *truncated = true;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -159,13 +151,6 @@ pub struct TcpConnection {
     pub state: TcpState,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UdpBinding {
-    pub process: SkyProcessIdentity,
-    pub local_address: NetworkAddress,
-    pub local_port: u16,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EndpointStatus {
     NotObserved,
@@ -181,20 +166,9 @@ pub enum EndpointStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndpointSnapshot {
     pub status: EndpointStatus,
-    pub processes: Vec<SkyProcessIdentity>,
     pub tcp: Vec<TcpConnection>,
-    pub udp: Vec<UdpBinding>,
     pub truncated: bool,
     pub reason: Option<String>,
-}
-
-impl EndpointSnapshot {
-    pub fn observed_remote_addresses(&self) -> BTreeSet<NetworkAddress> {
-        self.tcp
-            .iter()
-            .filter_map(|connection| connection.remote_address)
-            .collect()
-    }
 }
 
 pub fn classify_process_candidates(
@@ -240,6 +214,7 @@ pub enum EndpointRouteStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndpointRoute {
     pub status: EndpointRouteStatus,
+    pub interface_id: Option<String>,
     pub interface_name: Option<String>,
     pub interface_index: Option<u32>,
     pub source_address: Option<NetworkAddress>,
@@ -251,6 +226,7 @@ impl EndpointRoute {
     pub fn unavailable(reason: impl Into<String>) -> Self {
         Self {
             status: EndpointRouteStatus::Unavailable,
+            interface_id: None,
             interface_name: None,
             interface_index: None,
             source_address: None,
@@ -309,7 +285,6 @@ impl ProbeOutcome {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProbeRecord {
     pub elapsed_ms: u64,
-    pub captured_at_ms: u64,
     pub outcome: ProbeOutcomeKind,
     pub round_trip_ms: Option<f64>,
 }
@@ -322,74 +297,14 @@ pub struct ProbeStatistics {
     pub unreachable_count: usize,
     pub error_count: usize,
     pub canceled_count: usize,
-    pub latest_success_ms: Option<f64>,
-    pub latest_success_at_ms: Option<u64>,
     pub p50_ms: Option<f64>,
     pub p95_ms: Option<f64>,
     pub p95_minus_p50_ms: Option<f64>,
     pub timeout_rate_percent: Option<f64>,
 }
 
-pub fn validate_probe_target(input: &str, adapter: &NetworkAdapter) -> Result<IpAddr, String> {
-    if input.is_empty() || input.len() > 45 || input.trim() != input || input.contains('%') {
-        return Err("Enter one literal IPv4 or IPv6 address without a scope suffix.".into());
-    }
-    let ip = input
-        .parse::<IpAddr>()
-        .map(NetworkAddress::new)
-        .map(|address| address.ip)
-        .map_err(|_| {
-            "Enter one literal IPv4 or IPv6 address; hostnames are not supported.".to_string()
-        })?;
-    validate_unicast_address(ip)?;
-    if adapter.status != InterfaceStatus::Up {
-        return Err("The selected adapter is not currently up.".into());
-    }
-    if !adapter
-        .addresses
-        .iter()
-        .any(|address| address.address.ip.is_ipv4() == ip.is_ipv4())
-    {
-        return Err("The selected adapter has no address in the target's IP family.".into());
-    }
-    if let IpAddr::V4(target) = ip
-        && adapter.addresses.iter().any(|local| {
-            let IpAddr::V4(local) = local.address.ip else {
-                return false;
-            };
-            is_directed_broadcast(target, local, local_prefix(adapter, local))
-        })
-    {
-        return Err("Directed broadcast addresses cannot be probed.".into());
-    }
-    Ok(ip)
-}
-
 pub fn validate_gateway_ipv4(address: Ipv4Addr) -> Result<(), String> {
     validate_unicast_address(IpAddr::V4(address))
-}
-
-fn local_prefix(adapter: &NetworkAdapter, ip: Ipv4Addr) -> u8 {
-    adapter
-        .addresses
-        .iter()
-        .find(|address| address.address.ip == IpAddr::V4(ip))
-        .map_or(0, |address| address.prefix_length.min(32))
-}
-
-fn is_directed_broadcast(target: Ipv4Addr, local: Ipv4Addr, prefix: u8) -> bool {
-    if prefix >= 31 {
-        return false;
-    }
-    let mask = if prefix == 0 {
-        0
-    } else {
-        u32::MAX << (32 - prefix)
-    };
-    let target = u32::from_be_bytes(target.octets());
-    let local = u32::from_be_bytes(local.octets());
-    let broadcast = (local & mask) | !mask;
-    target == broadcast
 }
 
 fn validate_unicast_address(ip: IpAddr) -> Result<(), String> {
@@ -430,7 +345,6 @@ pub fn probe_statistics(samples: &[ProbeRecord], now_elapsed_ms: u64) -> ProbeSt
         .collect::<Vec<_>>();
     let mut rtts = Vec::new();
     let mut stats = ProbeStatistics::default();
-    let mut latest: Option<ProbeRecord> = None;
     for sample in &window {
         match sample.outcome {
             ProbeOutcomeKind::Reply => {
@@ -440,9 +354,6 @@ pub fn probe_statistics(samples: &[ProbeRecord], now_elapsed_ms: u64) -> ProbeSt
                 {
                     stats.successful_count += 1;
                     rtts.push(rtt);
-                    if latest.is_none_or(|previous| previous.elapsed_ms <= sample.elapsed_ms) {
-                        latest = Some(*sample);
-                    }
                 }
             }
             ProbeOutcomeKind::Timeout => {
@@ -455,10 +366,6 @@ pub fn probe_statistics(samples: &[ProbeRecord], now_elapsed_ms: u64) -> ProbeSt
         }
     }
     stats.eligible_attempt_count += stats.successful_count;
-    if let Some(sample) = latest {
-        stats.latest_success_ms = sample.round_trip_ms;
-        stats.latest_success_at_ms = Some(sample.captured_at_ms);
-    }
     if stats.successful_count >= 5 {
         rtts.sort_by(f64::total_cmp);
         let p50 = interpolated_percentile(&rtts, 0.50);
@@ -517,9 +424,7 @@ pub fn collect_adapters() -> AdapterSnapshot {
 pub fn collect_sky_endpoints() -> EndpointSnapshot {
     EndpointSnapshot {
         status: EndpointStatus::Unavailable,
-        processes: Vec::new(),
         tcp: Vec::new(),
-        udp: Vec::new(),
         truncated: false,
         reason: Some("Network inspection is available only on Windows.".into()),
     }
@@ -551,81 +456,16 @@ pub fn probe_icmp(_route: &Route, _timeout_ms: u32) -> ProbeOutcome {
 mod tests {
     use super::*;
 
-    fn adapter(ip: IpAddr, prefix: u8) -> NetworkAdapter {
-        NetworkAdapter {
-            id: "luid-test".into(),
-            interface_index: 1,
-            ipv6_interface_index: 1,
-            name: "Test adapter".into(),
-            status: InterfaceStatus::Up,
-            link_speed_bps: Some(1_000_000),
-            addresses: vec![AdapterAddress {
-                address: NetworkAddress::new(ip),
-                prefix_length: prefix,
-            }],
-            gateways: Vec::new(),
-            default_gateways: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn target_policy_accepts_only_literal_usable_addresses_for_the_selected_adapter() {
-        let interface = adapter("192.0.2.10".parse().unwrap(), 24);
-        for rejected in [
-            "example.com",
-            "0.0.0.0",
-            "127.0.0.1",
-            "224.0.0.1",
-            "255.255.255.255",
-            "192.0.2.255",
-            "fe80::1%3",
-            "::1",
-            "ff02::1",
-        ] {
-            assert!(
-                validate_probe_target(rejected, &interface).is_err(),
-                "{rejected}"
-            );
-        }
-        assert_eq!(
-            validate_probe_target("198.51.100.10", &interface).unwrap(),
-            "198.51.100.10".parse::<IpAddr>().unwrap()
-        );
-        assert_eq!(
-            validate_probe_target("2001:db8::1", &adapter("2001:db8::2".parse().unwrap(), 64))
-                .unwrap(),
-            "2001:db8::1".parse::<IpAddr>().unwrap()
-        );
-    }
-
-    #[test]
-    fn target_policy_rejects_family_mismatch_and_inactive_interfaces() {
-        let ipv4 = adapter("192.0.2.10".parse().unwrap(), 24);
-        assert!(validate_probe_target("2001:db8::1", &ipv4).is_err());
-        let mut down = ipv4;
-        down.status = InterfaceStatus::Down;
-        assert!(validate_probe_target("198.51.100.10", &down).is_err());
-    }
-
     #[test]
     fn ipv4_mapped_ipv6_addresses_share_the_ipv4_endpoint_identity() {
         let ipv4: IpAddr = "198.51.100.10".parse().unwrap();
         let mapped: IpAddr = "::ffff:198.51.100.10".parse().unwrap();
         assert_eq!(NetworkAddress::new(mapped), NetworkAddress::new(ipv4));
-        assert_eq!(
-            validate_probe_target(
-                "::ffff:198.51.100.10",
-                &adapter("192.0.2.10".parse().unwrap(), 24)
-            )
-            .unwrap(),
-            ipv4
-        );
     }
 
     fn record(elapsed_ms: u64, outcome: ProbeOutcomeKind, rtt: Option<f64>) -> ProbeRecord {
         ProbeRecord {
             elapsed_ms,
-            captured_at_ms: 1_000_000 + elapsed_ms,
             outcome,
             round_trip_ms: rtt,
         }
@@ -651,7 +491,6 @@ mod tests {
         assert_eq!(stats.unreachable_count, 1);
         assert_eq!(stats.error_count, 1);
         assert_eq!(stats.canceled_count, 1);
-        assert_eq!(stats.latest_success_ms, Some(50.0));
         assert_eq!(stats.p50_ms, Some(30.0));
         assert_eq!(stats.p95_ms, Some(48.0));
         assert_eq!(stats.p95_minus_p50_ms, Some(18.0));
@@ -695,7 +534,6 @@ mod tests {
         ];
         let stats = probe_statistics(&samples, 120_001);
         assert_eq!(stats.successful_count, 0);
-        assert_eq!(stats.latest_success_ms, None);
         assert_eq!(stats.p95_ms, None);
     }
 
@@ -728,14 +566,14 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_rows_are_capped_by_one_combined_limit() {
+    fn tcp_endpoint_rows_are_capped_by_the_native_limit() {
         let process = SkyProcessIdentity {
             pid: 10,
             creation_time_filetime: 20,
             executable_name: "Sky.exe".into(),
         };
         let address = NetworkAddress::new("192.0.2.1".parse().unwrap());
-        let mut tcp = (0..100)
+        let mut tcp = (0..u16::try_from(MAX_ENDPOINTS + 8).unwrap())
             .map(|port| TcpConnection {
                 process: process.clone(),
                 local_address: address,
@@ -745,18 +583,9 @@ mod tests {
                 state: TcpState::Established,
             })
             .collect::<Vec<_>>();
-        let mut udp = (0..50)
-            .map(|port| UdpBinding {
-                process: process.clone(),
-                local_address: address,
-                local_port: port,
-            })
-            .collect::<Vec<_>>();
         let mut truncated = false;
-        cap_endpoint_rows(&mut tcp, &mut udp, &mut truncated);
+        cap_tcp_rows(&mut tcp, &mut truncated);
         assert!(truncated);
-        assert_eq!(tcp.len() + udp.len(), MAX_ENDPOINTS);
-        assert_eq!(tcp.len(), 100);
-        assert_eq!(udp.len(), 28);
+        assert_eq!(tcp.len(), MAX_ENDPOINTS);
     }
 }

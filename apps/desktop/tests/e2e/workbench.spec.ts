@@ -638,8 +638,7 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
 
     await inspector.getByRole('tab', { name: 'Network' }).click();
     await expect(page.getByRole('region', { name: 'Utility: Network Inspector' })).toBeVisible();
-    await expect(page.getByText('Ready')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Open Playback Guide' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start inspection' })).toBeVisible();
     await expectInspectorGeometry(page, presentation);
     await page.mouse.move(0, 0);
     await record('network');
@@ -663,7 +662,7 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       }),
     );
     expect(networkWidthOverflow.every(Boolean)).toBe(true);
-    const guideOpener = page.getByRole('button', { name: 'Open Playback Guide' });
+    const guideOpener = page.getByRole('button', { name: 'Playback guide' });
     await guideOpener.click();
     const guideDialog = page.getByRole('dialog', { name: 'Playback guide' });
     await expect(guideDialog.getByRole('heading', { name: 'Playback Guide' })).toBeVisible();
@@ -674,6 +673,7 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     if (presentation === 'overlay') {
       await expect(inspector).not.toHaveAttribute('aria-modal');
       await expect(page.getByRole('row', { name: /Moonlit Village/ })).toBeVisible();
+      await inspector.getByRole('tab', { name: 'Network' }).focus();
       await page.keyboard.press('Escape');
       await expect(page.locator('[data-slot="workbench"]')).toHaveAttribute(
         'data-utility-presentation',
@@ -695,29 +695,31 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
 test('populated Network Inspector stays responsive and restores its scroll position', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 440, height: 640 });
+  await page.setViewportSize({ width: 640, height: 448 });
   await page.goto('/?mockNetworkInspector=populated');
   await page.evaluate(() => window.localStorage.clear());
   await page.reload();
   await page.getByRole('button', { name: 'Open utility panel' }).click();
   const inspector = page.locator('#utility-inspector');
   await inspector.getByRole('tab', { name: 'Network' }).click();
-  const network = inspector.locator('[data-slot="network-inspector-view"]');
+  const network = inspector.getByRole('region', { name: 'Network Inspector' });
   await network.getByRole('button', { name: 'Start inspection' }).click();
-  await expect(network.getByRole('status').first()).toHaveText('Inspection active');
-  await expect(
-    network.getByText('Local TCP and UDP details · 24 TCP · 12 UDP local binds'),
-  ).toBeVisible();
-  await expect(network.getByText('Remote endpoint [2001:db8::1]:443')).toBeVisible();
-  await expect(network.getByText('OS route prediction · available').first()).toBeVisible();
+  await expect(network.getByRole('status').first()).toHaveText('Observing');
+  await expect(network.getByText('Remote TCP peers')).toBeVisible();
+  await expect(network.getByText('[2001:db8::1]:443', { exact: true })).toBeVisible();
+  await expect(network.getByText('Show all observed TCP peers · 24')).toBeVisible();
 
-  const details = network.locator('details');
-  await details.nth(0).locator('summary').click();
-  await details.nth(1).locator('summary').click();
+  await network.getByText('Show all observed TCP peers · 24').click();
+  await network.getByText('About these connections').click();
+  const viewport = network;
+  const scrollArea = network.locator('xpath=..');
+  await expect(viewport).toHaveCount(1);
+  await expect(scrollArea).toHaveAttribute('data-slot', 'scroll-area');
+  await expect(scrollArea.locator('[data-slot="scroll-area-viewport"]')).toHaveCount(1);
   await expect
-    .poll(() => network.evaluate((element) => element.scrollHeight > element.clientHeight))
+    .poll(() => viewport.evaluate((element) => element.scrollHeight > element.clientHeight))
     .toBe(true);
-  const networkBounds = await network.boundingBox();
+  const networkBounds = await viewport.boundingBox();
   expect(networkBounds).not.toBeNull();
   if (networkBounds) {
     await page.mouse.move(
@@ -726,27 +728,29 @@ test('populated Network Inspector stays responsive and restores its scroll posit
     );
     await page.mouse.wheel(0, 400);
   }
-  await expect.poll(() => network.evaluate((element) => element.scrollTop)).toBeGreaterThan(100);
-  const originalScrollTop = await network.evaluate((element) => element.scrollTop);
+  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(100);
+  const originalScrollTop = await viewport.evaluate((element) => element.scrollTop);
 
   await inspector.getByRole('tab', { name: 'Runtime' }).click();
   await expect(inspector).toHaveAttribute('aria-label', 'Utility: Diagnostics');
   await inspector.getByRole('tab', { name: 'Network' }).click();
   await expect
-    .poll(() => network.evaluate((element) => element.scrollTop))
+    .poll(() => viewport.evaluate((element) => element.scrollTop))
     .toBeGreaterThanOrEqual(originalScrollTop - 1);
 
-  const horizontalOverflow = await network.evaluate(
+  const horizontalOverflow = await viewport.evaluate(
     (element) => element.scrollWidth - element.clientWidth,
   );
   expect(horizontalOverflow).toBeLessThanOrEqual(0);
   await page.emulateMedia({ forcedColors: 'active' });
-  expect(
-    await network
-      .locator('svg[role="img"]')
-      .first()
-      .evaluate((chart) => getComputedStyle(chart).forcedColorAdjust),
-  ).toBe('auto');
+  await expect
+    .poll(() =>
+      network
+        .locator('xpath=..')
+        .locator('[data-slot="scroll-area-scrollbar"]')
+        .evaluate((element) => getComputedStyle(element).opacity),
+    )
+    .toBe('1');
   await expectNoSeriousAccessibilityViolations(page);
 });
 

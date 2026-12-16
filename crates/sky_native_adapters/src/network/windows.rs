@@ -15,10 +15,9 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
-    GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, GetExtendedTcpTable, GetExtendedUdpTable,
-    GetIfEntry2, IP_ADAPTER_ADDRESSES_LH, IP_ADAPTER_GATEWAY_ADDRESS_LH,
-    IP_ADAPTER_UNICAST_ADDRESS_LH, MIB_IF_ROW2, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
-    MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, GetExtendedTcpTable, GetIfEntry2,
+    IP_ADAPTER_ADDRESSES_LH, IP_ADAPTER_GATEWAY_ADDRESS_LH, IP_ADAPTER_UNICAST_ADDRESS_LH,
+    MIB_IF_ROW2, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP;
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN6};
@@ -584,9 +583,7 @@ pub fn collect_sky_endpoints() -> EndpointSnapshot {
     if candidate_status == EndpointStatus::Ambiguous {
         return EndpointSnapshot {
             status: EndpointStatus::Ambiguous,
-            processes: Vec::new(),
             tcp: Vec::new(),
-            udp: Vec::new(),
             truncated: false,
             reason: Some("More than one Sky.exe process identity was observed; endpoint attribution is withheld.".into()),
         };
@@ -640,22 +637,6 @@ fn collect_process_endpoints(
         Ok(table) => table,
         Err(error) => return endpoint_error(error),
     };
-    let udp4 = match query_table(|buffer, size| {
-        // SAFETY: query_table supplies an aligned bounded output buffer and a
-        // writable byte count; the address family and table class are valid.
-        unsafe { GetExtendedUdpTable(buffer, size, 1, u32::from(AF_INET), UDP_TABLE_OWNER_PID, 0) }
-    }) {
-        Ok(table) => table,
-        Err(error) => return endpoint_error(error),
-    };
-    let udp6 = match query_table(|buffer, size| {
-        // SAFETY: query_table supplies an aligned bounded output buffer and a
-        // writable byte count; the address family and table class are valid.
-        unsafe { GetExtendedUdpTable(buffer, size, 1, u32::from(AF_INET6), UDP_TABLE_OWNER_PID, 0) }
-    }) {
-        Ok(table) => table,
-        Err(error) => return endpoint_error(error),
-    };
     let process_handle = match open_process(process.pid) {
         Ok(handle) => handle,
         Err(ProcessQueryError::AccessDenied) => {
@@ -678,15 +659,12 @@ fn collect_process_endpoints(
         );
     }
     let mut tcp = Vec::new();
-    let mut udp = Vec::new();
     let mut truncated = false;
     // SAFETY: every table came from the bounded aligned owner-table query;
     // each append helper checks the count and buffer extent before row reads.
     let parsed = unsafe {
         append_tcp4(&tcp4, &process, &mut tcp, &mut truncated)
             .and_then(|()| append_tcp6(&tcp6, &process, &mut tcp, &mut truncated))
-            .and_then(|()| append_udp4(&udp4, &process, &mut udp, &mut truncated))
-            .and_then(|()| append_udp6(&udp6, &process, &mut udp, &mut truncated))
     };
     if let Err(reason) = parsed {
         return empty_endpoints(EndpointStatus::Error, reason);
@@ -707,8 +685,7 @@ fn collect_process_endpoints(
                 right.state,
             ))
     });
-    udp.sort_by_key(|binding| (binding.local_address, binding.local_port));
-    cap_endpoint_rows(&mut tcp, &mut udp, &mut truncated);
+    cap_tcp_rows(&mut tcp, &mut truncated);
     let partial_reason = (candidate_status == EndpointStatus::Partial).then(|| {
         match (denied_candidates > 0, unavailable_candidates > 0) {
             (true, true) => "Some window process candidates were inaccessible, exited, or changed during identity checks; rows are attributed only to the identity that was verified.".to_owned(),
@@ -721,9 +698,7 @@ fn collect_process_endpoints(
         truncated.then(|| "Endpoint list was capped at 128 rows total.".to_owned());
     EndpointSnapshot {
         status: candidate_status,
-        processes: vec![process],
         tcp,
-        udp,
         truncated,
         reason: truncated_reason.or(partial_reason),
     }
@@ -732,9 +707,7 @@ fn collect_process_endpoints(
 fn empty_endpoints(status: EndpointStatus, reason: String) -> EndpointSnapshot {
     EndpointSnapshot {
         status,
-        processes: Vec::new(),
         tcp: Vec::new(),
-        udp: Vec::new(),
         truncated: false,
         reason: Some(reason),
     }
@@ -992,65 +965,6 @@ unsafe fn append_tcp6(
     Ok(())
 }
 
-unsafe fn append_udp4(
-    table: &AlignedBuffer,
-    process: &SkyProcessIdentity,
-    output: &mut Vec<UdpBinding>,
-    truncated: &mut bool,
-) -> Result<(), String> {
-    // SAFETY: table_rows validates the bounded API response before returning
-    // a row pointer and count.
-    let (rows, count) = unsafe { table_rows::<MIB_UDPROW_OWNER_PID>(table)? };
-    for index in 0..count {
-        // SAFETY: table_rows verified the complete row array and index is bounded.
-        let row = unsafe { ptr::read_unaligned(rows.add(index)) };
-        if row.dwOwningPid != process.pid {
-            continue;
-        }
-        if output.len() == MAX_ENDPOINTS + 1 {
-            *truncated = true;
-            continue;
-        }
-        output.push(UdpBinding {
-            process: process.clone(),
-            local_address: NetworkAddress::new(IpAddr::V4(ipv4_from_windows(row.dwLocalAddr))),
-            local_port: host_port(row.dwLocalPort),
-        });
-    }
-    Ok(())
-}
-
-unsafe fn append_udp6(
-    table: &AlignedBuffer,
-    process: &SkyProcessIdentity,
-    output: &mut Vec<UdpBinding>,
-    truncated: &mut bool,
-) -> Result<(), String> {
-    // SAFETY: table_rows validates the bounded API response before returning
-    // a row pointer and count.
-    let (rows, count) = unsafe { table_rows::<MIB_UDP6ROW_OWNER_PID>(table)? };
-    for index in 0..count {
-        // SAFETY: table_rows verified the complete row array and index is bounded.
-        let row = unsafe { ptr::read_unaligned(rows.add(index)) };
-        if row.dwOwningPid != process.pid {
-            continue;
-        }
-        if output.len() == MAX_ENDPOINTS + 1 {
-            *truncated = true;
-            continue;
-        }
-        output.push(UdpBinding {
-            process: process.clone(),
-            local_address: NetworkAddress::with_scope(
-                IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr)),
-                owner_scope_id(row.dwLocalScopeId),
-            ),
-            local_port: host_port(row.dwLocalPort),
-        });
-    }
-    Ok(())
-}
-
 fn ipv4_from_windows(raw: u32) -> Ipv4Addr {
     Ipv4Addr::from(raw.to_ne_bytes())
 }
@@ -1085,7 +999,7 @@ fn tcp_state(raw: u32) -> TcpState {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-    use std::net::{TcpListener, TcpStream, UdpSocket};
+    use std::net::{TcpListener, TcpStream};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -1172,9 +1086,7 @@ mod tests {
         };
         let snapshot = collect_process_endpoints(reused_pid, EndpointStatus::Observed, 0, 0);
         assert_eq!(snapshot.status, EndpointStatus::Unverified);
-        assert!(snapshot.processes.is_empty());
         assert!(snapshot.tcp.is_empty());
-        assert!(snapshot.udp.is_empty());
     }
 
     #[test]
@@ -1184,16 +1096,7 @@ mod tests {
         let listener4 = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("IPv4 loopback bind");
         let mut stream4 = connect_owned_peer(&listener4);
         let accepted4 = accept_owned_peer(&listener4);
-        let udp4 = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("IPv4 UDP loopback bind");
-        udp4.set_read_timeout(Some(Duration::from_secs(1)))
-            .expect("bound IPv4 UDP peer accepts a bounded read");
-        let udp4_sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("IPv4 UDP peer");
-        udp4_sender
-            .send_to(&[0x5a], udp4.local_addr().unwrap())
-            .expect("send owned IPv4 UDP datagram");
         let mut udp_buffer = [0_u8; 1];
-        udp4.recv_from(&mut udp_buffer)
-            .expect("receive owned IPv4 UDP datagram");
         stream4
             .write_all(&[0x5a])
             .expect("send owned IPv4 TCP byte");
@@ -1240,27 +1143,6 @@ mod tests {
                 None
             }
         };
-        let udp6 = match UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)) {
-            Ok(socket) => {
-                socket
-                    .set_read_timeout(Some(Duration::from_secs(1)))
-                    .expect("bound IPv6 UDP peer accepts a bounded read");
-                let sender =
-                    UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).expect("IPv6 UDP sender bind");
-                sender
-                    .send_to(&[0x5a], socket.local_addr().unwrap())
-                    .expect("send owned IPv6 UDP datagram");
-                socket
-                    .recv_from(&mut udp_buffer)
-                    .expect("receive owned IPv6 UDP datagram");
-                Some((socket, sender))
-            }
-            Err(error) => {
-                eprintln!("SKIPPED IPv6 UDP loopback check: {error}");
-                None
-            }
-        };
-
         let snapshot = (0..20)
             .find_map(|_| {
                 let snapshot =
@@ -1270,11 +1152,6 @@ mod tests {
                         && row.local_address.ip == IpAddr::V4(Ipv4Addr::LOCALHOST)
                         && row.local_port == listener4.local_addr().unwrap().port()
                 });
-                let udp4_seen = snapshot.udp.iter().any(|row| {
-                    row.process.pid == identity.pid
-                        && row.local_address.ip == IpAddr::V4(Ipv4Addr::LOCALHOST)
-                        && row.local_port == udp4.local_addr().unwrap().port()
-                });
                 let tcp6_seen = listener6.as_ref().is_none_or(|(listener, _, _)| {
                     let port = listener.local_addr().unwrap().port();
                     snapshot.tcp.iter().any(|row| {
@@ -1283,20 +1160,10 @@ mod tests {
                             && row.local_port == port
                     })
                 });
-                let udp6_seen = udp6.as_ref().is_none_or(|(socket, _sender)| {
-                    let port = socket.local_addr().unwrap().port();
-                    snapshot.udp.iter().any(|row| {
-                        row.process.pid == identity.pid
-                            && row.local_address.ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
-                            && row.local_port == port
-                    })
-                });
-                (tcp4_seen && udp4_seen && tcp6_seen && udp6_seen)
-                    .then_some(snapshot)
-                    .or_else(|| {
-                        thread::sleep(Duration::from_millis(25));
-                        None
-                    })
+                (tcp4_seen && tcp6_seen).then_some(snapshot).or_else(|| {
+                    thread::sleep(Duration::from_millis(25));
+                    None
+                })
             })
             .expect("production owner tables observe the test-owned IPv4 peers");
 
@@ -1306,11 +1173,6 @@ mod tests {
                 && row.local_port == listener4.local_addr().unwrap().port()
                 && matches!(row.state, TcpState::Listen | TcpState::Established)
         }));
-        assert!(snapshot.udp.iter().any(|row| {
-            row.process.pid == identity.pid
-                && row.local_address.ip == IpAddr::V4(Ipv4Addr::LOCALHOST)
-                && row.local_port == udp4.local_addr().unwrap().port()
-        }));
         if let Some((listener, _stream, _accepted)) = &listener6 {
             let port = listener.local_addr().unwrap().port();
             assert!(snapshot.tcp.iter().any(|row| {
@@ -1319,88 +1181,7 @@ mod tests {
                     && row.local_port == port
             }));
         }
-        if let Some((socket, _sender)) = &udp6 {
-            let port = socket.local_addr().unwrap().port();
-            assert!(snapshot.udp.iter().any(|row| {
-                row.process.pid == identity.pid
-                    && row.local_address.ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
-                    && row.local_port == port
-            }));
-        }
-
-        drop((
-            stream4,
-            accepted4,
-            listener4,
-            udp4,
-            udp4_sender,
-            listener6,
-            udp6,
-        ));
-    }
-
-    #[test]
-    #[ignore = "run only after explicit local Sky observation authorization and with SKY_NETWORK_QUALIFICATION_LIVE_SKY=1"]
-    fn explicitly_authorized_live_sky_endpoint_qualification() {
-        assert_eq!(
-            std::env::var("SKY_NETWORK_QUALIFICATION_LIVE_SKY").as_deref(),
-            Ok("1"),
-            "live Sky qualification requires explicit environment opt-in"
-        );
-
-        let mut previous_tuples: Option<(Vec<TcpConnection>, Vec<UdpBinding>)> = None;
-        let mut previous_identity: Option<(u32, u64)> = None;
-        let mut changed_samples = 0;
-        for sample_index in 0..5 {
-            let snapshot = collect_sky_endpoints();
-            assert!(
-                matches!(
-                    snapshot.status,
-                    EndpointStatus::Observed | EndpointStatus::Partial
-                ),
-                "Sky.exe was not safely attributed: {:?}",
-                snapshot.status
-            );
-            assert_eq!(snapshot.processes.len(), 1);
-            let process = &snapshot.processes[0];
-            let identity = (process.pid, process.creation_time_filetime);
-            let mut tcp = snapshot.tcp.clone();
-            tcp.sort_by_key(|row| {
-                (
-                    row.local_address,
-                    row.local_port,
-                    row.remote_address,
-                    row.remote_port,
-                )
-            });
-            let mut udp = snapshot.udp.clone();
-            udp.sort_by_key(|row| (row.local_address, row.local_port));
-            let tuples = (tcp, udp);
-            let tuple_changed = previous_tuples
-                .as_ref()
-                .is_some_and(|previous| previous.0 != tuples.0 || previous.1 != tuples.1);
-            if tuple_changed {
-                changed_samples += 1;
-            }
-            if let Some(previous) = previous_identity {
-                assert_eq!(identity, previous, "Sky.exe process incarnation changed");
-            }
-            previous_identity = Some(identity);
-            previous_tuples = Some(tuples);
-            println!(
-                "LIVE-SKY-QUAL sample={} status={:?} processes={} tcp_remote_rows={} udp_local_bind_rows={} tuple_changed={}",
-                sample_index + 1,
-                snapshot.status,
-                snapshot.processes.len(),
-                snapshot.tcp.len(),
-                snapshot.udp.len(),
-                tuple_changed
-            );
-            if sample_index < 4 {
-                thread::sleep(Duration::from_secs(1));
-            }
-        }
-        println!("LIVE-SKY-QUAL total_tuple_changes={changed_samples}");
+        drop((stream4, accepted4, listener4, listener6));
     }
 
     #[test]
@@ -1435,7 +1216,6 @@ mod tests {
             ));
             records.push(ProbeRecord {
                 elapsed_ms: index * 250,
-                captured_at_ms: unix_epoch_ms_for_test(),
                 outcome: result.kind,
                 round_trip_ms: result.round_trip_ms,
             });
@@ -1443,13 +1223,15 @@ mod tests {
         }
         let stats = probe_statistics(&records, 1_000);
         println!(
-            "GATEWAY-QUALIFICATION family={} replies={} timeouts={} unreachable={} errors={} rtt_observed={}",
+            "GATEWAY-QUALIFICATION family={} replies={} timeouts={} unreachable={} errors={} timeout_rate_percent={:?} rtt_p50_ms={:?} rtt_p95_minus_p50_ms={:?}",
             if target_ip.is_ipv4() { "IPv4" } else { "IPv6" },
             stats.successful_count,
             stats.timeout_count,
             stats.unreachable_count,
             stats.error_count,
-            stats.latest_success_ms.is_some(),
+            stats.timeout_rate_percent,
+            stats.p50_ms,
+            stats.p95_minus_p50_ms,
         );
         assert_eq!(stats.error_count, 0);
         assert_eq!(
@@ -1460,27 +1242,5 @@ mod tests {
             stats.successful_count + stats.timeout_count + stats.unreachable_count,
             5
         );
-    }
-
-    #[test]
-    fn qualification_gateway_parameter_accepts_ip_literals_only() {
-        assert_eq!(
-            "192.0.2.1".parse::<IpAddr>().unwrap(),
-            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))
-        );
-        assert_eq!(
-            "2001:db8::1".parse::<IpAddr>().unwrap(),
-            IpAddr::V6("2001:db8::1".parse().unwrap())
-        );
-        assert!("gateway.example".parse::<IpAddr>().is_err());
-    }
-
-    fn unix_epoch_ms_for_test() -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-            .try_into()
-            .unwrap_or(u64::MAX)
     }
 }

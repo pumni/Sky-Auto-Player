@@ -64,7 +64,6 @@ function UtilityRailItem({ label, active, icon, onSelect }: UtilityRailItemProps
 
 interface UtilityPaneProps {
   networkInspector: NetworkInspectorSession;
-  onGuideOpen?: () => void;
   presentationMode: 'docked' | 'overlay';
   isExiting?: boolean;
   collapsed?: boolean;
@@ -76,7 +75,6 @@ interface UtilityPaneProps {
 
 export function UtilityPane({
   networkInspector,
-  onGuideOpen,
   presentationMode,
   isExiting = false,
   collapsed = false,
@@ -100,18 +98,10 @@ export function UtilityPane({
     timing: 0,
     events: 0,
   });
-  const networkScrollTopRef = useRef(0);
   const [diagnosticsTab, setDiagnosticsTab] = useState<DiagnosticsTab>('performance');
   const [networkViewMounted, setNetworkViewMounted] = useState(
     () => utility.activeView === 'network',
   );
-
-  const rememberNetworkScroll = useCallback(() => {
-    const networkViewport = paneRef.current?.querySelector<HTMLElement>(
-      '[data-slot="network-inspector-view"]',
-    );
-    if (networkViewport) networkScrollTopRef.current = networkViewport.scrollTop;
-  }, []);
 
   useLayoutEffect(() => {
     if (!collapsed) {
@@ -125,14 +115,6 @@ export function UtilityPane({
       const savedDiagScroll = diagnosticsScrollTopRef.current[diagnosticsTab];
       if (diagnosticsViewport && savedDiagScroll > 0) {
         diagnosticsViewport.scrollTop = savedDiagScroll;
-      }
-      if (utility.activeView === 'network') {
-        const networkViewport = paneRef.current?.querySelector<HTMLElement>(
-          '[data-slot="network-inspector-view"]',
-        );
-        if (networkViewport && networkScrollTopRef.current > 0) {
-          networkViewport.scrollTop = networkScrollTopRef.current;
-        }
       }
     }
 
@@ -166,21 +148,6 @@ export function UtilityPane({
     }
   }, [collapsed, diagnosticsTab, utility.activeView]);
 
-  useLayoutEffect(() => {
-    if (collapsed || utility.activeView !== 'network' || networkScrollTopRef.current <= 0) {
-      return undefined;
-    }
-    const scrollTop = networkScrollTopRef.current;
-    const frame = window.requestAnimationFrame(() => {
-      const networkViewport = paneRef.current?.querySelector<HTMLElement>(
-        '[data-slot="network-inspector-view"]',
-      );
-      if (!networkViewport) return;
-      networkViewport.scrollTop = scrollTop;
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [collapsed, utility.activeView]);
-
   const utilityLabel =
     utility.activeView === 'diagnostics'
       ? 'Diagnostics'
@@ -189,12 +156,11 @@ export function UtilityPane({
         : 'Song Details';
 
   const handleToggleCollapsed = useCallback(() => {
-    if (!collapsed && utility.activeView === 'network') rememberNetworkScroll();
     if (paneRef.current?.contains(document.activeElement)) {
       pendingFocusTransition.current = collapsed ? 'toExpanded' : 'toCollapsed';
     }
     onToggleCollapsed?.();
-  }, [collapsed, onToggleCollapsed, rememberNetworkScroll, utility.activeView]);
+  }, [collapsed, onToggleCollapsed]);
 
   const handleRailExpand = useCallback(
     (targetView: UtilityView) => {
@@ -227,11 +193,10 @@ export function UtilityPane({
   );
 
   const close = useCallback(() => {
-    if (utility.activeView === 'network') rememberNetworkScroll();
     const previousFocus = document.activeElement;
     closeUtility();
     restoreFocus(previousFocus);
-  }, [closeUtility, rememberNetworkScroll, restoreFocus, utility.activeView]);
+  }, [closeUtility, restoreFocus]);
 
   useEffect(() => {
     if (presentationMode !== 'overlay' || !utility.open) return;
@@ -341,11 +306,6 @@ export function UtilityPane({
           detailsScrollTopRef.current = event.target.scrollTop;
         } else if (event.target.closest('[data-slot="diagnostics-view"]')) {
           diagnosticsScrollTopRef.current[diagnosticsTab] = event.target.scrollTop;
-        } else if (
-          utility.activeView === 'network' &&
-          event.target.matches('[data-slot="network-inspector-view"]')
-        ) {
-          networkScrollTopRef.current = event.target.scrollTop;
         }
       }}
       onKeyDown={(event) => {
@@ -360,7 +320,6 @@ export function UtilityPane({
         value={utility.activeView}
         onValueChange={(value) => {
           if (value === 'details' || value === 'diagnostics' || value === 'network') {
-            if (value !== 'network' && utility.activeView === 'network') rememberNetworkScroll();
             if (value === 'network') setNetworkViewMounted(true);
             setUtilityView(value);
           }
@@ -410,7 +369,6 @@ export function UtilityPane({
               >
                 <NetworkInspectorView
                   session={networkInspector}
-                  {...(onGuideOpen ? { onGuideOpen } : {})}
                   active={utility.open && !collapsed && utility.activeView === 'network'}
                 />
               </Suspense>
