@@ -661,6 +661,20 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     await capture(page, 'candidate-network-populated-1366x768.png');
   }
 
+  if (shouldCapture('network-populated-light')) {
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+    const network = await openNetworkInspector(
+      page,
+      { width: 1366, height: 768 },
+      'mockNetworkInspector=populated',
+    );
+    await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
+    await network.getByRole('button', { name: 'Start inspection' }).click();
+    await expect(network.getByRole('status').first()).toHaveText('Observing');
+    await expect(network.getByText('[2001:db8::1]:443', { exact: true })).toBeVisible();
+    await capture(page, 'candidate-network-populated-light-1366x768.png');
+  }
+
   if (shouldCapture('network-populated-compact')) {
     const network = await openNetworkInspector(
       page,
@@ -669,11 +683,12 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     );
     await network.getByRole('button', { name: 'Start inspection' }).click();
     await expect(network.getByRole('status').first()).toHaveText('Observing');
+    await capture(page, 'candidate-network-populated-compact-640x448.png');
     await network.getByText('Show all observed TCP peers · 24').click();
     const longPeer = network.getByText('[2001:db8::18]:466');
     await expect(longPeer).toBeVisible();
     await longPeer.scrollIntoViewIfNeeded();
-    await capture(page, 'candidate-network-populated-compact-640x448.png');
+    await capture(page, 'candidate-network-populated-compact-scrolled-640x448.png');
   }
 
   if (shouldCapture('network-measured-compact')) {
