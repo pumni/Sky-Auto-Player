@@ -81,6 +81,8 @@ const APPROVED_NETWORK_ROUTE_ADAPTER: &str =
     "crates/sky_native_adapters/src/network/windows/routes.rs";
 const APPROVED_NETWORK_ICMP_ADAPTER: &str =
     "crates/sky_native_adapters/src/network/windows/icmp.rs";
+const APPROVED_NETWORK_ETW_TEST_ADAPTER: &str =
+    "crates/sky_native_adapters/tests/etw_qualification.rs";
 const APPROVED_NETWORK_WINDOWS_SYMBOLS: &[&str] = &[
     "Win32::Foundation::CloseHandle",
     "Win32::Foundation::ERROR_ACCESS_DENIED",
@@ -185,6 +187,45 @@ const APPROVED_NETWORK_ICMP_WINDOWS_SYMBOLS: &[&str] = &[
     "Win32::Networking::WinSock::SOCKADDR_IN6_0",
     "Win32::Networking::WinSock::SOCKADDR_INET",
 ];
+const APPROVED_NETWORK_ETW_TEST_WINDOWS_SYMBOLS: &[&str] = &[
+    "core::GUID",
+    "Win32::Foundation::ERROR_SUCCESS",
+    "Win32::Foundation::FILETIME",
+    "Win32::Foundation::GetLastError",
+    "Win32::System::Diagnostics::Etw::CloseTrace",
+    "Win32::System::Diagnostics::Etw::ControlTraceW",
+    "Win32::System::Diagnostics::Etw::CONTROLTRACE_HANDLE",
+    "Win32::System::Diagnostics::Etw::EnableTraceEx2",
+    "Win32::System::Diagnostics::Etw::EVENT_CONTROL_CODE_DISABLE_PROVIDER",
+    "Win32::System::Diagnostics::Etw::EVENT_CONTROL_CODE_ENABLE_PROVIDER",
+    "Win32::System::Diagnostics::Etw::EVENT_HEADER_FLAG_CLASSIC_HEADER",
+    "Win32::System::Diagnostics::Etw::EVENT_RECORD",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_CONTROL_STOP",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_LOGFILEW",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_LOGFILEW_0",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_LOGFILEW_1",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_PROPERTIES",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_REAL_TIME_MODE",
+    "Win32::System::Diagnostics::Etw::EVENT_TRACE_SYSTEM_LOGGER_MODE",
+    "Win32::System::Diagnostics::Etw::OpenTraceW",
+    "Win32::System::Diagnostics::Etw::PROCESS_TRACE_MODE_EVENT_RECORD",
+    "Win32::System::Diagnostics::Etw::PROCESS_TRACE_MODE_REAL_TIME",
+    "Win32::System::Diagnostics::Etw::PROCESSTRACE_HANDLE",
+    "Win32::System::Diagnostics::Etw::PROPERTY_DATA_DESCRIPTOR",
+    "Win32::System::Diagnostics::Etw::ProcessTrace",
+    "Win32::System::Diagnostics::Etw::SYSTEM_IO_KW_NETWORK",
+    "Win32::System::Diagnostics::Etw::StartTraceW",
+    "Win32::System::Diagnostics::Etw::SystemIoProviderGuid",
+    "Win32::System::Diagnostics::Etw::TdhGetProperty",
+    "Win32::System::Diagnostics::Etw::TdhGetPropertySize",
+    "Win32::System::Diagnostics::Etw::TRACE_LEVEL_VERBOSE",
+    "Win32::System::Diagnostics::Etw::UdpIpGuid",
+    "Win32::System::Diagnostics::Etw::WNODE_FLAG_TRACED_GUID",
+    "Win32::System::Threading::GetCurrentProcess",
+    "Win32::System::Threading::GetProcessHandleCount",
+    "Win32::System::Threading::GetProcessTimes",
+];
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Finding {
     path: String,
@@ -255,6 +296,8 @@ fn approved_windows_sys(source_path: &str, path: &str) -> bool {
         Some(APPROVED_NETWORK_ROUTE_WINDOWS_SYMBOLS)
     } else if source_path == APPROVED_NETWORK_ICMP_ADAPTER {
         Some(APPROVED_NETWORK_ICMP_WINDOWS_SYMBOLS)
+    } else if source_path == APPROVED_NETWORK_ETW_TEST_ADAPTER {
+        Some(APPROVED_NETWORK_ETW_TEST_WINDOWS_SYMBOLS)
     } else {
         None
     };
@@ -623,6 +666,41 @@ mod tests {
                 "ETW imports must remain forbidden in network source: {path}"
             );
         }
+    }
+
+    #[test]
+    fn security_scopes_system_network_etw_to_the_exact_ignored_test() {
+        let source = "use windows_sys::core::GUID;\nuse windows_sys::Win32::Foundation::{ERROR_SUCCESS, FILETIME, GetLastError};\nuse windows_sys::Win32::System::Diagnostics::Etw::{CloseTrace, ControlTraceW, CONTROLTRACE_HANDLE, EnableTraceEx2, EVENT_CONTROL_CODE_DISABLE_PROVIDER, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_HEADER_FLAG_CLASSIC_HEADER, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0, EVENT_TRACE_LOGFILEW_1, EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EVENT_TRACE_SYSTEM_LOGGER_MODE, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, PROPERTY_DATA_DESCRIPTOR, ProcessTrace, SYSTEM_IO_KW_NETWORK, StartTraceW, SystemIoProviderGuid, TdhGetProperty, TdhGetPropertySize, TRACE_LEVEL_VERBOSE, UdpIpGuid, WNODE_FLAG_TRACED_GUID};\nuse windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount, GetProcessTimes};\n";
+        assert!(
+            scan_rust_text(Path::new(APPROVED_NETWORK_ETW_TEST_ADAPTER), source).is_empty(),
+            "narrow ETW test fixture findings: {:?}",
+            scan_rust_text(Path::new(APPROVED_NETWORK_ETW_TEST_ADAPTER), source)
+        );
+        for path in [
+            APPROVED_NETWORK_ADAPTER,
+            APPROVED_NETWORK_ROUTE_ADAPTER,
+            APPROVED_NETWORK_ICMP_ADAPTER,
+            "crates/sky_player/src/lib.rs",
+        ] {
+            assert!(
+                scan_rust_text(
+                    Path::new(path),
+                    "use windows_sys::Win32::System::Diagnostics::Etw::StartTraceW;"
+                )
+                .iter()
+                .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+                "ETW must remain outside product and non-test source: {path}"
+            );
+        }
+        assert!(
+            scan_rust_text(
+                Path::new(APPROVED_NETWORK_ETW_TEST_ADAPTER),
+                "use windows_sys::Win32::System::Diagnostics::Etw::{EventWrite, EventRegister, EventUnregister};"
+            )
+            .iter()
+            .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+            "ETW test allowlist must reject provider event production APIs"
+        );
     }
 
     #[test]
