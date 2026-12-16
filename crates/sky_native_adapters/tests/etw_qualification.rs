@@ -102,6 +102,8 @@ struct EventCounts {
     v6_schema_failures: AtomicU64,
     v4_malformed_events: AtomicU64,
     v6_malformed_events: AtomicU64,
+    v4_counterpart_events: AtomicU64,
+    v6_counterpart_events: AtomicU64,
     v4_unmatched_events: AtomicU64,
     v6_unmatched_events: AtomicU64,
     over_budget: AtomicBool,
@@ -121,6 +123,8 @@ impl EventCounts {
             v6_schema_failures: AtomicU64::new(0),
             v4_malformed_events: AtomicU64::new(0),
             v6_malformed_events: AtomicU64::new(0),
+            v4_counterpart_events: AtomicU64::new(0),
+            v6_counterpart_events: AtomicU64::new(0),
             v4_unmatched_events: AtomicU64::new(0),
             v6_unmatched_events: AtomicU64::new(0),
             over_budget: AtomicBool::new(false),
@@ -207,23 +211,34 @@ impl EventCounts {
             return;
         };
 
-        let index = self.tuples.iter().position(|tuple| match direction {
-            Direction::Send => {
-                source == tuple.local.ip()
-                    && source_port == tuple.local.port()
-                    && destination == tuple.remote.ip()
-                    && destination_port == tuple.remote.port()
+        self.record_udp_tuple_event(
+            family,
+            direction,
+            SocketAddr::new(source, source_port),
+            SocketAddr::new(destination, destination_port),
+            size,
+        );
+    }
+
+    fn record_udp_tuple_event(
+        &self,
+        family: IpFamily,
+        direction: Direction,
+        source: SocketAddr,
+        destination: SocketAddr,
+        size: u32,
+    ) -> TupleAttribution {
+        let attribution = attribute_owned_tuple(&self.tuples, direction, source, destination);
+        let index = match attribution {
+            TupleAttribution::Primary(index) => index,
+            TupleAttribution::Counterpart(_) => {
+                counterpart_counter(self, family).fetch_add(1, Ordering::Relaxed);
+                return attribution;
             }
-            Direction::Receive => {
-                source == tuple.remote.ip()
-                    && source_port == tuple.remote.port()
-                    && destination == tuple.local.ip()
-                    && destination_port == tuple.local.port()
+            TupleAttribution::Unmatched => {
+                unmatched_counter(self, family).fetch_add(1, Ordering::Relaxed);
+                return attribution;
             }
-        });
-        let Some(index) = index else {
-            unmatched_counter(self, family).fetch_add(1, Ordering::Relaxed);
-            return;
         };
 
         let flow = &self.flows[index];
@@ -242,6 +257,7 @@ impl EventCounts {
         if size == DATAGRAM.len() as u32 {
             flow.size_equal_payload.fetch_add(1, Ordering::Relaxed);
         }
+        attribution
     }
 }
 
@@ -249,6 +265,36 @@ impl EventCounts {
 enum Direction {
     Send,
     Receive,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TupleAttribution {
+    Primary(usize),
+    Counterpart(usize),
+    Unmatched,
+}
+
+fn attribute_owned_tuple(
+    tuples: &[OwnedTuple],
+    direction: Direction,
+    source: SocketAddr,
+    destination: SocketAddr,
+) -> TupleAttribution {
+    let matches = |tuple: &OwnedTuple, counterpart: bool| {
+        let (expected_source, expected_destination) = match (direction, counterpart) {
+            (Direction::Send, false) | (Direction::Receive, true) => (tuple.local, tuple.remote),
+            (Direction::Receive, false) | (Direction::Send, true) => (tuple.remote, tuple.local),
+        };
+        source == expected_source && destination == expected_destination
+    };
+
+    if let Some(index) = tuples.iter().position(|tuple| matches(tuple, false)) {
+        return TupleAttribution::Primary(index);
+    }
+    if let Some(index) = tuples.iter().position(|tuple| matches(tuple, true)) {
+        return TupleAttribution::Counterpart(index);
+    }
+    TupleAttribution::Unmatched
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -286,11 +332,9 @@ fn classify_udp_event(
     let Some((family, direction)) = opcode_family(opcode) else {
         return EventClassification::Unrelated;
     };
-    let expected_version = match family {
-        IpFamily::V4 => 1,
-        IpFamily::V6 => 2,
-    };
-    if id != 0 || version != expected_version {
+    // The Vista+ UdpIp and UdpIp_TypeGroup1 schemas use EventVersion(2) for
+    // IPv4 as well as IPv6. Legacy UdpIp_V1 is intentionally unsupported.
+    if id != 0 || version != 2 {
         return EventClassification::UnsupportedSchema(family);
     }
     EventClassification::Supported { family, direction }
@@ -314,6 +358,13 @@ fn unmatched_counter(counts: &EventCounts, family: IpFamily) -> &AtomicU64 {
     match family {
         IpFamily::V4 => &counts.v4_unmatched_events,
         IpFamily::V6 => &counts.v6_unmatched_events,
+    }
+}
+
+fn counterpart_counter(counts: &EventCounts, family: IpFamily) -> &AtomicU64 {
+    match family {
+        IpFamily::V4 => &counts.v4_counterpart_events,
+        IpFamily::V6 => &counts.v6_counterpart_events,
     }
 }
 
@@ -735,6 +786,24 @@ struct TraceSummary {
     context_released: bool,
 }
 
+fn trace_is_clean(
+    cancel_reason: CancelReason,
+    counts: &EventCounts,
+    summary: &TraceSummary,
+) -> bool {
+    cancel_reason == CancelReason::None
+        && !counts.over_budget.load(Ordering::Relaxed)
+        && summary.events_lost == 0
+        && summary.log_buffers_lost == 0
+        && summary.realtime_buffers_lost == 0
+        && summary.disable_status == ERROR_SUCCESS
+        && summary.stop_status == ERROR_SUCCESS
+        && close_trace_status_accepted(summary.close_status)
+        && summary.process_trace_status == Some(ERROR_SUCCESS)
+        && summary.context_released
+        && summary.elapsed_ms <= MAX_TRACE_DURATION.as_millis()
+}
+
 impl TraceRun {
     fn start(context: Arc<TraceContext>) -> Result<Self, EtwFailure> {
         let started_at = Instant::now();
@@ -1144,7 +1213,7 @@ fn family_status(
     if let Some(error) = traffic_error {
         return format!("{}=NOT_QUALIFIED(peer_io_error:{error:?})", family.label());
     }
-    if counts.family_flows_observed(family) && unmatched == 0 && trace_clean {
+    if family_has_clean_attribution(counts, family) && trace_clean {
         return format!("{}=QUALIFIED", family.label());
     }
     format!(
@@ -1161,6 +1230,11 @@ fn family_status(
             })
             .count(),
     )
+}
+
+fn family_has_clean_attribution(counts: &EventCounts, family: IpFamily) -> bool {
+    counts.family_flows_observed(family)
+        && unmatched_counter(counts, family).load(Ordering::Relaxed) == 0
 }
 
 #[test]
@@ -1216,25 +1290,17 @@ fn test_only_system_io_udp_metadata_qualification() {
     trace.wait_for_consumer();
     let (ipv4_io_error, ipv6_io_error) = peers.exercise_until(trace.deadline());
     trace.wait_for_owned_events();
-    let cancel_reason = context.check_limits();
     let summary = trace.finish();
+    // ProcessTrace drains queued callbacks during finish. Read cancellation
+    // after that drain so a late callback cannot be omitted from qualification.
+    let cancel_reason = context.check_limits();
     let resources_after = process_resources().expect("read process resource result");
     let incarnation_stable = resources_before.creation_100ns == resources_after.creation_100ns;
     let process_cpu_delta_us = resources_after
         .cpu_100ns
         .saturating_sub(resources_before.cpu_100ns)
         / 10;
-    let trace_clean = cancel_reason == CancelReason::None
-        && !counts.over_budget.load(Ordering::Relaxed)
-        && summary.events_lost == 0
-        && summary.log_buffers_lost == 0
-        && summary.realtime_buffers_lost == 0
-        && summary.disable_status == ERROR_SUCCESS
-        && summary.stop_status == ERROR_SUCCESS
-        && close_trace_status_accepted(summary.close_status)
-        && summary.process_trace_status == Some(ERROR_SUCCESS)
-        && summary.context_released
-        && summary.elapsed_ms <= MAX_TRACE_DURATION.as_millis();
+    let trace_clean = trace_is_clean(cancel_reason, &counts, &summary);
 
     let ipv4_status = family_status(IpFamily::V4, &peers, &counts, ipv4_io_error, trace_clean);
     let ipv6_status = family_status(IpFamily::V6, &peers, &counts, ipv6_io_error, trace_clean);
@@ -1260,7 +1326,7 @@ fn test_only_system_io_udp_metadata_qualification() {
         .collect::<Vec<_>>()
         .join(";");
     println!(
-        "ETW_QUALIFICATION=RESULT {} {} elapsed_ms={} cancel_reason={} flows=[{}] callbacks={} foreign_pid_discarded={} v4_schema_failures={} v6_schema_failures={} v4_malformed={} v6_malformed={} v4_unmatched={} v6_unmatched={} event_version_mask=0x{:x} over_budget={} events_lost={} log_buffers_lost={} realtime_buffers_lost={} buffers={} disable_status={} stop_status={} close_status={} process_trace_status={:?} context_released={} process_incarnation_stable={} handles_before={} handles_after={} process_cpu_delta_us={}",
+        "ETW_QUALIFICATION=RESULT {} {} elapsed_ms={} cancel_reason={} flows=[{}] callbacks={} foreign_pid_discarded={} v4_schema_failures={} v6_schema_failures={} v4_malformed={} v6_malformed={} v4_counterpart={} v6_counterpart={} v4_unmatched={} v6_unmatched={} event_version_mask=0x{:x} over_budget={} events_lost={} log_buffers_lost={} realtime_buffers_lost={} buffers={} disable_status={} stop_status={} close_status={} process_trace_status={:?} context_released={} process_incarnation_stable={} handles_before={} handles_after={} process_cpu_delta_us={}",
         ipv4_status,
         ipv6_status,
         summary.elapsed_ms,
@@ -1272,6 +1338,8 @@ fn test_only_system_io_udp_metadata_qualification() {
         counts.v6_schema_failures.load(Ordering::Relaxed),
         counts.v4_malformed_events.load(Ordering::Relaxed),
         counts.v6_malformed_events.load(Ordering::Relaxed),
+        counts.v4_counterpart_events.load(Ordering::Relaxed),
+        counts.v6_counterpart_events.load(Ordering::Relaxed),
         counts.v4_unmatched_events.load(Ordering::Relaxed),
         counts.v6_unmatched_events.load(Ordering::Relaxed),
         counts.event_versions.load(Ordering::Relaxed),
@@ -1309,10 +1377,72 @@ fn test_only_system_io_udp_metadata_qualification() {
 mod deterministic_decoding_tests {
     use super::*;
 
+    fn record_exchange(counts: &EventCounts, tuple_index: usize, tuple: OwnedTuple) {
+        assert_eq!(
+            counts.record_udp_tuple_event(
+                tuple.family,
+                Direction::Send,
+                tuple.local,
+                tuple.remote,
+                DATAGRAM.len() as u32,
+            ),
+            TupleAttribution::Primary(tuple_index),
+            "sender send is primary flow traffic"
+        );
+        assert_eq!(
+            counts.record_udp_tuple_event(
+                tuple.family,
+                Direction::Receive,
+                tuple.local,
+                tuple.remote,
+                DATAGRAM.len() as u32,
+            ),
+            TupleAttribution::Counterpart(tuple_index),
+            "same-PID receiver side of the request is a counterpart"
+        );
+        assert_eq!(
+            counts.record_udp_tuple_event(
+                tuple.family,
+                Direction::Receive,
+                tuple.remote,
+                tuple.local,
+                DATAGRAM.len() as u32,
+            ),
+            TupleAttribution::Primary(tuple_index),
+            "sender reply receive is primary flow traffic"
+        );
+        assert_eq!(
+            counts.record_udp_tuple_event(
+                tuple.family,
+                Direction::Send,
+                tuple.remote,
+                tuple.local,
+                DATAGRAM.len() as u32,
+            ),
+            TupleAttribution::Counterpart(tuple_index),
+            "same-PID receiver reply send is a counterpart"
+        );
+    }
+
+    fn clean_trace_summary() -> TraceSummary {
+        TraceSummary {
+            elapsed_ms: 1,
+            disable_status: ERROR_SUCCESS,
+            stop_status: ERROR_SUCCESS,
+            close_status: ERROR_SUCCESS,
+            process_trace_status: Some(ERROR_SUCCESS),
+            events_lost: 0,
+            log_buffers_lost: 0,
+            realtime_buffers_lost: 0,
+            buffers: 1,
+            context_released: true,
+        }
+    }
+
     #[test]
     fn classic_udp_events_are_classified_by_opcode_and_supported_schema() {
         assert_eq!(
-            classify_udp_event(7, 7, 0, 10, 1),
+            classify_udp_event(7, 7, 0, 10, 2),
             EventClassification::Supported {
                 family: IpFamily::V4,
                 direction: Direction::Send
@@ -1324,7 +1454,7 @@ mod deterministic_decoding_tests {
             "classic event IDs must not substitute for EventDescriptor.Opcode"
         );
         assert_eq!(
-            classify_udp_event(7, 7, 0, 11, 1),
+            classify_udp_event(7, 7, 0, 11, 2),
             EventClassification::Supported {
                 family: IpFamily::V4,
                 direction: Direction::Receive
@@ -1349,7 +1479,7 @@ mod deterministic_decoding_tests {
             EventClassification::UnsupportedSchema(IpFamily::V4)
         );
         assert_eq!(
-            classify_udp_event(7, 7, 0, 10, 2),
+            classify_udp_event(7, 7, 0, 10, 1),
             EventClassification::UnsupportedSchema(IpFamily::V4)
         );
         assert_eq!(
@@ -1417,5 +1547,94 @@ mod deterministic_decoding_tests {
         assert!(close_trace_status_accepted(ERROR_SUCCESS));
         assert!(close_trace_status_accepted(ERROR_CTX_CLOSE_PENDING));
         assert!(!close_trace_status_accepted(ERROR_ACCESS_DENIED));
+    }
+
+    #[test]
+    fn loopback_exchange_attributes_both_roles_and_rejects_unrelated_tuple() {
+        let v4_local = SocketAddr::from(([127, 0, 0, 1], 31_000));
+        let v4_remote_one = SocketAddr::from(([127, 0, 0, 1], 31_001));
+        let v4_remote_two = SocketAddr::from(([127, 0, 0, 1], 31_002));
+        let v6_local = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 32_000);
+        let v6_remote = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 32_001);
+        let tuples = vec![
+            OwnedTuple {
+                family: IpFamily::V4,
+                local: v4_local,
+                remote: v4_remote_one,
+            },
+            OwnedTuple {
+                family: IpFamily::V4,
+                local: v4_local,
+                remote: v4_remote_two,
+            },
+            OwnedTuple {
+                family: IpFamily::V6,
+                local: v6_local,
+                remote: v6_remote,
+            },
+        ];
+        let counts = EventCounts::new(tuples.clone());
+
+        record_exchange(&counts, 0, tuples[0]);
+        record_exchange(&counts, 1, tuples[1]);
+        record_exchange(&counts, 2, tuples[2]);
+
+        assert!(counts.all_flows_observed());
+        assert_eq!(counts.v4_counterpart_events.load(Ordering::Relaxed), 4);
+        assert_eq!(counts.v6_counterpart_events.load(Ordering::Relaxed), 2);
+        assert!(family_has_clean_attribution(&counts, IpFamily::V4));
+        assert!(family_has_clean_attribution(&counts, IpFamily::V6));
+
+        assert_eq!(
+            counts.record_udp_tuple_event(
+                IpFamily::V4,
+                Direction::Send,
+                v4_local,
+                SocketAddr::from(([127, 0, 0, 1], 31_999)),
+                DATAGRAM.len() as u32,
+            ),
+            TupleAttribution::Unmatched,
+            "an unrelated same-PID endpoint must remain unmatched"
+        );
+        assert_eq!(counts.v4_unmatched_events.load(Ordering::Relaxed), 1);
+        assert!(!family_has_clean_attribution(&counts, IpFamily::V4));
+        assert!(family_has_clean_attribution(&counts, IpFamily::V6));
+    }
+
+    #[test]
+    fn cancellation_during_drain_and_incomplete_cleanup_cannot_qualify() {
+        let counts = EventCounts::new(Vec::new());
+        let summary = clean_trace_summary();
+        assert!(trace_is_clean(CancelReason::None, &counts, &summary));
+
+        let context = TraceContext::new(Arc::new(EventCounts::new(Vec::new())));
+        assert_eq!(context.check_limits(), CancelReason::None);
+        // Models an event or buffer callback requesting cancellation during
+        // consumer drain, after the pre-cleanup state would have been sampled.
+        context.request_cancel(CancelReason::FixtureDeadline);
+        let final_reason = context.check_limits();
+        assert_eq!(final_reason, CancelReason::FixtureDeadline);
+        assert!(!trace_is_clean(final_reason, &counts, &summary));
+
+        let mut cleanup_timeout = clean_trace_summary();
+        cleanup_timeout.process_trace_status = None;
+        cleanup_timeout.context_released = false;
+        assert!(!trace_is_clean(
+            CancelReason::None,
+            &counts,
+            &cleanup_timeout
+        ));
+
+        let mut stop_unconfirmed = clean_trace_summary();
+        stop_unconfirmed.stop_status = ERROR_ACCESS_DENIED;
+        assert!(!trace_is_clean(
+            CancelReason::None,
+            &counts,
+            &stop_unconfirmed
+        ));
+
+        let mut event_loss = clean_trace_summary();
+        event_loss.events_lost = 1;
+        assert!(!trace_is_clean(CancelReason::None, &counts, &event_loss));
     }
 }
