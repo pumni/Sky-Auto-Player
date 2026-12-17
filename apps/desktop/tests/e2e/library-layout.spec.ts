@@ -985,3 +985,68 @@ test('Songs heading scrolls away while column headers and pagination remain usab
   await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBe(0);
   await expect(title).toBeInViewport();
 });
+
+test('expanded playlist section stretches with the navigator pane in both axes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/');
+  const navigator = page.getByRole('navigation', { name: 'Library' });
+  // A short playlist name keeps the section's content width below the pane
+  // width, so a section that only hugs its content cannot pass by accident.
+  await navigator.locator('[data-slot="library-add-button"]').click();
+  const dialog = page.getByRole('dialog', { name: 'New playlist' });
+  await dialog.getByLabel('Playlist name').fill('test');
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(navigator.getByRole('button', { name: 'test', exact: true })).toBeVisible();
+
+  const measure = () =>
+    page.evaluate(() => {
+      const box = (selector: string) => {
+        const element = document.querySelector<HTMLElement>(selector);
+        if (!element) throw new Error(`${selector} is missing`);
+        const rect = element.getBoundingClientRect();
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right };
+      };
+      const root = box('[data-slot="library-secondary-sections"]');
+      return {
+        primary: box('[data-slot="library-primary-items"]'),
+        root,
+        viewport: box(
+          '[data-slot="library-secondary-sections"] [data-slot="scroll-area-viewport"]',
+        ),
+        playlistItem: box('[data-slot="playlist-nav-item"]'),
+        footer: box('[data-slot="library-navigator-footer"]'),
+      };
+    });
+
+  const initial = await measure();
+  expect(initial.root.width).toBe(initial.primary.width);
+  expect(initial.root.right).toBe(initial.primary.right);
+  expect(initial.viewport.width).toBe(initial.root.width);
+  expect(initial.playlistItem.width).toBe(initial.primary.width);
+  expect(initial.root.y + initial.root.height).toBe(initial.footer.y);
+
+  const pane = page.locator('[data-pane="navigator"]');
+  const previousFlex = await pane.evaluate((element) => element.style.flex);
+  await pane.evaluate((element) => {
+    element.style.flex = '0 0 460px';
+  });
+  await expect
+    .poll(async () => (await measure()).root.width - (await measure()).primary.width)
+    .toBe(0);
+  const widened = await measure();
+  expect(widened.root.width).toBe(452);
+  expect(widened.playlistItem.width).toBe(widened.primary.width);
+  expect(widened.playlistItem.right).toBe(widened.primary.right);
+  await pane.evaluate((element, flex) => {
+    element.style.flex = flex;
+  }, previousFlex);
+  await expect.poll(async () => (await measure()).root.width).toBe(initial.root.width);
+
+  await page.setViewportSize({ width: 1366, height: 1100 });
+  await expect.poll(async () => (await measure()).root.height).toBe(initial.root.height + 332);
+  const taller = await measure();
+  expect(taller.root.y + taller.root.height).toBe(taller.footer.y);
+  expect(taller.root.width).toBe(taller.primary.width);
+});
