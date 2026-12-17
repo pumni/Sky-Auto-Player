@@ -50,15 +50,7 @@
       "playback-guide-dark-1366x768.png",
       "playback-guide-light-1366x768.png",
       "playback-guide-compact-640x320.png",
-      "playback-guide-compact-scrolled-640x320.png",
-      "network-idle-1366x768.png",
-      "network-populated-1366x768.png",
-      "network-populated-light-1366x768.png",
-      "network-populated-compact-640x448.png",
-      "network-populated-compact-scrolled-640x448.png",
-      "network-measured-compact-640x448.png",
-      "network-error-compact-640x448.png",
-      "network-stopped-compact-640x448.png"
+      "playback-guide-compact-scrolled-640x320.png"
     ]
   },
   "scenes": {

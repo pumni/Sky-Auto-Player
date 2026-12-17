@@ -95,20 +95,6 @@ async function openRuntimeDiagnostics(page: Page) {
   return inspector;
 }
 
-async function openNetworkInspector(
-  page: Page,
-  viewport: { width: number; height: number },
-  fixture = '',
-) {
-  await openApp(page, viewport, 'expanded', true, fixture);
-  const inspector = page.locator('#utility-inspector');
-  await expect(inspector).toBeVisible();
-  await inspector.getByRole('tab', { name: 'Network' }).click();
-  const network = inspector.getByRole('region', { name: 'Network Inspector' });
-  await expect(network).toBeVisible();
-  return network;
-}
-
 async function capture(page: Page, name: string, movePointer = true) {
   mkdirSync(evidenceDirectory, { recursive: true });
   if (movePointer) await page.mouse.move(0, 0);
@@ -640,99 +626,5 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     await compactRecommendation.scrollIntoViewIfNeeded();
     await expect(compactRecommendation).toBeVisible();
     await capture(page, 'candidate-playback-guide-compact-scrolled-640x320.png');
-  }
-
-  if (shouldCapture('network-idle')) {
-    const network = await openNetworkInspector(page, { width: 1366, height: 768 });
-    await expect(network.getByText('Not checked')).toBeVisible();
-    await expect(network.getByRole('button', { name: 'Start inspection' })).toBeVisible();
-    await capture(page, 'candidate-network-idle-1366x768.png');
-  }
-
-  if (shouldCapture('network-populated')) {
-    const network = await openNetworkInspector(
-      page,
-      { width: 1366, height: 768 },
-      'mockNetworkInspector=populated',
-    );
-    await network.getByRole('button', { name: 'Start inspection' }).click();
-    await expect(network.getByRole('status').first()).toHaveText('Observing');
-    await expect(network.getByText('[2001:db8::1]:443', { exact: true })).toBeVisible();
-    await capture(page, 'candidate-network-populated-1366x768.png');
-  }
-
-  if (shouldCapture('network-populated-light')) {
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
-    const network = await openNetworkInspector(
-      page,
-      { width: 1366, height: 768 },
-      'mockNetworkInspector=populated',
-    );
-    await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
-    await network.getByRole('button', { name: 'Start inspection' }).click();
-    await expect(network.getByRole('status').first()).toHaveText('Observing');
-    await expect(network.getByText('[2001:db8::1]:443', { exact: true })).toBeVisible();
-    await capture(page, 'candidate-network-populated-light-1366x768.png');
-  }
-
-  if (shouldCapture('network-populated-compact')) {
-    const network = await openNetworkInspector(
-      page,
-      { width: 640, height: 448 },
-      'mockNetworkInspector=populated',
-    );
-    await network.getByRole('button', { name: 'Start inspection' }).click();
-    await expect(network.getByRole('status').first()).toHaveText('Observing');
-    await capture(page, 'candidate-network-populated-compact-640x448.png');
-    await network.getByText('Show remaining TCP peers · 22').click();
-    const longPeer = network.getByText('[2001:db8::18]:466');
-    await expect(longPeer).toBeVisible();
-    await longPeer.scrollIntoViewIfNeeded();
-    await capture(page, 'candidate-network-populated-compact-scrolled-640x448.png');
-  }
-
-  if (shouldCapture('network-measured-compact')) {
-    const network = await openNetworkInspector(
-      page,
-      { width: 640, height: 448 },
-      'mockNetworkInspector=measured',
-    );
-    await network.getByRole('button', { name: 'Start inspection' }).click();
-    const attemptCount = network.getByText('Last 60 seconds · 6 measured attempts');
-    await expect(attemptCount).toBeVisible();
-    await attemptCount.scrollIntoViewIfNeeded();
-    await expect(network.getByText('42.7 ms')).toBeVisible();
-    await capture(page, 'candidate-network-measured-compact-640x448.png');
-  }
-
-  if (shouldCapture('network-error-compact')) {
-    const network = await openNetworkInspector(
-      page,
-      { width: 640, height: 448 },
-      'mockNetworkInspector=error',
-    );
-    await network.getByRole('button', { name: 'Start inspection' }).click();
-    const errorReason = network.getByText('The operating system declined the local gateway test.', {
-      exact: true,
-    });
-    await expect(errorReason).toBeVisible();
-    await errorReason.scrollIntoViewIfNeeded();
-    await capture(page, 'candidate-network-error-compact-640x448.png');
-  }
-
-  if (shouldCapture('network-stopped-compact')) {
-    const network = await openNetworkInspector(
-      page,
-      { width: 640, height: 448 },
-      'mockNetworkInspector=populated',
-    );
-    await network.getByRole('button', { name: 'Start inspection' }).click();
-    await expect(network.getByRole('status').first()).toHaveText('Observing');
-    await network.getByRole('button', { name: 'Stop inspection' }).click();
-    await expect(network.getByText('Last observed')).toBeVisible();
-    await expect(network.getByRole('status').first()).toHaveText('Stopped');
-    await expect(network.getByRole('button', { name: 'Start test' })).toHaveCount(0);
-    await expect(network.getByRole('heading', { name: 'Local connection test' })).toHaveCount(0);
-    await capture(page, 'candidate-network-stopped-compact-640x448.png');
   }
 });

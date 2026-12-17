@@ -8,7 +8,6 @@ mod atomic_file;
 mod catalog;
 pub mod catalog_cache;
 mod library_store;
-pub mod network;
 pub mod paths;
 mod settings_store;
 

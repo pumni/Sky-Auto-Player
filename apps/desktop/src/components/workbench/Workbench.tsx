@@ -10,7 +10,6 @@ import {
   useState,
 } from 'react';
 import type { DesktopStoreHook } from '../../state/store';
-import type { NetworkInspectorSession } from '../utility/NetworkInspectorSession';
 import {
   COMPACT_NAVIGATOR_WIDTH,
   COMPACT_UTILITY_WIDTH,
@@ -43,7 +42,6 @@ import {
 } from './workbenchGeometry';
 
 interface WorkbenchProps {
-  networkInspector: NetworkInspectorSession;
   utilityTriggerRef: RefObject<HTMLButtonElement | null>;
   useStore: DesktopStoreHook;
 }
@@ -96,7 +94,7 @@ function useWorkbenchWidth(workbenchRef: RefObject<HTMLElement | null>): Workben
   return measurement;
 }
 
-export function Workbench({ networkInspector, utilityTriggerRef, useStore }: WorkbenchProps) {
+export function Workbench({ utilityTriggerRef, useStore }: WorkbenchProps) {
   const workbenchRef = useRef<HTMLElement>(null);
   const navigatorSeparatorRef = useRef<HTMLDivElement>(null);
   const utilitySeparatorRef = useRef<HTMLDivElement>(null);
@@ -531,7 +529,6 @@ export function Workbench({ networkInspector, utilityTriggerRef, useStore }: Wor
             }
           >
             <UtilityPane
-              networkInspector={networkInspector}
               presentationMode={utilityOverlayPresented ? 'overlay' : 'docked'}
               isExiting={!utility.open && utilityOverlayPresented}
               collapsed={utilityDocked && layout.utilityCollapsed}

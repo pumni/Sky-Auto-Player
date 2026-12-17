@@ -27,7 +27,6 @@ impl Default for ActivityCoordinator {
 #[derive(Default)]
 struct ActivityState {
     physical_playback: Option<String>,
-    network_inspector: Option<String>,
     physical_release_quarantined: bool,
     quarantined_session_id: Option<String>,
     recovery_owner_session_id: Option<String>,
@@ -42,7 +41,6 @@ pub(crate) enum ActivityReservationError {
     PhysicalPlaybackActive,
     PhysicalReleaseUnverified,
     UpdateAlreadyActive,
-    NetworkInspectorActive,
 }
 
 impl std::fmt::Display for ActivityReservationError {
@@ -54,9 +52,6 @@ impl std::fmt::Display for ActivityReservationError {
                 "a previous physical playback release could not be verified; restart the application before using physical input"
             }
             Self::UpdateAlreadyActive => "an update installation is already active",
-            Self::NetworkInspectorActive => {
-                "Network Inspector must stop before this activity starts"
-            }
         };
         formatter.write_str(message)
     }
@@ -82,17 +77,6 @@ impl PhysicalActivityLease {
     }
 }
 
-pub(crate) struct NetworkInspectorActivityLease {
-    coordinator: ActivityCoordinator,
-    session_id: String,
-}
-
-impl Drop for NetworkInspectorActivityLease {
-    fn drop(&mut self) {
-        self.coordinator.release_network_inspector(&self.session_id);
-    }
-}
-
 impl ActivityCoordinator {
     pub(crate) fn reserve_playback(
         &self,
@@ -111,9 +95,6 @@ impl ActivityCoordinator {
         }
         if state.update_installing {
             return Err(ActivityReservationError::UpdateAlreadyActive);
-        }
-        if state.network_inspector.is_some() {
-            return Err(ActivityReservationError::NetworkInspectorActive);
         }
         if state.physical_playback.is_some() {
             return Err(ActivityReservationError::PhysicalPlaybackActive);
@@ -139,9 +120,6 @@ impl ActivityCoordinator {
         if state.physical_playback.is_some() {
             return Err(ActivityReservationError::PhysicalPlaybackActive);
         }
-        if state.network_inspector.is_some() {
-            return Err(ActivityReservationError::NetworkInspectorActive);
-        }
         if state.update_installing {
             return Err(ActivityReservationError::UpdateAlreadyActive);
         }
@@ -149,47 +127,6 @@ impl ActivityCoordinator {
         Ok(UpdateInstallLease {
             coordinator: self.clone(),
         })
-    }
-
-    pub(crate) fn reserve_network_inspector(
-        &self,
-        session_id: impl Into<String>,
-    ) -> Result<NetworkInspectorActivityLease, ActivityReservationError> {
-        let session_id = session_id.into();
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| ActivityReservationError::Closing)?;
-        if state.closing {
-            return Err(ActivityReservationError::Closing);
-        }
-        if state.physical_release_quarantined {
-            return Err(ActivityReservationError::PhysicalReleaseUnverified);
-        }
-        if state.physical_playback.is_some() {
-            return Err(ActivityReservationError::PhysicalPlaybackActive);
-        }
-        if state.update_installing {
-            return Err(ActivityReservationError::UpdateAlreadyActive);
-        }
-        if state.network_inspector.is_some() {
-            return Err(ActivityReservationError::NetworkInspectorActive);
-        }
-        state.network_inspector = Some(session_id.clone());
-        Ok(NetworkInspectorActivityLease {
-            coordinator: self.clone(),
-            session_id,
-        })
-    }
-
-    fn release_network_inspector(&self, session_id: &str) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.network_inspector.as_deref() == Some(session_id) {
-            state.network_inspector = None;
-        }
     }
 
     fn release_playback(&self, session_id: &str) {

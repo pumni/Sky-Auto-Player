@@ -80,7 +80,7 @@ export interface ShuffleTraversal {
   position: number;
 }
 
-export type UtilityView = 'details' | 'diagnostics' | 'network';
+export type UtilityView = 'details' | 'diagnostics';
 
 export interface LibraryState {
   source: LibrarySource;

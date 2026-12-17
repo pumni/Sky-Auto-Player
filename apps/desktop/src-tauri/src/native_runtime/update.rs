@@ -47,7 +47,6 @@ impl NativeDesktopRuntime {
         if target_version.is_empty() || target_version.len() > 64 || target_version.contains('\0') {
             return Err("invalid_params: target_version is invalid".into());
         }
-        self.network_inspector.drain()?;
         let settings = self.reload_settings_snapshot()?;
         self.update_service
             .as_ref()

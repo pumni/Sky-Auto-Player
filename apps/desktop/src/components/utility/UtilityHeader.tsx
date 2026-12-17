@@ -31,21 +31,15 @@ export function UtilityHeader({
       >
         <TabsTrigger
           value="details"
-          className="min-w-0 max-w-[33.333%] group-data-[variant=connected]/tabs-list:!px-1.5"
+          className="min-w-0 max-w-[50%] group-data-[variant=connected]/tabs-list:!px-1.5"
         >
           <span className="block w-full min-w-0 truncate text-center">Details</span>
         </TabsTrigger>
         <TabsTrigger
           value="diagnostics"
-          className="min-w-0 max-w-[33.333%] group-data-[variant=connected]/tabs-list:!px-1.5"
+          className="min-w-0 max-w-[50%] group-data-[variant=connected]/tabs-list:!px-1.5"
         >
           <span className="block w-full min-w-0 truncate text-center">Runtime</span>
-        </TabsTrigger>
-        <TabsTrigger
-          value="network"
-          className="min-w-0 max-w-[33.333%] group-data-[variant=connected]/tabs-list:!px-1.5"
-        >
-          <span className="block w-full min-w-0 truncate text-center">Network</span>
         </TabsTrigger>
       </TabsList>
       {showCollapse ? (

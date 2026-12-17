@@ -233,13 +233,6 @@ impl NativeActivePlayback {
 }
 
 impl NativePlaybackService {
-    pub(in crate::native_runtime) fn has_active_physical_session(&self) -> bool {
-        self.active
-            .lock()
-            .map(|active| active.as_ref().is_some_and(|session| session.physical))
-            .unwrap_or(true)
-    }
-
     pub(in crate::native_runtime) fn new(activity: ActivityCoordinator) -> Self {
         Self {
             prepared: Mutex::new(VecDeque::new()),

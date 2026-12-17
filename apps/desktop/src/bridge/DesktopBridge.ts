@@ -17,14 +17,6 @@ import type {
   DiagnosticsEnabledDto,
   DiagnosticsSetEnabledRequest,
   DiagnosticsSnapshotDto,
-  NetworkProbeAction as GeneratedNetworkProbeAction,
-  NetworkProbeDto as GeneratedNetworkProbeDto,
-  NetworkRouteContextDto,
-  NetworkSnapshotDto,
-  NetworkSnapshotRequest as GeneratedNetworkSnapshotRequest,
-  NetworkStartDto,
-  NetworkStopDto,
-  NetworkStopRequest as GeneratedNetworkStopRequest,
   NativeBuildDto,
   PlaybackConfigDto,
   PlaybackCommandAckDto,
@@ -78,7 +70,6 @@ export type UpdateStateId = GeneratedUpdateState;
 export type UpdateCheck = UpdateCheckAckDto;
 export type UpdateCheckAck = UpdateCheckAckDto;
 export type {
-  NetworkRouteContextDto,
   UpdateCheckDisposition,
   UpdateCheckOrigin,
   UpdateCheckRequest,
@@ -191,13 +182,6 @@ export type DiagnosticsSnapshot = DiagnosticsSnapshotDto;
 export type DiagnosticsBackend = DiagnosticsBackendStatus;
 export type DiagnosticsEnabled = DiagnosticsEnabledDto;
 export type DiagnosticsSetEnabled = DiagnosticsSetEnabledRequest;
-export type NetworkSnapshot = NetworkSnapshotDto;
-export type NetworkStart = NetworkStartDto;
-export type NetworkStop = NetworkStopDto;
-export type NetworkProbeAction = GeneratedNetworkProbeAction;
-export type NetworkProbeDto = GeneratedNetworkProbeDto;
-export type NetworkSnapshotRequest = GeneratedNetworkSnapshotRequest;
-export type NetworkStopRequest = GeneratedNetworkStopRequest;
 export type Unsubscribe = () => void;
 
 export interface DesktopBridge {
@@ -229,9 +213,6 @@ export interface DesktopBridge {
   resumePlayback(request: PlaybackSessionCommand): Promise<PlaybackCommandAckDto>;
   skipPlayback(request: PlaybackSessionCommand): Promise<PlaybackCommandAckDto>;
   setDiagnosticsEnabled(request: DiagnosticsSetEnabled): Promise<DiagnosticsEnabled>;
-  networkStart(): Promise<NetworkStart>;
-  networkSnapshot(request: NetworkSnapshotRequest): Promise<NetworkSnapshot>;
-  networkStop(request: NetworkStopRequest): Promise<NetworkStop>;
   exportSenderTrace(): Promise<string>;
   subscribeUiEvents(listener: (event: UiEvent) => void): Promise<Unsubscribe>;
   shutdown(failed?: boolean): Promise<void>;

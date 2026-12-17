@@ -8,13 +8,12 @@ use crate::commands::{
     CatalogDetailRequest, CatalogSearchRequest, CatalogSetLikedRequest, CatalogViewportRequest,
     DiagnosticsEnabledDto, DiagnosticsSetEnabledRequest, LibraryCreatePlaylistRequest,
     LibraryPlaylistIdRequest, LibraryPlaylistSongsRequest, LibraryRenamePlaylistRequest,
-    NetworkSnapshotRequest, NetworkStartDto, PlaybackActiveStatusDto, PlaybackAdmission,
-    PlaybackCommandAckDto, PlaybackConfigDto, PlaybackControlProjectionDto, PlaybackDecision,
-    PlaybackDecisionAcceptanceDto, PlaybackPendingControl, PlaybackPlanVariantDto,
-    PlaybackPrepareRequest, PlaybackSessionDto, PlaybackSessionState, PlaybackStartRequest,
-    PlaybackStatusDto, PlaybackTerminalStatusDto, PreparedPlaybackDto, RiskDecisionDto,
-    RiskSummaryDto, SettingsPatch, SheetConversionModeDto, SheetPitchDto, SongDetailDto,
-    UpdatePreferencesPatch,
+    PlaybackActiveStatusDto, PlaybackAdmission, PlaybackCommandAckDto, PlaybackConfigDto,
+    PlaybackControlProjectionDto, PlaybackDecision, PlaybackDecisionAcceptanceDto,
+    PlaybackPendingControl, PlaybackPlanVariantDto, PlaybackPrepareRequest, PlaybackSessionDto,
+    PlaybackSessionState, PlaybackStartRequest, PlaybackStatusDto, PlaybackTerminalStatusDto,
+    PreparedPlaybackDto, RiskDecisionDto, RiskSummaryDto, SettingsPatch, SheetConversionModeDto,
+    SheetPitchDto, SongDetailDto, UpdatePreferencesPatch,
 };
 use crate::power_lifecycle::{
     PowerLifecycleDiagnostics, PowerLifecycleSnapshot, SuspendResumeRegistration,
@@ -67,7 +66,6 @@ use std::time::{Duration, Instant};
 
 mod bootstrap;
 mod events;
-mod network;
 mod settings;
 mod update;
 #[cfg(test)]
@@ -76,7 +74,6 @@ pub(crate) use events::NativeEventHub;
 #[cfg(test)]
 use events::{NativeEventSnapshotMetrics, remove_oldest_snapshot};
 use events::{percentile_ms, population_sigma_ms};
-use network::NetworkInspectorService;
 
 #[cfg(test)]
 const SENDER_TRACE_CAPTURE_CAPACITY: usize = 4_096;
@@ -136,7 +133,6 @@ pub(crate) struct NativeDesktopRuntime {
     viewport_revision: AtomicU64,
     events: Arc<Mutex<NativeEventHub>>,
     playback: Arc<NativePlaybackService>,
-    network_inspector: Arc<NetworkInspectorService>,
     update_service: Option<Arc<crate::native_update::UpdateService<crate::ShellRuntime>>>,
     pre_exit_safety: Arc<dyn Fn() + Send + Sync>,
     ready_emitted: AtomicBool,
@@ -411,25 +407,6 @@ impl NativeDesktopRuntime {
                     serde_json::from_value(params).map_err(json_error)?;
                 encode_result(self.set_diagnostics_enabled(request))
             }
-            "network.start" => {
-                if !params.as_object().is_some_and(|object| object.is_empty()) {
-                    return Err("invalid_params: network.start takes no parameters".into());
-                }
-                encode_result(self.start_network_inspector())
-            }
-            "network.snapshot" => {
-                let request: NetworkSnapshotRequest =
-                    serde_json::from_value(params).map_err(json_error)?;
-                encode_result(
-                    self.network_inspector
-                        .snapshot(&request.session_id, request.action),
-                )
-            }
-            "network.stop" => {
-                let request: crate::commands::NetworkStopRequest =
-                    serde_json::from_value(params).map_err(json_error)?;
-                encode_result(self.network_inspector.stop(&request.session_id))
-            }
             _ => Err(format!("native command is not implemented: {method}")),
         }
     }
@@ -651,15 +628,7 @@ impl NativeDesktopRuntime {
             }
         }
         let settings = self.settings_snapshot()?;
-        self.network_inspector.drain()?;
         self.playback.start(request, &settings, self.events.clone())
-    }
-
-    fn start_network_inspector(&self) -> Result<NetworkStartDto, String> {
-        if self.playback.has_active_physical_session() {
-            return Err("Stop physical playback before starting Network Inspector.".into());
-        }
-        self.network_inspector.start()
     }
 
     fn playback_command(
@@ -854,9 +823,6 @@ fn playback_activity_error(error: ActivityReservationError) -> String {
         }
         ActivityReservationError::UpdateAlreadyActive => {
             "update_active: playback cannot run during update installation".into()
-        }
-        ActivityReservationError::NetworkInspectorActive => {
-            "network_inspector_active: stop Network Inspector before starting physical playback".into()
         }
     }
 }

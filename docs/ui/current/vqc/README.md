@@ -45,13 +45,5 @@ Captured from desktop source [`bf3db1325cd9`](https://github.com/pumni/Sky-Auto-
 | [playback-guide-light-1366x768.png](playback-guide-light-1366x768.png) | Playback Guide compact recommendations in Graphite Light at 1366x768 |
 | [playback-guide-compact-640x320.png](playback-guide-compact-640x320.png) | Playback Guide with its single shared viewport scrolling at 640x320 in Graphite Dark |
 | [playback-guide-compact-scrolled-640x320.png](playback-guide-compact-scrolled-640x320.png) | Playback Guide recommended settings after scrolling its single shared viewport at 640x320 in Graphite Dark |
-| [network-idle-1366x768.png](network-idle-1366x768.png) | Network Inspector before explicit monitoring at 1366x768 in Graphite Dark |
-| [network-populated-1366x768.png](network-populated-1366x768.png) | Active mock Sky observation with representative IPv6 TCP peers at 1366x768 in Graphite Dark |
-| [network-populated-light-1366x768.png](network-populated-light-1366x768.png) | Active mock Sky observation with representative IPv6 TCP peers at 1366x768 in Graphite Light |
-| [network-populated-compact-640x448.png](network-populated-compact-640x448.png) | Compact mock Sky connection dashboard at 640x448 in Graphite Dark |
-| [network-populated-compact-scrolled-640x448.png](network-populated-compact-scrolled-640x448.png) | Compact mock Sky observation scrolled to expanded IPv6 TCP peers and route context at 640x448 |
-| [network-measured-compact-640x448.png](network-measured-compact-640x448.png) | Mock local gateway RTT, timeout rate, and spread at 640x448; this is not native ICMP evidence |
-| [network-error-compact-640x448.png](network-error-compact-640x448.png) | Mock local gateway test error at 640x448 in Graphite Dark |
-| [network-stopped-compact-640x448.png](network-stopped-compact-640x448.png) | Stopped historical mock Sky observation at 640x448 in Graphite Dark |
 
 The palette contact sheet contains the Settings Appearance view in Light and each dark palette. The separate interactive checks cover idle, wheel, keyboard, settled, active drag, release, cancellation, no-overflow unmount, reduced-motion, and forced-colors behavior.

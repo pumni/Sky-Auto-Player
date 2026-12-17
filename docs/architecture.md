@@ -128,14 +128,6 @@ subscription, queue, publisher, and fail-closed behavior are unchanged.
 - `native_runtime/playback/` owns playback planning and control through
   `NativePlaybackService`; the qualified worker and sender boundaries are
   unchanged.
-- `native_runtime/network.rs` owns inspector session admission, bounded
-  collection, the single attributed local gateway test, and retirement;
-  `network/projection.rs` derives compact snapshot DTOs from canonical native
-  observations and projects route freshness without exposing capture times or
-  per-sample probe records. Windows source-bound route selection, the read-only
-  default-route table, adapter and owner-table collection, and user-requested
-  local gateway ICMP are implemented in `sky_native_adapters/src/network/windows/`,
-  with no playback-engine coupling.
 - `commands.rs` retains the actual Tauri command handlers and shared dispatch
   helpers. Capability DTOs live under `commands/` and are explicitly re-exported
   through their existing `commands::Type` paths. The production
@@ -234,9 +226,6 @@ and updater policy remain safe Rust.
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `crates/sky_dispatch_win32/src/{clock,cpu,event,focus,focus/foreground_watcher,focus/window_identity,input/packet,input/physical,input/raw,mmcss,power,timer,wait/hybrid}.rs` | Win32 handles, callbacks, timing, packet construction, and `SendInput`  | Platform calls stay in the Windows adapter; the foreground callback is out-of-context and hint-only; owned handles are closed by their owner. |
 | `crates/sky_native_adapters/src/atomic_file.rs`                                                                                                                  | `MoveFileExW` atomic settings and catalog-cache replacement              | NUL-terminated source and destination buffers stay live through the synchronous replace call.                                     |
-| `crates/sky_native_adapters/src/network/windows.rs`                                                                                                                 | Local IP Helper, owner-table, identity, and awake-time calls             | Aligned buffers are size-checked, process queries use limited identity rights, and endpoint rows are bounded.                     |
-| `crates/sky_native_adapters/src/network/windows/routes.rs`                                                                                                          | Local route and default-gateway resolution                              | `GetBestRoute2` uses the observed TCP source and validated interface; bounded route-table rows are released by `FreeMibTable`.      |
-| `crates/sky_native_adapters/src/network/windows/icmp.rs`                                                                                                            | User-requested ICMP echo calls                                          | Route/interface identity is revalidated, targets are unicast literals, handles are RAII-owned, and echo calls are bounded to 1 s. |
 | `apps/desktop/src-tauri/src/{power_lifecycle,single_instance,windows_caption,windows_icon}.rs`                                                                             | Power registration, process/window APIs, and window callbacks/resources | Callback context lifetime, process access limits, UI-thread HWND lifetime, and owned handles are checked at these platform edges. |
 
 The scanner reports unsafe code under `cfg(test)` separately from production

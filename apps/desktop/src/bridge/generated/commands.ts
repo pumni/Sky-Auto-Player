@@ -9,11 +9,6 @@ import type {
   LibraryPlaylistSummary,
   LibraryNavigation,
   LibraryPlaylistImportResult,
-  NetworkSnapshot,
-  NetworkSnapshotRequest,
-  NetworkStart,
-  NetworkStop,
-  NetworkStopRequest,
   PlaybackCommandAck,
   PlaybackPrepare,
   PlaybackSession,
@@ -69,9 +64,6 @@ export interface CommandRequestMap {
   library_import_local_folder_to_playlist: { playlistId: string };
   export_sender_trace: undefined;
   get_playback_status: undefined;
-  network_start: undefined;
-  network_snapshot: NetworkSnapshotRequest;
-  network_stop: NetworkStopRequest;
 }
 
 export interface CommandResponseMap {
@@ -105,9 +97,6 @@ export interface CommandResponseMap {
   library_import_local_folder_to_playlist: LibraryPlaylistImportResult;
   export_sender_trace: string;
   get_playback_status: PlaybackStatus;
-  network_start: NetworkStart;
-  network_snapshot: NetworkSnapshot;
-  network_stop: NetworkStop;
 }
 
 export type DesktopCommandName = keyof CommandRequestMap;

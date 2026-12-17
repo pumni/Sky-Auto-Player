@@ -58,25 +58,6 @@ describe('Tauri command bridge', () => {
     ]);
   });
 
-  it('uses the generated Network Inspector commands and exact typed probe request fields', async () => {
-    const bridge = createTauriBridge();
-    const sessionId = 'a'.repeat(32);
-    const action = {
-      kind: 'start_gateway',
-      eligibilityId: 7,
-    } as const;
-
-    await bridge.networkStart();
-    await bridge.networkSnapshot({ sessionId, action });
-    await bridge.networkStop({ sessionId });
-
-    expect(invokeMock.mock.calls).toEqual([
-      ['network_start', undefined],
-      ['network_snapshot', { params: { sessionId, action } }],
-      ['network_stop', { params: { sessionId } }],
-    ]);
-  });
-
   it('keeps command argument encoding independently testable', () => {
     expect(encodeCommandArgs({ value: 1 })).toEqual({ params: { value: 1 } });
     expect(encodeCommandArgs()).toBeUndefined();

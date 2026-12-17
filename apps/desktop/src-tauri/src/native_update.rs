@@ -329,9 +329,6 @@ impl<R: Runtime> UpdateService<R> {
                     ActivityReservationError::UpdateAlreadyActive => {
                         (UpdateErrorCode::UpdateBusy, UpdateRetryAction::Install)
                     }
-                    ActivityReservationError::NetworkInspectorActive => {
-                        (UpdateErrorCode::UpdateBusy, UpdateRetryAction::Install)
-                    }
                 };
                 let message = update_activity_error(error);
                 self.transition_and_publish(
@@ -846,9 +843,6 @@ fn update_activity_error(error: ActivityReservationError) -> String {
         }
         ActivityReservationError::UpdateAlreadyActive => {
             "update_busy: another update installation is already active".into()
-        }
-        ActivityReservationError::NetworkInspectorActive => {
-            "network_inspector_active: stop Network Inspector before update installation".into()
         }
     }
 }

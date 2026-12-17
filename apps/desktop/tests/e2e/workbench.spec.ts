@@ -387,16 +387,16 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     await page.mouse.move(0, 0);
 
     const measurements: Partial<
-      Record<'empty' | 'selected' | 'cleared' | 'runtime' | 'network', InspectorHeaderGeometry>
+      Record<'empty' | 'selected' | 'cleared' | 'runtime', InspectorHeaderGeometry>
     > = {};
     const tabTextAlignment: Partial<
       Record<
-        'empty' | 'selected' | 'cleared' | 'runtime' | 'network',
+        'empty' | 'selected' | 'cleared' | 'runtime',
         Awaited<ReturnType<typeof readInspectorTabTextAlignment>>
       >
     > = {};
-    const record = async (state: 'empty' | 'selected' | 'cleared' | 'runtime' | 'network') => {
-      const label = state === 'runtime' ? 'Runtime' : state === 'network' ? 'Network' : 'Details';
+    const record = async (state: 'empty' | 'selected' | 'cleared' | 'runtime') => {
+      const label = state === 'runtime' ? 'Runtime' : 'Details';
       const activeTab = inspector.getByRole('tab', { name: label });
       const inactiveLabel = state === 'runtime' ? 'Details' : 'Runtime';
       const inactiveTab = inspector.getByRole('tab', { name: inactiveLabel });
@@ -475,10 +475,7 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     await page.mouse.move(0, 0);
     await record('runtime');
 
-    const geometryFor = (
-      state: 'empty' | 'selected' | 'cleared' | 'runtime' | 'network',
-      selector: string,
-    ) => {
+    const geometryFor = (state: 'empty' | 'selected' | 'cleared' | 'runtime', selector: string) => {
       const geometry = measurements[state]?.[selector];
       if (!geometry) throw new Error(`${selector} missing in ${state} Inspector state`);
       return geometry;
@@ -496,13 +493,7 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       'empty',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(2)',
     );
-    const baselineNetworkTab = geometryFor(
-      'empty',
-      '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(3)',
-    );
-    const expectConnectedTabs = (
-      state: 'empty' | 'selected' | 'cleared' | 'runtime' | 'network',
-    ) => {
+    const expectConnectedTabs = (state: 'empty' | 'selected' | 'cleared' | 'runtime') => {
       const header = geometryFor(state, '[data-slot="utility-header"]');
       const tabs = geometryFor(state, '[role="tablist"][aria-label="Utility views"]');
       const details = geometryFor(
@@ -512,10 +503,6 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       const runtime = geometryFor(
         state,
         '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(2)',
-      );
-      const network = geometryFor(
-        state,
-        '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(3)',
       );
       expect(header.height).toBe(36);
       expect(header.borderBottomWidth).toBe('1px');
@@ -534,35 +521,21 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
         Math.abs(runtime.y - header.y),
         `${state} second connected tab starts top-flush with the Inspector header`,
       ).toBeLessThanOrEqual(1);
-      expect(
-        Math.abs(network.y - header.y),
-        `${state} third connected tab starts top-flush with the Inspector header`,
-      ).toBeLessThanOrEqual(1);
       expect(details.x).toBeLessThan(runtime.x);
-      expect(runtime.x).toBeLessThan(network.x);
       expect(details.flex).toBe('0 0 auto');
       expect(runtime.flex).toBe('0 0 auto');
-      expect(network.flex).toBe('0 0 auto');
       expect(Math.abs(details.width - baselineDetailsTab.width)).toBeLessThanOrEqual(1);
       expect(Math.abs(runtime.width - baselineRuntimeTab.width)).toBeLessThanOrEqual(1);
-      expect(Math.abs(network.width - baselineNetworkTab.width)).toBeLessThanOrEqual(1);
-      expect(network.right).toBeLessThanOrEqual(tabs.right);
       expect(Math.abs(details.y - runtime.y)).toBeLessThanOrEqual(1);
-      expect(Math.abs(runtime.y - network.y)).toBeLessThanOrEqual(1);
-      const selectedTab = state === 'runtime' ? runtime : state === 'network' ? network : details;
-      const inactiveTab = state === 'runtime' || state === 'network' ? details : runtime;
+      const selectedTab = state === 'runtime' ? runtime : details;
+      const inactiveTab = state === 'runtime' ? details : runtime;
       expect(selectedTab.color).toBe('rgb(226, 228, 232)');
       expect(inactiveTab.color).toBe('rgb(179, 181, 184)');
-      if (state === 'network') {
-        expect(network.color).toBe('rgb(226, 228, 232)');
-      } else {
-        expect(network.color).toBe('rgb(179, 181, 184)');
-      }
       expect(selectedTab.borderTopWidth).toBe(frame.borderTopWidth);
       expect(selectedTab.borderTopColor).toBe(frame.borderTopColor);
       expect(selectedTab.borderBottomWidth).toBe('0px');
       const textAlignment = tabTextAlignment[state];
-      expect(textAlignment).toHaveLength(3);
+      expect(textAlignment).toHaveLength(2);
       for (const alignment of textAlignment ?? []) {
         expect(
           Math.abs(alignment.xOffset),
@@ -590,7 +563,7 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     };
     await expect(
       inspector.getByRole('tablist', { name: 'Utility views' }).getByRole('tab'),
-    ).toHaveText(['Details', 'Runtime', 'Network']);
+    ).toHaveText(['Details', 'Runtime']);
     expectConnectedTabs('empty');
     for (const state of ['selected', 'cleared', 'runtime'] as const) {
       const header = geometryFor(state, '[data-slot="utility-header"]');
@@ -636,32 +609,6 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     );
     expect(widthOverflow.every(Boolean)).toBe(true);
 
-    await inspector.getByRole('tab', { name: 'Network' }).click();
-    await expect(page.getByRole('region', { name: 'Utility: Network Inspector' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Start inspection' })).toBeVisible();
-    await expectInspectorGeometry(page, presentation);
-    await page.mouse.move(0, 0);
-    await record('network');
-    expectConnectedTabs('network');
-    const networkHeader = geometryFor('network', '[data-slot="utility-header"]');
-    const networkTabs = geometryFor('network', '[role="tablist"][aria-label="Utility views"]');
-    const networkTabClose = geometryFor('network', '[data-slot="utility-header"] > button');
-    expect(Math.abs(networkHeader.width - baselineHeader.width)).toBeLessThanOrEqual(1);
-    expect(Math.abs(networkTabs.width - baselineTabs.width)).toBeLessThanOrEqual(1);
-    expect(Math.abs(networkTabClose.x - baselineClose.x)).toBeLessThanOrEqual(1);
-    const networkWidthOverflow = await page.evaluate(() =>
-      [
-        '[role="region"][aria-label^="Utility:"]',
-        '[data-slot="tabs-list"]',
-        '[data-slot="utility-header"]',
-        '[role="tablist"][aria-label="Utility views"]',
-        '[data-slot="tabs-content"]',
-      ].map((selector) => {
-        const element = document.querySelector<HTMLElement>(selector);
-        return element ? element.scrollWidth <= element.clientWidth + 1 : false;
-      }),
-    );
-    expect(networkWidthOverflow.every(Boolean)).toBe(true);
     const guideOpener = page.getByRole('button', { name: 'Playback guide' });
     await guideOpener.click();
     const guideDialog = page.getByRole('dialog', { name: 'Playback guide' });
@@ -673,7 +620,7 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     if (presentation === 'overlay') {
       await expect(inspector).not.toHaveAttribute('aria-modal');
       await expect(page.getByRole('row', { name: /Moonlit Village/ })).toBeVisible();
-      await inspector.getByRole('tab', { name: 'Network' }).focus();
+      await inspector.getByRole('tab', { name: 'Runtime' }).focus();
       await page.keyboard.press('Escape');
       await expect(page.locator('[data-slot="workbench"]')).toHaveAttribute(
         'data-utility-presentation',
@@ -690,77 +637,6 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       );
     }
   }
-});
-
-test('populated Network Inspector stays responsive and restores its scroll position', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 640, height: 448 });
-  await page.goto('/?mockNetworkInspector=populated');
-  await page.evaluate(() => window.localStorage.clear());
-  await page.reload();
-  await page.getByRole('button', { name: 'Open utility panel' }).click();
-  const inspector = page.locator('#utility-inspector');
-  await inspector.getByRole('tab', { name: 'Network' }).click();
-  const network = inspector.getByRole('region', { name: 'Network Inspector' });
-  await network.getByRole('button', { name: 'Start inspection' }).click();
-  await expect(network.getByRole('status').first()).toHaveText('Observing');
-  await expect(network.getByText('Remote TCP peers')).toBeVisible();
-  await expect(network.getByText('[2001:db8::1]:443', { exact: true })).toBeVisible();
-  await expect(network.getByText('Show remaining TCP peers · 22')).toBeVisible();
-
-  await network.getByText('Show remaining TCP peers · 22').click();
-  await network.getByText('About these connections').click();
-  const viewport = network;
-  const scrollArea = network.locator('xpath=..');
-  await expect(viewport).toHaveCount(1);
-  await expect(scrollArea).toHaveAttribute('data-slot', 'scroll-area');
-  await expect(scrollArea.locator('[data-slot="scroll-area-viewport"]')).toHaveCount(1);
-  await expect
-    .poll(() => viewport.evaluate((element) => element.scrollHeight > element.clientHeight))
-    .toBe(true);
-  const networkBounds = await viewport.boundingBox();
-  expect(networkBounds).not.toBeNull();
-  if (networkBounds) {
-    await page.mouse.move(
-      networkBounds.x + networkBounds.width / 2,
-      networkBounds.y + networkBounds.height / 2,
-    );
-    await page.mouse.wheel(0, 400);
-  }
-  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(100);
-  const originalScrollTop = await viewport.evaluate((element) => element.scrollTop);
-
-  await inspector.getByRole('tab', { name: 'Runtime' }).click();
-  await expect(inspector).toHaveAttribute('aria-label', 'Utility: Diagnostics');
-  await inspector.getByRole('tab', { name: 'Network' }).click();
-  await expect(network.getByText('Last observed')).toBeVisible();
-  await expect(network.getByRole('heading', { name: 'Local connection test' })).toHaveCount(0);
-  const restoredScrollLimit = await viewport.evaluate(
-    (element) => element.scrollHeight - element.clientHeight,
-  );
-  const expectedRestoredScrollTop = Math.min(originalScrollTop, restoredScrollLimit);
-  await expect
-    .poll(() => viewport.evaluate((element) => element.scrollTop))
-    .toBeGreaterThanOrEqual(expectedRestoredScrollTop - 1);
-  await expect
-    .poll(() => viewport.evaluate((element) => element.scrollTop))
-    .toBeLessThanOrEqual(expectedRestoredScrollTop + 1);
-
-  const horizontalOverflow = await viewport.evaluate(
-    (element) => element.scrollWidth - element.clientWidth,
-  );
-  expect(horizontalOverflow).toBeLessThanOrEqual(0);
-  await page.emulateMedia({ forcedColors: 'active' });
-  await expect
-    .poll(() =>
-      network
-        .locator('xpath=..')
-        .locator('[data-slot="scroll-area-scrollbar"]')
-        .evaluate((element) => getComputedStyle(element).opacity),
-    )
-    .toBe('1');
-  await expectNoSeriousAccessibilityViolations(page);
 });
 
 test('Playback Guide returns focus to its titlebar opener and keeps Escape within the dialog', async ({

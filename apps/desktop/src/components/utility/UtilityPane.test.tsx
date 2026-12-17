@@ -3,31 +3,18 @@ import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createMockBridge } from '../../bridge/mockBridge';
 import { createDesktopStore } from '../../state/store';
-import { NetworkInspectorSession } from './NetworkInspectorSession';
 import { UtilityPane } from './UtilityPane';
 
 type DesktopStore = ReturnType<typeof createDesktopStore>;
 
-function useNetworkOwner() {
-  const [bridge] = useState(createMockBridge);
-  const [networkInspector] = useState(() => new NetworkInspectorSession(bridge));
-  return networkInspector;
-}
-
 function Fixture({ store }: { store: DesktopStore }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const networkInspector = useNetworkOwner();
   return (
     <>
       <button ref={triggerRef} type="button">
         Utility trigger
       </button>
-      <UtilityPane
-        networkInspector={networkInspector}
-        presentationMode="docked"
-        utilityTriggerRef={triggerRef}
-        useStore={store}
-      />
+      <UtilityPane presentationMode="docked" utilityTriggerRef={triggerRef} useStore={store} />
     </>
   );
 }
@@ -55,17 +42,6 @@ describe('UtilityPane', () => {
     expect(await screen.findByRole('tab', { name: 'Performance' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Utility: Diagnostics' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Runtime' })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('opens Network Inspector without a selected song and keeps monitoring opt-in', async () => {
-    const store = createOpenStore();
-    render(<Fixture store={store} />);
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Network' }));
-    await waitFor(() => expect(store.getState().utility.activeView).toBe('network'));
-    expect(await screen.findByText('Not checked')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Start inspection' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: /Playback Guide/ })).not.toBeInTheDocument();
   });
 
   it('keeps keyboard tab selection and close focus restoration intact', async () => {
@@ -100,14 +76,12 @@ describe('UtilityPane', () => {
     let collapsed = false;
     function CollapsibleFixture({ isCollapsed }: { isCollapsed: boolean }) {
       const triggerRef = useRef<HTMLButtonElement>(null);
-      const networkInspector = useNetworkOwner();
       return (
         <>
           <button ref={triggerRef} type="button">
             Utility trigger
           </button>
           <UtilityPane
-            networkInspector={networkInspector}
             presentationMode="docked"
             collapsed={isCollapsed}
             onToggleCollapsed={() => {
@@ -137,16 +111,7 @@ describe('UtilityPane', () => {
     );
     const runtimeTile = screen.getByRole('button', { name: 'Runtime' });
     expect(runtimeTile).toHaveAttribute('aria-pressed', 'false');
-    const networkTile = screen.getByRole('button', { name: 'Network Inspector' });
-    expect(networkTile).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(networkTile);
-    expect(collapsed).toBe(false);
-    expect(store.getState().utility.activeView).toBe('network');
-
-    collapsed = true;
-    rerender(<CollapsibleFixture isCollapsed={true} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Runtime' }));
+    fireEvent.click(runtimeTile);
     expect(collapsed).toBe(false);
     expect(store.getState().utility.activeView).toBe('diagnostics');
   });
@@ -155,14 +120,12 @@ describe('UtilityPane', () => {
     const store = createOpenStore();
     function OverlayFixture() {
       const triggerRef = useRef<HTMLButtonElement>(null);
-      const networkInspector = useNetworkOwner();
       return (
         <>
           <button ref={triggerRef} type="button">
             Utility trigger
           </button>
           <UtilityPane
-            networkInspector={networkInspector}
             presentationMode="overlay"
             collapsed={true}
             onToggleCollapsed={() => {}}
@@ -184,14 +147,12 @@ describe('UtilityPane', () => {
     function InteractiveCollapsible() {
       const [isCollapsed, setIsCollapsed] = useState(false);
       const triggerRef = useRef<HTMLButtonElement>(null);
-      const networkInspector = useNetworkOwner();
       return (
         <>
           <button ref={triggerRef} type="button">
             Outside element
           </button>
           <UtilityPane
-            networkInspector={networkInspector}
             presentationMode="docked"
             collapsed={isCollapsed}
             onToggleCollapsed={() => setIsCollapsed((prev) => !prev)}
@@ -225,14 +186,12 @@ describe('UtilityPane', () => {
     const store = createOpenStore();
     function ExternalToggleFixture({ isCollapsed }: { isCollapsed: boolean }) {
       const triggerRef = useRef<HTMLButtonElement>(null);
-      const networkInspector = useNetworkOwner();
       return (
         <>
           <button ref={triggerRef} type="button">
             Outside element
           </button>
           <UtilityPane
-            networkInspector={networkInspector}
             presentationMode="docked"
             collapsed={isCollapsed}
             onToggleCollapsed={() => {}}

@@ -76,115 +76,6 @@ const APPROVED_FOREGROUND_WINDOWS_SYMBOLS: &[&str] = &[
     "Win32::UI::WindowsAndMessaging::WINEVENT_OUTOFCONTEXT",
     "Win32::UI::WindowsAndMessaging::WM_QUIT",
 ];
-const APPROVED_NETWORK_ADAPTER: &str = "crates/sky_native_adapters/src/network/windows.rs";
-const APPROVED_NETWORK_ROUTE_ADAPTER: &str =
-    "crates/sky_native_adapters/src/network/windows/routes.rs";
-const APPROVED_NETWORK_ICMP_ADAPTER: &str =
-    "crates/sky_native_adapters/src/network/windows/icmp.rs";
-const APPROVED_NETWORK_WINDOWS_SYMBOLS: &[&str] = &[
-    "Win32::Foundation::CloseHandle",
-    "Win32::Foundation::ERROR_ACCESS_DENIED",
-    "Win32::Foundation::ERROR_BUFFER_OVERFLOW",
-    "Win32::Foundation::ERROR_INSUFFICIENT_BUFFER",
-    "Win32::Foundation::ERROR_SUCCESS",
-    "Win32::Foundation::FILETIME",
-    "Win32::Foundation::GetLastError",
-    "Win32::Foundation::HANDLE",
-    "Win32::Foundation::HWND",
-    "Win32::Foundation::INVALID_HANDLE_VALUE",
-    "Win32::Foundation::STILL_ACTIVE",
-    "Win32::NetworkManagement::IpHelper::GAA_FLAG_INCLUDE_GATEWAYS",
-    "Win32::NetworkManagement::IpHelper::GAA_FLAG_SKIP_ANYCAST",
-    "Win32::NetworkManagement::IpHelper::GAA_FLAG_SKIP_DNS_SERVER",
-    "Win32::NetworkManagement::IpHelper::GAA_FLAG_SKIP_MULTICAST",
-    "Win32::NetworkManagement::IpHelper::GetAdaptersAddresses",
-    "Win32::NetworkManagement::IpHelper::GetExtendedTcpTable",
-    "Win32::NetworkManagement::IpHelper::GetExtendedUdpTable",
-    "Win32::NetworkManagement::IpHelper::GetIfEntry2",
-    "Win32::NetworkManagement::IpHelper::IP_ADAPTER_ADDRESSES_LH",
-    "Win32::NetworkManagement::IpHelper::IP_ADAPTER_GATEWAY_ADDRESS_LH",
-    "Win32::NetworkManagement::IpHelper::IP_ADAPTER_UNICAST_ADDRESS_LH",
-    "Win32::NetworkManagement::IpHelper::MIB_IF_ROW2",
-    "Win32::NetworkManagement::IpHelper::MIB_TCP6ROW_OWNER_PID",
-    "Win32::NetworkManagement::IpHelper::MIB_TCP_STATE_ESTAB",
-    "Win32::NetworkManagement::IpHelper::MIB_TCPROW_OWNER_PID",
-    "Win32::NetworkManagement::IpHelper::MIB_UDP6ROW_OWNER_PID",
-    "Win32::NetworkManagement::IpHelper::MIB_UDPROW_OWNER_PID",
-    "Win32::NetworkManagement::IpHelper::TCP_TABLE_OWNER_PID_ALL",
-    "Win32::NetworkManagement::IpHelper::UDP_TABLE_OWNER_PID",
-    "Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP",
-    "Win32::NetworkManagement::Ndis::NET_LUID_LH",
-    "Win32::Networking::WinSock::AF_INET",
-    "Win32::Networking::WinSock::AF_INET6",
-    "Win32::Networking::WinSock::AF_UNSPEC",
-    "Win32::Networking::WinSock::IN6_ADDR",
-    "Win32::Networking::WinSock::IN6_ADDR_0",
-    "Win32::Networking::WinSock::IN_ADDR",
-    "Win32::Networking::WinSock::IN_ADDR_0",
-    "Win32::Networking::WinSock::SOCKADDR_IN",
-    "Win32::Networking::WinSock::SOCKADDR_IN6",
-    "Win32::Networking::WinSock::SOCKADDR_IN6_0",
-    "Win32::Networking::WinSock::SOCKET_ADDRESS",
-    "Win32::System::Threading::GetExitCodeProcess",
-    "Win32::System::Threading::GetProcessTimes",
-    "Win32::System::Threading::OpenProcess",
-    "Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION",
-    "Win32::System::Threading::QueryFullProcessImageNameW",
-    "Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime",
-    "Win32::UI::WindowsAndMessaging::EnumWindows",
-    "Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId",
-];
-const APPROVED_NETWORK_ROUTE_WINDOWS_SYMBOLS: &[&str] = &[
-    "Win32::Foundation::ERROR_ACCESS_DENIED",
-    "Win32::Foundation::ERROR_FILE_NOT_FOUND",
-    "Win32::Foundation::ERROR_NOT_FOUND",
-    "Win32::Foundation::ERROR_SUCCESS",
-    "Win32::NetworkManagement::IpHelper::FreeMibTable",
-    "Win32::NetworkManagement::IpHelper::GetBestRoute2",
-    "Win32::NetworkManagement::IpHelper::GetIpForwardTable2",
-    "Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2",
-    "Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_TABLE2",
-    "Win32::NetworkManagement::Ndis::NET_LUID_LH",
-    "Win32::Networking::WinSock::AF_INET",
-    "Win32::Networking::WinSock::AF_INET6",
-    "Win32::Networking::WinSock::AF_UNSPEC",
-    "Win32::Networking::WinSock::IN6_ADDR",
-    "Win32::Networking::WinSock::IN6_ADDR_0",
-    "Win32::Networking::WinSock::IN_ADDR",
-    "Win32::Networking::WinSock::IN_ADDR_0",
-    "Win32::Networking::WinSock::SOCKADDR_IN",
-    "Win32::Networking::WinSock::SOCKADDR_IN6",
-    "Win32::Networking::WinSock::SOCKADDR_IN6_0",
-    "Win32::Networking::WinSock::SOCKADDR_INET",
-];
-const APPROVED_NETWORK_ICMP_WINDOWS_SYMBOLS: &[&str] = &[
-    "Win32::Foundation::ERROR_TIMEOUT",
-    "Win32::Foundation::GetLastError",
-    "Win32::Foundation::HANDLE",
-    "Win32::Foundation::INVALID_HANDLE_VALUE",
-    "Win32::NetworkManagement::IpHelper::GetBestRoute2",
-    "Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY",
-    "Win32::NetworkManagement::IpHelper::ICMPV6_ECHO_REPLY_LH",
-    "Win32::NetworkManagement::IpHelper::Icmp6CreateFile",
-    "Win32::NetworkManagement::IpHelper::Icmp6SendEcho2",
-    "Win32::NetworkManagement::IpHelper::IcmpCloseHandle",
-    "Win32::NetworkManagement::IpHelper::IcmpCreateFile",
-    "Win32::NetworkManagement::IpHelper::IcmpSendEcho2Ex",
-    "Win32::NetworkManagement::IpHelper::IP_DEST_HOST_UNREACHABLE",
-    "Win32::NetworkManagement::IpHelper::IP_DEST_NET_UNREACHABLE",
-    "Win32::NetworkManagement::IpHelper::IP_DEST_PORT_UNREACHABLE",
-    "Win32::NetworkManagement::IpHelper::IP_DEST_PROT_UNREACHABLE",
-    "Win32::NetworkManagement::IpHelper::IP_REQ_TIMED_OUT",
-    "Win32::NetworkManagement::IpHelper::IP_SUCCESS",
-    "Win32::NetworkManagement::IpHelper::IP_TTL_EXPIRED_TRANSIT",
-    "Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2",
-    "Win32::Networking::WinSock::AF_INET6",
-    "Win32::Networking::WinSock::IN6_ADDR",
-    "Win32::Networking::WinSock::IN6_ADDR_0",
-    "Win32::Networking::WinSock::SOCKADDR_IN6",
-    "Win32::Networking::WinSock::SOCKADDR_IN6_0",
-    "Win32::Networking::WinSock::SOCKADDR_INET",
-];
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Finding {
     path: String,
@@ -249,18 +140,6 @@ fn windows_sys_paths(source: &str) -> Vec<(String, usize)> {
 }
 
 fn approved_windows_sys(source_path: &str, path: &str) -> bool {
-    let network_symbols = if source_path == APPROVED_NETWORK_ADAPTER {
-        Some(APPROVED_NETWORK_WINDOWS_SYMBOLS)
-    } else if source_path == APPROVED_NETWORK_ROUTE_ADAPTER {
-        Some(APPROVED_NETWORK_ROUTE_WINDOWS_SYMBOLS)
-    } else if source_path == APPROVED_NETWORK_ICMP_ADAPTER {
-        Some(APPROVED_NETWORK_ICMP_WINDOWS_SYMBOLS)
-    } else {
-        None
-    };
-    if let Some(symbols) = network_symbols {
-        return symbols.contains(&path);
-    }
     if source_path == APPROVED_FOREGROUND_WINEVENT_ADAPTER {
         return APPROVED_FOREGROUND_WINDOWS_SYMBOLS.contains(&path);
     }
@@ -578,30 +457,21 @@ mod tests {
     }
 
     #[test]
-    fn security_allows_network_observation_only_inside_the_network_adapter() {
-        let source = "use windows_sys::Win32::NetworkManagement::IpHelper::{GetAdaptersAddresses, GetExtendedTcpTable, GetExtendedUdpTable, GetIfEntry2};\nuse windows_sys::Win32::NetworkManagement::Ndis::NET_IF_OPER_STATUS_UP;\nuse windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN6};\nuse windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};\nuse windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;\n";
-        assert!(scan_rust_text(Path::new(APPROVED_NETWORK_ADAPTER), source).is_empty());
-        let route_source = "use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;\nuse windows_sys::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};\nuse windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;\nuse windows_sys::Win32::Networking::WinSock::{SOCKADDR_INET, SOCKADDR_IN6};\n";
-        assert!(scan_rust_text(Path::new(APPROVED_NETWORK_ROUTE_ADAPTER), route_source).is_empty());
-        let route_table_source = "use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIpForwardTable2, MIB_IPFORWARD_TABLE2};\nuse windows_sys::Win32::Networking::WinSock::AF_UNSPEC;\n";
-        assert!(
-            scan_rust_text(
-                Path::new(APPROVED_NETWORK_ROUTE_ADAPTER),
-                route_table_source
-            )
-            .is_empty()
-        );
-        let icmp_source = "use windows_sys::Win32::NetworkManagement::IpHelper::{IcmpCreateFile, IcmpSendEcho2Ex, IcmpCloseHandle, IP_REQ_TIMED_OUT};\nuse windows_sys::Win32::Networking::WinSock::SOCKADDR_IN6;\n";
-        assert!(scan_rust_text(Path::new(APPROVED_NETWORK_ICMP_ADAPTER), icmp_source).is_empty());
-        for path in [
-            "crates/sky_player/src/lib.rs",
-            "crates/sky_native_adapters/src/catalog/windows.rs",
+    fn security_rejects_network_observation_apis_everywhere() {
+        for source in [
+            "use windows_sys::Win32::NetworkManagement::IpHelper::GetAdaptersAddresses;",
+            "use windows_sys::Win32::NetworkManagement::IpHelper::GetBestRoute2;",
+            "use windows_sys::Win32::NetworkManagement::IpHelper::IcmpSendEcho2Ex;",
+            "use windows_sys::Win32::Networking::WinSock::sendto;",
         ] {
             assert!(
-                scan_rust_text(Path::new(path), source)
-                    .iter()
-                    .any(|finding| finding.rule == "disallowed-windows-sys-module"),
-                "network effects must remain source-scoped, rejected at {path}"
+                scan_rust_text(
+                    Path::new("crates/sky_native_adapters/src/network.rs"),
+                    source
+                )
+                .iter()
+                .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+                "network observation APIs must remain outside the product: {source}"
             );
         }
     }
@@ -609,10 +479,8 @@ mod tests {
     #[test]
     fn security_rejects_etw_imports_from_product_and_unapproved_test_sources() {
         let paths = [
-            APPROVED_NETWORK_ADAPTER,
-            APPROVED_NETWORK_ROUTE_ADAPTER,
-            APPROVED_NETWORK_ICMP_ADAPTER,
             "crates/sky_player/src/lib.rs",
+            "crates/sky_native_adapters/src/catalog/windows.rs",
             "crates/sky_native_adapters/tests/unapproved_observer.rs",
         ];
         let sources = [
@@ -629,58 +497,6 @@ mod tests {
                     "ETW imports must remain forbidden without an experimental test exception: {path}: {source}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn security_rejects_route_mutation_and_arbitrary_socket_io_in_network_adapter() {
-        for source in [
-            "use windows_sys::Win32::NetworkManagement::IpHelper::SetIpForwardEntry2;",
-            "use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestRoute2, CreateIpForwardEntry2};",
-            "use windows_sys::Win32::NetworkManagement::IpHelper::SetPerTcpConnectionEStats;",
-            "use windows_sys::Win32::NetworkManagement::IpHelper::SetPerTcp6ConnectionEStats;",
-            "use windows_sys::Win32::Networking::WinSock::{SOCKADDR_INET, sendto};",
-            "use windows_sys::Win32::Networking::WinSock::connect;",
-        ] {
-            assert!(
-                scan_rust_text(Path::new(APPROVED_NETWORK_ADAPTER), source)
-                    .iter()
-                    .any(|finding| finding.rule == "disallowed-windows-sys-module"),
-                "network adapter accepted a non-observation API: {source}"
-            );
-        }
-    }
-
-    #[test]
-    fn security_keeps_windows_discovery_routes_and_icmp_in_separate_exact_api_sets() {
-        for (path, source) in [
-            (
-                APPROVED_NETWORK_ADAPTER,
-                "use windows_sys::Win32::NetworkManagement::IpHelper::IcmpSendEcho2Ex;",
-            ),
-            (
-                APPROVED_NETWORK_ROUTE_ADAPTER,
-                "use windows_sys::Win32::NetworkManagement::IpHelper::IcmpCreateFile;",
-            ),
-            (
-                APPROVED_NETWORK_ICMP_ADAPTER,
-                "use windows_sys::Win32::NetworkManagement::IpHelper::GetExtendedTcpTable;",
-            ),
-            (
-                APPROVED_NETWORK_ROUTE_ADAPTER,
-                "use windows_sys::Win32::Networking::WinSock::sendto;",
-            ),
-            (
-                APPROVED_NETWORK_ICMP_ADAPTER,
-                "use windows_sys::Win32::NetworkManagement::IpHelper::SetIpForwardEntry2;",
-            ),
-        ] {
-            assert!(
-                scan_rust_text(Path::new(path), source)
-                    .iter()
-                    .any(|finding| finding.rule == "disallowed-windows-sys-module"),
-                "network module accepted an API outside its exact surface: {path}: {source}"
-            );
         }
     }
 

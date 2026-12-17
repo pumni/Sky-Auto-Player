@@ -29,15 +29,9 @@ import type {
   UpdatePreferences,
   UpdateRetryAction,
   UpdateSnapshotPayload,
-  NetworkSnapshot,
-  NetworkProbeAction,
-  NetworkSnapshotRequest,
-  NetworkStart,
-  NetworkStop,
-  NetworkStopRequest,
 } from './DesktopBridge';
 import type { DiagnosticsBackend } from './DesktopBridge';
-import type { NetworkProbeDto, NominalTimingSummaryDto } from './generated';
+import type { NominalTimingSummaryDto } from './generated';
 import { getMockUpdateFixtureOptions } from './mockUpdateFixtures';
 import type { MockUpdateFixtureOptions } from './mockUpdateFixtures';
 
@@ -55,110 +49,6 @@ function mockNominalTiming(
     same_key_repeat_count: 2,
     zero_slack_repeat_count: zeroSlackRepeats,
     dry_run_is_hypothetical: config.dry_run,
-  };
-}
-
-function emptyNetworkProbe(): NetworkProbeDto {
-  return {
-    state: 'idle',
-    targetAddress: null,
-    reason: null,
-    successfulCount: 0,
-    eligibleAttemptCount: 0,
-    timeoutCount: 0,
-    p50Ms: null,
-    p95MinusP50Ms: null,
-    timeoutRatePercent: null,
-  };
-}
-
-function emptyNetworkSnapshot(sessionId: string, generation: number): NetworkSnapshot {
-  return {
-    sessionId,
-    generation,
-    sequence: 0,
-    status: 'collecting',
-    terminalReason: null,
-    endpointStatus: 'not_observed',
-    endpointReason: null,
-    endpointObserved: false,
-    endpointTruncated: false,
-    tcpConnections: [],
-    gatewayEligibility: {
-      available: false,
-      eligibilityId: null,
-      targetLabel: null,
-      reason: null,
-    },
-    gatewayProbe: emptyNetworkProbe(),
-  };
-}
-
-interface PendingMockNetworkAction {
-  action: NetworkProbeAction;
-}
-
-function acceptMockNetworkAction(
-  snapshot: NetworkSnapshot,
-  action: NetworkProbeAction,
-  pendingActions: PendingMockNetworkAction[],
-): NetworkSnapshot {
-  const intent = action.kind === 'start_gateway' ? 'start' : 'stop';
-  const pending = pendingActions[0];
-  if (pending) {
-    const pendingIntent = pending.action.kind === 'start_gateway' ? 'start' : 'stop';
-    if (pendingIntent === 'stop' || (pendingIntent === 'start' && intent === 'start')) {
-      if (pendingIntent === intent) return snapshot;
-      throw new Error('Wait for the accepted local test stop before starting another test.');
-    }
-    pendingActions.shift();
-  }
-
-  const current = snapshot.gatewayProbe;
-  if (intent === 'start' && (current.state === 'running' || current.state === 'stopping')) {
-    throw new Error('Stop the current local test before starting another test.');
-  }
-  if (intent === 'stop' && !['running', 'starting', 'stopping'].includes(current.state)) {
-    return snapshot;
-  }
-
-  if (
-    action.kind === 'start_gateway' &&
-    (!snapshot.gatewayEligibility.available ||
-      snapshot.gatewayEligibility.eligibilityId !== action.eligibilityId)
-  ) {
-    throw new Error(
-      'The native gateway eligibility changed. Refresh inspection before starting a local test.',
-    );
-  }
-  pendingActions.push({ action });
-  const targetAddress =
-    action.kind === 'start_gateway' ? snapshot.gatewayEligibility.targetLabel : undefined;
-  const nextProbe = {
-    ...current,
-    state: intent === 'start' ? ('starting' as const) : ('stopping' as const),
-    ...(targetAddress === undefined ? {} : { targetAddress }),
-    reason: null,
-  };
-  return {
-    ...snapshot,
-    sequence: snapshot.sequence + 1,
-    gatewayProbe: nextProbe,
-  };
-}
-
-function applyMockNetworkAction(
-  snapshot: NetworkSnapshot,
-  { action }: PendingMockNetworkAction,
-): NetworkSnapshot {
-  const nextProbe =
-    action.kind === 'start_gateway'
-      ? { ...snapshot.gatewayProbe, state: 'running' as const }
-      : { ...emptyNetworkProbe(), state: 'stopped' as const };
-  return {
-    ...snapshot,
-    sequence: snapshot.sequence + 1,
-    gatewayProbe: nextProbe,
   };
 }
 
@@ -396,9 +286,6 @@ export interface MockBridgeOptions {
   dropPlaybackStartConfirmation?: boolean;
   resumePendingCount?: number;
   playbackDurationsMs?: number[];
-  networkSnapshotFixture?: Partial<Omit<NetworkSnapshot, 'sessionId' | 'generation' | 'sequence'>>;
-  networkTerminalAfterPolls?: number;
-  networkTerminalStatus?: 'error' | 'stopped';
   updateCheckResult?: {
     state:
       | 'idle'
@@ -498,12 +385,6 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
   let diagnosticsEnabled = false;
   let diagnosticsSeq = 0;
   let diagnosticsTimer: ReturnType<typeof setInterval> | null = null;
-  let networkSessionId: string | null = null;
-  let networkGeneration = 0;
-  let networkSnapshot: NetworkSnapshot | null = null;
-  let networkLastStoppedId: string | null = null;
-  let networkPendingActions: PendingMockNetworkAction[] = [];
-  let networkPollCount = 0;
   const likedSongIds = new Set<string>();
   const playlistMembership = new Map<string, Set<string>>();
   const localRows = new Map<string, SearchResult['items'][number]>([
@@ -1749,71 +1630,6 @@ export function createMockBridge(options: MockBridgeOptions = {}): DesktopBridge
         diagnosticsTimer = setInterval(emitDiagnostics, 100);
       }
       return { enabled: diagnosticsEnabled };
-    },
-    async networkStart(): Promise<NetworkStart> {
-      if (networkSessionId) throw new Error('A Network Inspector session is already active.');
-      networkGeneration += 1;
-      networkPollCount = 0;
-      networkPendingActions = [];
-      networkSessionId = mockId(1_000 + networkGeneration);
-      networkSnapshot = {
-        ...emptyNetworkSnapshot(networkSessionId, networkGeneration),
-        ...options.networkSnapshotFixture,
-        sessionId: networkSessionId,
-        generation: networkGeneration,
-        sequence: 0,
-      };
-      return { sessionId: networkSessionId, snapshot: networkSnapshot };
-    },
-    async networkSnapshot(request: NetworkSnapshotRequest): Promise<NetworkSnapshot> {
-      if (!networkSessionId || request.sessionId !== networkSessionId || !networkSnapshot) {
-        throw new Error('Network Inspector session is stale or stopped.');
-      }
-      if (networkSnapshot.terminalReason) {
-        if (request.action) throw new Error('Network Inspector session has finished.');
-        return networkSnapshot;
-      }
-      if (request.action) {
-        networkSnapshot = acceptMockNetworkAction(
-          networkSnapshot,
-          request.action,
-          networkPendingActions,
-        );
-      } else {
-        networkPollCount += 1;
-        const acceptedAction = networkPendingActions.shift();
-        if (acceptedAction)
-          networkSnapshot = applyMockNetworkAction(networkSnapshot, acceptedAction);
-        if (
-          options.networkTerminalAfterPolls !== undefined &&
-          networkPollCount >= Math.max(1, options.networkTerminalAfterPolls) &&
-          !networkSnapshot.terminalReason
-        ) {
-          const status = options.networkTerminalStatus ?? 'error';
-          networkSnapshot = {
-            ...networkSnapshot,
-            status,
-            terminalReason: `Network Inspector mock entered a terminal ${status} state.`,
-            sequence: networkSnapshot.sequence + 1,
-          };
-          networkPendingActions = [];
-        }
-      }
-      return networkSnapshot;
-    },
-    async networkStop(request: NetworkStopRequest): Promise<NetworkStop> {
-      if (!networkSessionId && request.sessionId === networkLastStoppedId) {
-        return { sessionId: request.sessionId, stopped: true };
-      }
-      if (!networkSessionId || request.sessionId !== networkSessionId) {
-        throw new Error('Network Inspector session is stale or stopped.');
-      }
-      const stoppedId = networkSessionId;
-      networkLastStoppedId = stoppedId;
-      networkSessionId = null;
-      networkSnapshot = null;
-      networkPendingActions = [];
-      return { sessionId: stoppedId, stopped: true };
     },
     async exportSenderTrace(): Promise<string> {
       return JSON.stringify({

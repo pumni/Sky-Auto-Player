@@ -4,8 +4,8 @@ The app shell presents the Library Navigator, Track Browser, Inspector, and fixe
 `apps/desktop/src/app/App.tsx` renders `<Workbench />` and `<PlayerBar />` as siblings inside the
 `data-app-shell` root. `Workbench.tsx` contains the Library Navigator, Track Browser, Inspector, and
 their separators only. `PlayerBar.tsx` owns the framed 76 px Player Dock (80 px shell row including the 4 px bottom gutter) outside the Workbench subtree.
-The Inspector presents Song Details, Runtime Diagnostics, and Network Inspector in docked and
-compact layouts. The title bar keeps Playback Guide between Reload library and Settings; the
+The Inspector presents Song Details and Runtime Diagnostics in docked and compact layouts. The
+title bar keeps Playback Guide between Reload library and Settings; the
 offline Guide dialog is owned by `App.tsx` and opens its four exact external destinations only
 through the opener bridge.
 
@@ -25,8 +25,8 @@ measured viewport changes and separator input to the geometry policy.
 transition lifecycle (`190 ms` `cubic-bezier(0.2, 0, 0, 1)` Web Animations API on `flexBasis`),
 validating start/target geometry against
 `solveWorkbenchGeometry`, reversing cleanly from current rendered widths, anchoring compact rails
-to their outer edges, handing off pointer drag from live rendered width, preserving Details,
-Runtime, and Network view/scroll context, and cancelling synchronously on pointer drag, keyboard
+to their outer edges, handing off pointer drag from live rendered width, preserving Details and
+Runtime view/scroll context, and cancelling synchronously on pointer drag, keyboard
 resize, viewport/revision changes, reduced motion, theme application, or unmount without per-frame
 React state or preference writes.
 `apps/desktop/src/components/workbench/workbenchDragPolicy.ts` keeps resize rebasing and in-session
@@ -66,7 +66,7 @@ The Library's empty Playlists action uses an outline while Built-in Songs are av
 primary style when that source is unavailable. Its help text stays short and explains the playlist's
 purpose. The Track Browser heading stays fixed at 36 px tall with 14/20 px title typography and 12 px count
 across all pane widths, and track rows remain 40 px tall via the shared `trackTableGeometry.ts` contract.
-The Inspector uses a single 36 px top-flush connected-tab header (`Details`, `Runtime`, and `Network`) with 10 px
+The Inspector uses a single 36 px top-flush connected-tab header (`Details` and `Runtime`) with 10 px
 inner convex corners and concave shoulders, and an open bottom seam. The first tab starts at the
 outer frame without a leading inset; when selected, the pane owns its outer left edge and corner,
 so there is no redundant left shoulder or parallel left border. Connected tabs reserve a 1 px top
@@ -78,39 +78,6 @@ states; frame and foreground express selection without changing intrinsic label 
 Connected tabs use equal flexible widths and allow labels to shrink within their targets. Inspector
 labels use a scoped 6 px horizontal inset so the actual text fits the 640×448 Chromium fallback
 viewport while preserving the shared connected-tab styling in other consumers.
-
-The Network tab lazily mounts one vertical viewport using the shared `ScrollArea` primitive. One
-application-owned `NetworkInspectorSession` controller owns its stable external-store snapshot and
-native session independently of React subscribers; the view integrates it with
-`useSyncExternalStore`. Monitoring starts only after the user activates Start inspection. The
-controller polls snapshots at one second and requests native retirement when the tab changes, the
-pane collapses or closes, the WebView becomes hidden, or the app shuts down. It keeps the session ID
-until Rust acknowledges stop and offers retry after a failed acknowledgment. After an acknowledged
-stop, the last snapshot remains available as historical state and local-test actions disappear. A
-new explicit start replaces it. The native worker expires a disconnected session after ten seconds
-without a heartbeat.
-
-The standard-user dashboard presents Sky observation state, a count of unique attributed remote TCP
-peers, up to two representative rows, and a compact disclosure for all peers with source/interface
-route context where available. It does not present local TCP or UDP inventories, process IDs, local
-ephemeral ports, interface indexes, capture timestamps, repeated age text, or per-sample probe
-records. A single limitation states that game-server ping, loss, and jitter are unavailable. TCP
-owner-table results do not identify the Sky room server or remote UDP peers.
-
-The only secondary diagnostic is an explicitly started local gateway test. It is offered only when
-a fresh route for an attributed established TCP peer resolves one gateway and interface. Rust binds
-the action to that source and peer, revalidates route and identity before sends, and stops on route,
-adapter, peer, session, or heartbeat changes. The worker-owned route cache is limited to 128 endpoint
-rows, refreshes at most 32 distinct routes per endpoint cycle, and treats values older than five
-seconds as stale. Cancelled batches are not published. Rust computes rolling 60-second median RTT,
-timeout rate, and RTT spread; median and spread require five successful samples, while timeout rate
-requires five eligible attempts. These values describe only the local gateway, not Sky gameplay.
-
-Sky may remain foreground during observation, but Auto Player physical dispatch and Network
-inspection remain mutually exclusive. Monitoring during physical dispatch has not been qualified.
-Rust owns collection, route freshness, validation, statistics, action admission, cancellation, and
-retirement. The worker compares monotonic elapsed time with Windows awake-time to discard a session
-after suspend/resume, so suspended intervals cannot become network loss samples.
 
 Playback Guide remains in the title bar immediately after Reload library and before Settings. Its
 shared Dialog and ScrollArea present the approved compact PC performance, network stability, and

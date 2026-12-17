@@ -127,25 +127,13 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         invoke_name: "get_playback_status",
         method: "playback.get_status",
     },
-    CommandSpec {
-        invoke_name: "network_start",
-        method: "network.start",
-    },
-    CommandSpec {
-        invoke_name: "network_snapshot",
-        method: "network.snapshot",
-    },
-    CommandSpec {
-        invoke_name: "network_stop",
-        method: "network.stop",
-    },
 ];
 
 pub(crate) const UI_EVENTS_COMMAND: &str = "subscribe_ui_events";
 pub(crate) const STARTUP_WINDOW_REVEALED_COMMAND: &str = "startup_window_revealed";
 
-const fn tauri_command_names() -> [&'static str; 35] {
-    let mut names = [""; 35];
+const fn tauri_command_names() -> [&'static str; 32] {
+    let mut names = [""; 32];
     let mut index = 0;
     while index < COMMANDS.len() {
         names[index] = COMMANDS[index].invoke_name;
@@ -159,7 +147,7 @@ const fn tauri_command_names() -> [&'static str; 35] {
 pub(crate) const TAURI_COMMANDS: &[&str] = &tauri_command_names();
 
 pub(crate) fn is_complete() -> bool {
-    COMMANDS.len() == 33
+    COMMANDS.len() == 30
         && TAURI_COMMANDS.len() == COMMANDS.len() + 2
         && COMMANDS
             .iter()
@@ -190,7 +178,7 @@ mod tests {
     #[test]
     fn stable_command_contract_is_exactly_the_native_set() {
         assert!(is_complete());
-        assert_eq!(COMMANDS.len(), 33);
+        assert_eq!(COMMANDS.len(), 30);
         assert_eq!(
             COMMANDS[0],
             CommandSpec {
@@ -220,9 +208,9 @@ mod tests {
             }
         );
         assert_eq!(UI_EVENTS_COMMAND, "subscribe_ui_events");
-        assert_eq!(TAURI_COMMANDS.len(), 35);
+        assert_eq!(TAURI_COMMANDS.len(), 32);
         assert_eq!(TAURI_COMMANDS[0], "bootstrap");
-        assert_eq!(TAURI_COMMANDS[33], UI_EVENTS_COMMAND);
-        assert_eq!(TAURI_COMMANDS[34], STARTUP_WINDOW_REVEALED_COMMAND);
+        assert_eq!(TAURI_COMMANDS[30], UI_EVENTS_COMMAND);
+        assert_eq!(TAURI_COMMANDS[31], STARTUP_WINDOW_REVEALED_COMMAND);
     }
 }

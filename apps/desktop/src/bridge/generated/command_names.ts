@@ -32,9 +32,6 @@ export const COMMANDS = {
   libraryImportLocalFolderToPlaylist: 'library_import_local_folder_to_playlist',
   exportSenderTrace: 'export_sender_trace',
   getPlaybackStatus: 'get_playback_status',
-  networkStart: 'network_start',
-  networkSnapshot: 'network_snapshot',
-  networkStop: 'network_stop',
 } as const;
 
 export const UI_EVENTS_COMMAND = 'subscribe_ui_events' as const;

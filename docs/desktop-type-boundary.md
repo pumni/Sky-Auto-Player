@@ -87,29 +87,8 @@ Frontend presentation does not own native playback authority, settings schemas, 
 focus qualification, or cleanup behavior. Playback pause commands carry the frontend-observed pause
 generation, and the native status, acknowledgment, and playback event projections expose the current
 generation and pending Resume bit. The generated bridge types remain the contract owner.
-Network Inspector uses the generated `network_start`, `network_snapshot`, and `network_stop`
-commands. Rust DTOs define session lifecycle, whether endpoint enumeration has occurred, observed
-remote TCP peers, per-peer route context, native gateway eligibility, and the local-test intent.
 `cargo xtask bindings generate` derives the exact command name list from the IPC contract and emits
-the checked request/response DTO map. React presents the native eligibility and sends its opaque
-eligibility ID with a start intent; it does not select or validate an adapter, route, source, peer, or
-target. Rust resolves eligibility from every attributed established TCP row before display
-deduplication. It requires current, fresh, complete adapter, endpoint, and per-row route evidence;
-one matching adapter, source, and default gateway; an untruncated endpoint and adapter inventory;
-stable process PID/incarnation and route bindings; and a gateway address that is not any observed
-peer address. Native dispatch validates the ID and eligibility at admission, when applying a queued
-action, before each ICMP send, and before publishing a sample. Strict IPC rejects renderer-supplied
-target or adapter fields. The native observer owns bounded collection, route-cache freshness,
-rolling gateway-test statistics, terminal status, and session retirement. IPC omits process IDs,
-local ephemeral ports, interface indexes, capture timestamps, and per-sample probe records.
-`endpointObserved` distinguishes an initial/collecting snapshot from a completed empty observation:
-unknown peer count stays unknown, while an observed empty list displays zero. Historical snapshots
-freeze the last peer projection, mark it as historical, omit local-test measurements, and disable
-actions until a new explicit inspection starts. The UI presents no chart or game-server quality
-score. The local test is available only for the native-validated gateway; its aggregate RTT, timeout
-rate, and RTT spread describe only that local gateway. The standard-user product does not identify
-the Sky room server or remote UDP peers, or qualify game transport RTT/loss/jitter. Browser mocks do
-not qualify Windows collection behavior.
+the checked request/response DTO map.
 
 ## Regression coverage and commands
 

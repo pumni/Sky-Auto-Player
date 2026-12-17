@@ -31,7 +31,6 @@ import {
 } from '../platform/startupWindowReveal';
 import { createWindowControls } from '../platform/windowControls';
 import { createDesktopStore } from '../state/store';
-import { NetworkInspectorSession } from '../components/utility/NetworkInspectorSession';
 import { BootstrapGate } from './BootstrapGate';
 import { PackagedSmokeTest } from './usePackagedSmokeTest';
 
@@ -73,7 +72,6 @@ export function App({ bridge }: AppProps) {
   const settingsTriggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const useStore = useMemo(() => createDesktopStore(bridge), [bridge]);
-  const [networkInspector] = useState(() => new NetworkInspectorSession(bridge));
   const bootstrap = useStore((store) => store.bootstrap);
   const bootstrapState = useStore((store) => store.bootstrapState);
   const settings = useStore((store) => store.settings);
@@ -88,16 +86,6 @@ export function App({ bridge }: AppProps) {
   const [guideMounted, setGuideMounted] = useState(false);
   const returnToSettingsAfterUpdateRef = useRef(false);
   const { mode: systemMode, ready: appearanceReady } = useSystemAppearance();
-
-  useEffect(() => {
-    void networkInspector.replaceBridge(bridge);
-  }, [bridge, networkInspector]);
-
-  useEffect(() => {
-    const disposeNetworkInspector = () => void networkInspector.dispose();
-    window.addEventListener('pagehide', disposeNetworkInspector);
-    return () => window.removeEventListener('pagehide', disposeNetworkInspector);
-  }, [networkInspector]);
 
   const openGuide = () => {
     setGuideMounted(true);
@@ -212,11 +200,7 @@ export function App({ bridge }: AppProps) {
               onUpdateOpen={() => setUpdateMounted(true)}
               onGuideOpen={openGuide}
             />
-            <Workbench
-              networkInspector={networkInspector}
-              useStore={useStore}
-              utilityTriggerRef={utilityTriggerRef}
-            />
+            <Workbench useStore={useStore} utilityTriggerRef={utilityTriggerRef} />
             <PlayerBar useStore={useStore} utilityTriggerRef={utilityTriggerRef} />
             <Suspense fallback={null}>
               {(settingsOpen || settingsMounted) && (
