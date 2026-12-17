@@ -180,6 +180,9 @@ evaluating future deadlines or staging packet bytes across the wait:
   evaluates the scheduler directly at `dispatch_qpc`, builds one current
   `PreparedPhysicalPacket` on the stack from all due Ups before any eligible
   intact Down chord, and runs fresh final admission before `SendInput`.
+  Packet construction checks for disjoint, in-range masks, then selects the
+  slot-indexed template tables once per packet and records the Up prefix length
+  as it writes the payload.
 - Interrupted or early wakes never send stale work; the worker processes
   lifecycle/control transitions and recalculates on the next iteration.
 - Already-due work is prepared and dispatched immediately without arming a
