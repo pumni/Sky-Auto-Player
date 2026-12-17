@@ -67,7 +67,7 @@ fn due_candidate_rechecks_stop_skip_focus_and_owner_before_sender() {
         );
         let boundary = super::super::wait_for_next_boundary(super::super::WaitBoundaryInput {
             deadline: super::super::WaitDeadline {
-                physical_target_qpc: Some(target_qpc),
+                physical_target_qpc: target_qpc,
                 spin_threshold_ticks: harness.timing.effective_spin_threshold_ticks,
                 qpc_clock: clock,
             },

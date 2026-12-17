@@ -50,7 +50,10 @@ pub(crate) enum WaitBoundary {
 }
 
 pub(crate) struct WaitDeadline {
-    pub(crate) physical_target_qpc: Option<QpcTicks>,
+    /// Required physical target. Already-due waits keep the real QPC sampled
+    /// immediately before the wait; waiter-reported deadlines keep the target
+    /// the waiter was armed for. The two are never interchanged.
+    pub(crate) physical_target_qpc: QpcTicks,
     pub(crate) spin_threshold_ticks: DurationTicks,
     pub(crate) qpc_clock: QpcClock,
 }
@@ -91,10 +94,9 @@ pub(crate) fn wait_for_next_boundary(context: WaitBoundaryInput<'_>) -> WaitBoun
         mutable,
     } = context;
     let WaitDeadline {
-        physical_target_qpc,
+        physical_target_qpc: target_qpc,
         spin_threshold_ticks,
         qpc_clock,
-        ..
     } = deadline;
     let WaitSignals { waiter, interrupt } = signals;
     let WaitMutable {
@@ -102,11 +104,6 @@ pub(crate) fn wait_for_next_boundary(context: WaitBoundaryInput<'_>) -> WaitBoun
         terminal_error,
     } = mutable;
 
-    let physical_target_qpc = match physical_target_qpc {
-        Some(target) => target,
-        None => return WaitBoundary::Exit,
-    };
-    let target_qpc = physical_target_qpc;
     let target_sample_ticks = match qpc_clock.now() {
         Ok(ticks) => ticks,
         Err(error) => {
@@ -117,7 +114,7 @@ pub(crate) fn wait_for_next_boundary(context: WaitBoundaryInput<'_>) -> WaitBoun
     if target_sample_ticks >= target_qpc {
         return WaitBoundary::Due {
             wait_result: None,
-            target_qpc: physical_target_qpc,
+            target_qpc,
             dispatch_qpc: target_sample_ticks,
             planned_wait_ticks: DurationTicks::ZERO,
         };
@@ -152,10 +149,16 @@ pub(crate) fn wait_for_next_boundary(context: WaitBoundaryInput<'_>) -> WaitBoun
     );
     match wait_result.outcome {
         WaitOutcome::Deadline => {
-            let dispatch_qpc = wait_result.wake_qpc.unwrap_or(target_qpc);
+            let Some(dispatch_qpc) = wait_result
+                .wake_qpc
+                .filter(|wake_qpc| *wake_qpc >= target_qpc)
+            else {
+                record_wait_failure(WaitFailure::Clock, local_metrics, terminal_error);
+                return WaitBoundary::Exit;
+            };
             WaitBoundary::Due {
                 wait_result: Some(wait_result),
-                target_qpc: physical_target_qpc,
+                target_qpc,
                 dispatch_qpc,
                 planned_wait_ticks,
             }
@@ -259,11 +262,9 @@ mod tests {
 
         let boundary = wait_for_next_boundary(WaitBoundaryInput {
             deadline: WaitDeadline {
-                physical_target_qpc: Some(
-                    epoch
-                        .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
-                        .expect("target"),
-                ),
+                physical_target_qpc: epoch
+                    .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
+                    .expect("target"),
                 spin_threshold_ticks: DurationTicks::from_raw(1),
                 qpc_clock,
             },
@@ -303,11 +304,9 @@ mod tests {
 
         let boundary = wait_for_next_boundary(WaitBoundaryInput {
             deadline: WaitDeadline {
-                physical_target_qpc: Some(
-                    epoch
-                        .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
-                        .expect("target"),
-                ),
+                physical_target_qpc: epoch
+                    .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
+                    .expect("target"),
                 spin_threshold_ticks: DurationTicks::from_raw(1),
                 qpc_clock,
             },
@@ -345,11 +344,9 @@ mod tests {
 
         let boundary = wait_for_next_boundary(WaitBoundaryInput {
             deadline: WaitDeadline {
-                physical_target_qpc: Some(
-                    epoch
-                        .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
-                        .expect("target"),
-                ),
+                physical_target_qpc: epoch
+                    .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
+                    .expect("target"),
                 spin_threshold_ticks: DurationTicks::from_raw(1),
                 qpc_clock,
             },

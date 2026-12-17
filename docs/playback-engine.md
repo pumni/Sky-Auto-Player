@@ -188,7 +188,10 @@ its authored onset time after a fresh scheduler evaluation.
 When the worker evaluates the scheduler at the current QPC and receives
 `Wait { deadline_qpc }`, it performs pre-wait target, focus, and control
 admission and waits interruptibly on `deadline_qpc` without speculatively
-evaluating future deadlines or staging packet bytes across the wait:
+evaluating future deadlines or staging packet bytes across the wait. Every
+dispatch wait carries a required physical target QPC; a wait that is already
+due uses the real QPC sampled immediately before the wait, which stays distinct
+from the wake QPC reported by the waiter.
 
 - On `Due` with an authoritative observed wake QPC `dispatch_qpc`, the worker
   evaluates the scheduler directly at `dispatch_qpc`, builds one current
@@ -197,6 +200,12 @@ evaluating future deadlines or staging packet bytes across the wait:
   Packet construction checks for disjoint, in-range masks, then selects the
   slot-indexed template tables once per packet and records the Up prefix length
   as it writes the payload.
+- A `Deadline` result whose observed wake QPC is missing, or earlier than the
+  armed target, is contradictory clock evidence rather than a deadline. The
+  worker records one clock failure and exits without dispatching that decision;
+  the armed deadline is never substituted into the observed-wake position.
+  Modifier maintenance waits keep using a fresh QPC on the next pass to select
+  due work.
 - Interrupted or early wakes never send stale work; the worker processes
   lifecycle/control transitions and recalculates on the next iteration.
 - Already-due work is prepared and dispatched immediately without arming a

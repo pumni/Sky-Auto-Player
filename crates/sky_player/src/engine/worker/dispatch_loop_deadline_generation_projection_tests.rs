@@ -14,7 +14,7 @@ fn wait_to_deadline(
     );
     super::super::wait_for_next_boundary(super::super::WaitBoundaryInput {
         deadline: super::super::WaitDeadline {
-            physical_target_qpc: Some(deadline_qpc),
+            physical_target_qpc: deadline_qpc,
             spin_threshold_ticks: harness.timing.effective_spin_threshold_ticks,
             qpc_clock: harness.resources.clock,
         },

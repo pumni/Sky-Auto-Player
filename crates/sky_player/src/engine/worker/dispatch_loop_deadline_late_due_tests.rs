@@ -192,7 +192,7 @@ fn late_due_evaluates_newly_due_up_with_disjoint_down_directly() {
     );
     let due = super::super::wait_for_next_boundary(super::super::WaitBoundaryInput {
         deadline: super::super::WaitDeadline {
-            physical_target_qpc: Some(b2_authored),
+            physical_target_qpc: b2_authored,
             spin_threshold_ticks: harness.timing.effective_spin_threshold_ticks,
             qpc_clock: clock,
         },

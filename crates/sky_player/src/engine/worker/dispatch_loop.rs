@@ -2380,7 +2380,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
 
                     match wait_for_next_boundary(WaitBoundaryInput {
                         deadline: WaitDeadline {
-                            physical_target_qpc: Some(deadline_qpc),
+                            physical_target_qpc: deadline_qpc,
                             spin_threshold_ticks,
                             qpc_clock,
                         },
@@ -2733,6 +2733,8 @@ mod tests {
     mod deadline_post_due_control;
     #[path = "../../dispatch_loop_deadline_real_waiter_tests.rs"]
     mod deadline_real_waiter;
+    #[path = "../../dispatch_loop_deadline_wake_evidence_tests.rs"]
+    mod deadline_wake_evidence;
     #[path = "../../dispatch_loop_diagnostic_separation_tests.rs"]
     mod diagnostic_separation;
     #[path = "../../dispatch_loop_direct_dispatch_tests.rs"]
