@@ -23,12 +23,23 @@ export function UtilityHeader({
       data-slot="utility-header"
       className="flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full min-w-0 flex-none items-center justify-between gap-2 border-b border-[color:var(--connected-tab-border,var(--border))] bg-surface pl-0 pr-1"
     >
-      <TabsList aria-label="Utility views" variant="connected" activateOnFocus>
-        <TabsTrigger value="details">
-          <span>Details</span>
+      <TabsList
+        aria-label="Utility views"
+        variant="connected"
+        activateOnFocus
+        className="min-w-0 flex-1"
+      >
+        <TabsTrigger
+          value="details"
+          className="min-w-0 max-w-[50%] group-data-[variant=connected]/tabs-list:!px-1.5"
+        >
+          <span className="block w-full min-w-0 truncate text-center">Details</span>
         </TabsTrigger>
-        <TabsTrigger value="diagnostics">
-          <span>Runtime</span>
+        <TabsTrigger
+          value="diagnostics"
+          className="min-w-0 max-w-[50%] group-data-[variant=connected]/tabs-list:!px-1.5"
+        >
+          <span className="block w-full min-w-0 truncate text-center">Runtime</span>
         </TabsTrigger>
       </TabsList>
       {showCollapse ? (

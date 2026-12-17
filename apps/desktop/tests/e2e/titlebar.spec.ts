@@ -15,7 +15,7 @@ const viewports = [
 const scaleFactors = [1, 1.25, 1.5] as const;
 const longPlaylistName = 'Long playlist scope label for responsive titlebar geometry coverage';
 
-test('titlebar icon actions expose their update, reload, and settings guidance', async ({
+test('titlebar icon actions expose their update, reload, guide, and settings guidance', async ({
   page,
 }) => {
   await page.goto('/?mockReleaseNotes=short');
@@ -39,6 +39,17 @@ test('titlebar icon actions expose their update, reload, and settings guidance',
   const reload = page.getByRole('button', { name: 'Reload library' });
   await reload.hover();
   await expect(page.getByRole('tooltip', { name: 'Reload library' })).toHaveText('Reload library');
+  await page.mouse.move(0, 0);
+
+  const guide = page.getByRole('button', { name: 'Playback guide' });
+  await guide.hover();
+  await expect(page.getByRole('tooltip', { name: 'Playback guide' })).toHaveText('Playback guide');
+  await guide.click();
+  const guideDialog = page.getByRole('dialog', { name: 'Playback guide' });
+  await expect(guideDialog.getByRole('heading', { name: 'Playback Guide' })).toBeVisible();
+  await expect(guideDialog.getByText(/keep the game at a stable 60 FPS/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guideDialog).toBeHidden();
   await page.mouse.move(0, 0);
 
   const settings = page.getByRole('button', { name: 'Open settings' });
@@ -231,6 +242,7 @@ async function readTitlebarGeometry(page: Page) {
       search: '[data-slot="global-search"]',
       update: 'button[aria-label^="Open update "]',
       reload: 'button[aria-label="Reload library"]',
+      guide: 'button[aria-label="Playback guide"]',
       settings: 'button[aria-label="Open settings"]',
       minimize: 'button[aria-label="Minimize window"]',
       maximize: 'button[aria-label="Maximize window"], button[aria-label="Restore window"]',
@@ -368,7 +380,7 @@ async function readTitlebarGeometry(page: Page) {
   });
 }
 
-async function expectPointerCenter(page: Page, locator: Locator) {
+async function expectPointerCenter(page: Page, locator: Locator, click = true) {
   const box = await locator.boundingBox();
   expect(box).not.toBeNull();
   if (!box || box.width <= 0 || box.height <= 0)
@@ -384,7 +396,7 @@ async function expectPointerCenter(page: Page, locator: Locator) {
     { x, y },
   );
   expect(hitTarget).toBe(true);
-  await page.mouse.click(x, y);
+  if (click) await page.mouse.click(x, y);
 }
 
 async function expectCaptionHover(
@@ -722,6 +734,11 @@ test.describe('titlebar geometry by device scale factor', () => {
             await expectPointerCenter(
               page,
               page.locator('[data-slot="titlebar-drag-space-trailing"]'),
+            );
+            await expectPointerCenter(
+              page,
+              page.getByRole('button', { name: 'Playback guide' }),
+              false,
             );
 
             const searchInput = page.locator('[data-slot="global-search"] input');

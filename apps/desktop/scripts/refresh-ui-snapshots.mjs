@@ -53,6 +53,11 @@ const vqcScreenshots = {
   'recovery-light-800x560.png': 'candidate-recovery-light-800x560.png',
   'update-dark-800x560.png': 'candidate-update-dark-800x560.png',
   'update-light-800x560.png': 'candidate-update-light-800x560.png',
+  'playback-guide-dark-1366x768.png': 'candidate-playback-guide-dark-1366x768.png',
+  'playback-guide-light-1366x768.png': 'candidate-playback-guide-light-1366x768.png',
+  'playback-guide-compact-640x320.png': 'candidate-playback-guide-compact-640x320.png',
+  'playback-guide-compact-scrolled-640x320.png':
+    'candidate-playback-guide-compact-scrolled-640x320.png',
 };
 
 function git(args) {
@@ -128,6 +133,9 @@ const run = spawnSync(
         'recovery-light',
         'update-dark',
         'update-light',
+        'playback-guide-dark',
+        'playback-guide-light',
+        'playback-guide-compact',
         'light',
         ...['graphite', 'aurora', 'minimalist', 'slate', 'cyberpunk', 'classic'].flatMap(
           (palette) => [`palette-${palette}`, `workbench-${palette}`],
@@ -214,6 +222,14 @@ const vqcRows = {
     'Actionable target_not_found playback recovery alert in Graphite Light at 800x560',
   'update-dark-800x560.png': 'Update dialog with release notes in Graphite Dark at 800x560',
   'update-light-800x560.png': 'Update dialog with release notes in Graphite Light at 800x560',
+  'playback-guide-dark-1366x768.png':
+    'Playback Guide compact recommendations in Graphite Dark at 1366x768',
+  'playback-guide-light-1366x768.png':
+    'Playback Guide compact recommendations in Graphite Light at 1366x768',
+  'playback-guide-compact-640x320.png':
+    'Playback Guide with its single shared viewport scrolling at 640x320 in Graphite Dark',
+  'playback-guide-compact-scrolled-640x320.png':
+    'Playback Guide recommended settings after scrolling its single shared viewport at 640x320 in Graphite Dark',
 };
 const vqcReadme = [
   '# VQC-R2 visual evidence',

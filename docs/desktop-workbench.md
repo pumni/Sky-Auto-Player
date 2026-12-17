@@ -4,7 +4,10 @@ The app shell presents the Library Navigator, Track Browser, Inspector, and fixe
 `apps/desktop/src/app/App.tsx` renders `<Workbench />` and `<PlayerBar />` as siblings inside the
 `data-app-shell` root. `Workbench.tsx` contains the Library Navigator, Track Browser, Inspector, and
 their separators only. `PlayerBar.tsx` owns the framed 76 px Player Dock (80 px shell row including the 4 px bottom gutter) outside the Workbench subtree.
-The Inspector presents Song Details and Runtime Diagnostics in both docked and compact layouts.
+The Inspector presents Song Details and Runtime Diagnostics in docked and compact layouts. The
+title bar keeps Playback Guide between Reload library and Settings; the
+offline Guide dialog is owned by `App.tsx` and opens its four exact external destinations only
+through the opener bridge.
 
 ## Frontend ownership
 
@@ -23,7 +26,7 @@ transition lifecycle (`190 ms` `cubic-bezier(0.2, 0, 0, 1)` Web Animations API o
 validating start/target geometry against
 `solveWorkbenchGeometry`, reversing cleanly from current rendered widths, anchoring compact rails
 to their outer edges, handing off pointer drag from live rendered width, preserving Details and
-Runtime secondary tab/scroll context, and cancelling synchronously on pointer drag, keyboard
+Runtime view/scroll context, and cancelling synchronously on pointer drag, keyboard
 resize, viewport/revision changes, reduced motion, theme application, or unmount without per-frame
 React state or preference writes.
 `apps/desktop/src/components/workbench/workbenchDragPolicy.ts` keeps resize rebasing and in-session
@@ -72,6 +75,15 @@ and side border, transparent when unselected and matching the Inspector frame wh
 10 px inset hover surface (4 px vertical, 3 px horizontal), without drawing a connected frame
 or changing selection or hit geometry. Connected labels use the same semibold weight in both
 states; frame and foreground express selection without changing intrinsic label width.
+Connected tabs use equal flexible widths and allow labels to shrink within their targets. Inspector
+labels use a scoped 6 px horizontal inset so the actual text fits the 640×448 Chromium fallback
+viewport while preserving the shared connected-tab styling in other consumers.
+
+Playback Guide remains in the title bar immediately after Reload library and before Settings. Its
+shared Dialog and ScrollArea present the approved compact PC performance, network stability, and
+playback-settings copy; the four existing external destinations still open only through the
+allowlisted opener bridge.
+
 Secondary Runtime views (`Performance`, `Timing`, `Events`) use a compact 32 px `line` tab strip with
 an inset 6 px rounded neutral hover surface above the independent selection underline. Symmetric 3 px
 vertical insets and a fixed 16 px line height center the label within the hover surface; the full tab

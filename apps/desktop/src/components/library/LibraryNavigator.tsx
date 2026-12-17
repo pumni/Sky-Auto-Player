@@ -340,7 +340,7 @@ export function LibraryNavigator({
       ) : (
         <ScrollAreaRoot
           data-slot="library-secondary-sections"
-          className="mt-3 min-h-0 min-w-0 flex-1 border-t border-border pt-2"
+          className="mt-3 min-h-0 w-full min-w-0 flex-1 border-t border-border pt-2"
         >
           <ScrollAreaViewport
             ref={expandedPlaylistViewportRef}

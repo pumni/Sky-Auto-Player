@@ -18,7 +18,6 @@ import { RAIL_TOGGLE_CLASS } from '../workbench/workbenchGeometry';
 import type { DiagnosticsTab } from './DiagnosticsView';
 import { SongDetailsView } from './SongDetailsView';
 import { UtilityHeader } from './UtilityHeader';
-
 const DiagnosticsView = lazy(() =>
   import('./DiagnosticsView').then(({ DiagnosticsView: component }) => ({ default: component })),
 );
@@ -135,7 +134,9 @@ export function UtilityPane({
         collapseButtonRef.current?.focus();
       }
     }
-  }, [collapsed, diagnosticsTab]);
+  }, [collapsed, diagnosticsTab, utility.activeView]);
+
+  const utilityLabel = utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details';
 
   const handleToggleCollapsed = useCallback(() => {
     if (paneRef.current?.contains(document.activeElement)) {
@@ -202,7 +203,7 @@ export function UtilityPane({
         className="flex min-h-0 min-w-0 flex-1 flex-col items-end bg-card px-[3px] pb-2"
         role="region"
         tabIndex={-1}
-        aria-label={`Utility: ${utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details'}`}
+        aria-label={`Utility: ${utilityLabel}`}
         data-presentation-mode={presentationMode}
         data-collapsed="true"
         onFocusCapture={() => {
@@ -264,7 +265,7 @@ export function UtilityPane({
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card"
       role="region"
       tabIndex={-1}
-      aria-label={`Utility: ${utility.activeView === 'diagnostics' ? 'Diagnostics' : 'Song Details'}`}
+      aria-label={`Utility: ${utilityLabel}`}
       data-presentation-mode={presentationMode}
       onFocusCapture={() => {
         hadFocusInsideRef.current = true;
@@ -294,7 +295,9 @@ export function UtilityPane({
         className={`flex min-h-0 flex-1 flex-col gap-0 ${presentationMode === 'docked' ? 'min-w-[280px]' : 'min-w-0'}`}
         value={utility.activeView}
         onValueChange={(value) => {
-          if (value === 'details' || value === 'diagnostics') setUtilityView(value);
+          if (value === 'details' || value === 'diagnostics') {
+            setUtilityView(value);
+          }
         }}
       >
         <UtilityHeader

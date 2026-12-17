@@ -1,6 +1,11 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { contrast } from '../colorContrast';
-import { palettes, selectPalette, type PaletteId } from './testHelpers';
+import {
+  expectNoSeriousAccessibilityViolations,
+  palettes,
+  selectPalette,
+  type PaletteId,
+} from './testHelpers';
 
 test('Inspector uses connected tabs and Runtime uses a compact line indicator', async ({
   page,
@@ -748,4 +753,136 @@ test('Settings keeps all six category rows vertical and visible at compact suppo
       expect(rowTops[index]?.y).toBeGreaterThan(rowTops[index - 1]?.y ?? 0);
     }
   }
+});
+
+async function setFeatureTheme(page: Page, theme: 'Light' | 'Dark') {
+  await page.getByRole('button', { name: 'Open settings' }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await settings.getByRole('radio', { name: theme, exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-color-mode', theme.toLowerCase());
+  await settings.getByRole('button', { name: 'Close settings' }).click();
+  await expect(settings).toBeHidden();
+}
+
+async function verifyFeatureScrollViewport(page: Page, viewport: Locator, shouldOverflow: boolean) {
+  const scrollArea = viewport.locator('xpath=..');
+  const scrollbar = scrollArea.locator('[data-slot="scroll-area-scrollbar"]');
+  const thumb = scrollbar.locator('[data-slot="scroll-area-thumb"]');
+  await expect(scrollArea).toHaveAttribute('data-slot', 'scroll-area');
+
+  const geometry = await viewport.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+    clientWidth: element.clientWidth,
+    scrollWidth: element.scrollWidth,
+    nativeScrollbarWidth: getComputedStyle(element).scrollbarWidth,
+    webkitScrollbarDisplay: getComputedStyle(element, '::-webkit-scrollbar').display,
+    nestedViewports: element.querySelectorAll('[data-slot="scroll-area-viewport"]').length,
+  }));
+  expect(geometry.nativeScrollbarWidth).toBe('none');
+  expect(geometry.webkitScrollbarDisplay).toBe('none');
+  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
+  expect(geometry.nestedViewports).toBe(0);
+  if (shouldOverflow) {
+    expect(geometry.scrollHeight).toBeGreaterThan(geometry.clientHeight);
+    await expect(scrollbar).toHaveCount(1);
+    await expect(thumb).toHaveCount(1);
+  } else {
+    expect(geometry.scrollHeight).toBeLessThanOrEqual(geometry.clientHeight + 1);
+    await expect(scrollbar).toHaveCount(0);
+    return;
+  }
+
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).opacity))
+    .toBe('0');
+  await expect
+    .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).pointerEvents))
+    .toBe('none');
+
+  await viewport.focus();
+  const keyboardStart = await viewport.evaluate((element) => element.scrollTop);
+  await page.keyboard.press('PageDown');
+  await expect
+    .poll(() => viewport.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(keyboardStart);
+  await expect
+    .poll(() => scrollbar.evaluate((element) => element.hasAttribute('data-scrolling')))
+    .toBe(true);
+
+  await page.mouse.move(0, 0);
+  await viewport.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  const bounds = await viewport.boundingBox();
+  expect(bounds).not.toBeNull();
+  if (!bounds) throw new Error('Feature scroll viewport has no bounds.');
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.wheel(0, 280);
+  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect
+    .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).opacity))
+    .toBe('1');
+
+  const thumbBounds = await thumb.boundingBox();
+  expect(thumbBounds).not.toBeNull();
+  if (!thumbBounds) throw new Error('Feature scrollbar thumb has no bounds while scrolling.');
+  const thumbX = thumbBounds.x + thumbBounds.width / 2;
+  const thumbY = thumbBounds.y + thumbBounds.height / 2;
+  await page.mouse.move(thumbX, thumbY);
+  await page.mouse.down();
+  await page.mouse.move(thumbX, thumbY + 12);
+  await expect.poll(() => scrollbar.getAttribute('data-dragging')).toBe('true');
+  await expect
+    .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).opacity))
+    .toBe('1');
+  await page.mouse.up();
+  await page.mouse.move(0, 0);
+  await expect.poll(() => scrollbar.getAttribute('data-dragging')).toBeNull();
+  await expect
+    .poll(() => scrollbar.evaluate((element) => getComputedStyle(element).opacity))
+    .toBe('0');
+}
+
+test('Playback Guide uses the shared viewport across wide, compact, theme, and forced-color states', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/');
+  await setFeatureTheme(page, 'Dark');
+  const opener = page.getByRole('button', { name: 'Playback guide' });
+  await opener.click();
+  const guide = page.getByRole('dialog', { name: 'Playback guide' });
+  const wideViewport = guide.locator('[data-playback-guide-viewport]');
+  await expect(wideViewport).toHaveCount(1);
+  await verifyFeatureScrollViewport(page, wideViewport, false);
+  const darkThumbColor = await guide
+    .locator('[data-slot="scroll-area"]')
+    .evaluate((element) => getComputedStyle(element).getPropertyValue('--scrollbar-thumb').trim());
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
+  await expect(opener).toBeFocused();
+
+  await setFeatureTheme(page, 'Light');
+  await page.setViewportSize({ width: 640, height: 320 });
+  await opener.click();
+  const compactGuide = page.getByRole('dialog', { name: 'Playback guide' });
+  const compactViewport = compactGuide.locator('[data-playback-guide-viewport]');
+  await expect(compactViewport).toHaveCount(1);
+  await verifyFeatureScrollViewport(page, compactViewport, true);
+  const lightThumbColor = await compactGuide
+    .locator('[data-slot="scroll-area"]')
+    .evaluate((element) => getComputedStyle(element).getPropertyValue('--scrollbar-thumb').trim());
+  expect(lightThumbColor).not.toBe('');
+  expect(lightThumbColor).not.toBe(darkThumbColor);
+
+  await page.emulateMedia({ forcedColors: 'active' });
+  const guideScrollbar = compactGuide.locator('[data-slot="scroll-area-scrollbar"]');
+  await expect(guideScrollbar).toHaveCSS('opacity', '1');
+  await expect(guideScrollbar).toHaveCSS('pointer-events', 'auto');
+  await expectNoSeriousAccessibilityViolations(page);
+  await page.keyboard.press('Escape');
+  await expect(opener).toBeFocused();
 });

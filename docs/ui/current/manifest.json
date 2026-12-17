@@ -1,14 +1,14 @@
 {
   "status": "captured",
-  "source_sha": "9432582b998f1422a710c0a5bd4575fadabe5fc7",
-  "desktop_tree_sha": "300176299a44c0223b68f69f3f14bea4c2117ca0",
-  "captured_at_utc": "2026-12-01T10:58:32.213Z",
+  "source_sha": "c5c344fd3bcffc165d36012c52cfc54b4efa296d",
+  "desktop_tree_sha": "4bebfbe63e26f5cd9b2d815d62e531f27609c21c",
+  "captured_at_utc": "2026-12-17T09:48:25.038Z",
   "environment": "Playwright Chromium with deterministic desktop mock bridge; not native Tauri/Windows",
   "generated_by": "bun run ui:refresh (apps/desktop)",
   "targeted_evidence": {
     "directory": "vqc/",
-    "source_sha": "9432582b998f1422a710c0a5bd4575fadabe5fc7",
-    "desktop_tree_sha": "300176299a44c0223b68f69f3f14bea4c2117ca0",
+    "source_sha": "c5c344fd3bcffc165d36012c52cfc54b4efa296d",
+    "desktop_tree_sha": "4bebfbe63e26f5cd9b2d815d62e531f27609c21c",
     "scenes": [
       "tooltip-open.png",
       "scrollbar-idle-workbench.png",
@@ -46,7 +46,11 @@
       "recovery-dark-800x560.png",
       "recovery-light-800x560.png",
       "update-dark-800x560.png",
-      "update-light-800x560.png"
+      "update-light-800x560.png",
+      "playback-guide-dark-1366x768.png",
+      "playback-guide-light-1366x768.png",
+      "playback-guide-compact-640x320.png",
+      "playback-guide-compact-scrolled-640x320.png"
     ]
   },
   "scenes": {

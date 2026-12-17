@@ -59,7 +59,23 @@ const ALLOWED_WINDOWS_SYS_MODULES: &[&str] = &[
 const FORBIDDEN_DLLS: &[&str] = &["ntdll.dll"];
 const APPROVED_FOREGROUND_WINEVENT_ADAPTER: &str =
     "crates/sky_dispatch_win32/src/focus/foreground_watcher.rs";
-
+const APPROVED_FOREGROUND_WINDOWS_SYMBOLS: &[&str] = &[
+    "Win32::Foundation::HWND",
+    "Win32::System::Threading::GetCurrentThreadId",
+    "Win32::UI::Accessibility::HWINEVENTHOOK",
+    "Win32::UI::Accessibility::SetWinEventHook",
+    "Win32::UI::Accessibility::UnhookWinEvent",
+    "Win32::UI::WindowsAndMessaging::DispatchMessageW",
+    "Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_FOREGROUND",
+    "Win32::UI::WindowsAndMessaging::GetMessageW",
+    "Win32::UI::WindowsAndMessaging::MSG",
+    "Win32::UI::WindowsAndMessaging::PM_NOREMOVE",
+    "Win32::UI::WindowsAndMessaging::PeekMessageW",
+    "Win32::UI::WindowsAndMessaging::PostThreadMessageW",
+    "Win32::UI::WindowsAndMessaging::TranslateMessage",
+    "Win32::UI::WindowsAndMessaging::WINEVENT_OUTOFCONTEXT",
+    "Win32::UI::WindowsAndMessaging::WM_QUIT",
+];
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Finding {
     path: String,
@@ -78,29 +94,58 @@ impl fmt::Display for Finding {
     }
 }
 
-fn windows_sys_paths(line: &str) -> Vec<String> {
+fn windows_sys_paths(source: &str) -> Vec<(String, usize)> {
     let marker = "windows_sys::";
     let mut paths = Vec::new();
     let mut start = 0;
-    while let Some(relative) = line[start..].find(marker) {
-        let begin = start + relative + marker.len();
-        let end = line[begin..]
+    while let Some(relative) = source[start..].find(marker) {
+        let use_start = start + relative;
+        let begin = use_start + marker.len();
+        let end = source[begin..]
             .find(|character: char| {
                 !(character.is_ascii_alphanumeric() || character == '_' || character == ':')
             })
-            .map_or(line.len(), |offset| begin + offset);
-        paths.push(line[begin..end].trim_end_matches(':').to_owned());
+            .map_or(source.len(), |offset| begin + offset);
+        let prefix = source[begin..end].trim_end_matches(':');
+        let mut next = end;
+        while source
+            .as_bytes()
+            .get(next)
+            .is_some_and(u8::is_ascii_whitespace)
+        {
+            next += 1;
+        }
+        let line_number = source[..use_start]
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count()
+            + 1;
+        if source.as_bytes().get(next) == Some(&b'{')
+            && let Some(relative_close) = source[next + 1..].find('}')
+        {
+            let close = next + 1 + relative_close;
+            for name in source[next + 1..close].split(',') {
+                let name = name.trim();
+                if !name.is_empty() {
+                    paths.push((format!("{prefix}::{name}"), line_number));
+                }
+            }
+            start = close + 1;
+            continue;
+        }
+        paths.push((prefix.to_owned(), line_number));
         start = end.max(begin + 1);
     }
     paths
 }
 
 fn approved_windows_sys(source_path: &str, path: &str) -> bool {
-    (source_path == APPROVED_FOREGROUND_WINEVENT_ADAPTER
-        && (path == "Win32::UI::Accessibility" || path.starts_with("Win32::UI::Accessibility::")))
-        || ALLOWED_WINDOWS_SYS_MODULES
-            .iter()
-            .any(|allowed| path == *allowed || path.starts_with(&format!("{allowed}::")))
+    if source_path == APPROVED_FOREGROUND_WINEVENT_ADAPTER {
+        return APPROVED_FOREGROUND_WINDOWS_SYMBOLS.contains(&path);
+    }
+    ALLOWED_WINDOWS_SYS_MODULES
+        .iter()
+        .any(|allowed| path == *allowed || path.starts_with(&format!("{allowed}::")))
 }
 
 fn call_arguments<'a>(source: &'a str, function: &str) -> Option<&'a str> {
@@ -163,15 +208,15 @@ fn scan_rust_text(path: &Path, source: &str) -> Vec<Finding> {
                 });
             }
         }
-        for module in windows_sys_paths(line) {
-            if !approved_windows_sys(&relative, &module) {
-                findings.push(Finding {
-                    path: relative.clone(),
-                    line: line_number + 1,
-                    rule: "disallowed-windows-sys-module".into(),
-                    detail: format!("`windows_sys::{module}` is outside the approved allowlist"),
-                });
-            }
+    }
+    for (module, line_number) in windows_sys_paths(&clean) {
+        if !approved_windows_sys(&relative, &module) {
+            findings.push(Finding {
+                path: relative.clone(),
+                line: line_number,
+                rule: "disallowed-windows-sys-module".into(),
+                detail: format!("`windows_sys::{module}` is outside the approved allowlist"),
+            });
         }
     }
     if approved_foreground_adapter {
@@ -388,6 +433,71 @@ mod tests {
                 .iter()
                 .any(|finding| finding.rule == "forbidden-call:SetWinEventHook")
         );
+    }
+
+    #[test]
+    fn security_allows_only_the_exact_foreground_message_loop_lifecycle_symbols() {
+        let source = format!(
+            "{}\nuse windows_sys::Win32::UI::WindowsAndMessaging::{{DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_QUIT}};\nunsafe {{ windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(thread_id, WM_QUIT, 0, 0); }}\n",
+            approved_foreground_watcher_source("WINEVENT_OUTOFCONTEXT")
+        );
+        assert!(
+            scan_rust_text(Path::new(APPROVED_FOREGROUND_WINEVENT_ADAPTER), &source).is_empty(),
+            "approved lifecycle fixture findings: {:?}",
+            scan_rust_text(Path::new(APPROVED_FOREGROUND_WINEVENT_ADAPTER), &source)
+        );
+
+        let unapproved = source.replace("PostThreadMessageW", "SetWindowLongPtrW");
+        assert!(
+            scan_rust_text(Path::new(APPROVED_FOREGROUND_WINEVENT_ADAPTER), &unapproved)
+                .iter()
+                .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+            "the watcher must reject symbols outside its exact message-loop lifecycle"
+        );
+    }
+
+    #[test]
+    fn security_rejects_network_observation_apis_everywhere() {
+        for source in [
+            "use windows_sys::Win32::NetworkManagement::IpHelper::GetAdaptersAddresses;",
+            "use windows_sys::Win32::NetworkManagement::IpHelper::GetBestRoute2;",
+            "use windows_sys::Win32::NetworkManagement::IpHelper::IcmpSendEcho2Ex;",
+            "use windows_sys::Win32::Networking::WinSock::sendto;",
+        ] {
+            assert!(
+                scan_rust_text(
+                    Path::new("crates/sky_native_adapters/src/network.rs"),
+                    source
+                )
+                .iter()
+                .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+                "network observation APIs must remain outside the product: {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn security_rejects_etw_imports_from_product_and_unapproved_test_sources() {
+        let paths = [
+            "crates/sky_player/src/lib.rs",
+            "crates/sky_native_adapters/src/catalog/windows.rs",
+            "crates/sky_native_adapters/tests/unapproved_observer.rs",
+        ];
+        let sources = [
+            "use windows_sys::Win32::System::Diagnostics::Etw::StartTraceW;",
+            "use windows_sys::Win32::System::Diagnostics::Etw::TdhGetProperty;",
+            "use windows_sys::Win32::System::Diagnostics::Etw::{EventRegister, EventWrite, EventUnregister};",
+        ];
+        for path in paths {
+            for source in sources {
+                assert!(
+                    scan_rust_text(Path::new(path), source)
+                        .iter()
+                        .any(|finding| finding.rule == "disallowed-windows-sys-module"),
+                    "ETW imports must remain forbidden without an experimental test exception: {path}: {source}"
+                );
+            }
+        }
     }
 
     #[test]

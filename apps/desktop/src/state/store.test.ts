@@ -3303,7 +3303,7 @@ describe('desktop store', () => {
 
   it('automatically starts the next context song after natural retirement', async () => {
     const store = createDesktopStore(
-      createMockBridge({ playbackDurationMs: 120, startDelayMs: 5 }),
+      createMockBridge({ playbackDurationsMs: [120, 10_000], startDelayMs: 5 }),
     );
     await act(async () => store.getState().initialize());
     const first = rowAt(store, 0);
@@ -3322,6 +3322,7 @@ describe('desktop store', () => {
     expect(store.getState().playback.sessionId).not.toBe(firstSession);
     expect(store.getState().playback.context?.currentIndex).toBe(1);
     expect(store.getState().playback.error).toBeNull();
+    await act(async () => store.getState().stopPlayback());
   });
 
   it('keeps auto-advance ordered when successor playing arrives before start resolves', async () => {
@@ -3966,7 +3967,7 @@ describe('desktop store', () => {
   });
 
   it('keeps dry-run isolation when Previous and Next replace the active session', async () => {
-    const bridge = createMockBridge({ playbackDurationMs: 5_000, startDelayMs: 5 });
+    const bridge = createMockBridge({ playbackDurationMs: 60_000, startDelayMs: 5 });
     const playbackConfigs: boolean[] = [];
     const originalPrepare = bridge.preparePlayback;
     bridge.preparePlayback = async (request) => {
@@ -3976,19 +3977,27 @@ describe('desktop store', () => {
     const store = createDesktopStore(bridge);
     await act(async () => store.getState().initialize());
     const first = rowAt(store, 1);
-    if (!first) throw new Error('mock library is too small');
+    const next = rowAt(store, 2);
+    if (!first || !next) throw new Error('mock library is too small');
     await act(async () => store.getState().selectSong(first.song_id));
     await act(async () => store.getState().prepareSelectedPlayback({ dry_run: true }));
     await act(async () => store.getState().startPreparedPlayback('proceed'));
     await waitFor(() => expect(store.getState().playback.state).toBe('playing'));
 
     await act(async () => store.getState().nextPlayback());
-    await waitFor(() => expect(store.getState().playback.state).toBe('playing'));
+    await waitFor(() => {
+      expect(store.getState().playback.state).toBe('playing');
+      expect(store.getState().playback.currentSong?.songId).toBe(next.song_id);
+    });
     await act(async () => store.getState().previousPlayback());
-    await waitFor(() => expect(store.getState().playback.state).toBe('playing'));
+    await waitFor(() => {
+      expect(store.getState().playback.state).toBe('playing');
+      expect(store.getState().playback.currentSong?.songId).toBe(first.song_id);
+    });
 
     expect(playbackConfigs).toEqual([true, true, true]);
     expect(store.getState().playback.currentSong?.songId).toBe(first.song_id);
+    await act(async () => store.getState().stopPlayback());
   });
 
   it('resolves Next from the frozen source and query without rewriting the current Library view', async () => {

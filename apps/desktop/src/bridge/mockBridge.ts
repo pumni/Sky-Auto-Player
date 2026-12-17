@@ -51,6 +51,7 @@ function mockNominalTiming(
     dry_run_is_hypothetical: config.dry_run,
   };
 }
+
 const MOCK_NATIVE: Bootstrap['native_build'] = {
   native_build_commit: 'mock-native-build',
   native_version: '3.5.0-mock',

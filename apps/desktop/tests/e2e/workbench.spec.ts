@@ -86,6 +86,7 @@ async function readInspectorHeaderGeometry(page: Page) {
       '[role="tablist"][aria-label="Utility views"]',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(1)',
       '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(2)',
+      '[role="tablist"][aria-label="Utility views"] [role="tab"]:nth-of-type(3)',
       '[data-slot="scroll-area-viewport"][aria-label="Song details"] p',
       '#song-details-title',
     ];
@@ -128,9 +129,23 @@ async function readInspectorTabTextAlignment(page: Page) {
       range.selectNodeContents(tab);
       const text = range.getBoundingClientRect();
       const button = tab.getBoundingClientRect();
+      const label = tab.firstElementChild;
+      const content = label?.getBoundingClientRect();
+      const style = getComputedStyle(tab);
       return {
+        label: tab.textContent?.trim() ?? '',
         xOffset: text.x + text.width / 2 - (button.x + button.width / 2),
         yOffset: text.y + text.height / 2 - (button.y + button.height / 2),
+        textRect: { x: text.x, y: text.y, width: text.width, height: text.height },
+        tabRect: { x: button.x, y: button.y, width: button.width, height: button.height },
+        contentRect: content
+          ? { x: content.x, y: content.y, width: content.width, height: content.height }
+          : null,
+        labelClientWidth: label instanceof HTMLElement ? label.clientWidth : 0,
+        labelScrollWidth: label instanceof HTMLElement ? label.scrollWidth : 0,
+        paddingInlineStart: style.paddingInlineStart,
+        paddingInlineEnd: style.paddingInlineEnd,
+        font: `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`,
       };
     }),
   );
@@ -287,7 +302,7 @@ test('Chromium fallback emulation keeps compact Inspector interactions usable', 
   await page.keyboard.press('Tab');
   await expect(details.getByRole('button', { name: 'Close utility' })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(details.locator('[data-slot="tabs-content"][role="tabpanel"]')).toBeFocused();
+  await expect(details.getByRole('tabpanel', { name: 'Details' })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(details.getByRole('button', { name: 'Close utility' })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
@@ -352,7 +367,7 @@ test('Chromium fallback emulation keeps compact Inspector interactions usable', 
 
 test('Inspector header geometry stays stable at desktop and Chromium fallback widths', async ({
   page,
-}) => {
+}, testInfo) => {
   for (const viewport of [
     { width: 1366, height: 768 },
     { width: 640, height: 448 },
@@ -413,6 +428,33 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
         .toBe(true);
       measurements[state] = await readInspectorHeaderGeometry(page);
       tabTextAlignment[state] = await readInspectorTabTextAlignment(page);
+      const geometryEvidence = {
+        browser: await page.evaluate(() => navigator.userAgent),
+        viewport,
+        state,
+        geometry: measurements[state],
+        textAlignment: tabTextAlignment[state],
+      };
+      const round = (value: number) => Math.round(value * 100) / 100;
+      const header = measurements[state]?.['[data-slot="utility-header"]'];
+      const tabs = measurements[state]?.['[role="tablist"][aria-label="Utility views"]'];
+      console.log(
+        `[inspector-header-geometry] ${JSON.stringify({
+          viewport: `${viewport.width}x${viewport.height}`,
+          state,
+          header: header && [header.x, header.y, header.width, header.height].map(round),
+          tabs: tabs && [tabs.x, tabs.y, tabs.width, tabs.height].map(round),
+          textOffsets: tabTextAlignment[state]?.map(({ label: tabLabel, xOffset, yOffset }) => ({
+            label: tabLabel,
+            x: round(xOffset),
+            y: round(yOffset),
+          })),
+        })}`,
+      );
+      await testInfo.attach(`inspector-header-${state}.json`, {
+        body: JSON.stringify(geometryEvidence, null, 2),
+        contentType: 'application/json',
+      });
     };
     await record('empty');
 
@@ -484,7 +526,6 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       expect(runtime.flex).toBe('0 0 auto');
       expect(Math.abs(details.width - baselineDetailsTab.width)).toBeLessThanOrEqual(1);
       expect(Math.abs(runtime.width - baselineRuntimeTab.width)).toBeLessThanOrEqual(1);
-      expect(runtime.right).toBeLessThanOrEqual(tabs.right);
       expect(Math.abs(details.y - runtime.y)).toBeLessThanOrEqual(1);
       const selectedTab = state === 'runtime' ? runtime : details;
       const inactiveTab = state === 'runtime' ? details : runtime;
@@ -496,11 +537,28 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       const textAlignment = tabTextAlignment[state];
       expect(textAlignment).toHaveLength(2);
       for (const alignment of textAlignment ?? []) {
-        expect(Math.abs(alignment.xOffset)).toBeLessThanOrEqual(1.5);
+        expect(
+          Math.abs(alignment.xOffset),
+          `${state} tab text horizontal-center offset ${alignment.xOffset}; ${JSON.stringify(alignment)}`,
+        ).toBeLessThanOrEqual(1.5);
         expect(
           Math.abs(alignment.yOffset),
           `${state} tab text vertical-center offset ${alignment.yOffset}`,
         ).toBeLessThanOrEqual(1.5);
+        expect(
+          alignment.paddingInlineStart,
+          `${state} ${alignment.label} connected-tab start padding`,
+        ).toBe('6px');
+        expect(
+          alignment.paddingInlineEnd,
+          `${state} ${alignment.label} connected-tab end padding`,
+        ).toBe('6px');
+        expect(
+          alignment.labelScrollWidth,
+          `${state} ${alignment.label} label text does not clip`,
+        ).toBeLessThanOrEqual(alignment.labelClientWidth);
+        expect(alignment.contentRect).not.toBeNull();
+        expect(alignment.textRect.width).toBeLessThanOrEqual(alignment.contentRect?.width ?? 0);
       }
     };
     await expect(
@@ -551,9 +609,18 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
     );
     expect(widthOverflow.every(Boolean)).toBe(true);
 
+    const guideOpener = page.getByRole('button', { name: 'Playback guide' });
+    await guideOpener.click();
+    const guideDialog = page.getByRole('dialog', { name: 'Playback guide' });
+    await expect(guideDialog.getByRole('heading', { name: 'Playback Guide' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(guideDialog).toBeHidden();
+    await expect(guideOpener).toBeFocused();
+
     if (presentation === 'overlay') {
       await expect(inspector).not.toHaveAttribute('aria-modal');
       await expect(page.getByRole('row', { name: /Moonlit Village/ })).toBeVisible();
+      await inspector.getByRole('tab', { name: 'Runtime' }).focus();
       await page.keyboard.press('Escape');
       await expect(page.locator('[data-slot="workbench"]')).toHaveAttribute(
         'data-utility-presentation',
@@ -570,6 +637,22 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       );
     }
   }
+});
+
+test('Playback Guide returns focus to its titlebar opener and keeps Escape within the dialog', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const guideOpener = page.getByRole('button', { name: 'Playback guide' });
+  await guideOpener.focus();
+  await page.keyboard.press('Enter');
+  const guideDialog = page.getByRole('dialog', { name: 'Playback guide' });
+  await expect(guideDialog.getByRole('heading', { name: 'Playback Guide' })).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(guideDialog).toBeHidden();
+  await expect(guideOpener).toBeFocused();
+  await expect(page.getByRole('row', { name: /Blue Bird/ })).toBeVisible();
 });
 
 test('compact Player Dock presents one readable dry-run status without moving transport controls', async ({

@@ -1,6 +1,6 @@
 # VQC-R2 visual evidence
 
-Captured from desktop source [`9432582b998f`](https://github.com/pumni/Sky-Auto-Player/commit/9432582b998f1422a710c0a5bd4575fadabe5fc7) (desktop tree `300176299a44c0223b68f69f3f14bea4c2117ca0`) with Playwright Chromium and the deterministic browser mock bridge. These are rendered app states, not native Tauri or gameplay evidence. The Profile captures use 800x560; the compact Settings captures use 640x448 and 640x320.
+Captured from desktop source [`c5c344fd3bcf`](https://github.com/pumni/Sky-Auto-Player/commit/c5c344fd3bcffc165d36012c52cfc54b4efa296d) (desktop tree `4bebfbe63e26f5cd9b2d815d62e531f27609c21c`) with Playwright Chromium and the deterministic browser mock bridge. These are rendered app states, not native Tauri or gameplay evidence. The Profile captures use 800x560; the compact Settings captures use 640x448 and 640x320.
 
 | Capture | Rendered state |
 | --- | --- |
@@ -41,5 +41,9 @@ Captured from desktop source [`9432582b998f`](https://github.com/pumni/Sky-Auto-
 | [recovery-light-800x560.png](recovery-light-800x560.png) | Actionable target_not_found playback recovery alert in Graphite Light at 800x560 |
 | [update-dark-800x560.png](update-dark-800x560.png) | Update dialog with release notes in Graphite Dark at 800x560 |
 | [update-light-800x560.png](update-light-800x560.png) | Update dialog with release notes in Graphite Light at 800x560 |
+| [playback-guide-dark-1366x768.png](playback-guide-dark-1366x768.png) | Playback Guide compact recommendations in Graphite Dark at 1366x768 |
+| [playback-guide-light-1366x768.png](playback-guide-light-1366x768.png) | Playback Guide compact recommendations in Graphite Light at 1366x768 |
+| [playback-guide-compact-640x320.png](playback-guide-compact-640x320.png) | Playback Guide with its single shared viewport scrolling at 640x320 in Graphite Dark |
+| [playback-guide-compact-scrolled-640x320.png](playback-guide-compact-scrolled-640x320.png) | Playback Guide recommended settings after scrolling its single shared viewport at 640x320 in Graphite Dark |
 
 The palette contact sheet contains the Settings Appearance view in Light and each dark palette. The separate interactive checks cover idle, wheel, keyboard, settled, active drag, release, cancellation, no-overflow unmount, reduced-motion, and forced-colors behavior.

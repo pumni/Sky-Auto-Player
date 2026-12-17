@@ -75,16 +75,18 @@ mod tests {
                 "main capability must explicitly grant {permission}"
             );
         }
-        let expected_command_permissions = crate::ipc_contract::TAURI_COMMANDS
+        let mut expected_command_permissions = crate::ipc_contract::TAURI_COMMANDS
             .iter()
             .map(|command| format!("allow-{}", command.replace('_', "-")))
             .collect::<Vec<_>>();
-        let actual_command_permissions = permissions
+        let mut actual_command_permissions = permissions
             .iter()
             .filter_map(serde_json::Value::as_str)
             .filter(|permission| permission.starts_with("allow-"))
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        expected_command_permissions.sort_unstable();
+        actual_command_permissions.sort_unstable();
         assert_eq!(actual_command_permissions, expected_command_permissions);
         let opener_permissions = permissions
             .iter()
@@ -97,10 +99,14 @@ mod tests {
                 "allow": [
                     { "url": "https://ko-fi.com/pumni" },
                     { "url": "https://www.paypal.com/paypalme/pe4ce28" },
-                    { "url": "https://github.com/pumni/Sky-Auto-Player" }
+                    { "url": "https://github.com/pumni/Sky-Auto-Player" },
+                    { "url": "https://store.steampowered.com/app/2325290/" },
+                    { "url": "https://fast.com/" },
+                    { "url": "https://speed.cloudflare.com/" },
+                    { "url": "https://www.waveform.com/tools/bufferbloat" }
                 ]
             })],
-            "opener permission must be limited to the public donation destinations"
+            "opener permission must match the exact approved external destinations"
         );
         assert!(permissions.iter().all(|permission| {
             permission.as_str().is_some_and(|id| !id.contains('*'))

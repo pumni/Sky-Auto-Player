@@ -15,6 +15,7 @@ async function openApp(
   viewport: { width: number; height: number },
   navigatorPreference: 'expanded' | 'collapsed' = 'expanded',
   utilityOpen = false,
+  query = '',
 ) {
   await page.setViewportSize(viewport);
   await page.addInitScript(
@@ -33,7 +34,7 @@ async function openApp(
     },
     { key: workbenchPreferenceKey, preference: navigatorPreference, openUtility: utilityOpen },
   );
-  await page.goto('/?mockPlaybackDurationMs=120000&mockStartDelayMs=10');
+  await page.goto(`/?${query ? `${query}&` : ''}mockPlaybackDurationMs=120000&mockStartDelayMs=10`);
   await expect(page.locator('[data-app-shell]')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite');
   await expect(page.getByText('500 songs', { exact: true })).toBeVisible();
@@ -597,5 +598,33 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
       await expect(updateDialog).toContainText('Version 4.0.0-alpha.2-mock is available');
       await capture(page, `candidate-update-${mode}-800x560.png`);
     }
+  }
+
+  for (const mode of ['dark', 'light'] as const) {
+    const view = `playback-guide-${mode}`;
+    if (!shouldCapture(view)) continue;
+    await page.emulateMedia({ colorScheme: mode, reducedMotion: 'no-preference' });
+    await openApp(page, { width: 1366, height: 768 });
+    await page.getByRole('button', { name: 'Playback guide' }).click();
+    const guide = page.getByRole('dialog', { name: 'Playback guide' });
+    await expect(guide.getByRole('heading', { name: 'Playback Guide' })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-color-mode', mode);
+    await capture(page, `candidate-playback-guide-${mode}-1366x768.png`);
+  }
+
+  if (shouldCapture('playback-guide-compact')) {
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+    await openApp(page, { width: 640, height: 320 });
+    await page.getByRole('button', { name: 'Playback guide' }).click();
+    const guide = page.getByRole('dialog', { name: 'Playback guide' });
+    await expect(guide).toBeVisible();
+    await capture(page, 'candidate-playback-guide-compact-640x320.png');
+    const compactRecommendation = guide.getByText(
+      'These settings worked best in testing so far. Multiplayer synchronization is still under investigation, so results may vary.',
+      { exact: true },
+    );
+    await compactRecommendation.scrollIntoViewIfNeeded();
+    await expect(compactRecommendation).toBeVisible();
+    await capture(page, 'candidate-playback-guide-compact-scrolled-640x320.png');
   }
 });

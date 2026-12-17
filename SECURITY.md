@@ -28,7 +28,10 @@ The only hook exception is the audited Win32 adapter at
 exactly `EVENT_SYSTEM_FOREGROUND` with `WINEVENT_OUTOFCONTEXT`; its callback
 publishes a coalesced HWND hint only. The hint does not authorize input or
 change the immutable target. In-context hooks, keyboard hooks, and hooks that
-observe or synthesize input remain forbidden.
+observe or synthesize input remain forbidden. The watcher uses its owned
+message-loop APIs only to establish and stop that loop; the security audit
+allows its exact event-hook and message-loop symbols and rejects additional
+window APIs in that module.
 
 ### 2. `SendInput` only for gameplay input
 
@@ -53,6 +56,9 @@ incarnation, and each musical packet still checks the exact foreground HWND/PID.
 requests process-memory, thread, or termination rights. The native acceptance fixture's separate
 termination-capable handle is test-only and can target only the project's identity-verified
 ReceiveOnly sink.
+
+The product does not include operating-system network monitoring or network probing. The security
+audit rejects network observation and probe APIs in native product code.
 
 ## Auditing
 

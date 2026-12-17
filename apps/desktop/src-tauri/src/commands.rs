@@ -22,7 +22,8 @@ where
 {
     let app_state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _coherence_guard = (method == "playback.start").then(|| app_state.lock_coherence());
+        let _coherence_guard = matches!(method, "playback.start" | "update.begin_handoff")
+            .then(|| app_state.lock_coherence());
         if crate::command_ownership::owner_for(method)
             != Some(crate::command_ownership::CommandOwner::Native)
         {

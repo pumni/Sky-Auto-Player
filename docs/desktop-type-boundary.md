@@ -87,6 +87,8 @@ Frontend presentation does not own native playback authority, settings schemas, 
 focus qualification, or cleanup behavior. Playback pause commands carry the frontend-observed pause
 generation, and the native status, acknowledgment, and playback event projections expose the current
 generation and pending Resume bit. The generated bridge types remain the contract owner.
+`cargo xtask bindings generate` derives the exact command name list from the IPC contract and emits
+the checked request/response DTO map.
 
 ## Regression coverage and commands
 

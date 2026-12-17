@@ -111,7 +111,6 @@ describe('UtilityPane', () => {
     );
     const runtimeTile = screen.getByRole('button', { name: 'Runtime' });
     expect(runtimeTile).toHaveAttribute('aria-pressed', 'false');
-
     fireEvent.click(runtimeTile);
     expect(collapsed).toBe(false);
     expect(store.getState().utility.activeView).toBe('diagnostics');

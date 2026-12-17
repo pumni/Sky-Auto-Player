@@ -1,4 +1,4 @@
-import { Download, RefreshCw, Settings } from 'lucide-react';
+import { BookOpen, Download, RefreshCw, Settings } from 'lucide-react';
 import { type RefObject, useMemo } from 'react';
 import brandMarkLightUrl from '../../assets/brand/mark-mono-dark.svg';
 import brandMarkDarkUrl from '../../assets/brand/mark-no-bg.svg';
@@ -18,6 +18,7 @@ interface AppTitleBarProps {
   windowControls?: WindowControls;
   onSettingsOpen?: () => void;
   onUpdateOpen?: () => void;
+  onGuideOpen?: () => void;
 }
 
 export function AppTitleBar({
@@ -27,6 +28,7 @@ export function AppTitleBar({
   windowControls,
   onSettingsOpen,
   onUpdateOpen,
+  onGuideOpen,
 }: AppTitleBarProps) {
   const controls = useMemo(() => windowControls ?? createWindowControls(), [windowControls]);
   const reload = useStore((store: DesktopStore) => store.reloadLibrary);
@@ -37,7 +39,7 @@ export function AppTitleBar({
 
   return (
     <header
-      className="relative z-10 grid h-[var(--titlebar-height)] min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,min(480px,42vw))_minmax(0,1fr)] items-center border-b border-border bg-card max-[1023px]:grid-cols-[minmax(0,1fr)_minmax(260px,min(480px,42vw))_auto]"
+      className="relative z-10 grid h-[var(--titlebar-height)] min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,min(480px,39vw))_minmax(0,1fr)] items-center border-b border-border bg-card max-[1023px]:grid-cols-[minmax(0,1fr)_minmax(260px,min(480px,42vw))_auto]"
       aria-label="Sky Auto Player"
       data-tauri-drag-region="deep"
       data-slot="titlebar"
@@ -96,11 +98,14 @@ export function AppTitleBar({
           data-slot="titlebar-drag-space-trailing"
         />
         <div
-          className="flex h-full flex-none items-stretch pl-2"
+          className="flex h-full flex-none items-stretch pl-2 max-[1025px]:pl-0"
           data-tauri-drag-region="false"
           data-slot="titlebar-controls"
         >
-          <div className="flex min-w-0 items-center gap-1 px-1" data-tauri-drag-region="false">
+          <div
+            className="flex min-w-0 items-center gap-1 px-1 max-[1025px]:px-0 max-[700px]:gap-0"
+            data-tauri-drag-region="false"
+          >
             {update.state === 'available' && (
               <Tooltip>
                 <TooltipTrigger
@@ -144,6 +149,22 @@ export function AppTitleBar({
                 <RefreshCw size={17} aria-hidden="true" />
               </TooltipTrigger>
               <TooltipContent side="bottom">Reload library</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-[34px]"
+                    aria-label="Playback guide"
+                    onClick={() => onGuideOpen?.()}
+                  />
+                }
+              >
+                <BookOpen size={17} aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Playback guide</TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger

@@ -46,6 +46,15 @@ describe('AppTitleBar', () => {
     expect(screen.getByRole('button', { name: 'Reload library' }).querySelector('svg')).toHaveClass(
       'lucide-refresh-cw',
     );
+    expect(screen.getByRole('button', { name: 'Playback guide' }).querySelector('svg')).toHaveClass(
+      'lucide-book-open',
+    );
+    const titlebarActions = [
+      ...titlebar.querySelectorAll('[data-slot="titlebar-controls"] button'),
+    ].map((button) => button.getAttribute('aria-label'));
+    expect(titlebarActions.indexOf('Playback guide')).toBe(
+      titlebarActions.indexOf('Reload library') + 1,
+    );
     expect(screen.getByRole('button', { name: 'Minimize window' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Maximize window' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close window' })).toBeInTheDocument();
@@ -57,6 +66,29 @@ describe('AppTitleBar', () => {
     expect(minimize).toHaveBeenCalledOnce();
     expect(toggleMaximize).toHaveBeenCalledOnce();
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('opens the playback guide from its titlebar action', async () => {
+    const { bootstrap, useStore } = await testBootstrap();
+    const onGuideOpen = vi.fn();
+    const controls: WindowControls = {
+      minimize: async () => undefined,
+      toggleMaximize: async () => undefined,
+      close: async () => undefined,
+      isMaximized: async () => false,
+      onResize: async () => () => undefined,
+    };
+    render(
+      <AppTitleBar
+        bootstrap={bootstrap}
+        useStore={useStore}
+        windowControls={controls}
+        onGuideOpen={onGuideOpen}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Playback guide' }));
+    expect(onGuideOpen).toHaveBeenCalledOnce();
   });
 
   it('shows a subtle update indicator only when an update is available', async () => {

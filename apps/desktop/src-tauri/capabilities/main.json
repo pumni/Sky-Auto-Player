@@ -18,7 +18,11 @@
       "allow": [
         { "url": "https://ko-fi.com/pumni" },
         { "url": "https://www.paypal.com/paypalme/pe4ce28" },
-        { "url": "https://github.com/pumni/Sky-Auto-Player" }
+        { "url": "https://github.com/pumni/Sky-Auto-Player" },
+        { "url": "https://store.steampowered.com/app/2325290/" },
+        { "url": "https://fast.com/" },
+        { "url": "https://speed.cloudflare.com/" },
+        { "url": "https://www.waveform.com/tools/bufferbloat" }
       ]
     },
     "allow-bootstrap",
