@@ -620,7 +620,7 @@ test('captures selected Graphite workspace evidence views on request', async ({ 
     await expect(guide).toBeVisible();
     await capture(page, 'candidate-playback-guide-compact-640x320.png');
     const compactRecommendation = guide.getByText(
-      'Best settings in my testing so far. Multiplayer synchronization is still under investigation; results may vary.',
+      'These settings worked best in testing so far. Multiplayer synchronization is still under investigation, so results may vary.',
       { exact: true },
     );
     await compactRecommendation.scrollIntoViewIfNeeded();

@@ -25,7 +25,9 @@ describe('PlaybackGuideDialog', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText('Timing Margin')).toBeInTheDocument();
-    expect(screen.getByText('0 ms')).toBeInTheDocument();
+    expect(screen.getByText('0 µs')).toBeInTheDocument();
+    expect(screen.getByText(/bufferbloat grade of A or B/)).toBeInTheDocument();
+    expect(screen.getByText(/Use the English keyboard layout while playing/)).toBeInTheDocument();
     expect(screen.getAllByRole('region', { name: 'Playback guide recommendations' })).toHaveLength(
       1,
     );

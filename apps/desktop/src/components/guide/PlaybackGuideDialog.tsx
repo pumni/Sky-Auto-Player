@@ -1,4 +1,11 @@
-import { ExternalLink } from 'lucide-react';
+import {
+  ExternalLink,
+  Info,
+  type LucideIcon,
+  Monitor,
+  SlidersHorizontal,
+  Wifi,
+} from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { EXTERNAL_URLS, openExternalUrl } from '../../platform/externalLinks';
 import {
@@ -74,10 +81,10 @@ function PlaybackGuideContent() {
           <ScrollAreaContent className="px-5 py-4 text-sm leading-6 text-text-secondary">
             <p className="mb-4 mt-0">Music clear for you but not for others? Try these settings.</p>
 
-            <section className="mb-4" aria-labelledby="guide-performance">
-              <h3 id="guide-performance" className="m-0 text-sm font-semibold text-foreground">
+            <section className="mb-5" aria-labelledby="guide-performance">
+              <GuideSectionHeading id="guide-performance" icon={Monitor}>
                 1. PC performance
-              </h3>
+              </GuideSectionHeading>
               <p className="mb-2 mt-1">
                 Meet Sky’s recommended PC requirements and keep the game at a stable 60 FPS.
               </p>
@@ -90,10 +97,13 @@ function PlaybackGuideContent() {
               </GuideLink>
             </section>
 
-            <section className="mb-4" aria-labelledby="guide-connection">
-              <h3 id="guide-connection" className="m-0 text-sm font-semibold text-foreground">
+            <section
+              className="mb-5 border-t border-border pt-4"
+              aria-labelledby="guide-connection"
+            >
+              <GuideSectionHeading id="guide-connection" icon={Wifi}>
                 2. Network stability
-              </h3>
+              </GuideSectionHeading>
               <p className="mb-2 mt-1">
                 Use Ethernet if possible. Avoid heavy uploads or downloads while playing. Test your
                 connection before playback.
@@ -123,26 +133,41 @@ function PlaybackGuideContent() {
                   Waveform — Bufferbloat
                 </GuideLink>
               </div>
-              <p className="mb-0 mt-2 text-xs leading-5 text-text-tertiary">
-                These tests do not measure the Sky server.
+              <p className="mb-0 mt-2 text-[13px] leading-5 text-text-secondary">
+                Aim for low, stable latency and jitter, and a bufferbloat grade of A or B; if
+                results vary, retry with nothing downloading. These tests do not measure the Sky
+                server.
               </p>
             </section>
 
-            <section aria-labelledby="guide-settings">
-              <h3 id="guide-settings" className="m-0 text-sm font-semibold text-foreground">
+            <section className="border-t border-border pt-4" aria-labelledby="guide-settings">
+              <GuideSectionHeading id="guide-settings" icon={SlidersHorizontal}>
                 3. Recommended playback settings
-              </h3>
-              <dl className="my-2 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
-                <dt>Game FPS</dt>
-                <dd className="m-0 font-medium text-foreground">60</dd>
-                <dt>Target FPS</dt>
-                <dd className="m-0 font-medium text-foreground">60</dd>
-                <dt>Timing Margin</dt>
-                <dd className="m-0 font-medium text-foreground">0 ms</dd>
+              </GuideSectionHeading>
+              <dl className="my-2 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
+                <div className="rounded-pane border border-border bg-surface px-3 py-2">
+                  <dt className="text-xs leading-[18px] text-text-tertiary">Game FPS</dt>
+                  <dd className="m-0 text-lg font-semibold leading-6 text-foreground">60 FPS</dd>
+                </div>
+                <div className="rounded-pane border border-border bg-surface px-3 py-2">
+                  <dt className="text-xs leading-[18px] text-text-tertiary">Target FPS</dt>
+                  <dd className="m-0 text-lg font-semibold leading-6 text-foreground">60 FPS</dd>
+                </div>
+                <div className="rounded-pane border border-border bg-surface px-3 py-2">
+                  <dt className="text-xs leading-[18px] text-text-tertiary">Timing Margin</dt>
+                  <dd className="m-0 text-lg font-semibold leading-6 text-foreground">0 µs</dd>
+                </div>
               </dl>
-              <p className="mb-0 mt-2 text-xs leading-5 text-text-tertiary">
-                Best settings in my testing so far. Multiplayer synchronization is still under
-                investigation; results may vary.
+              <p className="mb-0 mt-1.5">
+                Use the English keyboard layout while playing. Composite-language input on Windows
+                adds latency to every keystroke.
+              </p>
+              <p className="mb-0 mt-2 flex gap-2 rounded-pane border border-border bg-surface px-3 py-2.5 text-[13px] leading-5 text-text-secondary">
+                <Info className="mt-0.5 size-4 shrink-0 text-accent-ink" aria-hidden="true" />
+                <span>
+                  These settings worked best in testing so far. Multiplayer synchronization is still
+                  under investigation, so results may vary.
+                </span>
               </p>
             </section>
           </ScrollAreaContent>
@@ -152,6 +177,23 @@ function PlaybackGuideContent() {
         </ScrollAreaScrollbar>
       </ScrollAreaRoot>
     </>
+  );
+}
+
+function GuideSectionHeading({
+  id,
+  icon: Icon,
+  children,
+}: {
+  id: string;
+  icon: LucideIcon;
+  children: ReactNode;
+}) {
+  return (
+    <h3 id={id} className="m-0 flex items-center gap-2 text-[15px] font-semibold text-foreground">
+      <Icon className="size-[18px] shrink-0 text-accent-ink" aria-hidden="true" />
+      {children}
+    </h3>
   );
 }
 
