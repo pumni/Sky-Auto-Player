@@ -129,21 +129,31 @@ the immutable `PreparedChord` slice (no duplicated per-slot origin metadata).
 Canonical eligibility selection (`select_at`) returns an execution-only
 `DispatchSendIntent`: selected masks, the actual completion-anchored Up floor,
 and (when present) the Down chord and its authored target. Checked diagnostic
-capture is separate from eligibility and validates active slots, source-chord
-ownership, and selected Up floors before projecting nominal timing. Production
-captures after the sender returns while the selected Up slots remain available.
+attribution is separate from eligibility and walks the selected active Up
+slots once in ascending slot order, validating masks, active slots, registered
+scan codes, source-chord ownership, and the selected Up floor while
+accumulating the first slot-order source index, the maximum release floor, the
+minimum nominal Up, and the hold-floor mask in the same pass. Down-only sends
+perform no Up traversal. Production calls the compact attribution path after
+the sender returns while the selected Up slots remain active; it builds no
+per-slot list and returns structural errors separately from timing results.
 If nominal Up arithmetic is unavailable, the send remains governed by its
 execution intent, optional Up attribution is omitted, and the existing timing
 arithmetic anomaly counter records the omission; a valid Down authored target
-and checked Up source identity remain available independently. A structural
-contradiction is terminal: before transport the observer path rejects it, and
-after transport Production records the attempt first and enters existing
-anomaly reconciliation and cleanup. A healthy chord uses one prepared packet
-and is never split across packets. When disjoint Up and Down obligations are
-due together, they may share a packet with every Up ordered before every Down.
-Authored Down order is retained, and each slot's eligible Up is tracked
-independently. Trace Up-floor and Down-floor fields are absent when their
-direction is absent from the packet.
+and checked Up source identity remain available independently. Structural
+validation covers every selected slot before nominal unavailability is
+reported, so a structural contradiction takes precedence over a nominal
+overflow. The strict observer captures per-slot detail from the same checked
+traversal before transport and rejects unavailable or structurally invalid
+attribution there. A structural contradiction is terminal: before transport
+the observer path rejects it, and after transport Production records the
+attempt first and enters existing anomaly reconciliation and cleanup. A
+healthy chord uses one prepared packet and is never split across packets.
+When disjoint Up and Down obligations are due together, they may share a
+packet with every Up ordered before every Down. Authored Down order is
+retained, and each slot's eligible Up is tracked independently. Trace Up-floor
+and Down-floor fields are absent when their direction is absent from the
+packet.
 
 If final modifier admission rejects the Down part of an already selected
 Mixed packet, the worker keeps its initialized Up prefix and its actual Up

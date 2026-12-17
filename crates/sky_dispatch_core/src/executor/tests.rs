@@ -535,3 +535,190 @@ fn compact_active_slot_origin_resets_cleanly_on_cleanup_and_terminal_shutdown() 
     );
     exec.check_invariants().unwrap();
 }
+
+#[test]
+fn checked_up_attribution_uses_slot_order_source_and_earliest_nominal_across_source_chords() {
+    // Slots follow allowed scan-code order: 0=0x17, 1=0x16, 2=0x15, 3=0x18.
+    // Chord A (source 50, onset 0 us) holds slots 1 and 2; chord B
+    // (source 60, onset 10_000 us) holds slot 0; chord C (source 70,
+    // onset 30_000 us) is the next pending Down. Hold is 10_000 us at 1 MHz,
+    // so nominal Up offsets are 10_000 ticks for A and 20_000 for B.
+    let mut exec = make_executor(
+        &[
+            (50, 0, &[0x16, 0x15]),
+            (60, 10_000, &[0x17]),
+            (70, 30_000, &[0x18]),
+        ],
+        &[0x17, 0x16, 0x15, 0x18],
+        10_000,
+    );
+    let epoch = QpcTicks::from_raw(1_000);
+
+    let DispatchDecision::Send(first_down) = exec
+        .evaluate_at(QpcTicks::from_raw(1_000), epoch)
+        .expect("select chord A Down")
+    else {
+        panic!("expected chord A Down");
+    };
+    assert_eq!(first_down.down_chord().map(|c| c.key_mask), Some(0b110));
+    exec.on_send_completed_at(0, 0b110, QpcTicks::from_raw(1_500))
+        .expect("complete chord A at 1_500");
+    // Slots 1 and 2 floors: 1_500 + 10_000 = 11_500.
+    let DispatchDecision::Send(second_down) = exec
+        .evaluate_at(QpcTicks::from_raw(11_000), epoch)
+        .expect("select chord B Down")
+    else {
+        panic!("expected chord B Down");
+    };
+    assert_eq!(second_down.down_chord().map(|c| c.key_mask), Some(0b001));
+    exec.on_send_completed_at(0, 0b001, QpcTicks::from_raw(12_000))
+        .expect("complete chord B at 12_000");
+    // Slot 0 floor: 12_000 + 10_000 = 22_000.
+    // Nominal Up QPCs: slots 1,2 = epoch + 10_000 = 11_000;
+    //                  slot 0    = epoch + 20_000 = 21_000.
+    let DispatchDecision::Send(up_only) = exec
+        .evaluate_at(QpcTicks::from_raw(22_000), epoch)
+        .expect("select Up-only")
+    else {
+        panic!("expected Up-only");
+    };
+    assert_eq!(up_only.up_mask(), 0b111);
+    assert!(up_only.down_chord().is_none());
+    assert_eq!(
+        up_only.up_not_before_qpc(),
+        Some(QpcTicks::from_raw(22_000))
+    );
+
+    let attribution = exec
+        .capture_send_attribution(up_only, epoch)
+        .expect("Up-only checked attribution");
+    assert_eq!(
+        attribution.up_source_action_index,
+        Some(60),
+        "Up-only source is the first slot in slot order, not the earliest nominal"
+    );
+    let diagnostics = attribution
+        .timing
+        .expect("Up-only nominal timing is representable");
+    let expected_up_window = DispatchTimingWindow {
+        authored_target_qpc: QpcTicks::from_raw(11_000),
+        musical_up_not_before_qpc: Some(QpcTicks::from_raw(22_000)),
+        down_not_before_qpc: None,
+        packet_not_before_qpc: QpcTicks::from_raw(22_000),
+        hold_floor_mask: 0b111,
+    };
+    assert_eq!(diagnostics.timing_window, expected_up_window);
+    assert_eq!(
+        diagnostics.up_summary,
+        Some(UpSlotTimingSummary {
+            slot_count: 3,
+            first_source_action_index: 60,
+            authored_target_qpc: QpcTicks::from_raw(11_000),
+            musical_up_not_before_qpc: QpcTicks::from_raw(22_000),
+            hold_floor_mask: 0b111,
+        })
+    );
+    // Per-slot observer detail from the same checked traversal agrees with the
+    // compact production attribution.
+    let capture = exec
+        .capture_send_diagnostics(up_only, epoch)
+        .expect("Up-only per-slot capture");
+    assert_eq!(capture.send, diagnostics);
+    assert_eq!(
+        capture
+            .up_slot_timings
+            .iter()
+            .map(|timing| timing.slot)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    assert_eq!(capture.up_slot_timings[0].source_action_index, 60);
+
+    let DispatchDecision::Send(mixed) = exec
+        .evaluate_at(QpcTicks::from_raw(31_000), epoch)
+        .expect("select Mixed")
+    else {
+        panic!("expected Mixed");
+    };
+    assert_eq!(mixed.up_mask(), 0b111);
+    assert_eq!(mixed.down_chord().map(|c| c.key_mask), Some(0b1000));
+    assert_eq!(mixed.down_authored_qpc(), Some(QpcTicks::from_raw(31_000)));
+    assert_eq!(mixed.down_chord().map(|c| c.source_action_index), Some(70));
+
+    let mixed_attribution = exec
+        .capture_send_attribution(mixed, epoch)
+        .expect("Mixed checked attribution");
+    assert_eq!(mixed_attribution.up_source_action_index, Some(60));
+    let mixed_diagnostics = mixed_attribution
+        .timing
+        .expect("Mixed nominal timing is representable");
+    assert_eq!(
+        mixed_diagnostics.timing_window,
+        DispatchTimingWindow {
+            authored_target_qpc: QpcTicks::from_raw(11_000),
+            musical_up_not_before_qpc: Some(QpcTicks::from_raw(22_000)),
+            down_not_before_qpc: Some(QpcTicks::from_raw(31_000)),
+            packet_not_before_qpc: QpcTicks::from_raw(31_000),
+            hold_floor_mask: 0b111,
+        }
+    );
+    assert_eq!(
+        mixed_diagnostics
+            .up_summary
+            .expect("Mixed still carries Up summary")
+            .first_source_action_index,
+        60
+    );
+}
+
+#[test]
+fn structural_error_after_nominal_up_overflow_takes_precedence() {
+    let freq = NonZeroU64::new(1_000_000).expect("1 MHz");
+    let plan = build_onset_plan(
+        &[OnsetChordInput {
+            source_action_index: 11,
+            scheduled_us: 0,
+            scan_codes: smallvec::smallvec![0x15, 0x16],
+        }],
+        &[0x15, 0x16],
+        10_000,
+    )
+    .expect("plan");
+    let prepared = PreparedDispatchSchedule::prepare(&plan, freq, 0).expect("prepared");
+    let mut exec = DispatchExecutor::from_prepared_schedule(prepared);
+    exec.on_send_completed_at(0, 0b11, QpcTicks::ZERO)
+        .expect("commit both active slots");
+    let near_max_epoch = QpcTicks::from_raw(u64::MAX - 5_000);
+    let DispatchDecision::Send(intent) = exec
+        .evaluate_at(QpcTicks::from_raw(15_000), near_max_epoch)
+        .expect("select due Up intent")
+    else {
+        panic!("expected due Up intent");
+    };
+    assert_eq!(intent.up_mask(), 0b11);
+    assert_eq!(intent.up_not_before_qpc(), Some(QpcTicks::from_raw(10_000)));
+
+    // With both slots structurally valid, the first slot's nominal overflow is
+    // reported as timing unavailable while checked source identity survives.
+    let valid = exec
+        .capture_send_attribution(intent, near_max_epoch)
+        .expect("structurally valid slots");
+    assert_eq!(valid.timing, Err(TimeArithmeticError::Overflow));
+    assert_eq!(valid.up_source_action_index, Some(11));
+
+    // A later selected slot with an invalid source chord must surface as a
+    // structural error even though slot 0 already recorded nominal overflow.
+    exec.active_slot_chord_index[1] = usize::MAX;
+    let error = exec
+        .capture_send_attribution(intent, near_max_epoch)
+        .expect_err("later invalid slot must win over nominal overflow");
+    assert!(error.contains("no source chord"), "{error}");
+    assert!(matches!(
+        exec.capture_send_diagnostics(intent, near_max_epoch),
+        Err(DispatchSendDiagnosticsError::Structural(error)) if error.contains("no source chord")
+    ));
+    assert!(matches!(
+        exec.first_up_source_action_index(intent.up_mask()),
+        Err(error) if error.contains("no source chord")
+    ));
+}

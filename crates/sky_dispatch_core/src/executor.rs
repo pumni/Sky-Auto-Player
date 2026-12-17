@@ -531,6 +531,30 @@ pub struct DispatchSendDiagnosticCapture {
     pub up_slot_timings: SmallVec<[UpSlotTiming; MAX_KEYS]>,
 }
 
+/// Compact checked attribution for one selected Send, produced by the same
+/// single Up-slot traversal that validates structure.
+///
+/// The outer `Result` reports structural contradictions. `timing` is `Err`
+/// only when nominal Up arithmetic is unrepresentable, in which case the
+/// checked `up_source_action_index` (first selected slot in slot order) stays
+/// available to the caller without building per-slot detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DispatchSendAttribution {
+    pub timing: Result<DispatchSendDiagnostics, TimeArithmeticError>,
+    pub up_source_action_index: Option<u32>,
+}
+
+/// Aggregate evidence accumulated in one checked Up-slot traversal.
+#[derive(Debug, Clone, Copy, Default)]
+struct CheckedUpAttribution {
+    slot_count: u8,
+    first_source_action_index: Option<u32>,
+    up_floor_qpc: Option<QpcTicks>,
+    nominal_min_qpc: Option<QpcTicks>,
+    nominal_error: Option<TimeArithmeticError>,
+    hold_floor_mask: u16,
+}
+
 /// Bounded 15-slot completion-anchored pulse executor.
 #[derive(Debug, Clone)]
 pub struct DispatchExecutor {
@@ -610,15 +634,20 @@ impl DispatchExecutor {
         })
     }
 
-    /// Extract strict per-slot diagnostic Up metadata for the keys active in
-    /// `up_mask`. Structural slot or registry inconsistencies are errors; the
-    /// optional observer path must never turn them into fabricated samples.
-    pub fn up_slot_timings(
+    /// Single checked traversal over the selected active Up slots in ascending
+    /// slot order. Structural slot, registry, and source-chord ownership
+    /// contradictions fail immediately; nominal Up arithmetic errors are
+    /// recorded so every later structural check still runs before the caller
+    /// observes a timing unavailable result.
+    fn scan_checked_up_slots(
         &self,
         up_mask: u16,
-    ) -> Result<SmallVec<[UpSlotTiming; MAX_KEYS]>, String> {
+        epoch_qpc: Option<QpcTicks>,
+        mut on_slot: impl FnMut(UpSlotTiming),
+    ) -> Result<CheckedUpAttribution, String> {
+        let mut aggregate = CheckedUpAttribution::default();
         if up_mask == 0 {
-            return Ok(SmallVec::new());
+            return Ok(aggregate);
         }
         if up_mask & !ALL_KEYS_MASK != 0 {
             return Err("Up attribution contains out-of-range slot bits".to_string());
@@ -630,7 +659,6 @@ impl DispatchExecutor {
                 inactive.trailing_zeros()
             ));
         }
-        let mut timings = SmallVec::new();
         let mut remaining = up_mask;
         while remaining != 0 {
             let slot_idx = remaining.trailing_zeros() as usize;
@@ -639,11 +667,11 @@ impl DispatchExecutor {
                 .key_registry
                 .scan_code_for(slot_idx as u8)
                 .ok_or_else(|| format!("active Up slot {slot_idx} has no registered scan code"))?;
+            let source_chord_index = self.active_slot_chord_index[slot_idx];
             let chord = self
                 .chords
-                .get(self.active_slot_chord_index[slot_idx])
+                .get(source_chord_index)
                 .ok_or_else(|| format!("active Up slot {slot_idx} has no source chord"))?;
-            let source_chord_index = self.active_slot_chord_index[slot_idx];
             if source_chord_index >= self.cursor || chord.chord_index != source_chord_index {
                 return Err(format!(
                     "active Up slot {slot_idx} has an unowned source chord"
@@ -655,21 +683,65 @@ impl DispatchExecutor {
                     "active Up slot {slot_idx} source chord does not contain that slot"
                 ));
             }
-            timings.push(UpSlotTiming {
+            let release_not_before_qpc = self.release_not_before_qpc[slot_idx];
+            aggregate.slot_count += 1;
+            aggregate
+                .first_source_action_index
+                .get_or_insert(chord.source_action_index);
+            aggregate.up_floor_qpc = Some(
+                aggregate
+                    .up_floor_qpc
+                    .map_or(release_not_before_qpc, |current| {
+                        current.max(release_not_before_qpc)
+                    }),
+            );
+            if let Some(epoch_qpc) = epoch_qpc
+                && aggregate.nominal_error.is_none()
+            {
+                match epoch_qpc.checked_add_duration(DurationTicks::from_raw(
+                    chord.nominal_up_offset_ticks.as_u64(),
+                )) {
+                    Ok(nominal_up_qpc) => {
+                        aggregate.nominal_min_qpc = Some(
+                            aggregate
+                                .nominal_min_qpc
+                                .map_or(nominal_up_qpc, |current| current.min(nominal_up_qpc)),
+                        );
+                        if release_not_before_qpc > nominal_up_qpc {
+                            aggregate.hold_floor_mask |= slot_bit;
+                        }
+                    }
+                    Err(error) => aggregate.nominal_error = Some(error),
+                }
+            }
+            on_slot(UpSlotTiming {
                 slot: slot_idx as u8,
                 scan_code,
                 source_action_index: chord.source_action_index,
                 nominal_up_offset_ticks: chord.nominal_up_offset_ticks,
-                release_not_before_qpc: self.release_not_before_qpc[slot_idx],
+                release_not_before_qpc,
             });
         }
+        Ok(aggregate)
+    }
+
+    /// Extract strict per-slot diagnostic Up metadata for the keys active in
+    /// `up_mask`. Structural slot or registry inconsistencies are errors; the
+    /// optional observer path must never turn them into fabricated samples.
+    pub fn up_slot_timings(
+        &self,
+        up_mask: u16,
+    ) -> Result<SmallVec<[UpSlotTiming; MAX_KEYS]>, String> {
+        let mut timings = SmallVec::new();
+        self.scan_checked_up_slots(up_mask, None, |timing| timings.push(timing))?;
         Ok(timings)
     }
 
-    /// Return the checked first active Up slot's source action identity.
+    /// Return the checked first active Up slot's source action identity. Every
+    /// selected slot is still structurally validated.
     pub fn first_up_source_action_index(&self, up_mask: u16) -> Result<Option<u32>, String> {
-        let timings = self.up_slot_timings(up_mask)?;
-        Ok(timings.first().map(|timing| timing.source_action_index))
+        self.scan_checked_up_slots(up_mask, None, |_| {})
+            .map(|aggregate| aggregate.first_source_action_index)
     }
 
     /// Return the earliest completion-anchored release deadline among every
@@ -890,39 +962,23 @@ impl DispatchExecutor {
         }
     }
 
-    /// Pure diagnostic timing projection for a selected Send packet.
+    /// Project packet-level and optional Up-summary diagnostics from the
+    /// checked aggregate produced by one Up-slot traversal.
     ///
-    /// Projects `DispatchTimingWindow` and `Option<UpSlotTimingSummary>` from
-    /// the selected masks and the same `epoch_qpc` without altering eligibility.
-    fn project_send_timing(
+    /// Only call with a structurally validated intent and an aggregate whose
+    /// nominal Up arithmetic succeeded.
+    fn project_checked_send_diagnostics(
         intent: DispatchSendIntent,
-        epoch_qpc: QpcTicks,
-        up_slot_timings: &[UpSlotTiming],
-    ) -> Result<(DispatchTimingWindow, Option<UpSlotTimingSummary>), TimeArithmeticError> {
-        let mut up_authored_qpc: Option<QpcTicks> = None;
-        let mut up_first_source_action_index: Option<u32> = None;
-        let mut up_hold_floor_mask = 0u16;
-
-        for slot in up_slot_timings {
-            let slot_bit = 1u16 << slot.slot;
-            up_first_source_action_index.get_or_insert(slot.source_action_index);
-            let nominal_up_qpc = epoch_qpc.checked_add_duration(DurationTicks::from_raw(
-                slot.nominal_up_offset_ticks.as_u64(),
-            ))?;
-            up_authored_qpc =
-                Some(up_authored_qpc.map_or(nominal_up_qpc, |value| value.min(nominal_up_qpc)));
-            if slot.release_not_before_qpc > nominal_up_qpc {
-                up_hold_floor_mask |= slot_bit;
-            }
-        }
-
+        aggregate: CheckedUpAttribution,
+    ) -> DispatchSendDiagnostics {
+        let up_authored_qpc = aggregate.nominal_min_qpc;
         let up_summary = up_authored_qpc.zip(intent.up_not_before_qpc).map(
             |(authored_target_qpc, musical_up_not_before_qpc)| UpSlotTimingSummary {
-                slot_count: intent.up_mask.count_ones() as u8,
-                first_source_action_index: up_first_source_action_index.unwrap_or_default(),
+                slot_count: aggregate.slot_count,
+                first_source_action_index: aggregate.first_source_action_index.unwrap_or_default(),
                 authored_target_qpc,
                 musical_up_not_before_qpc,
-                hold_floor_mask: up_hold_floor_mask,
+                hold_floor_mask: aggregate.hold_floor_mask,
             },
         );
         let authored_target_qpc = match (up_authored_qpc, intent.down_authored_qpc) {
@@ -931,18 +987,16 @@ impl DispatchExecutor {
             (None, Some(down)) => down,
             (None, None) => unreachable!("a send decision has an Up or Down direction"),
         };
-        let musical_up_not_before_qpc = intent.up_not_before_qpc;
-        let down_not_before_qpc = intent.down_authored_qpc;
-        Ok((
-            DispatchTimingWindow {
+        DispatchSendDiagnostics {
+            timing_window: DispatchTimingWindow {
                 authored_target_qpc,
-                musical_up_not_before_qpc,
-                down_not_before_qpc,
+                musical_up_not_before_qpc: intent.up_not_before_qpc,
+                down_not_before_qpc: intent.down_authored_qpc,
                 packet_not_before_qpc: intent.packet_not_before_qpc(),
-                hold_floor_mask: up_hold_floor_mask,
+                hold_floor_mask: aggregate.hold_floor_mask,
             },
             up_summary,
-        ))
+        }
     }
 
     /// Evaluate the current state at an absolute QPC time and decide the next action.
@@ -972,12 +1026,8 @@ impl DispatchExecutor {
         &self,
         intent: DispatchSendIntent,
         epoch_qpc: QpcTicks,
-        up_slot_timings: &[UpSlotTiming],
+        up_floor: Option<QpcTicks>,
     ) -> Result<(), String> {
-        let up_floor = up_slot_timings
-            .iter()
-            .map(|timing| timing.release_not_before_qpc)
-            .max();
         if up_floor != intent.up_not_before_qpc {
             return Err("selected Up floor disagrees with active-slot release floors".into());
         }
@@ -1014,27 +1064,52 @@ impl DispatchExecutor {
         Ok(())
     }
 
-    /// Capture checked structural attribution first, then project optional
-    /// nominal QPC evidence. Production calls this after transport; the strict
-    /// observer calls it before transport.
+    /// Capture compact checked attribution for a selected Send without
+    /// building per-slot detail. Production calls this after transport while
+    /// the selected Up slots remain active; the Down-only case does not scan
+    /// Up slots. Structural contradictions are returned on the outer `Err`,
+    /// while nominal Up arithmetic loss is returned inside
+    /// `DispatchSendAttribution::timing` together with the checked source
+    /// identity.
+    pub fn capture_send_attribution(
+        &self,
+        intent: DispatchSendIntent,
+        epoch_qpc: QpcTicks,
+    ) -> Result<DispatchSendAttribution, String> {
+        let aggregate = self.scan_checked_up_slots(intent.up_mask, Some(epoch_qpc), |_| {})?;
+        self.validate_send_intent(intent, epoch_qpc, aggregate.up_floor_qpc)?;
+        let timing = match aggregate.nominal_error {
+            Some(error) => Err(error),
+            None => Ok(Self::project_checked_send_diagnostics(intent, aggregate)),
+        };
+        Ok(DispatchSendAttribution {
+            timing,
+            up_source_action_index: aggregate.first_source_action_index,
+        })
+    }
+
+    /// Capture checked structural attribution and per-slot detail first, then
+    /// project optional nominal QPC evidence from the same Up-slot traversal.
+    /// Production uses `capture_send_attribution` after transport; the strict
+    /// observer calls this before transport because it needs per-slot detail.
     pub fn capture_send_diagnostics(
         &self,
         intent: DispatchSendIntent,
         epoch_qpc: QpcTicks,
     ) -> Result<DispatchSendDiagnosticCapture, DispatchSendDiagnosticsError> {
-        let up_slot_timings = self
-            .up_slot_timings(intent.up_mask)
+        let mut up_slot_timings = SmallVec::new();
+        let aggregate = self
+            .scan_checked_up_slots(intent.up_mask, Some(epoch_qpc), |timing| {
+                up_slot_timings.push(timing);
+            })
             .map_err(DispatchSendDiagnosticsError::Structural)?;
-        self.validate_send_intent(intent, epoch_qpc, &up_slot_timings)
+        self.validate_send_intent(intent, epoch_qpc, aggregate.up_floor_qpc)
             .map_err(DispatchSendDiagnosticsError::Structural)?;
-        let (timing_window, up_summary) =
-            Self::project_send_timing(intent, epoch_qpc, &up_slot_timings)
-                .map_err(DispatchSendDiagnosticsError::NominalTiming)?;
+        if let Some(error) = aggregate.nominal_error {
+            return Err(DispatchSendDiagnosticsError::NominalTiming(error));
+        }
         Ok(DispatchSendDiagnosticCapture {
-            send: DispatchSendDiagnostics {
-                timing_window,
-                up_summary,
-            },
+            send: Self::project_checked_send_diagnostics(intent, aggregate),
             up_slot_timings,
         })
     }

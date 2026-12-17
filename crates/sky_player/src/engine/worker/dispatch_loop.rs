@@ -1281,41 +1281,31 @@ pub(crate) fn dispatch_candidate(
     }
 
     // Production carries only the execution intent into the sender. Optional
-    // timing attribution is projected here, while the executor still owns the
-    // selected Up slots and before completion commit can clear them.
+    // timing attribution is projected here from one compact checked traversal,
+    // while the executor still owns the selected Up slots and before
+    // completion commit can clear them. The strict observer already captured
+    // per-slot detail before transport.
     let mut diagnostic_structure_error = None;
-    let mut timing_unavailable_source_action_index = None;
+    let mut checked_up_source_action_index = None;
     let send_diagnostics = if let Some(diagnostics) = candidate.diagnostics {
         Some(diagnostics)
     } else {
         match resources
             .scheduler
-            .capture_send_diagnostics(candidate.intent, resources.playback.epoch)
+            .capture_send_attribution(candidate.intent, resources.playback.epoch)
         {
-            Ok(capture) => Some(capture.send),
-            Err(sky_dispatch_core::executor::DispatchSendDiagnosticsError::NominalTiming(_)) => {
-                // Preserve checked source identity when only nominal QPC
-                // attribution is unrepresentable. This lookup runs only on
-                // that exceptional path, never after a successful projection.
-                match resources
-                    .scheduler
-                    .first_up_source_action_index(physical_packet.up_mask)
-                {
-                    Ok(source_action_index) => {
-                        timing_unavailable_source_action_index = source_action_index;
-                    }
-                    Err(error) => diagnostic_structure_error = Some(error),
-                }
-                None
+            Ok(attribution) => {
+                checked_up_source_action_index = attribution.up_source_action_index;
+                attribution.timing.ok()
             }
-            Err(sky_dispatch_core::executor::DispatchSendDiagnosticsError::Structural(error)) => {
+            Err(error) => {
                 diagnostic_structure_error = Some(error);
                 None
             }
         }
     };
     let source_action_index = selected_source_action_index(candidate.intent, send_diagnostics)
-        .or(timing_unavailable_source_action_index);
+        .or(checked_up_source_action_index);
     let complete_transport_evidence = send_result.has_complete_evidence_for(physical_packet);
     let valid_sender_timing_evidence = send_result.has_valid_sender_timing_evidence();
     let healthy_completion_evidence = complete_transport_evidence
