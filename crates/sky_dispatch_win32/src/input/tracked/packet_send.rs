@@ -616,12 +616,12 @@ impl TrackedKeyState {
             outcome.evidence.confirmed_mask = 0;
         }
         let confirmed_mask = outcome.evidence.confirmed_mask;
-        let complete_transport_without_timing = outcome.has_complete_raw_transport_for(packet)
-            && !outcome.has_valid_sender_timing_evidence();
         match outcome.status {
             SendTransactionStatus::Complete => {
                 let union = packet.up_mask | packet.down_mask;
-                if complete_transport_without_timing {
+                // Complete already passed the stricter packet proof above.
+                // Only sender timing remains to be checked on this path.
+                if !outcome.has_valid_sender_timing_evidence() {
                     // Raw count and timing are separate evidence dimensions.
                     // A full packet with unusable QPC is terminal to music but
                     // remains journaled for cleanup: prior Ups need a probe,

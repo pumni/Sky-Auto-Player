@@ -83,6 +83,8 @@ against the staged HWND and retained owner identity. A packet with Down also
 requires an unpressed modifier set and a valid supervisor lease. The check
 uses a fresh foreground HWND/PID query and process-liveness proof. Cached focus
 state and callback notifications cannot grant admission.
+`SendInput` inserts into the Windows input stream. The preceding check and
+insertion are separate calls, so a foreground change can occur between them.
 
 When supervisor lease age checking is enabled, the current sender applies its
 lease proof to Up-only packets as well as Down-bearing packets. An expired or
@@ -148,6 +150,8 @@ traversal before transport and rejects unavailable or structurally invalid
 attribution there. A structural contradiction is terminal: before transport
 the observer path rejects it, and after transport Production records the
 attempt first and enters existing anomaly reconciliation and cleanup. A
+healthy completion commits scheduler state and closes the in-flight transport
+journal before updating packet timing and lateness metrics. A
 healthy chord uses one prepared packet and is never split across packets.
 When disjoint Up and Down obligations are due together, they may share a
 packet with every Up ordered before every Down. Authored Down order is

@@ -237,6 +237,9 @@ impl HybridWaiter {
                 }
             };
             if remaining_ticks <= spin_threshold_ticks.as_u64() {
+                let spin_window_start = target_ticks
+                    .as_u64()
+                    .saturating_sub(spin_threshold_ticks.as_u64());
                 let mut spin_iterations = 0_u32;
                 loop {
                     let now_ticks = match qpc_clock.now() {
@@ -268,14 +271,7 @@ impl HybridWaiter {
                         }
                         spin_iterations = spin_iterations.wrapping_add(1);
                     }
-                    let remaining_ticks =
-                        match target_ticks.as_u64().checked_sub(now_ticks.as_u64()) {
-                            Some(remaining) => remaining,
-                            None => {
-                                return WaitResult::failed(WaitFailure::Clock);
-                            }
-                        };
-                    if remaining_ticks > spin_threshold_ticks.as_u64() {
+                    if now_ticks.as_u64() < spin_window_start {
                         break;
                     }
                     spin_started_ticks.get_or_insert(now_ticks);

@@ -1257,9 +1257,6 @@ pub(crate) fn dispatch_candidate(
         }
     }
 
-    let previous_sendinput_completion_qpc = runtime.last_physical_send_completion_qpc;
-    let previous_sender_completion_known = runtime.last_physical_send_completion_qpc.is_some();
-
     let physical_packet = candidate.packet();
     if resources.backend.session_release_owner_proof().is_none() {
         runtime.terminal_error = Some(
@@ -1274,6 +1271,8 @@ pub(crate) fn dispatch_candidate(
             expected_target.hwnd,
             expected_target.generation,
         );
+    let previous_sendinput_completion_qpc = runtime.last_physical_send_completion_qpc;
+    let previous_sender_completion_known = previous_sendinput_completion_qpc.is_some();
     if physical_packet.down_mask != 0 && send_result.evidence.attempts != 0 {
         // Record the physical attempt before optional attribution can fail.
         // The sender owns the syscall evidence; later diagnostics cannot undo it.
@@ -1338,36 +1337,32 @@ pub(crate) fn dispatch_candidate(
         });
     }
 
-    local_metrics.observe_precision_packet_result(
-        crate::engine::telemetry::metrics::PrecisionPacketTimingObservation {
-            sendinput_attempts: send_result.evidence.attempts,
-            healthy_completion: healthy_completion_evidence,
-            authored_target_qpc: send_diagnostics
-                .map(|diagnostics| diagnostics.timing_window.authored_target_qpc.as_u64()),
-            packet_not_before_qpc: candidate.intent.packet_not_before_qpc().as_u64(),
-            pre_call_qpc: send_result
-                .evidence
-                .started_ticks
-                .map(|ticks| ticks.as_u64()),
-            sendinput_completion_qpc: send_result
-                .evidence
-                .completed_ticks
-                .map(|ticks| ticks.as_u64()),
-            previous_sendinput_completion_qpc: previous_sendinput_completion_qpc
-                .map(|ticks| ticks.as_u64()),
-            previous_sender_completion_known,
-            transport_anomaly: !healthy_completion_evidence
-                || send_result.evidence.first_win32_error.is_some()
-                || send_result.evidence.last_win32_error.is_some()
-                || send_result.evidence.skipped_mask != 0
-                || send_result.evidence.attempts != 1
-                || send_result.evidence.started_ticks.is_none()
-                || send_result.evidence.completed_ticks.is_none()
-                || send_result.evidence.timing_error.is_some(),
-        },
-    );
+    let record_packet_metrics = |metrics: &mut super::WorkerMetricsLocal| {
+        metrics.observe_precision_packet_result(
+            crate::engine::telemetry::metrics::PrecisionPacketTimingObservation {
+                sendinput_attempts: send_result.evidence.attempts,
+                healthy_completion: healthy_completion_evidence,
+                authored_target_qpc: send_diagnostics
+                    .map(|diagnostics| diagnostics.timing_window.authored_target_qpc.as_u64()),
+                packet_not_before_qpc: candidate.intent.packet_not_before_qpc().as_u64(),
+                pre_call_qpc: send_result
+                    .evidence
+                    .started_ticks
+                    .map(|ticks| ticks.as_u64()),
+                sendinput_completion_qpc: send_result
+                    .evidence
+                    .completed_ticks
+                    .map(|ticks| ticks.as_u64()),
+                previous_sendinput_completion_qpc: previous_sendinput_completion_qpc
+                    .map(|ticks| ticks.as_u64()),
+                previous_sender_completion_known,
+                transport_anomaly: !healthy_completion_evidence,
+            },
+        );
+    };
 
     if send_result.evidence.attempts == 0 {
+        record_packet_metrics(local_metrics);
         if system_power.system_suspend_terminal() {
             runtime.terminal_trigger = Some(super::control::TerminalTrigger::SystemSuspend);
             return DispatchAttemptOutcome::Exit;
@@ -1385,6 +1380,7 @@ pub(crate) fn dispatch_candidate(
     }
 
     if !healthy_completion_evidence {
+        record_packet_metrics(local_metrics);
         runtime
             .terminal_trigger
             .get_or_insert(super::control::TerminalTrigger::SenderAnomaly);
@@ -1528,6 +1524,7 @@ pub(crate) fn dispatch_candidate(
     }
 
     let Some(completion_qpc) = send_result.evidence.completed_ticks else {
+        record_packet_metrics(local_metrics);
         runtime.terminal_error = Some(format!(
             "healthy SendInput evidence lost its completion QPC: {}",
             sender_failure_record(&candidate, &send_result, source_action_index),
@@ -1541,6 +1538,25 @@ pub(crate) fn dispatch_candidate(
     {
         hook.visit_startup_checkpoint(super::super::config::StartupCheckpoint::FirstDownCommitted);
     }
+    runtime.last_physical_send_completion_qpc = Some(completion_qpc);
+
+    let confirmed_up_mask = send_result.evidence.confirmed_mask & physical_packet.up_mask;
+    let confirmed_down_mask = send_result.evidence.confirmed_mask & physical_packet.down_mask;
+
+    // Close the scheduler/journal transaction before updating optional metrics.
+    // Keep the transport attempt in the metrics even if a commit fails.
+    let commit_result = match resources.scheduler.on_send_completed_at(
+        confirmed_up_mask,
+        confirmed_down_mask,
+        completion_qpc,
+    ) {
+        Ok(()) => resources
+            .backend
+            .commit_physical_packet(physical_packet.up_mask | physical_packet.down_mask)
+            .map_err(|error| format!("transport journal commit failed: {error}")),
+        Err(error) => Err(format!("scheduler completion commit failed: {error}")),
+    };
+    record_packet_metrics(local_metrics);
     let source_target =
         source_action_target(&candidate, send_diagnostics, resources.playback.epoch);
     if let (Some(started_qpc), Some((_, source_action_target_qpc))) =
@@ -1553,24 +1569,8 @@ pub(crate) fn dispatch_candidate(
             local_metrics,
         );
     }
-    runtime.last_physical_send_completion_qpc = Some(completion_qpc);
-
-    let confirmed_up_mask = send_result.evidence.confirmed_mask & physical_packet.up_mask;
-    let confirmed_down_mask = send_result.evidence.confirmed_mask & physical_packet.down_mask;
-
-    if let Err(error) = resources.scheduler.on_send_completed_at(
-        confirmed_up_mask,
-        confirmed_down_mask,
-        completion_qpc,
-    ) {
-        runtime.terminal_error = Some(format!("scheduler completion commit failed: {error}"));
-        return DispatchAttemptOutcome::Exit;
-    }
-    if let Err(error) = resources
-        .backend
-        .commit_physical_packet(physical_packet.up_mask | physical_packet.down_mask)
-    {
-        runtime.terminal_error = Some(format!("transport journal commit failed: {error}"));
+    if let Err(error) = commit_result {
+        runtime.terminal_error = Some(error);
         return DispatchAttemptOutcome::Exit;
     }
 
