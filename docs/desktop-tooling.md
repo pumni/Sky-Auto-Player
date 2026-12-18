@@ -150,7 +150,7 @@ are explicit in `apps/desktop/biome.json`; Rust/Tauri implementation files under
 | Existing behavior | Current gate | Coverage decision |
 | --- | --- | --- |
 | Desktop formatting | `biome format` / `biome format --write` | Preserve the 100-column, quote, semicolon, comma, indentation, and line-ending policy. Desktop Prettier config files are retired; ignored/generated paths live in `apps/desktop/biome.json`. |
-| General lint | Biome recommended rules and ESLint's recommended preset | Keep the ESLint preset on JS and TS while retiring rules with demonstrated equivalent coverage. TypeScript owns semantic scope and unused-symbol checks for TS and TSX. |
+| General lint | Biome `recommended` plus explicit Biome rules and a scoped ESLint core list | Biome owns general JS/TS/React lint and keeps migrated blocking diagnostics at `error`. ESLint checks `no-empty`, `no-empty-static-block`, `no-invalid-regexp`, `no-unexpected-multiline`, `no-unused-labels`, and `no-useless-assignment` across JS/TS/TSX. It also checks `no-delete-var`, `no-octal`, `no-undef`, and `no-unused-vars` in JS/MJS/CJS. `@eslint/js` is retired. |
 | `eslint-plugin-react-hooks` recommended rules | Blocking ESLint (`reactHooks.configs.flat.recommended`) | ESLint is the sole owner of React Hooks and React Compiler rules (`useHookAtTopLevel` is disabled in Biome). |
 | Tauri import boundary | Biome `noRestrictedImports` | Biome rejects `@tauri-apps/**` imports under `src/` except `src/bridge/**` and `src/platform/**`. Generated bridge output remains ignored. |
 

@@ -41,17 +41,37 @@
   "linter": {
     "rules": {
       "a11y": "off",
+      "complexity": {
+        "noAdjacentSpacesInRegex": "error",
+        "noExtraBooleanCast": "error",
+        "noUselessCatch": "error",
+        "noUselessEscapeInRegex": "error"
+      },
       "correctness": {
         "noComponentHookFactories": "off",
+        "noUnusedPrivateClassMembers": "error",
         "useExhaustiveDependencies": "off",
         "useHookAtTopLevel": "off",
         "usePlaywrightValidDescribeCallback": "off"
       },
       "suspicious": {
+        "noCatchAssign": "error",
+        "noControlCharactersInRegex": "error",
+        "noIrregularWhitespace": "error",
+        "noPrototypeBuiltins": "error",
+        "noUnassignedVariables": "error",
+        "noUselessEscapeInString": "error",
+        "noUselessRegexBackrefs": "error",
         "useIterableCallbackReturn": "off"
       },
       "style": {
-        "noNonNullAssertion": "off"
+        "noNonNullAssertion": "off",
+        "useErrorCause": {
+          "level": "error",
+          "options": {
+            "requireCatchParameter": false
+          }
+        }
       }
     },
     "domains": {

@@ -47,7 +47,6 @@
     "@babel/preset-react": "8.1.5",
     "@babel/preset-typescript": "8.1.8",
     "@biomejs/biome": "2.6.11",
-    "@eslint/js": "10.0.1",
     "@playwright/test": "1.66.1",
     "@rolldown/plugin-babel": "0.3.2",
     "@tailwindcss/vite": "4.3.5",
