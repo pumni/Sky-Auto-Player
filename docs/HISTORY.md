@@ -1,5 +1,21 @@
 # Historical source snapshots
 
+## Dispatch deadline preparation
+
+The [dispatch deadline preparation work order](https://github.com/pumni/Sky-Auto-Player/blob/369942284e1f1fd9a9d674d4feaf174bfdda96c4/docs/dispatch-deadline-preparation-plan.md)
+records the required wake-evidence baseline A, candidate B's one-shot
+spin-window payload staging and the no-send A/B results. Normal dispatch uses
+the staged payload path described in the [playback engine contract](playback-engine.md).
+A final-source mock rerun at `84c4bd09` and `36994228` kept equal requested and
+sent key counts with zero drops or anomalies; B had lower paired P99 wake-to-mock
+in 49 of 64 pairs.
+
+The owner kept candidate B and waived ReceiveOnly qualification for this branch.
+ReceiveOnly, physical SendInput, gameplay and release qualification remain
+**NOT RUN**; mock, lifecycle and assembly evidence do not establish native
+timing or gameplay improvement or merge/release readiness. G3 remains **OPEN**
+under [Playback verification](playback-verification.md).
+
 ## Compact dispatch attribution and process QoS trial
 
 The [compact diagnostics work order](https://github.com/pumni/Sky-Auto-Player/blob/55569b7f3b81069af395faa2aa4661b59d0db3e4/docs/dispatch-compact-diagnostics-plan.md)
