@@ -229,3 +229,32 @@ tương ứng, đồng thời giữ bước 1 và các regression test độc l�
 Leader đối chiếu [hợp đồng playback](playback-engine.md) với đường chạy đã chọn
 trước khi đóng work order theo [quy tắc docs](AGENTS.md). Việc review, qualification native và
 merge readiness có tiêu chí riêng trong [hợp đồng CI](ci-validation-topology.md).
+
+## Kết quả no-send ngày 2026-12-18
+
+Baseline `84c4bd09`, logic production của ứng viên `044924a`. Hai bản dùng Rust
+`1.100.1`, profile `dist`, Windows 11 Pro build 26300, Ryzen 5 5600, power plan
+Balanced và QPC 10 MHz. Cùng cấu hình high-resolution timer, cửa sổ spin 1 ms,
+observer bật và emitter mock lấy QPC thật. Mỗi workload và mức tải có tám cặp
+đảo thứ tự AB/BA, mỗi phiên có 32 hợp âm. Tải dùng tám luồng CPU. Tổng cộng 128
+phiên và 8.191 gói. P99 tính theo nearest rank, đơn vị µs.
+
+| Workload | Wake đến mock khi rảnh A → B | Wake đến mock có tải A → B | Floor đến mock có tải A → B |
+| --- | ---: | ---: | ---: |
+| Sparse | 21,0 → 13,0 | 23,2 → 15,1 | 23,4 → 15,1 |
+| Dense | 22,7 → 14,0 | 23,0 → 15,0 | 23,0 → 15,5 |
+| Hợp âm xen kẽ 7/8 phím | 20,9 → 13,8 | 24,6 → 16,0 | 24,9 → 19,7 |
+| Lặp cùng phím tại `I = H` | 24,4 → 14,8 | 25,1 → 18,0 | 314,0 → 299,9 |
+
+B có P99 wake-to-mock thấp hơn trong 63/64 cặp. Các packet đã đến hạn khi
+worker chọn việc có thể thiếu wake. Chúng được tính trong phép đo từ floor
+khi có sample, còn phân phối wake-to-mock chỉ dùng sample thực. Median lần
+lặp có tải từ floor đến mock tăng từ 7,4 lên 14,9 µs.
+
+Đợt phụ 32 phiên và 2.002 gói giảm khoảng onset 7/8 phím từ 17.195 xuống
+17.169 µs để tạo thêm gói Mixed 15 phím. A có 36 gói Mixed, B có 10. Cả hai
+đợt đều hoàn tất với đúng số cạnh Down/Up theo lịch, không có transport
+anomaly hoặc drop quan sát. Phân bố Mixed khác nhau nên phép đo chưa đủ cho
+kết luận P99 riêng của Mixed. Giữ B làm ứng viên trên nhánh. ReceiveOnly,
+gameplay và phát hành vẫn chờ qualification phù hợp. Trace, thống kê và
+driver no-send nằm trong `target/dispatch-deadline-review`, ngoài git.

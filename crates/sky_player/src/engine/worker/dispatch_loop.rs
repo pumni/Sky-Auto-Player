@@ -1111,7 +1111,7 @@ fn build_prepared_packet(
 /// window. Only a scheduler `Send` whose packet builds successfully is kept.
 /// Arithmetic or packet-build errors leave the local slot empty and never
 /// record terminal state, cursor, metrics or retry.
-fn stage_dispatch_payload_at_deadline(
+pub(crate) fn stage_dispatch_payload_at_deadline(
     deadline_qpc: sky_dispatch_win32::clock::QpcTicks,
     scheduler: &sky_dispatch_core::executor::DispatchExecutor,
     epoch: sky_dispatch_win32::clock::QpcTicks,
