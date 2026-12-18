@@ -69,6 +69,65 @@ fn redacted_args_for_log<T: AsRef<str>>(args: &[T]) -> String {
     rendered.join(" ")
 }
 
+#[cfg(any(test, windows, unix))]
+fn diagnostic_secrets(explicit_env: &[(String, String)], args: &[String]) -> Vec<String> {
+    let mut secrets = env::vars_os()
+        .filter_map(|(name, value)| {
+            let name = name.to_str()?;
+            is_sensitive_name(name)
+                .then(|| value.into_string().ok())
+                .flatten()
+        })
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>();
+    secrets.extend(
+        explicit_env
+            .iter()
+            .filter(|(name, _)| is_sensitive_name(name))
+            .map(|(_, value)| value)
+            .filter(|value| !value.is_empty())
+            .cloned(),
+    );
+
+    let tauri_signer = args
+        .windows(2)
+        .any(|pair| pair[0] == "signer" && matches!(pair[1].as_str(), "generate" | "sign"));
+    let mut redact_next = false;
+    for argument in args {
+        if redact_next {
+            if !argument.is_empty() {
+                secrets.push(argument.clone());
+            }
+            redact_next = false;
+        } else if argument == "--password" || (tauri_signer && argument == "-p") {
+            redact_next = true;
+        } else if let Some(value) = argument.strip_prefix("--password=")
+            && !value.is_empty()
+        {
+            secrets.push(value.to_owned());
+        }
+    }
+
+    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    secrets.dedup();
+    secrets
+}
+
+#[cfg(any(test, windows, unix))]
+fn is_sensitive_name(name: &str) -> bool {
+    let uppercase = name.to_ascii_uppercase();
+    ["TOKEN", "SECRET", "PASSWORD", "PRIVATE_KEY"]
+        .iter()
+        .any(|marker| uppercase.contains(marker))
+}
+
+#[cfg(any(test, windows, unix))]
+fn redact_diagnostics(diagnostics: &str, secrets: &[String]) -> String {
+    secrets.iter().fold(diagnostics.to_owned(), |text, secret| {
+        text.replace(secret, "[REDACTED]")
+    })
+}
+
 fn runtime_environment_from(
     inherited: impl IntoIterator<Item = (OsString, OsString)>,
     explicit: &[(String, String)],
@@ -888,10 +947,11 @@ fn capture_windows_timeout(
                     .ok()
                     .flatten()
                     .unwrap_or_default();
+            let secrets = diagnostic_secrets(env, args);
             return Err(format!(
                 "{error}\nstdout: {}\nstderr: {}",
-                String::from_utf8_lossy(&stdout),
-                String::from_utf8_lossy(&stderr)
+                redact_diagnostics(&String::from_utf8_lossy(&stdout), &secrets),
+                redact_diagnostics(&String::from_utf8_lossy(&stderr), &secrets)
             )
             .into());
         }
@@ -1111,52 +1171,84 @@ fn capture_windows_timeout_to_file(
         .write(true)
         .create_new(true)
         .open(stdout_path)?;
-    let mut child = spawn_owned(
-        program,
-        args,
-        cwd,
-        environment,
-        Stdio::from(stdout_file),
-        Stdio::piped(),
-    )?;
-    let mut stderr_reader = Some(spawn_bounded_reader(
-        child
-            .child
-            .stderr
-            .take()
-            .ok_or("timed child has no stderr pipe")?,
-    ));
-    let status = match child.wait_timeout(timeout) {
-        Ok(status) => status,
-        Err(error) => {
-            let _ = child.terminate();
-            let stderr =
-                collect_bounded_reader(&mut stderr_reader, PROCESS_TEARDOWN_TIMEOUT, "stderr")
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
-            return Err(format!("{error}\nstderr: {}", String::from_utf8_lossy(&stderr)).into());
+    let explicit_env = environment.values;
+    let result = (|| {
+        let mut child = spawn_owned(
+            program,
+            args,
+            cwd,
+            environment,
+            Stdio::from(stdout_file),
+            Stdio::piped(),
+        )?;
+        let mut stderr_reader = Some(spawn_bounded_reader(
+            child
+                .child
+                .stderr
+                .take()
+                .ok_or("timed child has no stderr pipe")?,
+        ));
+        let status = match child.wait_timeout(timeout) {
+            Ok(status) => status,
+            Err(error) => {
+                let _ = child.terminate();
+                let stderr =
+                    collect_bounded_reader(&mut stderr_reader, PROCESS_TEARDOWN_TIMEOUT, "stderr")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                let secrets = diagnostic_secrets(explicit_env, args);
+                return Err(format!(
+                    "{error}\nstderr: {}",
+                    redact_diagnostics(&String::from_utf8_lossy(&stderr), &secrets)
+                )
+                .into());
+            }
+        };
+        let stderr = collect_bounded_reader(&mut stderr_reader, READER_DRAIN_TIMEOUT, "stderr")?;
+        let Some(stderr) = stderr else {
+            let teardown = child.terminate();
+            let _ = collect_bounded_reader(&mut stderr_reader, PROCESS_TEARDOWN_TIMEOUT, "stderr");
+            return Err(format!(
+                "process {} exited while a descendant kept stderr open{}",
+                program.to_string_lossy(),
+                teardown
+                    .err()
+                    .map(|error| format!("; process-tree teardown failed: {error}"))
+                    .unwrap_or_default()
+            )
+            .into());
+        };
+        Ok(Output {
+            status,
+            stdout: Vec::new(),
+            stderr,
+        })
+    })();
+
+    match result {
+        Ok(output) if output.status.success() => Ok(output),
+        Ok(output) => {
+            remove_partial_file(stdout_path)?;
+            Ok(output)
         }
-    };
-    let stderr = collect_bounded_reader(&mut stderr_reader, READER_DRAIN_TIMEOUT, "stderr")?;
-    let Some(stderr) = stderr else {
-        let teardown = child.terminate();
-        let _ = collect_bounded_reader(&mut stderr_reader, PROCESS_TEARDOWN_TIMEOUT, "stderr");
-        return Err(format!(
-            "process {} exited while a descendant kept stderr open{}",
-            program.to_string_lossy(),
-            teardown
-                .err()
-                .map(|error| format!("; process-tree teardown failed: {error}"))
-                .unwrap_or_default()
-        )
-        .into());
-    };
-    Ok(Output {
-        status,
-        stdout: Vec::new(),
-        stderr,
-    })
+        Err(error) => match remove_partial_file(stdout_path) {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(format!(
+                "{error}; failed to remove partial child output: {cleanup_error}"
+            )
+            .into()),
+        },
+    }
+}
+
+#[cfg(windows)]
+fn remove_partial_file(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(all(not(windows), not(unix)))]
@@ -1196,12 +1288,9 @@ pub(crate) fn run_owned_timeout_filtered(
     let output = capture_owned_timeout_filtered(program, args, cwd, env, remove_env, timeout)?;
     let mut stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    for (name, secret) in env {
-        if name.contains("PRIVATE_KEY") && !secret.is_empty() {
-            stdout = stdout.replace(secret, "[REDACTED]");
-            stderr = stderr.replace(secret, "[REDACTED]");
-        }
-    }
+    let secrets = diagnostic_secrets(env, args);
+    stdout = redact_diagnostics(&stdout, &secrets);
+    stderr = redact_diagnostics(&stderr, &secrets);
     if !stdout.is_empty() {
         print!("{stdout}");
     }
@@ -1257,6 +1346,28 @@ mod tests {
             redacted_args_for_log(&cargo_package_args),
             "cargo -p sky_xtask"
         );
+    }
+
+    #[test]
+    fn process_diagnostics_redact_sensitive_environment_and_signer_arguments() {
+        let env = [(
+            "TAURI_SIGNING_PRIVATE_KEY_PASSWORD".to_owned(),
+            "synthetic-env-passphrase".to_owned(),
+        )];
+        let args = [
+            "tauri.js".to_owned(),
+            "signer".to_owned(),
+            "generate".to_owned(),
+            "--password".to_owned(),
+            "synthetic-argument-passphrase".to_owned(),
+            "--password=synthetic-inline-passphrase".to_owned(),
+        ];
+        let secrets = diagnostic_secrets(&env, &args);
+        let output = redact_diagnostics(
+            "env=synthetic-env-passphrase args=synthetic-argument-passphrase inline=synthetic-inline-passphrase",
+            &secrets,
+        );
+        assert_eq!(output, "env=[REDACTED] args=[REDACTED] inline=[REDACTED]");
     }
 
     struct StreamTestRoot(PathBuf);
@@ -1740,6 +1851,17 @@ mod tests {
                 std::io::stderr().flush().unwrap();
                 std::process::exit(23);
             }
+            "emit-sensitive-and-wait" => {
+                use std::io::Write as _;
+
+                let secret = env::var("SKY_XTASK_TEST_PASSWORD")
+                    .expect("synthetic password must be present for redaction test");
+                writeln!(std::io::stdout(), "TR6-TIMEOUT-OUT {secret}").unwrap();
+                std::io::stdout().flush().unwrap();
+                writeln!(std::io::stderr(), "TR6-TIMEOUT-ERR {secret}").unwrap();
+                std::io::stderr().flush().unwrap();
+                std::thread::sleep(Duration::from_secs(30));
+            }
             "spawn-descendant-and-wait-root" => {
                 let started = PathBuf::from(
                     env::var_os("SKY_XTASK_STREAM_DESCENDANT_STARTED")
@@ -1796,6 +1918,50 @@ mod tests {
             }
             other => panic!("unknown streaming fixture mode {other}"),
         }
+    }
+
+    #[test]
+    fn timeout_errors_redact_sensitive_output_and_remove_partial_files() {
+        let root = stream_test_root("timeout-secret-redaction");
+        let (program, args) = streaming_fixture_args();
+        let secret = "synthetic-timeout-passphrase";
+        let env = [
+            (
+                "SKY_XTASK_DEVELOPMENT_STREAM_FIXTURE".to_owned(),
+                "emit-sensitive-and-wait".to_owned(),
+            ),
+            ("SKY_XTASK_TEST_PASSWORD".to_owned(), secret.to_owned()),
+        ];
+        let timeout = Duration::from_secs(3);
+        let error =
+            capture_owned_timeout_filtered(program.as_os_str(), &args, &root.0, &env, &[], timeout)
+                .expect_err("synthetic secret-printing child must time out");
+        let error = error.to_string();
+        assert!(error.contains("TR6-TIMEOUT-OUT [REDACTED]"), "{error}");
+        assert!(error.contains("TR6-TIMEOUT-ERR [REDACTED]"), "{error}");
+        assert!(!error.contains(secret), "timeout error disclosed a secret");
+
+        let stdout_path = root.0.join("partial-secret-output.txt");
+        let error = capture_owned_timeout_to_file_filtered(
+            program.as_os_str(),
+            &args,
+            &root.0,
+            &env,
+            &[],
+            &stdout_path,
+            timeout,
+        )
+        .expect_err("file-capture child must time out");
+        let error = error.to_string();
+        assert!(error.contains("TR6-TIMEOUT-ERR [REDACTED]"), "{error}");
+        assert!(
+            !error.contains(secret),
+            "file-capture timeout disclosed a secret"
+        );
+        assert!(
+            !stdout_path.exists(),
+            "timeout left partial secret output behind"
+        );
     }
 
     #[test]
