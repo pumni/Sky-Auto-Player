@@ -6,11 +6,10 @@ and the owners of native qualification. The current behavior contract is
 [SECURITY.md](../SECURITY.md). Browser tests and archived PlanOnly projections
 are not native timing or gameplay evidence.
 
-Production dispatch executes pure **Control A** for all Down, Up, and mixed
-actions over the onset-only chord plan with completion-anchored releases
-(`release_not_before = completion_qpc + H_ticks`), `ProcessQosPolicy` pinned to
-**Default**, and a frozen pre-spin window. Experimental B/C process QoS and
-runtime adaptive spin are not deployed. Physical SendInput tests require
+Production dispatch uses the same policy for Down, Up, and mixed packets over
+the onset-only chord plan, with completion-anchored releases
+(`release_not_before = completion_qpc + H_ticks`), default Windows process QoS,
+and a fixed pre-spin window. Physical SendInput tests require
 interactive foreground authorization and the owner's explicit authorization
 for the machine, receiver, and scope. In unattended CI and automated runs,
 physical SendInput remains **NOT RUN**.

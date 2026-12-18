@@ -65,10 +65,9 @@ A physical session binds one immutable target HWND, owner PID, retained process
 object, and process incarnation. The worker is the session's only physical
 writer. Recovery may take the journal only after that worker has joined.
 
-Pure **Control A** dispatch is the authoritative path for all Down, Up, and
-mixed packets. `ProcessQosPolicy` is pinned to **Default**; experimental B/C
-process QoS bit toggling, startup wake-error calibration, and adaptive pre-spin
-adjustments are not enabled in production. The production hybrid-waiter
+The same dispatch policy applies to Down, Up, and mixed packets. Playback uses
+Windows' default process QoS and a best-effort per-thread EcoQoS opt-out for
+the dispatch worker. The production hybrid-waiter
 pre-spin threshold is fixed at `1000 us` (`DEFAULT_SPIN_THRESHOLD_US`,
 `spin_threshold_source = "production_fixed_1000us"`), materialized once at
 worker admission to checked QPC ticks with no startup timer probe. The

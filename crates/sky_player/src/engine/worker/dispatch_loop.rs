@@ -2362,10 +2362,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                     intent
                 }
                 sky_dispatch_core::executor::DispatchDecision::Wait { deadline_qpc } => {
-                    let _ = pending_modifier_up_deadline_wake.take();
-                    if deadline_qpc <= now_ticks {
-                        continue;
-                    }
+                    pending_modifier_up_deadline_wake = None;
                     let control_signals = FinalControlSignals {
                         quit_requested,
                         skip_requested,
@@ -2478,25 +2475,14 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                                     None,
                                     &mut core.metrics,
                                 );
-                            if let Some(wait_result) = wait_result {
-                                core.runtime.last_dispatch_deadline_wake_qpc = wait_result.wake_qpc;
-                                core.runtime.last_dispatch_deadline_target_qpc = Some(target_qpc);
-                            } else {
-                                core.runtime.last_dispatch_deadline_wake_qpc = Some(dispatch_qpc);
-                                core.runtime.last_dispatch_deadline_target_qpc = Some(target_qpc);
-                            }
+                            core.runtime.last_dispatch_deadline_wake_qpc = Some(dispatch_qpc);
+                            core.runtime.last_dispatch_deadline_target_qpc = Some(target_qpc);
                             match evaluate_scheduler_action(
                                 &resources.scheduler,
                                 dispatch_qpc,
                                 resources.playback.epoch,
                             ) {
                                 Ok(sky_dispatch_core::executor::DispatchDecision::Send(intent)) => {
-                                    attribute_modifier_up_deadline_wake(
-                                        pending_modifier_up_deadline_wake.take(),
-                                        intent.up_mask(),
-                                        intent.up_not_before_qpc(),
-                                        &mut core.runtime,
-                                    );
                                     intent
                                 }
                                 Ok(sky_dispatch_core::executor::DispatchDecision::Wait {

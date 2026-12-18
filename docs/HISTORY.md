@@ -1,5 +1,19 @@
 # Historical source snapshots
 
+## Compact dispatch attribution and process QoS trial
+
+The [compact diagnostics work order](https://github.com/pumni/Sky-Auto-Player/blob/55569b7f3b81069af395faa2aa4661b59d0db3e4/docs/dispatch-compact-diagnostics-plan.md)
+records the migration to a single checked Up-slot traversal. The production
+sender consumes its aggregate, and the strict observer also reads per-slot
+evidence through that traversal. The [playback engine contract](playback-engine.md)
+describes the live behavior.
+
+The [retired process QoS trial](https://github.com/pumni/Sky-Auto-Player/blob/c279bf6526b950df151fbfe8c09f3b1591fef238/crates/sky_dispatch_win32/src/power.rs)
+had no playback or acceptance caller. Its mock adapter, state-restoration
+probes and mock tests exercised only the retired process-level overrides.
+The live per-thread guard retains its lifecycle smoke test and remains part
+of worker scheduling-resource teardown.
+
 ## PR #718 Rust-first tooling WP4 archive
 
 The pre-WP4 checkout at immutable source

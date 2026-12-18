@@ -57,7 +57,7 @@ feature production, config switch, hàng đợi, thread, dependency hay quyền 
 1. Kiểm tra và ghi nhận phần thay đổi có sẵn từ lượt trước bằng một commit local
    riêng, chỉ stage nội dung thuộc nhánh này. Kiểm tra lại thứ tự physical attempt
    → attribution bắt buộc → scheduler commit → journal commit → metrics. Tham
-   chiếu [kế hoạch attribution](dispatch-compact-diagnostics-plan.md) khi phân
+   chiếu [kế hoạch attribution đã lưu](HISTORY.md#compact-dispatch-attribution-and-process-qos-trial) khi phân
    biệt dữ liệu còn dùng với cơ chế đã thay thế.
 2. Trong `worker/wait.rs`, `WaitDeadline.physical_target_qpc` là bắt buộc ở tất cả
    caller hiện hành. Đổi nó thành `QpcTicks`, migrate mọi caller và xóa nhánh
