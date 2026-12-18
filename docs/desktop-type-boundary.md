@@ -12,9 +12,9 @@ registry or a second component package.
 - `@base-ui/react` 1.9.0
 - `@axe-core/playwright` 4.14.0 for the pinned Add Songs browser review
 - `class-variance-authority` 0.7.1 and `cn` 0.5.2
-- `react` and `react-dom` 19.3.1 with `@types/react` 19.3.0
-- `typescript` 7.0.2
-- `vite` 8.3.4
+- `react` and `react-dom` 19.3.1 with `@types/react` 19.3.4
+- `typescript` 7.1.2
+- `vite` 8.4.4 with `@vitejs/plugin-react` 6.3.1 and `@rolldown/plugin-babel` 0.3.2
 
 The exact package versions are pinned in `apps/desktop/package.json` and `apps/desktop/bun.lock`.
 The shadcn CLI is an authoring tool only and is not a desktop runtime dependency. WP1 used the

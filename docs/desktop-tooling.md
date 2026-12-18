@@ -140,7 +140,7 @@ partial coverage in the summary.
 
 ## Desktop formatter and lint gates
 
-Biome 2.6.5 is the desktop formatter and general JavaScript, TypeScript, and
+Biome 2.6.11 is the desktop formatter and general JavaScript, TypeScript, and
 React linter. Its formatter matches the prior Prettier settings: two spaces,
 100 columns, single quotes in JavaScript/CSS, double quotes in JSX, semicolons,
 all trailing commas, and LF endings. Existing generated/build/report ignores
@@ -157,7 +157,7 @@ are explicit in `apps/desktop/biome.json`; Rust/Tauri implementation files under
 Biome does not run its CSS linter in this package; the approved scope is general
 JS/TS/React linting, and the existing authored CSS cascade includes deliberate
 specificity and `!important` use. CSS formatting remains enabled. Biome's
-`useReactCompiler` rule is not enabled because it is experimental in 2.6.5;
+`useReactCompiler` rule is not enabled;
 ESLint's pinned `eslint-plugin-react-hooks` recommended config remains a
 blocking gate and is covered by negative tests for Hooks and Compiler rules.
 

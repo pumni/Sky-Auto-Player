@@ -91,7 +91,9 @@ vertical insets and a fixed 16 px line height center the label within the hover 
 remains the hit target. Both hover treatments respect reduced motion and forced colors.
 Library and collapsed Inspector rails share
 the 48 px rail geometry with 40 px targets, 24 px glyphs centered at 24 px, a stable leading Library
-toggle anchor and persistent primary-item Tooltip DOM identity. In Graphite Dark and Light, rail
+toggle anchor and persistent primary-item Tooltip DOM identity. The Library heading and its following
+gap retain a 48 px combined height in both states so primary rows stay vertically anchored during
+pane motion. In Graphite Dark and Light, rail
 items use the neutral `--selection` fill when selected and the subtler `--row-hover` fill when
 unselected and hovered. Primary Library labels and song counts retain their DOM and grid positions
 but switch paint visibility and accessibility exposure together at the collapsed-state boundary. Visible text

@@ -1041,8 +1041,11 @@ test('Light row hover, connected tab surface, forced-colors tab label, and neste
     diagIndicator.evaluate((el) => getComputedStyle(el).backgroundColor),
     activeTab.evaluate((el) => getComputedStyle(el).color),
   ]);
+  const inspectorFrameBorder = await page
+    .locator('[data-pane="inspector"]')
+    .evaluate((el) => getComputedStyle(el).borderTopColor);
   expect(tabStyles[0].bg).toBe(computedRgb(lightTheme['--card']));
-  expect(tabStyles[0].borderRight).toBe(computedRgb(lightTheme['--border']));
+  expect(tabStyles[0].borderRight).toBe(inspectorFrameBorder);
   expect(contrast(tabStyles[0].color, tabStyles[0].bg)).toBeGreaterThanOrEqual(4.5);
   expect(tabStyles[1]).toBe(computedRgb(lightTheme['--accent-ink']));
   expect(contrast(tabStyles[2], lightTheme['--card'])).toBeGreaterThanOrEqual(4.5);

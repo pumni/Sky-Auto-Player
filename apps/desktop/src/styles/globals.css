@@ -486,7 +486,8 @@ html[data-color-mode='light'] {
   }
 
   html[data-color-mode='light'] [data-workbench-pane]:not([data-presentation-mode='overlay']) {
-    border-color: #e8e8ec;
+    --workbench-pane-border: #e8e8ec;
+    border-color: var(--workbench-pane-border);
   }
 
   @media (hover: hover) {
@@ -583,11 +584,6 @@ html[data-color-mode='light'] {
   background-color: var(--control-hover);
 }
 
-[data-slot='tabs-list'][data-variant='connected']
-  [data-slot='tabs-trigger']:not([aria-selected='true']):hover::before {
-  border-radius: var(--radius-control);
-}
-
 @media (prefers-reduced-motion: reduce) {
   [data-slot='tabs-list'][data-variant='line'] [data-slot='tabs-trigger']::before,
   [data-slot='tabs-list'][data-variant='connected']
@@ -598,7 +594,7 @@ html[data-color-mode='light'] {
 
 /* Connected tab seams use the Inspector's actual frame role in either presentation. */
 [data-pane='inspector'] {
-  --connected-tab-border: var(--border);
+  --connected-tab-border: var(--workbench-pane-border, var(--border));
 }
 
 [data-pane='inspector'][data-presentation-mode='overlay'] {

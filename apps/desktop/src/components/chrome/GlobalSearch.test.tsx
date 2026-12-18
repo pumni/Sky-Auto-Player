@@ -100,6 +100,9 @@ describe('GlobalSearch', () => {
     expect(useStore.getState().library.query).toBe('Moonlit');
     expect(bridgeSearch).toHaveBeenCalledTimes(1);
     expect(bridgeSearch.mock.calls[0]?.[0].query).toBe('Moonlit');
+    await advanceSearchTimer(120);
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(bridgeSearch).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
 
     await act(async () => {
