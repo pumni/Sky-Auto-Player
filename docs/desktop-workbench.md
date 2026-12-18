@@ -90,8 +90,8 @@ vertical insets and a fixed 16 px line height center the label within the hover 
 remains the hit target. Both hover treatments respect reduced motion and forced colors.
 Library and collapsed Inspector rails share
 the 48 px rail geometry with 40 px targets, 24 px glyphs centered at 24 px, a stable leading Library
-toggle anchor and persistent primary-item Tooltip DOM identity, and a close-fitting neutral 1 px selected
-outline. Primary Library labels and song counts retain their DOM and grid positions but switch
+toggle anchor and persistent primary-item Tooltip DOM identity, and a selection surface without a
+selected border. Primary Library labels and song counts retain their DOM and grid positions but switch
 paint visibility and accessibility exposure together at the collapsed-state boundary. Visible text
 uses full opacity throughout pane motion; collapsed text is not painted and the button retains its
 explicit accessible name. The animated pane width provides the visual transition without fading text
@@ -214,10 +214,11 @@ viewport as the virtualized rows. The 32 px column header sticks to its top edge
 outside the viewport. The semantic grid owns keyboard focus and row indices, while the viewport
 owns scrolling and its visible focus outline. TanStack Virtual uses the viewport and measured
 heading height plus column height as its scroll margin, subtracting that margin from row-frame
-offsets and reserving sticky-header scroll padding. Empty states retain the heading. Both rail
-toggle controls use a centered 32 × 28 px target in the existing 36 px heading; 40 px navigation
-tiles and the 24 px icon anchors stay unchanged. Select and menu popups keep their native
-library-managed scrolling, revealing the native thumb on hover or visible keyboard focus without
+offsets and reserving sticky-header scroll padding. Empty states retain the heading. The
+expanded Library heading keeps its centered 32 × 28 px collapse target, while collapsed rail expand
+controls match the 40 × 40 px navigation tiles and 24 px icon anchors. Select and menu popups keep
+their native library-managed scrolling, revealing the native thumb on hover or visible keyboard
+focus without
 changing scrollbar width. Touch and forced-colors keep platform defaults for native scrollbars.
 
 Runtime metrics, timing plots, events, and trace export remain available in either presentation.
@@ -294,23 +295,23 @@ mode separately from the saved dark palette; the preview does not duplicate a ha
 The Sky Graphite 2 default uses `--accent-ink` and `--ring` `#9AA8FF`; primary action fill,
 hover, and pressed colors are `#8E9DFF`, `#A3B0FF`, and `#7888F0`, with `#11131A` as the primary
 foreground. Its neutral content canvas (`--surface` `#121314`) sits slightly darker than surrounding
-chrome (`--card` `#191A1B`), and its selected and playing surfaces remain distinct (`#303132` and
-`#202326`). The semantic graph separates surface, text, action, focus, input boundary, selection,
-playing, control state, and success/warning/danger roles. Tailwind's `@theme inline` maps utilities
+chrome (`--card` `#191A1B`). Main text uses `#D6D8DC` and secondary text uses `#AEB0B4`. Selected
+rows use neutral `#303132`, and playing rows use indigo-tinted `#252C3A`. The semantic graph
+separates surface, text, action, focus, input boundary, selection, playing, control state, and
+success/warning/danger roles. Tailwind's `@theme inline` maps utilities
 to those CSS properties; its `dark` variant follows `data-color-mode`. There are no `--workbench-*`
 color aliases.
 
 Graphite Dark and shared Light use `--card` for the app-shell backdrop and workbench gutters.
 The 40 px Title Bar is transparent without a full-width bottom border in these appearances,
-so the chrome reads as one surface. Pane borders, content canvas, caption controls and the
-Player Dock separator remain unchanged. Other dark palettes and forced-colors mode retain
-their existing shell and Title Bar styling.
+so the chrome reads as one surface. In Light, docked pane borders use `#E8E8EC` to define each
+pane against the lighter chrome. Inspector overlays use the overlay border in both modes.
 
 Light keeps the saved dark palette while resolving its own tokens. Its action fill, hover, and
 pressed colors are `#3C54CF`, `#3248BA`, and `#293DA3`, with white primary foreground; its white
-content canvas (`--surface` `#FFFFFF`) sits lighter than surrounding chrome (`--card` `#F7F7F8`),
-and its neutral selected (`#E4E5E7`) and playing (`#EDF0F4`) surfaces remain distinct. The six dark
-palettes and Light appearance are checked against the semantic role pairs in
+content canvas (`--surface` `#FFFFFF`) sits lighter than surrounding chrome (`--card` `#FAFAFD`).
+Main text uses `#202020`. Selected rows use neutral `#E4E5E7`, and playing rows use indigo-tinted
+`#E9EEFA`. The six dark palettes and Light appearance are checked against the semantic role pairs in
 `apps/desktop/tests/e2e/theme-accessibility.spec.ts`.
 
 ## Hybrid window caption
@@ -351,7 +352,9 @@ The store publishes the committed query synchronously before awaiting the bridge
 generation fencing. The component owns only the uncommitted draft and debounce; query or scope
 changes cancel queued typing, and request completion never writes the draft.
 
-The search composite uses the shared decorative `--border` at rest and `--overlay-border` on
+In Graphite Dark and Light, the search composite uses the same `--card` fill as the title-bar
+chrome. The other dark palettes use `--surface` for the search fill. The search composite uses
+the shared decorative `--border` at rest and `--overlay-border` on
 hover or focus within. The magnifier and visible search placeholder/value identify the control
 independently of the decorative perimeter. Normal appearance tests must verify rendered search
 icon contrast of at least 3:1 and text/placeholder contrast of at least 4.5:1. Focus within retains

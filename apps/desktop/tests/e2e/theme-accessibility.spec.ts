@@ -178,9 +178,10 @@ function expectGlobalSearchBoundary(
   expectedBorder: '--border' | '--overlay-border',
   theme: Record<ThemeRole, string>,
   scene: string,
+  expectedBackground: '--card' | '--surface',
 ) {
   expect(measured.border, `${scene} rendered ${expectedBorder}`).toBe(theme[expectedBorder]);
-  expect(measured.background, `${scene} rendered field surface`).toBe(theme['--surface']);
+  expect(measured.background, `${scene} rendered field surface`).toBe(theme[expectedBackground]);
   expect(
     contrast(measured.icon, measured.background),
     `${scene} rendered magnifier contrast`,
@@ -1106,7 +1107,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
   expect(graphiteDark['--card']).toBe(computedRgb('#191a1b'));
   expect(graphiteDark['--popover']).toBe(computedRgb('#202122'));
   expect(graphiteDark['--selection']).toBe(computedRgb('#303132'));
-  expect(graphiteDark['--playing']).toBe(computedRgb('#202326'));
+  expect(graphiteDark['--playing']).toBe(computedRgb('#252c3a'));
   expect(graphiteDark['--scrollbar-thumb']).toBe(computedRgb('#777a7e'));
   expect(graphiteDark['--scrollbar-thumb-active']).toBe(computedRgb('#a4a6aa'));
   expect(graphiteDark['--scrim']).toBe(computedRgb('#08090c'));
@@ -1114,6 +1115,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
   // Unified shell chrome and distinct content canvas in Dark and Light
   const shell = page.locator('[data-app-shell]');
   const titlebar = page.locator('[data-slot="titlebar"]');
+  const browserPane = page.locator('[data-workbench-pane][data-pane="browser"]');
   for (const mode of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: mode });
     await expect(page.locator('html')).toHaveAttribute('data-color-mode', mode);
@@ -1127,6 +1129,10 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
     }));
     await expect(shell).toHaveCSS('background-color', activeTheme['--card']);
     await expect(titlebar).toHaveCSS('border-bottom-width', '0px');
+    await expect(browserPane).toHaveCSS(
+      'border-top-color',
+      mode === 'light' ? computedRgb('#e8e8ec') : activeTheme['--border'],
+    );
     expect(regions.titlebar).toBe('rgba(0, 0, 0, 0)');
     expect(regions.navigator).toBe(activeTheme['--card']);
     expect(regions.dock).toBe(activeTheme['--card']);
@@ -1138,9 +1144,9 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
   await page.emulateMedia({ colorScheme: 'light' });
   const referenceLight = await resolvedComputedTheme(page);
   expect(referenceLight['--surface']).toBe(computedRgb('#fff'));
-  expect(referenceLight['--card']).toBe(computedRgb('#f7f7f8'));
+  expect(referenceLight['--card']).toBe(computedRgb('#fafafd'));
   expect(referenceLight['--selection']).toBe(computedRgb('#e4e5e7'));
-  expect(referenceLight['--playing']).toBe(computedRgb('#edf0f4'));
+  expect(referenceLight['--playing']).toBe(computedRgb('#e9eefa'));
   expect(referenceLight['--scrollbar-thumb']).toBe(computedRgb('#85888e'));
   expect(referenceLight['--scrollbar-thumb-active']).toBe(computedRgb('#5d6066'));
   expect(referenceLight['--scrim']).toBe(computedRgb('#16181b'));
@@ -1149,6 +1155,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
     await page.emulateMedia({ colorScheme: 'dark' });
     await selectPalette(page, palette);
     const darkSnapshot = await resolvedComputedTheme(page);
+    const darkSearchBackground = palette === 'graphite' ? '--card' : '--surface';
     const searchWrapper = page.locator('[data-slot="global-search"]');
     const searchInput = searchWrapper.locator('input[type="search"]');
     await expect(shell).toHaveCSS(
@@ -1164,6 +1171,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
       '--border',
       darkSnapshot,
       `${palette} dark rest`,
+      darkSearchBackground,
     );
     await searchWrapper.hover();
     darkSearchBoundary = await resolvedGlobalSearchBoundary(page);
@@ -1172,6 +1180,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
       '--overlay-border',
       darkSnapshot,
       `${palette} dark hover`,
+      darkSearchBackground,
     );
 
     await page.mouse.move(0, 0);
@@ -1182,6 +1191,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
       '--overlay-border',
       darkSnapshot,
       `${palette} dark focus`,
+      darkSearchBackground,
     );
     expect(darkSearchFocus.outlineStyle).toBe('solid');
     expect(darkSearchFocus.outlineWidth).toBe('2px');
@@ -1201,6 +1211,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
       '--overlay-border',
       darkSnapshot,
       `${palette} dark populated`,
+      darkSearchBackground,
     );
     await searchInput.evaluate((input) => input.blur());
     await expect(titlebar).toHaveCSS(
@@ -1251,6 +1262,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
       '--border',
       lightSnapshot,
       `${palette} Light rest`,
+      '--card',
     );
     await searchWrapper.hover();
     lightSearchBoundary = await resolvedGlobalSearchBoundary(page);
@@ -1259,6 +1271,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
       '--overlay-border',
       lightSnapshot,
       `${palette} Light hover`,
+      '--card',
     );
     await page.mouse.move(0, 0);
     await searchInput.focus();
@@ -1268,6 +1281,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
       '--overlay-border',
       lightSnapshot,
       `${palette} Light focus`,
+      '--card',
     );
     expect(lightSearchFocus.outlineStyle).toBe('solid');
     expect(lightSearchFocus.outlineWidth).toBe('2px');
@@ -1287,6 +1301,7 @@ test('Graphite 2.0 47-role surfaces, shared Light across all saved palettes, and
       '--overlay-border',
       lightSnapshot,
       `${palette} Light populated`,
+      '--card',
     );
     await page.getByRole('button', { name: 'Clear search' }).click();
     await expect(page.getByRole('row', { name: /Aurora Landing/ })).toBeVisible();
@@ -1368,7 +1383,13 @@ test('rendered control contrast, Switch visual cues, M15 child instant switch, a
 
     // GlobalSearch uses a decorative shared boundary and identifiable rendered text/icon.
     const searchStyles = await resolvedGlobalSearchBoundary(page);
-    expectGlobalSearchBoundary(searchStyles, '--border', theme, `${mode} workbench search`);
+    expectGlobalSearchBoundary(
+      searchStyles,
+      '--border',
+      theme,
+      `${mode} workbench search`,
+      '--card',
+    );
     expect(await expectRenderedTextContrast(page, `${mode} workbench`)).toBeGreaterThanOrEqual(4.5);
 
     // TrackRow wide typography (14/20/40px)

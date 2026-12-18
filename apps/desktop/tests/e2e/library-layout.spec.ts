@@ -125,9 +125,9 @@ test('shared Library and Track Browser geometry stays fixed across palettes', as
     });
     expect(compact.paneWidth).toBe(48);
     expect(compact.tiles).toHaveLength(6);
-    for (const [index, tile] of compact.tiles.entries()) {
-      expect(tile.width).toBe(index === 0 ? 32 : 40);
-      expect(tile.height).toBe(index === 0 ? 28 : 40);
+    for (const tile of compact.tiles) {
+      expect(tile.width).toBe(40);
+      expect(tile.height).toBe(40);
       expect(Math.abs(tile.x + tile.width / 2 - compact.paneCenterX)).toBeLessThanOrEqual(1);
       expect(tile.targeted).toBe(true);
     }
@@ -393,9 +393,9 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
         }),
       );
     expect(tiles.length).toBeGreaterThan(0);
-    for (const [index, tile] of tiles.entries()) {
-      expect(tile.width, JSON.stringify(tiles)).toBeCloseTo(index === 0 ? 32 : 40, 0);
-      expect(tile.height).toBeCloseTo(index === 0 ? 28 : 40, 0);
+    for (const tile of tiles) {
+      expect(tile.width, JSON.stringify(tiles)).toBeCloseTo(40, 0);
+      expect(tile.height).toBeCloseTo(40, 0);
       expect(Math.abs(tile.x + tile.width / 2 - (pane.x + pane.width / 2))).toBeLessThanOrEqual(1);
       expect(tile.hitTargeted).toBe(true);
     }
@@ -449,9 +449,9 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
       }),
     );
   expect(compactTileBounds.length).toBeGreaterThan(0);
-  for (const [index, tile] of compactTileBounds.entries()) {
-    expect(tile.width).toBeCloseTo(index === 0 ? 32 : 40, 0);
-    expect(tile.height).toBeCloseTo(index === 0 ? 28 : 40, 0);
+  for (const tile of compactTileBounds) {
+    expect(tile.width).toBeCloseTo(40, 0);
+    expect(tile.height).toBeCloseTo(40, 0);
   }
 });
 
@@ -642,7 +642,7 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
     });
     expect(compact.pane.width).toBeCloseTo(48, 0);
     expect(compact.heading).toEqual({
-      minHeight: '36px',
+      minHeight: '40px',
       marginBottom: '4px',
       padding: '0px',
     });
@@ -650,9 +650,9 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
     expect(compact.launcherCount).toBe(1);
     expect(compact.launcher).toEqual({ marginTop: '8px', paddingTop: '6px' });
     expect(compact.tiles).toHaveLength(4);
-    for (const [index, tile] of compact.tiles.entries()) {
-      expect(tile.width).toBeCloseTo(index === 0 ? 32 : 40, 0);
-      expect(tile.height).toBeCloseTo(index === 0 ? 28 : 40, 0);
+    for (const tile of compact.tiles) {
+      expect(tile.width).toBeCloseTo(40, 0);
+      expect(tile.height).toBeCloseTo(40, 0);
       expect(Math.abs(tile.centerX - compact.pane.centerX)).toBeLessThanOrEqual(1);
       expect(tile.targeted).toBe(true);
     }
@@ -860,11 +860,12 @@ test('Library leading toggle anchor stays fixed and Track Browser column edges a
   if (expandedAnchors && collapsedAnchors) {
     expect(Math.abs(expandedAnchors.toggleCenterX - 24)).toBeLessThanOrEqual(1);
     expect(Math.abs(collapsedAnchors.toggleCenterX - 24)).toBeLessThanOrEqual(1);
-    expect(Math.abs(expandedAnchors.toggleY - collapsedAnchors.toggleY)).toBeLessThanOrEqual(1);
-    expect(collapsedAnchors.toggleY).toBeGreaterThanOrEqual(4);
+    expect(expandedAnchors.toggleY).toBeGreaterThanOrEqual(4);
+    expect(collapsedAnchors.toggleY).toBeGreaterThanOrEqual(1);
+    expect(collapsedAnchors.toggleY).toBeLessThanOrEqual(2);
     expect(Math.abs(expandedAnchors.iconCenterX - 24)).toBeLessThanOrEqual(1);
     expect(Math.abs(collapsedAnchors.iconCenterX - 24)).toBeLessThanOrEqual(1);
-    expect(Math.abs(expandedAnchors.iconY - collapsedAnchors.iconY)).toBeLessThanOrEqual(1);
+    expect(collapsedAnchors.iconY - expandedAnchors.iconY).toBeCloseTo(4, 0);
   }
 
   for (const width of [1366, 800, 640]) {
