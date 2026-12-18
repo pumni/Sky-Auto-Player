@@ -663,7 +663,7 @@ fn desktop_browser_artifact_contract(desktop_web: &str, playwright: &str) -> Res
             return Err(format!("desktop browser artifact step `{name}` has an unsafe condition, pin, name, path, or retention").into());
         }
     }
-    if !playwright.contains("outputDir: process.env.PLAYWRIGHT_OUTPUT_DIR ?? './test-results'")
+    if !playwright.contains("outputDir: process.env.PLAYWRIGHT_OUTPUT_DIR")
         || !playwright.contains("trace: 'retain-on-failure'")
         || playwright.contains("reporter:")
     {
@@ -1660,8 +1660,8 @@ fn ci_control_plane_contract_source(root: &Path, ci_source: &str) -> Result<()> 
         "bun install --frozen-lockfile",
         "bun run check",
         "desktop_e2e_required == 'true'",
-        "node_modules/playwright/cli.js --version",
-        "node_modules/playwright/cli.js install chromium",
+        "node_modules/@playwright/test/cli.js --version",
+        "node_modules/@playwright/test/cli.js install chromium",
         "bun run test:e2e",
     ] {
         if !desktop_web.contains(marker) {

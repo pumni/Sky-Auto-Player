@@ -707,14 +707,14 @@ jobs:
         if: needs.changes.outputs.desktop_e2e_required == 'true'
         working-directory: apps/desktop
         run: |
-          expected=$(node -p "require('./package.json').devDependencies.playwright")
-          actual=$(bun node_modules/playwright/cli.js --version | sed -E 's/^Version[[:space:]]+//')
+          expected=$(node -p "require('./package.json').devDependencies['@playwright/test']")
+          actual=$(bun node_modules/@playwright/test/cli.js --version | sed -E 's/^Version[[:space:]]+//')
           test "$actual" = "$expected" || { echo "Playwright CLI mismatch: package.json=$expected local=$actual"; exit 1; }
 
       - name: Install Chromium through pinned local Playwright CLI
         if: needs.changes.outputs.desktop_e2e_required == 'true'
         working-directory: apps/desktop
-        run: bun node_modules/playwright/cli.js install chromium
+        run: bun node_modules/@playwright/test/cli.js install chromium
 
       - name: Run desktop browser E2E
         id: desktop_e2e

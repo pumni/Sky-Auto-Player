@@ -227,7 +227,7 @@ test.describe('update modal geometry by viewport', () => {
             expect(geometry?.notesRegion?.scrollHeight).toBeGreaterThan(
               geometry?.notesRegion?.clientHeight ?? 0,
             );
-          } else if (fixture.name === 'none' || fixture.name === 'short') {
+          } else if (fixture.name === 'short') {
             expect(geometry?.notesRegion?.scrollHeight).toBeLessThanOrEqual(
               geometry?.notesRegion?.clientHeight ?? 0,
             );

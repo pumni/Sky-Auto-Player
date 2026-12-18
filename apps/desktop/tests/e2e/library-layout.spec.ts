@@ -581,7 +581,12 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
   expect(expanded.dividerSpacing).toEqual({ marginTop: '12px', paddingTop: '8px' });
   expect(expanded.primaryRowGap).toBe('4px');
   expect(Math.abs(expanded.footerCenter - expanded.pane.centerX)).toBeLessThanOrEqual(1);
-  expect(Math.abs(expanded.dividerInsets[0] - expanded.dividerInsets[1])).toBeLessThanOrEqual(1);
+  expect(expanded.dividerInsets).toHaveLength(2);
+  const [firstDividerInset, secondDividerInset] = expanded.dividerInsets;
+  if (firstDividerInset === undefined || secondDividerInset === undefined) {
+    throw new Error('Expected two divider insets');
+  }
+  expect(Math.abs(firstDividerInset - secondDividerInset)).toBeLessThanOrEqual(1);
   expect(expanded.rows).toHaveLength(4);
   for (const row of expanded.rows) {
     expect(row.icon.width).toBeCloseTo(38, 0);

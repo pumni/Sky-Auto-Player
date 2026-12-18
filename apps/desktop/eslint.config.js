@@ -20,7 +20,6 @@ export default [
       'coverage/**',
       'src-tauri/**',
       'src/bridge/generated/**',
-      'node_modules/**',
       'playwright-report/**',
       'test-results/**',
     ],
@@ -36,8 +35,7 @@ export default [
       parserOptions: typescriptParserOptions,
     },
     rules: {
-      // Babel parses TypeScript syntax but cannot provide TypeScript's semantic
-      // scope. The compiler owns these checks through the strict tsconfig.
+      // TypeScript owns semantic scope and unused-symbol checks in these files.
       'no-undef': 'off',
       'no-unused-vars': 'off',
     },
@@ -48,23 +46,6 @@ export default [
       globals: globals.browser,
     },
     ...reactHooks.configs.flat.recommended,
-  },
-  {
-    files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/bridge/**', 'src/platform/**'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            {
-              group: ['@tauri-apps/*'],
-              message: 'Import Tauri APIs only from src/bridge or src/platform adapters.',
-            },
-          ],
-        },
-      ],
-    },
   },
   {
     files: ['**/*.{js,mjs,cjs}', 'vite.config.ts', 'vitest.config.ts', 'playwright.config.ts'],

@@ -3,7 +3,7 @@
   "productName": "Sky Auto Player",
   "identifier": "io.github.pumni.skyautoplayer",
   "build": {
-    "beforeDevCommand": "bun run dev -- --host 127.0.0.1",
+    "beforeDevCommand": "bun run dev",
     "beforeBuildCommand": "bun run build",
     "additionalWatchFolders": [
       "../../../crates",
@@ -23,11 +23,7 @@
         "minWidth": 800,
         "minHeight": 560,
         "visible": false,
-        "focus": true,
-        "resizable": true,
-        "maximizable": true,
         "decorations": false,
-        "transparent": false,
         "backgroundColor": [18, 19, 20, 255]
       }
     ],

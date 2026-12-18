@@ -495,7 +495,12 @@ export async function expectAddSongsMenuAccessibility(
     (violation) => violation.impact === 'critical' || violation.impact === 'serious',
   ) as AxeViolation[];
   const blocking: AxeViolation[] = [];
-  const adjudicated: Array<{ id: string; selectors: string[]; reason: string }> = [];
+  const adjudicated: Array<{
+    id: string;
+    selectors: string[];
+    placements: Array<FocusGuardSelectorEvidence['placement']>;
+    reason: string;
+  }> = [];
   const observations: Array<{
     id: string;
     selectors: string[];

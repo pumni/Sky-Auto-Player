@@ -432,21 +432,26 @@ function expectBuiltinPagerGeometryStable(
     after.next
   ) {
     for (const control of ['previous', 'trigger', 'next'] as const) {
+      const beforeControl = before[control];
+      const afterControl = after[control];
+      if (!beforeControl || !afterControl) {
+        throw new Error(`Missing ${control} geometry`);
+      }
       expect(
-        Math.abs(after[control].centerX - before[control].centerX),
-        `${control} centerX: ${before[control].centerX} -> ${after[control].centerX}`,
+        Math.abs(afterControl.centerX - beforeControl.centerX),
+        `${control} centerX: ${beforeControl.centerX} -> ${afterControl.centerX}`,
       ).toBeLessThanOrEqual(1);
       expect(
-        Math.abs(after[control].centerY - before[control].centerY),
-        `${control} centerY: ${before[control].centerY} -> ${after[control].centerY}`,
+        Math.abs(afterControl.centerY - beforeControl.centerY),
+        `${control} centerY: ${beforeControl.centerY} -> ${afterControl.centerY}`,
       ).toBeLessThanOrEqual(1);
       expect(
-        Math.abs(after[control].width - before[control].width),
-        `${control} width: ${before[control].width} -> ${after[control].width}`,
+        Math.abs(afterControl.width - beforeControl.width),
+        `${control} width: ${beforeControl.width} -> ${afterControl.width}`,
       ).toBeLessThanOrEqual(1);
       expect(
-        Math.abs(after[control].height - before[control].height),
-        `${control} height: ${before[control].height} -> ${after[control].height}`,
+        Math.abs(afterControl.height - beforeControl.height),
+        `${control} height: ${beforeControl.height} -> ${afterControl.height}`,
       ).toBeLessThanOrEqual(1);
     }
     expect(after.previous.height).toBeGreaterThanOrEqual(32);
@@ -1021,7 +1026,9 @@ test('heading typography and pager alignment stay clear at desktop and compact w
     }
     await page.evaluate(
       () =>
-        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
     );
     await page.mouse.move(0, 0);
     await expect
@@ -1107,7 +1114,9 @@ test('heading typography and pager alignment stay clear at desktop and compact w
     }, zoom);
     await page.evaluate(
       () =>
-        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
     );
     const zoomGlyphGeometry = await readBuiltinPagerGlyphGeometry(page);
     expectBuiltinPagerIndicatorFitsCompactly(zoomGlyphGeometry, zoom);

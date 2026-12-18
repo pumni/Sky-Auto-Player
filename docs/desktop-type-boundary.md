@@ -82,7 +82,7 @@ React components remain typed against the published React and Base UI declaratio
 module shims, `any` casts, `@ts-ignore`, or relaxed compiler options to bypass type errors.
 
 The UI uses the typed desktop bridge and application state. Imports from `@tauri-apps/**` stay
-inside `src/bridge/` and `src/platform/`, enforced by the existing Biome/ESLint boundary checks.
+inside `src/bridge/` and `src/platform/`, enforced by Biome's import boundary check.
 Frontend presentation does not own native playback authority, settings schemas, Windows `SendInput`,
 focus qualification, or cleanup behavior. Playback pause commands carry the frontend-observed pause
 generation, and the native status, acknowledgment, and playback event projections expose the current
@@ -105,12 +105,13 @@ Run from `apps/desktop/` with the pinned Bun version:
 ```powershell
 bun install --frozen-lockfile
 bun run typecheck
+bun run typecheck:playwright
 bun run lint
 bun run test
 bun run build:web
 bun run test:e2e
 ```
 
-`bun run check` runs typecheck, Biome and ESLint, format checking, tooling contract tests, Vitest,
+`bun run check` runs app and Playwright typechecks, Biome and ESLint, format checking, tooling contract tests, Vitest,
 and the production web build. The root CI and Rust validation contracts remain in
 `docs/ci-validation-topology.md` and `docs/rust-toolchain-policy.md`.

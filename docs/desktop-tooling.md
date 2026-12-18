@@ -24,7 +24,7 @@ The Vite development server is the frontend-only entry point. `tauri:dev`
 starts the native shell and uses the configured Vite server. The Tauri package
 build starts from this same app directory; its `beforeBuildCommand` runs only
 `bun run build`. Git checks out formatter-managed text under both app roots as
-LF, matching Biome, Prettier, and `.editorconfig`; run formatting commands from
+LF, matching Biome (desktop), Prettier (website), and `.editorconfig`; run formatting commands from
 the owning app directory. The retired dedicated calibration executable is not
 built or bundled.
 
@@ -149,10 +149,10 @@ are explicit in `apps/desktop/biome.json`; Rust/Tauri implementation files under
 
 | Existing behavior | Current gate | Coverage decision |
 | --- | --- | --- |
-| Prettier formatting | `biome format` / `biome format --write` | Preserve the 100-column, quote, semicolon, comma, indentation, and line-ending policy. The desktop `.prettierignore` paths are represented by Biome's scoped file includes. |
-| ESLint recommended JavaScript rules | Biome recommended JS/TS rules plus the retained ESLint gate | ESLint remains blocking while Biome becomes the primary general linter. Existing ESLint coverage is retained unchanged. |
-| `eslint-plugin-react-hooks` recommended rules | React Hooks rules in Biome plus blocking ESLint | Biome checks top-level Hooks. ESLint remains the authoritative gate for the complete Hooks and React Compiler rule set. |
-| Tauri import boundary | Biome and ESLint `no-restricted-imports` | Both reject `@tauri-apps/**` imports under `src/` except `src/bridge/**` and `src/platform/**`. Generated bridge output remains ignored. |
+| Desktop formatting | `biome format` / `biome format --write` | Preserve the 100-column, quote, semicolon, comma, indentation, and line-ending policy. Desktop Prettier config files are retired; ignored/generated paths live in `apps/desktop/biome.json`. |
+| General lint | Biome recommended rules and ESLint's recommended preset | Keep the ESLint preset on JS and TS while retiring rules with demonstrated equivalent coverage. TypeScript owns semantic scope and unused-symbol checks for TS and TSX. |
+| `eslint-plugin-react-hooks` recommended rules | Blocking ESLint (`reactHooks.configs.flat.recommended`) | ESLint is the sole owner of React Hooks and React Compiler rules (`useHookAtTopLevel` is disabled in Biome). |
+| Tauri import boundary | Biome `noRestrictedImports` | Biome rejects `@tauri-apps/**` imports under `src/` except `src/bridge/**` and `src/platform/**`. Generated bridge output remains ignored. |
 
 Biome does not run its CSS linter in this package; the approved scope is general
 JS/TS/React linting, and the existing authored CSS cascade includes deliberate
@@ -174,5 +174,5 @@ the retained ESLint gate or browser/accessibility tests.
 
 The developer scripts keep the existing entry points: `lint` runs Biome and
 blocking ESLint, `format` and `format:check` use Biome, and `check` runs
-typecheck, both lint gates, formatting, tooling contract tests, Vitest, and the
-production web build.
+`typecheck`, `typecheck:playwright`, both lint gates, formatting, tooling
+contract tests, Vitest, and the production web build.

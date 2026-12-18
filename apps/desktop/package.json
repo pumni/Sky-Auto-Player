@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --port 1420",
+    "dev": "vite",
     "build": "bun run typecheck && bun run build:web",
     "build:web": "vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc",
+    "typecheck:playwright": "tsc -p tsconfig.playwright.json",
     "lint:biome": "biome lint .",
     "lint:safety": "eslint . --max-warnings 0",
     "lint": "bun run lint:biome && bun run lint:safety",
@@ -24,7 +25,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build --ci -- --locked --profile dist",
     "dev:build-info": "node scripts/dev-build-info.mjs",
-    "check": "bun run typecheck && bun run lint && bun run format:check && bun run test:tooling && bun run test && bun run build:web"
+    "check": "bun run typecheck && bun run typecheck:playwright && bun run lint && bun run format:check && bun run test:tooling && bun run test && bun run build:web"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",

@@ -580,12 +580,12 @@ test('PlayerTransport Play uses the shared primary action states in Dark and Lig
 
   for (const palette of palettes) {
     await selectPalette(page, palette);
-    await assertPrimaryStates(palette);
+    await assertPrimaryStates();
   }
 
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).toHaveAttribute('data-color-mode', 'light');
-  await assertPrimaryStates('Light');
+  await assertPrimaryStates();
 });
 
 test('PlayerTransport Pause and Resume retain the filled shared primary role in a dry run', async ({

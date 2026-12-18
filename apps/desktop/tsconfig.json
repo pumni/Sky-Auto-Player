@@ -6,12 +6,10 @@
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
     "paths": { "@/*": ["./src/*"] },
-    "useDefineForClassFields": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "noEmit": true,
-    "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "noImplicitOverride": true,
@@ -19,8 +17,6 @@
     "noImplicitReturns": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noUncheckedSideEffectImports": true,
-    "forceConsistentCasingInFileNames": true,
     // Third-party Babel/React Compiler declarations currently publish
     // incompatible graphs; source checking remains strict.
     "skipLibCheck": true

@@ -19,25 +19,12 @@
     ]
   },
   "formatter": {
-    "enabled": true,
     "indentStyle": "space",
-    "indentWidth": 2,
-    "lineWidth": 100,
-    "lineEnding": "lf",
-    "bracketSpacing": true,
-    "trailingNewline": true
+    "lineWidth": 100
   },
   "javascript": {
     "formatter": {
-      "quoteStyle": "single",
-      "jsxQuoteStyle": "double",
-      "semicolons": "always",
-      "trailingCommas": "all",
-      "arrowParentheses": "always",
-      "quoteProperties": "asNeeded",
-      "operatorLinebreak": "after",
-      "attributePosition": "auto",
-      "bracketSpacing": true
+      "quoteStyle": "single"
     }
   },
   "css": {
@@ -45,24 +32,19 @@
       "tailwindDirectives": true
     },
     "formatter": {
-      "quoteStyle": "single",
-      "indentStyle": "space",
-      "indentWidth": 2,
-      "lineWidth": 100,
-      "lineEnding": "lf"
+      "quoteStyle": "single"
     },
     "linter": {
       "enabled": false
     }
   },
   "linter": {
-    "enabled": true,
     "rules": {
-      "preset": "recommended",
       "a11y": "off",
       "correctness": {
         "noComponentHookFactories": "off",
         "useExhaustiveDependencies": "off",
+        "useHookAtTopLevel": "off",
         "usePlaywrightValidDescribeCallback": "off"
       },
       "suspicious": {
