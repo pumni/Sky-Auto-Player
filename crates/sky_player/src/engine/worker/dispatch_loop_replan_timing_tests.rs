@@ -59,6 +59,7 @@ pub(super) fn prepare_from_worker_direct_evaluation(
         &harness.target,
         &mut harness.resources,
         &mut harness.runtime,
+        None,
     )
     .expect("prepare worker packet")
     .expect("scheduler candidate is preparable");

@@ -181,6 +181,29 @@ impl HybridWaiter {
         spin_threshold_ticks: DurationTicks,
         interrupt: &OwnedEvent,
     ) -> WaitResult {
+        self.wait_until_ticks_with_metrics_typed_and_spin_once(
+            qpc_clock,
+            target_ticks,
+            spin_threshold_ticks,
+            interrupt,
+            || {},
+        )
+    }
+
+    /// Same tick-domain wait with a one-shot callback invoked once inside the
+    /// precision spin window, while the physical target is still in the
+    /// future. The callback runs after the first interrupt-generation check,
+    /// so an already observed wake cannot stage work. A fresh QPC sample and
+    /// the existing interrupt classification run immediately after it.
+    pub fn wait_until_ticks_with_metrics_typed_and_spin_once<F: FnOnce()>(
+        &self,
+        qpc_clock: QpcClock,
+        target_ticks: QpcTicks,
+        spin_threshold_ticks: DurationTicks,
+        interrupt: &OwnedEvent,
+        spin_once: F,
+    ) -> WaitResult {
+        let mut spin_once = Some(spin_once);
         // Interrupts wake/replan only while the physical target is still in
         // the future. Once QPC reaches the target, this waiter returns
         // Deadline; final control/target/focus/lease admission decides
@@ -275,6 +298,41 @@ impl HybridWaiter {
                         break;
                     }
                     spin_started_ticks.get_or_insert(now_ticks);
+                    if let Some(spin_once) = spin_once.take() {
+                        // The one-shot preparation callback runs at most once,
+                        // after the first generation check and only while the
+                        // physical target is still ahead. A fresh QPC sample
+                        // and the existing interrupt classification follow it
+                        // immediately, so a wake observed during the callback
+                        // takes the normal Due/interrupt path.
+                        spin_once();
+                        let after_callback_ticks = match qpc_clock.now() {
+                            Ok(ticks) => ticks,
+                            Err(_) => {
+                                return WaitResult::failed(WaitFailure::Clock);
+                            }
+                        };
+                        if after_callback_ticks >= target_ticks {
+                            return deadline_wait_result_with_timer_evidence(
+                                spin_started_ticks,
+                                after_callback_ticks,
+                                timer_evidence,
+                            );
+                        }
+                        if self.event_wait_enabled
+                            && interrupt.signal_generation_relaxed() != observed_generation
+                        {
+                            return attach_timer_evidence(
+                                classify_interrupt_with_fresh_qpc(
+                                    qpc_clock,
+                                    spin_started_ticks,
+                                    target_ticks,
+                                    true,
+                                ),
+                                timer_evidence,
+                            );
+                        }
+                    }
                     std::hint::spin_loop();
                 }
                 continue;

@@ -327,6 +327,7 @@ impl ProductionDispatchTestHarness {
             &self.target,
             &mut self.resources,
             &mut self.runtime,
+            None,
         )
     }
 
@@ -392,6 +393,7 @@ impl ProductionDispatchTestHarness {
                 &self.target,
                 &mut self.resources,
                 &mut self.runtime,
+                None,
             ),
             DispatchDecision::Wait { .. } | DispatchDecision::Finished => Ok(None),
         }

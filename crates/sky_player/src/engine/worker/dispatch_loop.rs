@@ -9,13 +9,15 @@ pub(crate) use super::admission::verify_final_down_admission;
 use super::admission::{
     FinalControlAdmission, MusicalPacketKind, final_control_precheck, verify_final_packet_admission,
 };
+#[cfg(test)]
+pub(crate) use super::wait::wait_for_next_boundary;
 use super::{
     CommandControl, CommandControlInput, CommandControlRuntime, CommandControlSignals,
     FinalControlSignals, FinalDownAdmissionResult, TargetStamp, WaitBoundary, WaitBoundaryInput,
     WaitDeadline, WaitMutable, WaitSignals, Worker, ensure_preflight_for_target, focus_matches,
     focus_matches_hwnd, load_target_stamp, process_command_control, publish_backend_counters,
     publish_backend_metrics, record_wait_failure, target_stamp_still_current,
-    wait_for_next_boundary,
+    wait_for_next_boundary_with_spin_once,
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::engine::test_support::PacketSenderAttemptEvidence;
@@ -986,6 +988,7 @@ pub(crate) fn prepare_dispatch_candidate(
     target: &SessionTarget,
     resources: &mut super::WorkerResources,
     runtime: &mut super::WorkerRuntime,
+    staged_payload: Option<StagedDispatchPayload>,
 ) -> Result<Option<DispatchCandidate>, String> {
     let up_mask = intent.up_mask();
     let down_chord = intent.down_chord();
@@ -1070,20 +1073,135 @@ pub(crate) fn prepare_dispatch_candidate(
         None
     };
 
-    let prepared_packet =
-        match sky_dispatch_win32::input::PreparedPhysicalPacket::try_new_with_profile(
-            packet_masks,
-            resources.backend.instrument_key_profile(),
-        ) {
-            Ok(p) => p,
-            Err(err) => return Err(format!("failed to prepare physical packet: {err}")),
-        };
+    let prepared_packet = reuse_staged_payload_if_intent_matches(
+        staged_payload,
+        intent,
+        packet_masks,
+        &resources.backend,
+    )?;
 
     Ok(Some(DispatchCandidate {
         intent,
         prepared_packet,
         diagnostics,
     }))
+}
+
+/// One payload forecast for the scheduler's `Wait` deadline, prepared inside
+/// the waiter's existing spin window and retained only in the local dispatch
+/// loop iteration. It carries no scheduler cursor, admission or diagnostics.
+pub(crate) struct StagedDispatchPayload {
+    intent: sky_dispatch_core::executor::DispatchSendIntent,
+    prepared_packet: sky_dispatch_win32::input::PreparedPhysicalPacket,
+}
+
+/// The single physical packet builder used by forecast staging and the
+/// authoritative post-wake path.
+fn build_prepared_packet(
+    packet_masks: sky_dispatch_win32::input::PhysicalPacket,
+    backend: &sky_dispatch_win32::input::TrackedKeyState,
+) -> Result<sky_dispatch_win32::input::PreparedPhysicalPacket, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    record_staged_payload_build_for_test();
+    match sky_dispatch_win32::input::PreparedPhysicalPacket::try_new_with_profile(
+        packet_masks,
+        backend.instrument_key_profile(),
+    ) {
+        Ok(prepared) => Ok(prepared),
+        Err(err) => Err(format!("failed to prepare physical packet: {err}")),
+    }
+}
+
+/// Forecast one candidate for the `Wait` deadline inside the waiter's spin
+/// window. Only a scheduler `Send` whose packet builds successfully is kept.
+/// Arithmetic or packet-build errors leave the local slot empty and never
+/// record terminal state, cursor, metrics or retry.
+pub(crate) fn stage_dispatch_payload_at_deadline(
+    deadline_qpc: sky_dispatch_win32::clock::QpcTicks,
+    scheduler: &sky_dispatch_core::executor::DispatchExecutor,
+    epoch: sky_dispatch_win32::clock::QpcTicks,
+    backend: &sky_dispatch_win32::input::TrackedKeyState,
+) -> Option<StagedDispatchPayload> {
+    let sky_dispatch_core::executor::DispatchDecision::Send(intent) =
+        scheduler.evaluate_at(deadline_qpc, epoch).ok()?
+    else {
+        return None;
+    };
+    let down_mask = intent.down_chord().map_or(0, |chord| chord.key_mask);
+    let packet_masks =
+        sky_dispatch_win32::input::PhysicalPacket::new(intent.up_mask(), down_mask);
+    let prepared_packet = build_prepared_packet(packet_masks, backend).ok()?;
+    Some(StagedDispatchPayload {
+        intent,
+        prepared_packet,
+    })
+}
+
+/// Reuse a staged payload only when the authoritative selector's full
+/// `DispatchSendIntent` equals the forecast one (Up mask/floor and Down chord
+/// plus authored target). Any other intent builds the current packet.
+pub(crate) fn reuse_staged_payload_if_intent_matches(
+    staged_payload: Option<StagedDispatchPayload>,
+    intent: sky_dispatch_core::executor::DispatchSendIntent,
+    packet_masks: sky_dispatch_win32::input::PhysicalPacket,
+    backend: &sky_dispatch_win32::input::TrackedKeyState,
+) -> Result<sky_dispatch_win32::input::PreparedPhysicalPacket, String> {
+    match staged_payload {
+        Some(staged) if staged.intent == intent => {
+            #[cfg(any(test, feature = "test-support"))]
+            record_staged_payload_reuse_for_test();
+            Ok(staged.prepared_packet)
+        }
+        Some(_stale) => {
+            #[cfg(any(test, feature = "test-support"))]
+            record_staged_payload_drop_for_test();
+            build_prepared_packet(packet_masks, backend)
+        }
+        None => build_prepared_packet(packet_masks, backend),
+    }
+}
+
+// Test-only accounting for the forecast staging path. The counters live on the
+// worker thread and are also compiled into `test-support` builds so the
+// integration allocation gate and the A/B measurement harness can read them
+// through `ProductionDispatchTestHarness`. They never reach a production
+// build, which is compiled without `test-support`.
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    static STAGED_PAYLOAD_BUILD_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static STAGED_PAYLOAD_REUSE_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static STAGED_PAYLOAD_DROP_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn record_staged_payload_build_for_test() {
+    STAGED_PAYLOAD_BUILD_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn record_staged_payload_reuse_for_test() {
+    STAGED_PAYLOAD_REUSE_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn record_staged_payload_drop_for_test() {
+    STAGED_PAYLOAD_DROP_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn reset_staged_payload_counts_for_test() {
+    STAGED_PAYLOAD_BUILD_COUNT.with(|count| count.set(0));
+    STAGED_PAYLOAD_REUSE_COUNT.with(|count| count.set(0));
+    STAGED_PAYLOAD_DROP_COUNT.with(|count| count.set(0));
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn staged_payload_counts_for_test() -> (u64, u64, u64) {
+    (
+        STAGED_PAYLOAD_BUILD_COUNT.with(std::cell::Cell::get),
+        STAGED_PAYLOAD_REUSE_COUNT.with(std::cell::Cell::get),
+        STAGED_PAYLOAD_DROP_COUNT.with(std::cell::Cell::get),
+    )
 }
 
 // Keep the live final-admission → deferred-send → scheduler-commit → journal-commit
@@ -2298,6 +2416,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                 }
             };
 
+            let mut staged_payload = None;
             let intent = match decision {
                 sky_dispatch_core::executor::DispatchDecision::Finished => break,
                 sky_dispatch_core::executor::DispatchDecision::Send(intent) => {
@@ -2378,21 +2497,35 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         DurationTicks::ZERO
                     };
 
-                    match wait_for_next_boundary(WaitBoundaryInput {
-                        deadline: WaitDeadline {
-                            physical_target_qpc: deadline_qpc,
-                            spin_threshold_ticks,
-                            qpc_clock,
+                    match wait_for_next_boundary_with_spin_once(
+                        WaitBoundaryInput {
+                            deadline: WaitDeadline {
+                                physical_target_qpc: deadline_qpc,
+                                spin_threshold_ticks,
+                                qpc_clock,
+                            },
+                            signals: WaitSignals {
+                                waiter: &resources.waiter,
+                                interrupt,
+                            },
+                            mutable: WaitMutable {
+                                local_metrics: &mut core.metrics,
+                                terminal_error: &mut core.runtime.terminal_error,
+                            },
                         },
-                        signals: WaitSignals {
-                            waiter: &resources.waiter,
-                            interrupt,
+                        || {
+                            // Forecast once inside the existing spin window.
+                            // Only a local payload slot is filled; errors leave
+                            // it empty and never touch admission, diagnostics,
+                            // cursor, metrics or retry state.
+                            staged_payload = stage_dispatch_payload_at_deadline(
+                                deadline_qpc,
+                                &resources.scheduler,
+                                resources.playback.epoch,
+                                &resources.backend,
+                            );
                         },
-                        mutable: WaitMutable {
-                            local_metrics: &mut core.metrics,
-                            terminal_error: &mut core.runtime.terminal_error,
-                        },
-                    }) {
+                    ) {
                         WaitBoundary::Due {
                             wait_result,
                             target_qpc,
@@ -2482,6 +2615,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                 target,
                 resources,
                 &mut core.runtime,
+                staged_payload,
             ) {
                 Ok(Some(candidate)) => candidate,
                 Ok(None) => {
