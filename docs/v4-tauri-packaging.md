@@ -25,6 +25,7 @@ policy, but it does not block this project's release.
 - Legacy v3 updater: removed from the current v4 workspace and product graph
 - Runtime updater: official `tauri-plugin-updater`, behind Rust `UpdateService`
 - Tauri updater trust: v4-only public root; no v3 `release-2026` key reuse
+- Updater version binding: required; each update signature must carry the announced app version
 - Authenticode: `unsigned-zero-budget`; the bounded `signCommand` deliberately performs no signing
 - React updater surface: bounded state, release notes, and progress only
 

@@ -49,7 +49,7 @@ fn linux_process_runtime_contract(
         "PROCESS_TEARDOWN_TIMEOUT",
         ".create_new(true)",
         "remove_partial_file(stdout_path)",
-        "diagnostic_secrets(env)",
+        "super::diagnostic_secrets(env, args)",
         "redact_diagnostics(",
     ] {
         if !unix_runtime.contains(marker) {

@@ -4,6 +4,9 @@
 [cargo-vet]
 version = "0.10"
 
+[imports.mozilla]
+url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
+
 [[exemptions.adler2]]
 version = "2.0.1"
 criteria = "safe-to-deploy"
@@ -76,9 +79,21 @@ criteria = "safe-to-deploy"
 version = "0.18.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.atk]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK3/ATK/GDK wrappers and sys bindings. Native GTK3 FFI is target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds these wrappers cross into system GTK3, which is outside RustSec coverage; no claim is made about native-library CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk3-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.atk-sys]]
 version = "0.18.2"
 criteria = "safe-to-deploy"
+
+[[exemptions.atk-sys]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK3/ATK/GDK wrappers and sys bindings. Native GTK3 FFI is target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds these wrappers cross into system GTK3, which is outside RustSec coverage; no claim is made about native-library CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk3-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.atomic-waker]]
 version = "1.1.2"
@@ -142,7 +157,19 @@ criteria = "safe-to-deploy"
 
 [[exemptions.borsh]]
 version = "1.8.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption only; checksum is pinned in Cargo.lock. Cargo metadata path is dev/test-only: sky_dispatch_core -> proptest 1.12.0 -> bit-vec 0.10.1 -> borsh. This serializer is exercised by generated property-test inputs and is not linked into the shipped application. cargo audit on 2026-12-18 reports no RustSec advisory for this package. Upstream: https://github.com/near/borsh-rs. This is risk acceptance, not an audit; remove/reassess if it enters a production dependency path or before adopting another version."
+
+[[exemptions.borsh]]
+version = "1.8.1"
 criteria = "safe-to-run"
+
+[[exemptions.borsh-derive]]
+version = "1.8.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption only; checksum is pinned in Cargo.lock. Cargo metadata path is dev/test-only through sky_dispatch_core -> proptest 1.12.0 -> bit-vec 0.10.1 -> borsh -> borsh-derive. The proc macro is exercised only by generated property-test support and is not used to generate shipped application code. cargo audit on 2026-12-18 reports no RustSec advisory for this package. Upstream: https://github.com/near/borsh-rs. This is risk acceptance, not an audit; remove/reassess if it enters a production dependency path or before adopting another version."
 
 [[exemptions.borsh-derive]]
 version = "1.8.1"
@@ -180,9 +207,21 @@ criteria = "safe-to-deploy"
 version = "0.18.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.cairo-rs]]
+version = "0.22.11"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.cairo-sys-rs]]
 version = "0.18.2"
 criteria = "safe-to-deploy"
+
+[[exemptions.cairo-sys-rs]]
+version = "0.22.9"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.camino]]
 version = "1.2.6"
@@ -392,6 +431,12 @@ criteria = "safe-to-deploy"
 version = "0.28.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.dom_query]]
+version = "0.30.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "dom_query 0.30.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/niklak/dom_query. Family: Tauri HTML, selector, and string-cache pipeline. Dependency path: sky_desktop_shell -> tauri/tauri-macros -> tauri-codegen and tauri-utils -> HTML parsing, selector matching, CSP/nonce/isolation rewriting. Risk/function: These packages parse or transform HTML and selectors used during Tauri document preparation. Malformed document handling, parser resource use, and correctness of CSP/nonce/isolation transformation are security-sensitive. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.dpi]]
 version = "0.1.2"
 criteria = "safe-to-deploy"
@@ -544,21 +589,51 @@ criteria = "safe-to-deploy"
 version = "0.18.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.gdk]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK3/ATK/GDK wrappers and sys bindings. Native GTK3 FFI is target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds these wrappers cross into system GTK3, which is outside RustSec coverage; no claim is made about native-library CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk3-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.gdk-pixbuf]]
 version = "0.18.5"
 criteria = "safe-to-deploy"
+
+[[exemptions.gdk-pixbuf]]
+version = "0.22.11"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.gdk-pixbuf-sys]]
 version = "0.18.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.gdk-pixbuf-sys]]
+version = "0.22.9"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.gdk-sys]]
 version = "0.18.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.gdk-sys]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK3/ATK/GDK wrappers and sys bindings. Native GTK3 FFI is target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds these wrappers cross into system GTK3, which is outside RustSec coverage; no claim is made about native-library CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk3-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.gdkwayland-sys]]
 version = "0.18.2"
 criteria = "safe-to-deploy"
+
+[[exemptions.gdkwayland-sys]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK3/ATK/GDK wrappers and sys bindings. Native GTK3 FFI is target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds these wrappers cross into system GTK3, which is outside RustSec coverage; no claim is made about native-library CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk3-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.generic-array]]
 version = "0.14.7"
@@ -580,21 +655,51 @@ criteria = "safe-to-deploy"
 version = "0.18.4"
 criteria = "safe-to-deploy"
 
+[[exemptions.gio]]
+version = "0.22.11"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.gio-sys]]
 version = "0.18.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.gio-sys]]
+version = "0.22.11"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.glib]]
 version = "0.18.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.glib]]
+version = "0.22.11"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.glib-macros]]
 version = "0.18.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.glib-macros]]
+version = "0.22.11"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.glib-sys]]
 version = "0.18.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.glib-sys]]
+version = "0.22.11"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.glob]]
 version = "0.3.4"
@@ -604,17 +709,41 @@ criteria = "safe-to-deploy"
 version = "0.18.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.gobject-sys]]
+version = "0.22.9"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.gtk]]
 version = "0.18.2"
 criteria = "safe-to-deploy"
+
+[[exemptions.gtk]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK3/ATK/GDK wrappers and sys bindings. Native GTK3 FFI is target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds these wrappers cross into system GTK3, which is outside RustSec coverage; no claim is made about native-library CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk3-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.gtk-sys]]
 version = "0.18.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.gtk-sys]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK3/ATK/GDK wrappers and sys bindings. Native GTK3 FFI is target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds these wrappers cross into system GTK3, which is outside RustSec coverage; no claim is made about native-library CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk3-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.gtk3-macros]]
 version = "0.18.2"
 criteria = "safe-to-deploy"
+
+[[exemptions.gtk3-macros]]
+version = "0.19.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK3/ATK/GDK wrappers and sys bindings. Native GTK3 FFI is target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds these wrappers cross into system GTK3, which is outside RustSec coverage; no claim is made about native-library CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk3-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.hashbrown]]
 version = "0.12.3"
@@ -643,6 +772,12 @@ criteria = "safe-to-deploy"
 [[exemptions.html5ever]]
 version = "0.39.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.html5ever]]
+version = "0.40.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "html5ever 0.40.1, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/servo/html5ever. Family: Tauri HTML, selector, and string-cache pipeline. Dependency path: sky_desktop_shell -> tauri/tauri-macros -> tauri-codegen and tauri-utils -> HTML parsing, selector matching, CSP/nonce/isolation rewriting. Risk/function: These packages parse or transform HTML and selectors used during Tauri document preparation. Malformed document handling, parser resource use, and correctness of CSP/nonce/isolation transformation are security-sensitive. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.http]]
 version = "1.5.0"
@@ -764,9 +899,21 @@ criteria = "safe-to-deploy"
 version = "1.1.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.javascriptcore-rs]]
+version = "2.1.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: JavaScriptCoreGTK FFI. The JavaScriptCoreGTK binding is target-gated and absent from the supported Windows NSIS dependency graph. A non-Windows build would use the system JavaScriptCore engine; this RustSec check does not assess its native CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/tauri-apps/javascriptcore-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.javascriptcore-rs-sys]]
 version = "1.1.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.javascriptcore-rs-sys]]
+version = "2.1.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: JavaScriptCoreGTK FFI. The JavaScriptCoreGTK binding is target-gated and absent from the supported Windows NSIS dependency graph. A non-Windows build would use the system JavaScriptCore engine; this RustSec check does not assess its native CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/tauri-apps/javascriptcore-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.jiff]]
 version = "0.2.38"
@@ -824,6 +971,12 @@ criteria = "safe-to-deploy"
 version = "0.7.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.jsonptr]]
+version = "0.8.2"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption only; checksum is pinned in Cargo.lock. Current path is sky_desktop_shell -> tauri-build 2.8.1 -> json-patch 5.0.0 -> jsonptr; used for build-time JSON configuration patch paths, not updater signature/version checks. The current build input is the repository-controlled Tauri configuration. cargo audit on 2026-12-18 reports no RustSec advisory for this package. Upstream: https://github.com/chanced/jsonptr. This is risk acceptance, not an audit; remove/reassess if used on untrusted runtime input or before adopting another version."
+
 [[exemptions.keyboard-types]]
 version = "0.8.3"
 criteria = "safe-to-deploy"
@@ -856,6 +1009,12 @@ criteria = "safe-to-deploy"
 version = "0.39.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.markup5ever]]
+version = "0.40.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "markup5ever 0.40.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/servo/html5ever. Family: Tauri HTML, selector, and string-cache pipeline. Dependency path: sky_desktop_shell -> tauri/tauri-macros -> tauri-codegen and tauri-utils -> HTML parsing, selector matching, CSP/nonce/isolation rewriting. Risk/function: These packages parse or transform HTML and selectors used during Tauri document preparation. Malformed document handling, parser resource use, and correctness of CSP/nonce/isolation transformation are security-sensitive. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.memchr]]
 version = "2.8.3"
 criteria = "safe-to-deploy"
@@ -887,6 +1046,12 @@ criteria = "safe-to-deploy"
 [[exemptions.muda]]
 version = "0.20.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.muda]]
+version = "0.22.3"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "muda 0.22.3, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/muda. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.ndk]]
 version = "0.9.0"
@@ -984,6 +1149,12 @@ criteria = "safe-to-deploy"
 version = "0.3.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.objc2-uniform-type-identifiers]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: macOS Uniform Type Identifier binding. This Objective-C binding is macOS-only and absent from the supported Windows NSIS dependency graph. It crosses a native FFI boundary in unsupported macOS builds; review before adding a macOS release. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/madsmtm/objc2. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.objc2-user-notifications]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
@@ -1020,9 +1191,21 @@ criteria = "safe-to-deploy"
 version = "0.18.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.pango]]
+version = "0.22.9"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.pango-sys]]
 version = "0.18.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.pango-sys]]
+version = "0.22.11"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: GTK native core FFI wrappers. These GTK-family bindings are target-gated and absent from the supported Windows NSIS dependency graph. On unsupported Linux builds they expose native Cairo/GLib/GIO/Pango APIs; native-library vulnerabilities are outside Cargo Audit coverage. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gtk-rs/gtk-rs-core. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.parking]]
 version = "2.2.1"
@@ -1044,21 +1227,51 @@ criteria = "safe-to-deploy"
 version = "0.13.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.phf]]
+version = "0.14.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "phf 0.14.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/rust-phf/rust-phf. Family: PHF static lookup and code-generation family. Dependency path: Tauri build/codegen and HTML/parser dependencies -> PHF lookup/code-generation crates. Risk/function: These crates generate or consume compile-time perfect-hash lookup tables. Macro/generator code executes during builds; generated lookup behavior is part of parser and framework data handling. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.phf_codegen]]
 version = "0.13.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.phf_codegen]]
+version = "0.14.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "phf_codegen 0.14.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/rust-phf/rust-phf. Family: PHF static lookup and code-generation family. Dependency path: Tauri build/codegen and HTML/parser dependencies -> PHF lookup/code-generation crates. Risk/function: These crates generate or consume compile-time perfect-hash lookup tables. Macro/generator code executes during builds; generated lookup behavior is part of parser and framework data handling. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.phf_generator]]
 version = "0.13.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.phf_generator]]
+version = "0.14.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "phf_generator 0.14.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/rust-phf/rust-phf. Family: PHF static lookup and code-generation family. Dependency path: Tauri build/codegen and HTML/parser dependencies -> PHF lookup/code-generation crates. Risk/function: These crates generate or consume compile-time perfect-hash lookup tables. Macro/generator code executes during builds; generated lookup behavior is part of parser and framework data handling. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.phf_macros]]
 version = "0.13.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.phf_macros]]
+version = "0.14.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "phf_macros 0.14.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/rust-phf/rust-phf. Family: PHF static lookup and code-generation family. Dependency path: Tauri build/codegen and HTML/parser dependencies -> PHF lookup/code-generation crates. Risk/function: These crates generate or consume compile-time perfect-hash lookup tables. Macro/generator code executes during builds; generated lookup behavior is part of parser and framework data handling. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.phf_shared]]
 version = "0.13.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.phf_shared]]
+version = "0.14.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "phf_shared 0.14.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/rust-phf/rust-phf. Family: PHF static lookup and code-generation family. Dependency path: Tauri build/codegen and HTML/parser dependencies -> PHF lookup/code-generation crates. Risk/function: These crates generate or consume compile-time perfect-hash lookup tables. Macro/generator code executes during builds; generated lookup behavior is part of parser and framework data handling. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.pin-project-lite]]
 version = "0.2.17"
@@ -1208,6 +1421,12 @@ criteria = "safe-to-deploy"
 version = "0.16.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.rfd]]
+version = "0.18.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "rfd 0.18.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/PolyMeilex/rfd. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.ring]]
 version = "0.17.14"
 criteria = "safe-to-deploy"
@@ -1299,6 +1518,12 @@ criteria = "safe-to-deploy"
 [[exemptions.selectors]]
 version = "0.38.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.selectors]]
+version = "0.41.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "selectors 0.41.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/servo/stylo. Family: Tauri HTML, selector, and string-cache pipeline. Dependency path: sky_desktop_shell -> tauri/tauri-macros -> tauri-codegen and tauri-utils -> HTML parsing, selector matching, CSP/nonce/isolation rewriting. Risk/function: These packages parse or transform HTML and selectors used during Tauri document preparation. Malformed document handling, parser resource use, and correctness of CSP/nonce/isolation transformation are security-sensitive. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.semver]]
 version = "1.0.28"
@@ -1412,9 +1637,21 @@ criteria = "safe-to-deploy"
 version = "0.5.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.soup3]]
+version = "0.9.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: libsoup3 FFI. The libsoup3 binding is target-gated and absent from the supported Windows NSIS dependency graph. A non-Windows build would use system libsoup; this RustSec check does not assess its native CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://gitlab.gnome.org/World/Rust/soup3-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.soup3-sys]]
 version = "0.5.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.soup3-sys]]
+version = "0.9.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: libsoup3 FFI. The libsoup3 binding is target-gated and absent from the supported Windows NSIS dependency graph. A non-Windows build would use system libsoup; this RustSec check does not assess its native CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://gitlab.gnome.org/World/Rust/soup3-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.stable_deref_trait]]
 version = "1.2.1"
@@ -1428,9 +1665,21 @@ criteria = "safe-to-deploy"
 version = "0.9.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.string_cache]]
+version = "0.11.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "string_cache 0.11.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/servo/string-cache. Family: Tauri HTML, selector, and string-cache pipeline. Dependency path: sky_desktop_shell -> tauri/tauri-macros -> tauri-codegen and tauri-utils -> HTML parsing, selector matching, CSP/nonce/isolation rewriting. Risk/function: These packages parse or transform HTML and selectors used during Tauri document preparation. Malformed document handling, parser resource use, and correctness of CSP/nonce/isolation transformation are security-sensitive. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.string_cache_codegen]]
 version = "0.6.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.string_cache_codegen]]
+version = "0.11.2"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "string_cache_codegen 0.11.2, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/servo/string-cache. Family: Tauri HTML, selector, and string-cache pipeline. Dependency path: sky_desktop_shell -> tauri/tauri-macros -> tauri-codegen and tauri-utils -> HTML parsing, selector matching, CSP/nonce/isolation rewriting. Risk/function: These packages parse or transform HTML and selectors used during Tauri document preparation. Malformed document handling, parser resource use, and correctness of CSP/nonce/isolation transformation are security-sensitive. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.strsim]]
 version = "0.11.1"
@@ -1476,9 +1725,27 @@ criteria = "safe-to-deploy"
 version = "6.2.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.system-deps]]
+version = "7.0.8"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: Linux native-library build discovery. This build dependency is reached through GTK/WebKitGTK sys crates on Linux and invokes pkg-config-style system metadata discovery there; it is absent from the supported Windows target. Build-script execution remains a supply-chain risk, so review before supporting a Linux release. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gdesmott/system-deps. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
+[[exemptions.system-deps]]
+version = "9.0.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: Linux native-library build discovery. This build dependency is reached through GTK/WebKitGTK sys crates on Linux and invokes pkg-config-style system metadata discovery there; it is absent from the supported Windows target. Build-script execution remains a supply-chain risk, so review before supporting a Linux release. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/gdesmott/system-deps. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.tao]]
 version = "0.37.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.tao]]
+version = "0.38.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tao 0.38.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/tao. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.tao-macros]]
 version = "0.1.4"
@@ -1492,37 +1759,91 @@ criteria = "safe-to-deploy"
 version = "0.12.16"
 criteria = "safe-to-deploy"
 
+[[exemptions.target-lexicon]]
+version = "0.13.5"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption only; checksum is pinned in Cargo.lock. Current path is through cfg-expr 0.20.11 -> system-deps 9.0.1 -> GTK build metadata, and system-deps 7.0.8 -> WebKitGTK build metadata; it parses target triples during non-Windows platform discovery and is not a runtime dependency of the Windows release. cargo audit on 2026-12-18 reports no RustSec advisory for this package. Upstream: https://github.com/bytecodealliance/target-lexicon. This is risk acceptance, not an audit; remove/reassess if a Linux/macOS artifact becomes supported or before adopting another version."
+
 [[exemptions.tauri]]
 version = "2.12.4"
 criteria = "safe-to-deploy"
+
+[[exemptions.tauri]]
+version = "2.13.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri 2.13.1, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/tauri. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.tauri-build]]
 version = "2.7.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.tauri-build]]
+version = "2.8.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-build 2.8.1, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/tauri. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.tauri-codegen]]
 version = "2.7.3"
 criteria = "safe-to-deploy"
+
+[[exemptions.tauri-codegen]]
+version = "2.8.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-codegen 2.8.1, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/tauri. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.tauri-macros]]
 version = "2.7.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.tauri-macros]]
+version = "2.8.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-macros 2.8.1, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/tauri. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.tauri-plugin]]
 version = "2.7.2"
 criteria = "safe-to-deploy"
+
+[[exemptions.tauri-plugin]]
+version = "2.8.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-plugin 2.8.1, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/tauri. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.tauri-plugin-dialog]]
 version = "2.8.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.tauri-plugin-dialog]]
+version = "2.9.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-plugin-dialog 2.9.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/plugins-workspace. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.tauri-plugin-fs]]
 version = "2.7.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.tauri-plugin-fs]]
+version = "2.8.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-plugin-fs 2.8.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/plugins-workspace. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.tauri-plugin-opener]]
 version = "2.5.5"
 criteria = "safe-to-deploy"
+
+[[exemptions.tauri-plugin-opener]]
+version = "2.7.3"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-plugin-opener 2.7.3, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/plugins-workspace. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.tauri-plugin-process]]
 version = "2.4.0"
@@ -1532,25 +1853,61 @@ criteria = "safe-to-deploy"
 version = "2.14.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.tauri-plugin-updater]]
+version = "2.14.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-plugin-updater 2.14.1, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/plugins-workspace. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change. The updater 2.14.1 implementation/configuration separately retains signed-version binding and downgrade rejection; existing bridge and updater contract tests are evidence for those behaviors, not a full source audit. GHSA-p8c6-29q6-cqw7 was reviewed against the pinned implementation."
+
 [[exemptions.tauri-plugin-window-state]]
 version = "2.5.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.tauri-plugin-window-state]]
+version = "2.5.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-plugin-window-state 2.5.1, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/plugins-workspace. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.tauri-runtime]]
 version = "2.12.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.tauri-runtime]]
+version = "2.13.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-runtime 2.13.1, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/tauri. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.tauri-runtime-wry]]
 version = "2.12.2"
 criteria = "safe-to-deploy"
+
+[[exemptions.tauri-runtime-wry]]
+version = "2.14.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-runtime-wry 2.14.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/tauri. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.tauri-utils]]
 version = "2.10.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.tauri-utils]]
+version = "2.11.1"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-utils 2.11.1, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/tauri. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.tauri-winres]]
 version = "0.3.6"
 criteria = "safe-to-deploy"
+
+[[exemptions.tauri-winres]]
+version = "0.3.7"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "tauri-winres 0.3.7, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/winres. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.tempfile]]
 version = "3.27.0"
@@ -1812,13 +2169,31 @@ criteria = "safe-to-deploy"
 version = "0.2.6"
 criteria = "safe-to-deploy"
 
+[[exemptions.web_atoms]]
+version = "0.3.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "web_atoms 0.3.0, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/servo/html5ever. Family: Tauri HTML, selector, and string-cache pipeline. Dependency path: sky_desktop_shell -> tauri/tauri-macros -> tauri-codegen and tauri-utils -> HTML parsing, selector matching, CSP/nonce/isolation rewriting. Risk/function: These packages parse or transform HTML and selectors used during Tauri document preparation. Malformed document handling, parser resource use, and correctness of CSP/nonce/isolation transformation are security-sensitive. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
+
 [[exemptions.webkit2gtk]]
 version = "2.0.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.webkit2gtk]]
+version = "3.1.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: WebKitGTK FFI. The WebKitGTK binding is target-gated and absent from the supported Windows NSIS dependency graph. A non-Windows build would use the system WebKit engine, a security-sensitive native webview; this RustSec check does not assess its native CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/tauri-apps/webkit2gtk-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
+
 [[exemptions.webkit2gtk-sys]]
 version = "2.0.2"
 criteria = "safe-to-deploy"
+
+[[exemptions.webkit2gtk-sys]]
+version = "3.1.0"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "Exact-version crates.io exemption; checksum pinned in Cargo.lock. Family: WebKitGTK FFI. The WebKitGTK binding is target-gated and absent from the supported Windows NSIS dependency graph. A non-Windows build would use the system WebKit engine, a security-sensitive native webview; this RustSec check does not assess its native CVEs. Cargo Audit on 2026-12-18 reports no RustSec advisory for this Rust crate (which does not assess system C libraries). Upstream package metadata: https://github.com/tauri-apps/webkit2gtk-rs. This is an explicit risk acceptance, not a source audit; remove/reassess before enabling Linux/macOS releases or before a version update."
 
 [[exemptions.webpki-root-certs]]
 version = "1.0.10"
@@ -2087,6 +2462,12 @@ criteria = "safe-to-deploy"
 [[exemptions.wry]]
 version = "0.57.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.wry]]
+version = "0.58.2"
+criteria = "safe-to-deploy"
+suggest = false
+notes = "wry 0.58.2, exact version only. Source is the crates.io registry and Cargo.lock pins its archive checksum; upstream repository from package metadata: https://github.com/tauri-apps/wry. Family: Tauri desktop runtime, plugins, and build pipeline. Dependency path: sky_desktop_shell -> pinned Tauri v2 runtime/plugins and tauri-build; direct and transitive edges confirmed with cargo tree --locked -i. Risk/function: This family spans WebView/runtime integration, IPC/plugin permission boundaries, user-mediated dialogs and filesystem/opener behavior, window/event handling, Windows resources, and update download/signature/version checks. Some members execute as build scripts or procedural macros. A bounded check of the configured source and Mozilla, Google, and Tauri audit material found no qualifying safe-to-deploy audit for this resolved version. cargo audit --file Cargo.lock on 2026-12-18 reports no RustSec vulnerability advisory for this lockfile; that does not assess code behavior or non-Rust native libraries. A complete review of this framework/parser family is not practical in this focused remediation. The maintainer explicitly approved this exact-version safe-to-deploy risk acceptance on 2026-12-18. This is an exemption, not an audit. Reassess/remove before changing this version, enabling a new platform/feature path, or after a relevant advisory or security-boundary change."
 
 [[exemptions.xattr]]
 version = "1.6.1"

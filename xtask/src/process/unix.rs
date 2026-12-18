@@ -210,7 +210,7 @@ pub(super) fn capture_timeout(
     eprintln!(
         "[xtask] {} {} (timeout={}ms)",
         program.to_string_lossy(),
-        args.join(" "),
+        super::redacted_args_for_log(args),
         timeout.as_millis()
     );
     let mut child = OwnedUnixChild::spawn(
@@ -243,7 +243,7 @@ pub(super) fn capture_timeout(
             let _ = child.terminate();
             let stdout = drain_after_termination(&mut stdout_reader, "stdout");
             let stderr = drain_after_termination(&mut stderr_reader, "stderr");
-            let secrets = diagnostic_secrets(env);
+            let secrets = super::diagnostic_secrets(env, args);
             return Err(format!(
                 "{error}\nstdout: {}\nstderr: {}",
                 redact_diagnostics(&String::from_utf8_lossy(&stdout), &secrets),
@@ -377,7 +377,7 @@ pub(super) fn capture_timeout_to_file(
     eprintln!(
         "[xtask] {} {} (timeout={}ms, stdout=file)",
         program.to_string_lossy(),
-        args.join(" "),
+        super::redacted_args_for_log(args),
         timeout.as_millis()
     );
     let stdout_file = OpenOptions::new()
@@ -442,7 +442,7 @@ fn capture_to_file_created(
         Err(error) => {
             let _ = child.terminate();
             let stderr = drain_after_termination(&mut stderr_reader, "stderr");
-            let secrets = diagnostic_secrets(env);
+            let secrets = super::diagnostic_secrets(env, args);
             return Err(format!(
                 "{error}\nstderr: {}",
                 redact_diagnostics(&String::from_utf8_lossy(&stderr), &secrets)
@@ -484,42 +484,6 @@ fn drain_after_termination(reader: &mut Option<BoundedReader>, stream: &str) -> 
         .ok()
         .flatten()
         .unwrap_or_default()
-}
-
-fn diagnostic_secrets(explicit_env: &[(String, String)]) -> Vec<String> {
-    let mut secrets = env::vars_os()
-        .filter_map(|(name, value)| {
-            let name = name.to_str()?;
-            is_sensitive_name(name)
-                .then(|| value.into_string().ok())
-                .flatten()
-        })
-        .filter(|value| !value.is_empty())
-        .collect::<Vec<_>>();
-    secrets.extend(
-        explicit_env
-            .iter()
-            .filter(|(name, _)| is_sensitive_name(name))
-            .map(|(_, value)| value)
-            .filter(|value| !value.is_empty())
-            .cloned(),
-    );
-    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-    secrets.dedup();
-    secrets
-}
-
-fn is_sensitive_name(name: &str) -> bool {
-    let uppercase = name.to_ascii_uppercase();
-    ["TOKEN", "SECRET", "PASSWORD", "PRIVATE_KEY"]
-        .iter()
-        .any(|marker| uppercase.contains(marker))
-}
-
-fn redact_diagnostics(diagnostics: &str, secrets: &[String]) -> String {
-    secrets.iter().fold(diagnostics.to_owned(), |text, secret| {
-        text.replace(secret, "[REDACTED]")
-    })
 }
 
 #[cfg(test)]

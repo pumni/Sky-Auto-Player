@@ -153,6 +153,12 @@ fn validate_config_value(config: &Value, project_version: &str) -> Result<()> {
                 .into(),
         );
     }
+    if updater.get("requireSignedVersion").and_then(Value::as_bool) != Some(true) {
+        return Err(
+            "production Tauri updater must bind each announced version to its signed artifact"
+                .into(),
+        );
+    }
     if updater.contains_key("endpoints") {
         return Err("Tauri updater endpoints are Rust-owned and must not be checked in".into());
     }
@@ -564,7 +570,7 @@ mod tests {
                     "nsis": {"installMode": CURRENT_USER_INSTALL_MODE}
                 }
             },
-            "plugins": {"updater": {"pubkey": V4_TAURI_UPDATER_PUBLIC_KEY}}
+            "plugins": {"updater": {"pubkey": V4_TAURI_UPDATER_PUBLIC_KEY, "requireSignedVersion": true}}
         })
     }
 
@@ -658,6 +664,22 @@ mod tests {
         let mut config = valid_config();
         config["plugins"] = json!({"updater": {"endpoints": ["https://example.invalid"]}});
         assert!(validate_config_value(&config, "4.0.0-alpha.1").is_err());
+    }
+
+    #[test]
+    fn config_contract_requires_updater_versions_to_match_signature_comments() {
+        assert!(validate_config_value(&valid_config(), "4.0.0-alpha.1").is_ok());
+
+        let mut disabled = valid_config();
+        disabled["plugins"]["updater"]["requireSignedVersion"] = json!(false);
+        assert!(validate_config_value(&disabled, "4.0.0-alpha.1").is_err());
+
+        let mut missing = valid_config();
+        missing["plugins"]["updater"]
+            .as_object_mut()
+            .unwrap()
+            .remove("requireSignedVersion");
+        assert!(validate_config_value(&missing, "4.0.0-alpha.1").is_err());
     }
 
     #[test]

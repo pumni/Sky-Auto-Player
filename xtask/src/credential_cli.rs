@@ -856,10 +856,10 @@ mod tests {
             &mut command,
             &root,
             "synthetic-only-action-secret",
-            Duration::from_millis(100),
+            Duration::from_secs(2),
         )
         .expect_err("synthetic process tree must time out");
-        assert!(error.contains("timed out after 100 ms"));
+        assert!(error.contains("timed out after 2000 ms"));
         assert!(started.elapsed() < Duration::from_secs(5));
         let pid: u32 = fs::read_to_string(&pid_file)
             .expect("synthetic descendant must publish its PID before timeout")

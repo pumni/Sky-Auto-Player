@@ -47,7 +47,7 @@ cargo xtask updater-trust inventory
      `V4_TAURI_UPDATER_PRIVATE_KEY` in `v4-production-release`. Its passphrase is the separate
      Environment secret `V4_TAURI_UPDATER_PRIVATE_KEY_PASSWORD`. GitHub stores Environment secret
      values encrypted at rest; the values must never appear in logs, code, release notes, or chat.
-   - **Pinned Tauri v2.12.3 private-key wire contract:** the output of
+   - **Pinned Tauri CLI 2.13.1 private-key wire contract:** the output of
      `tauri signer generate -w <offline-private-key-file>` is already **one
      standard Base64 encoding of the entire two-line encrypted secret-key box**.
      Tauri-generated inner text starts with

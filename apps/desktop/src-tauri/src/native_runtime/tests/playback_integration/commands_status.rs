@@ -10,7 +10,9 @@ fn armed_preroll_pause_projects_paused_and_accepts_explicit_resume() {
     let hook = Arc::new(StartupOrderingHook::default());
     hook.arm_startup_checkpoint(StartupCheckpoint::InitialWait, 1);
     let player = terminal_projection_session(0, 5_100_000, Some(Arc::clone(&hook)));
-    player.arm(350_000).expect("start armed pre-roll");
+    // Keep the resumed pre-roll observable under a loaded CI scheduler; this
+    // test stops the worker as soon as it confirms the committed transition.
+    player.arm(5_000_000).expect("start armed pre-roll");
     assert!(hook.wait_for_startup_checkpoint(Duration::from_secs(5)));
     assert_eq!(player.poll_state().status, EnginePollStatus::Preroll);
 

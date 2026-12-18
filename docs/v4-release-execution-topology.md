@@ -51,6 +51,9 @@ protected job, and passed to qualification, attestation, and publication without
 - The production updater public root remains Key ID `19AABD2E7838818C`. The current encrypted
   private key is required to match this compiled root before the signer creates a signature.
   Test-key artifacts cannot pass the production verifier.
+- The Rust-owned Tauri updater requires the announced version to match the version inside the
+  verified signature comment. Production signing supplies `--app-version`; signatures without a
+  bound version are rejected by the client.
 - The published release contains exactly the canonical NSIS `.exe` and its `.sig`. Qualification
   evidence, SBOM, and manifests remain internal workflow artifacts.
 - The client contract uses identifier `io.github.pumni.skyautoplayer`, an NSIS
@@ -71,7 +74,7 @@ Environment secrets named `V4_TAURI_UPDATER_PRIVATE_KEY` and
 `V4_TAURI_UPDATER_PRIVATE_KEY_PASSWORD`, in environment `v4-production-release`. They are not
 repository or organization secrets and are absent from pull-request, fork, and general CI workflows.
 The workflow references them only in the Rust `sign-candidate` step. Pinned
-Tauri v2.12.3 `signer generate` writes an encrypted private key as **one
+Tauri CLI 2.13.1 `signer generate` writes an encrypted private key as **one
 standard Base64 envelope of the entire two-line internal `rsign encrypted
 secret key` box**. Its `signer sign --private-key-path` requires that outer
 Base64 as the on-disk file content. The Rust adapter accepts precisely that
