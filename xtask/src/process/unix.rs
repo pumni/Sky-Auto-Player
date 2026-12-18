@@ -210,7 +210,7 @@ pub(super) fn capture_timeout(
     eprintln!(
         "[xtask] {} {} (timeout={}ms)",
         program.to_string_lossy(),
-        args.join(" "),
+        super::redacted_args_for_log(args),
         timeout.as_millis()
     );
     let mut child = OwnedUnixChild::spawn(
@@ -377,7 +377,7 @@ pub(super) fn capture_timeout_to_file(
     eprintln!(
         "[xtask] {} {} (timeout={}ms, stdout=file)",
         program.to_string_lossy(),
-        args.join(" "),
+        super::redacted_args_for_log(args),
         timeout.as_millis()
     );
     let stdout_file = OpenOptions::new()

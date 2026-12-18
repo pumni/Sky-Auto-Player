@@ -13,7 +13,7 @@ const PRIVATE_KEY_SECRET: &str = "V4_TAURI_UPDATER_PRIVATE_KEY";
 const PASSPHRASE_SECRET: &str = "V4_TAURI_UPDATER_PRIVATE_KEY_PASSWORD";
 const MAX_PRIVATE_KEY_BYTES: usize = 32 * 1024;
 const MAX_PASSPHRASE_BYTES: usize = 4096;
-// Pinned Tauri v2.12.3 uses a fixed 158-byte encrypted Minisign secret-key box.
+// Pinned Tauri CLI 2.13.1 uses a fixed 158-byte encrypted Minisign secret-key box.
 // The CLI generates "rsign" text but legacy encrypted "minisign" boxes can
 // still be parsed, subject to the same production-root cryptographic challenge.
 const ENCRYPTED_KEY_BYTES: usize = 158;
@@ -21,7 +21,6 @@ const TAURI_RSIGN_HEADER: &str = "untrusted comment: rsign encrypted secret key"
 const LEGACY_MINISIGN_HEADER: &str = "untrusted comment: minisign encrypted secret key";
 const KEY_FORMAT_ERROR: &str = "protected updater key must contain one Tauri-compatible Base64 envelope of an encrypted secret-key file, or the exact two-line inner text";
 const SIGN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const TAURI_CLI_VERSION: &str = "tauri-cli 2.12.3";
 struct SigningSecrets {
     private_key: Zeroizing<String>,
     passphrase: Zeroizing<String>,
@@ -59,7 +58,7 @@ impl SigningSecrets {
     }
 }
 
-/// Pinned Tauri v2.12.3 signer generation returns Base64 of the *entire*
+/// Pinned Tauri CLI 2.13.1 signer generation returns Base64 of the *entire*
 /// two-line encrypted private-key box, and `signer sign --private-key-path`
 /// reads a file containing that Base64 string (not the decoded inner text).
 /// Accept either canonical Tauri Base64 or the two-line inner text, but ALWAYS
@@ -245,7 +244,41 @@ pub(crate) fn sign_installer(
     Ok(signature)
 }
 
+fn expected_tauri_cli_version(root: &Path) -> Result<String> {
+    let package_path = root.join("apps/desktop/package.json");
+    let package: serde_json::Value = serde_json::from_slice(&fs::read(package_path)?)?;
+    let pin = package
+        .get("devDependencies")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|dependencies| dependencies.get("@tauri-apps/cli"))
+        .and_then(serde_json::Value::as_str)
+        .ok_or("apps/desktop/package.json must pin @tauri-apps/cli in devDependencies")?;
+    let version = semver::Version::parse(pin)
+        .map_err(|_| "apps/desktop/package.json must use an exact @tauri-apps/cli version")?;
+    if version.to_string() != pin {
+        return Err(
+            "apps/desktop/package.json must use a canonical exact @tauri-apps/cli version".into(),
+        );
+    }
+    Ok(format!("tauri-cli {version}"))
+}
+
+fn require_tauri_cli_version(stdout: &str, expected: &str) -> Result<()> {
+    let mut versions = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("tauri-cli "));
+    let Some(observed) = versions.next() else {
+        return Err("Tauri CLI version output is missing its version line".into());
+    };
+    if versions.next().is_some() || observed != expected {
+        return Err(format!("protected signer requires pinned {expected}").into());
+    }
+    Ok(())
+}
+
 fn verify_tauri_cli(root: &Path) -> Result<()> {
+    let expected = expected_tauri_cli_version(root)?;
     let output = process::capture_owned_timeout_runtime_only(
         std::ffi::OsStr::new("bun"),
         &["run".to_owned(), "tauri".to_owned(), "--version".to_owned()],
@@ -253,16 +286,10 @@ fn verify_tauri_cli(root: &Path) -> Result<()> {
         &[],
         Duration::from_secs(60),
     )?;
-    let version = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_owned();
-    if !output.status.success() || version != TAURI_CLI_VERSION {
-        return Err(format!("protected signer requires pinned {TAURI_CLI_VERSION}").into());
+    if !output.status.success() {
+        return Err("Tauri CLI version check failed".into());
     }
-    Ok(())
+    require_tauri_cli_version(&String::from_utf8_lossy(&output.stdout), &expected)
 }
 
 fn materialize_key(
@@ -420,6 +447,21 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn tauri_cli_version_guard_accepts_the_manifest_pin_and_rejects_mismatches() {
+        let root = crate::repo::root();
+        let expected = expected_tauri_cli_version(&root).unwrap();
+        let bun_output = format!("$ tauri --version\n{expected}\n");
+        assert!(require_tauri_cli_version(&bun_output, &expected).is_ok());
+
+        let mismatched = format!("{}-unexpected", expected);
+        assert!(require_tauri_cli_version(&mismatched, &expected).is_err());
+        assert!(require_tauri_cli_version("$ tauri --version\n", &expected).is_err());
+        assert!(
+            require_tauri_cli_version(&format!("{expected}\n{expected}\n"), &expected).is_err()
+        );
     }
 
     #[test]

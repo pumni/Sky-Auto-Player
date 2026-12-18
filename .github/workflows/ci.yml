@@ -824,6 +824,10 @@ jobs:
           $versionMatch = [regex]::Match($package, '(?m)^version\s*=\s*"([^"]+)"\s*$')
           if (-not $versionMatch.Success) { throw "Could not read the canonical desktop package version" }
           $version = $versionMatch.Groups[1].Value
+          $desktopPackage = Get-Content -LiteralPath apps/desktop/package.json -Raw | ConvertFrom-Json
+          $cliPin = $desktopPackage.devDependencies.'@tauri-apps/cli'
+          if ([string]::IsNullOrWhiteSpace($cliPin)) { throw "Could not read the exact Tauri CLI pin from apps/desktop/package.json" }
+          $expectedTauriCli = "tauri-cli $cliPin"
           cargo xtask ci source-identity `
             --candidate-version $version `
             --source-sha $env:SKY_PROOF_SOURCE_SHA `
@@ -832,7 +836,7 @@ jobs:
           Push-Location apps/desktop
           try { $tauriVersion = (& bun run tauri --version 2>&1 | Select-Object -Last 1).ToString().Trim() } finally { Pop-Location }
           if ($LASTEXITCODE -ne 0) { throw "Tauri CLI version check failed with exit code $LASTEXITCODE" }
-          if ($tauriVersion -cne "tauri-cli 2.12.3") { throw "Expected pinned Tauri CLI 2.12.3, got $tauriVersion" }
+          if ($tauriVersion -cne $expectedTauriCli) { throw "Expected pinned Tauri CLI $expectedTauriCli, got $tauriVersion" }
           $dirty = git status --porcelain
           if (-not [string]::IsNullOrWhiteSpace($dirty)) { throw "Hosted proof checkout is not clean: $dirty" }
           "SKY_PROOF_VERSION=$version" | Add-Content $env:GITHUB_ENV -Encoding UTF8
@@ -863,7 +867,7 @@ jobs:
           "SKY_PROOF_INSTALLER_SHA256=$installerSha" | Add-Content $env:GITHUB_ENV -Encoding UTF8
           @"
           ## Hosted unsigned NSIS build
-          - Tauri CLI: tauri-cli 2.12.3
+          - Tauri CLI: $expectedTauriCli
           - version: $env:SKY_PROOF_VERSION
           - installer: $([IO.Path]::GetFileName($installer))
           - installer SHA-256 before signing: $installerSha

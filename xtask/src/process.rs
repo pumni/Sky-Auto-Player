@@ -46,6 +46,29 @@ const RUNTIME_CHILD_ENV_ALLOWLIST: &[&str] = &[
     "HOME",
 ];
 
+fn redacted_args_for_log<T: AsRef<str>>(args: &[T]) -> String {
+    let mut rendered = Vec::with_capacity(args.len());
+    let tauri_signer = args.windows(2).any(|pair| {
+        pair[0].as_ref() == "signer" && matches!(pair[1].as_ref(), "generate" | "sign")
+    });
+    let mut redact_next = false;
+    for argument in args {
+        let argument = argument.as_ref();
+        if redact_next {
+            rendered.push("[REDACTED]".to_owned());
+            redact_next = false;
+        } else if argument == "--password" || (tauri_signer && argument == "-p") {
+            rendered.push(argument.to_owned());
+            redact_next = true;
+        } else if argument.starts_with("--password=") {
+            rendered.push("--password=[REDACTED]".to_owned());
+        } else {
+            rendered.push(argument.to_owned());
+        }
+    }
+    rendered.join(" ")
+}
+
 fn runtime_environment_from(
     inherited: impl IntoIterator<Item = (OsString, OsString)>,
     explicit: &[(String, String)],
@@ -84,7 +107,7 @@ fn set_environment_value(environment: &mut Vec<(String, String)>, name: String, 
 }
 
 pub fn capture(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Result<Output> {
-    eprintln!("[xtask] {} {}", program, args.join(" "));
+    eprintln!("[xtask] {} {}", program, redacted_args_for_log(args));
     let mut command = Command::new(program);
     command
         .args(args)
@@ -790,7 +813,11 @@ pub(crate) fn spawn_owned_silent_filtered(
     env: &[(String, String)],
     remove_env: &[String],
 ) -> Result<OwnedChild> {
-    eprintln!("[xtask] {} {}", program.to_string_lossy(), args.join(" "));
+    eprintln!(
+        "[xtask] {} {}",
+        program.to_string_lossy(),
+        redacted_args_for_log(args)
+    );
     spawn_owned(
         program,
         args,
@@ -818,7 +845,7 @@ fn capture_windows_timeout(
     eprintln!(
         "[xtask] {} {} (timeout={}ms)",
         program.to_string_lossy(),
-        args.join(" "),
+        redacted_args_for_log(args),
         timeout.as_millis()
     );
     let mut child = spawn_owned(
@@ -1077,7 +1104,7 @@ fn capture_windows_timeout_to_file(
     eprintln!(
         "[xtask] {} {} (timeout={}ms, stdout=file)",
         program.to_string_lossy(),
-        args.join(" "),
+        redacted_args_for_log(args),
         timeout.as_millis()
     );
     let stdout_file = OpenOptions::new()
@@ -1198,6 +1225,39 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::sync::mpsc::Sender;
+
+    #[test]
+    fn process_command_argument_logs_redact_password_values() {
+        let long_password_args = [
+            "tauri".to_owned(),
+            "--password".to_owned(),
+            "first-test-secret".to_owned(),
+            "--password=third-test-secret".to_owned(),
+        ];
+        let short_password_args = [
+            "tauri.js".to_owned(),
+            "signer".to_owned(),
+            "generate".to_owned(),
+            "-p".to_owned(),
+            "second-test-secret".to_owned(),
+            "--ci".to_owned(),
+        ];
+        let cargo_package_args = ["cargo".to_owned(), "-p".to_owned(), "sky_xtask".to_owned()];
+        let rendered = redacted_args_for_log(&long_password_args);
+        assert_eq!(
+            rendered,
+            "tauri --password [REDACTED] --password=[REDACTED]"
+        );
+        assert!(!rendered.contains("test-secret"));
+
+        let rendered = redacted_args_for_log(&short_password_args);
+        assert_eq!(rendered, "tauri.js signer generate -p [REDACTED] --ci");
+        assert!(!rendered.contains("test-secret"));
+        assert_eq!(
+            redacted_args_for_log(&cargo_package_args),
+            "cargo -p sky_xtask"
+        );
+    }
 
     struct StreamTestRoot(PathBuf);
 

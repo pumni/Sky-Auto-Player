@@ -75,7 +75,11 @@ fn validate_workflow_source(source: &str) -> Result<()> {
         "uses: ./.github/actions/setup-rust-pinned",
         "bun-version-file: .bun-version",
         "run: bun scripts/verify-bun-pin.mjs",
-        "Expected pinned Tauri CLI 2.12.3",
+        "$cliPin = $desktopPackage.devDependencies.'@tauri-apps/cli'",
+        "$expectedTauriCli = \"tauri-cli $cliPin\"",
+        "$tauriVersion -cne $expectedTauriCli",
+        "Expected pinned Tauri CLI $expectedTauriCli, got $tauriVersion",
+        "- Tauri CLI: $expectedTauriCli",
     ] {
         if !job.contains(marker) {
             return Err(format!("signing_proof job is missing required marker: {marker}").into());
@@ -239,6 +243,14 @@ mod tests {
                 "    if: always()\n",
             ),
             source.replace("false}}", "true}}"),
+            source.replace(
+                "$expectedTauriCli = \"tauri-cli $cliPin\"",
+                "$expectedTauriCli = \"tauri-cli 2.12.3\"",
+            ),
+            source.replace(
+                "$tauriVersion -cne $expectedTauriCli",
+                "$tauriVersion -cne \"tauri-cli 2.12.3\"",
+            ),
             source.replace(
                 "          $configPath = Join-Path $env:SKY_HOSTED_PROOF_ROOT",
                 "          bun run tauri signer generate --ci --password \"\" --force -w forbidden.key\n          $configPath = Join-Path $env:SKY_HOSTED_PROOF_ROOT",
