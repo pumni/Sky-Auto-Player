@@ -59,6 +59,7 @@ pub(super) fn prepare_from_worker_direct_evaluation(
         &harness.target,
         &mut harness.resources,
         &mut harness.runtime,
+        None,
     )
     .expect("prepare worker packet")
     .expect("scheduler candidate is preparable");
@@ -200,7 +201,7 @@ fn wait_for_deadline(
 ) -> super::super::WaitBoundary {
     super::super::wait_for_next_boundary(super::super::WaitBoundaryInput {
         deadline: super::super::WaitDeadline {
-            physical_target_qpc: Some(deadline_qpc),
+            physical_target_qpc: deadline_qpc,
             spin_threshold_ticks: DurationTicks::ZERO,
             qpc_clock: harness.resources.clock,
         },

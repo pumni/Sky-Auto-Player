@@ -3593,7 +3593,6 @@ dependencies = [
 name = "sky_dispatch_win32"
 version = "0.1.0"
 dependencies = [
- "serde",
  "sky_dispatch_core",
  "smallvec",
  "thiserror 2.0.21",

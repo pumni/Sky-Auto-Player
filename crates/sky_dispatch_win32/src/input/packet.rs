@@ -14,6 +14,7 @@ use sky_dispatch_core::model::MAX_KEYS;
 use std::mem::MaybeUninit;
 
 pub const MAX_PACKET_EVENTS: usize = MAX_KEYS;
+const _: () = assert!(MAX_PACKET_EVENTS == FULL_INSTRUMENT_MASK.count_ones() as usize);
 
 /// Fixed-capacity physical work prepared before the precision boundary.
 ///
@@ -70,20 +71,26 @@ impl PreparedPhysicalPacket {
         if overlap_mask != 0 {
             return Err(PacketPreparationError::OverlappingDirections { overlap_mask });
         }
-        if !valid_packet(packet) {
+        let all_slots = packet.up_mask | packet.down_mask;
+        if all_slots & !FULL_INSTRUMENT_MASK != 0 {
             return Err(PacketPreparationError::InvalidMask);
         }
-        if packet.event_count() == 0 {
+        if all_slots == 0 {
             return Err(PacketPreparationError::Empty);
         }
+        // Disjoint subsets of the instrument mask fit in the fixed buffer.
+        // Count the Up prefix while writing it on Windows.
         #[cfg(windows)]
-        let (inputs, length) = build_inputs(packet, profile);
+        let (inputs, length, up_length) = build_inputs(packet, profile);
         #[cfg(not(windows))]
-        let length = packet.event_count() as usize;
+        let (length, up_length) = (
+            all_slots.count_ones() as u8,
+            packet.up_mask.count_ones() as u8,
+        );
         Ok(Self {
             packet,
-            length: length as u8,
-            up_length: packet.up_mask.count_ones() as u8,
+            length,
+            up_length,
             #[cfg(windows)]
             inputs,
         })
@@ -122,7 +129,7 @@ impl PreparedPhysicalPacket {
     /// Physical packet construction writes all Up events before any Down
     /// events, so this view shares the original storage and needs no second
     /// INPUT construction. The stored Up length was computed and validated
-    /// when the packet was prepared, before the dispatch deadline.
+    /// when the packet was prepared, before final admission.
     pub fn up_prefix_view(&self) -> Option<PreparedPacketView<'_>> {
         if self.up_length == 0 {
             return None;
@@ -173,9 +180,6 @@ impl<'a> PreparedPacketView<'a> {
 }
 
 #[cfg(windows)]
-const MAX_SCAN_CODE: usize = 0x36;
-
-#[cfg(windows)]
 pub(crate) const fn create_keyboard_input(
     scan_code: u16,
     key_up: bool,
@@ -200,33 +204,24 @@ pub(crate) const fn create_keyboard_input(
 }
 
 #[cfg(windows)]
-const DOWN_TEMPLATES: [windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT; MAX_SCAN_CODE] = {
-    let mut arr = [create_keyboard_input(0, false); MAX_SCAN_CODE];
-    let mut index = 0;
-    while index < MAX_SCAN_CODE {
-        arr[index] = create_keyboard_input(index as u16, false);
-        index += 1;
-    }
-    arr
-};
+const DOWN_TEMPLATES: [windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT; MAX_KEYS] =
+    canonical_templates(false);
 
 #[cfg(windows)]
-const UP_TEMPLATES: [windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT; MAX_SCAN_CODE] = {
-    let mut arr = [create_keyboard_input(0, true); MAX_SCAN_CODE];
-    let mut index = 0;
-    while index < MAX_SCAN_CODE {
-        arr[index] = create_keyboard_input(index as u16, true);
-        index += 1;
-    }
-    arr
-};
+const UP_TEMPLATES: [windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT; MAX_KEYS] =
+    canonical_templates(true);
 
-#[inline]
-fn valid_packet(packet: PhysicalPacket) -> bool {
-    packet.up_mask & packet.down_mask == 0
-        && packet.up_mask & !FULL_INSTRUMENT_MASK == 0
-        && packet.down_mask & !FULL_INSTRUMENT_MASK == 0
-        && usize::from(packet.event_count()) <= MAX_PACKET_EVENTS
+#[cfg(windows)]
+const fn canonical_templates(
+    key_up: bool,
+) -> [windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT; MAX_KEYS] {
+    let mut templates = [create_keyboard_input(0, key_up); MAX_KEYS];
+    let mut slot = 0;
+    while slot < MAX_KEYS {
+        templates[slot] = create_keyboard_input(PHYSICAL_INSTRUMENT_SCAN_CODES[slot], key_up);
+        slot += 1;
+    }
+    templates
 }
 
 #[cfg(windows)]
@@ -235,34 +230,31 @@ fn build_inputs(
     profile: Option<&MaterializedInstrumentKeyProfile>,
 ) -> (
     [MaybeUninit<windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT>; MAX_PACKET_EVENTS],
-    usize,
+    u8,
+    u8,
 ) {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT;
 
     let mut inputs: [MaybeUninit<INPUT>; MAX_PACKET_EVENTS] =
         [const { MaybeUninit::uninit() }; MAX_PACKET_EVENTS];
+    let (up_templates, down_templates) = profile
+        .map_or((&UP_TEMPLATES, &DOWN_TEMPLATES), |profile| {
+            (profile.up_templates(), profile.down_templates())
+        });
     let mut length = 0usize;
-    let mut append_mask = |mut mask: u16, templates: &[INPUT; MAX_SCAN_CODE], down: bool| {
+    let mut append_mask = |mut mask: u16, templates: &[INPUT; MAX_KEYS]| {
         while mask != 0 {
             let slot = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            let input = match profile {
-                Some(profile) => {
-                    if down {
-                        profile.down_template(slot)
-                    } else {
-                        profile.up_template(slot)
-                    }
-                }
-                None => templates[PHYSICAL_INSTRUMENT_SCAN_CODES[slot] as usize],
-            };
+            let input = templates[slot];
             inputs[length].write(input);
             length += 1;
         }
+        length as u8
     };
-    append_mask(packet.up_mask, &UP_TEMPLATES, false);
-    append_mask(packet.down_mask, &DOWN_TEMPLATES, true);
-    (inputs, length)
+    let up_length = append_mask(packet.up_mask, up_templates);
+    let length = append_mask(packet.down_mask, down_templates);
+    (inputs, length, up_length)
 }
 
 pub(crate) fn invalid_packet_outcome(packet: PhysicalPacket) -> SendTransactionOutcome {
@@ -991,19 +983,39 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn input_builder_places_all_up_events_before_down_events() {
+        use super::super::profile::{InstrumentKeyProfile, InstrumentKeyProfileSpec};
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::KEYEVENTF_KEYUP;
 
-        let (inputs, len) = build_inputs(PhysicalPacket::new(0b1, 0b10), None);
-        assert_eq!(len, 2);
-        // SAFETY: build_inputs initialized the reported two INPUTs. Both events
-        // are keyboard inputs with the ki union member initialized.
-        unsafe {
-            let first = inputs[0].assume_init_ref();
-            let second = inputs[1].assume_init_ref();
-            assert_eq!(first.Anonymous.ki.wScan, 0x15);
-            assert_ne!(first.Anonymous.ki.dwFlags & KEYEVENTF_KEYUP, 0);
-            assert_eq!(second.Anonymous.ki.wScan, 0x16);
-            assert_eq!(second.Anonymous.ki.dwFlags & KEYEVENTF_KEYUP, 0);
+        let packet = PhysicalPacket::new(1 << 14, 0b11);
+        let mut spec = InstrumentKeyProfileSpec::canonical();
+        spec.keys[0].scan_code = 0x02;
+        spec.keys[14].scan_code = 0x39;
+        let profile = MaterializedInstrumentKeyProfile::from_validated(
+            InstrumentKeyProfile::try_from_spec(spec).expect("valid custom profile"),
+        );
+        for (prepared, expected) in [
+            (
+                PreparedPhysicalPacket::try_new(packet).expect("valid Mixed packet"),
+                [(0x35, true), (0x15, false), (0x16, false)],
+            ),
+            (
+                PreparedPhysicalPacket::try_new_with_profile(packet, &profile)
+                    .expect("valid custom Mixed packet"),
+                [(0x39, true), (0x02, false), (0x16, false)],
+            ),
+        ] {
+            let inputs = prepared.as_view().inputs;
+            assert_eq!(inputs.len(), expected.len());
+            assert_eq!(
+                prepared.up_prefix_view().expect("Up prefix").event_count(),
+                1
+            );
+            for (input, (scan_code, key_up)) in inputs.iter().zip(expected) {
+                // SAFETY: these keyboard events initialize the ki member.
+                let key = unsafe { input.Anonymous.ki };
+                assert_eq!(key.wScan, scan_code);
+                assert_eq!(key.dwFlags & KEYEVENTF_KEYUP != 0, key_up);
+            }
         }
     }
 

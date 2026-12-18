@@ -14,7 +14,7 @@ use crate::engine::telemetry::{
 use crate::engine::worker::{
     DispatchAttemptContext, DispatchAttemptOutcome, DispatchCandidate, DispatchControlSignals,
     DispatchOutcome, WorkerResources, WorkerRuntime, WorkerSchedulingGuards, WorkerTimingState,
-    dispatch_candidate, prepare_dispatch_candidate,
+    dispatch_candidate, prepare_dispatch_candidate, stage_dispatch_payload_at_deadline,
 };
 #[cfg(test)]
 use crate::engine::worker::{FinalControlSignals, PreWaitAdmission, pre_wait_admission};
@@ -327,6 +327,7 @@ impl ProductionDispatchTestHarness {
             &self.target,
             &mut self.resources,
             &mut self.runtime,
+            None,
         )
     }
 
@@ -380,6 +381,25 @@ impl ProductionDispatchTestHarness {
         observed_wake_qpc: QpcTicks,
         capture_diagnostics: bool,
     ) -> Result<Option<DispatchCandidate>, String> {
+        self.evaluate_and_prepare_after_wait_for_test(None, observed_wake_qpc, capture_diagnostics)
+    }
+
+    /// Exercise deadline preparation and authoritative wake selection under
+    /// an allocation counter with controlled timestamps.
+    pub fn evaluate_and_prepare_after_wait_for_test(
+        &mut self,
+        forecast_deadline: Option<QpcTicks>,
+        observed_wake_qpc: QpcTicks,
+        capture_diagnostics: bool,
+    ) -> Result<Option<DispatchCandidate>, String> {
+        let staged = forecast_deadline.and_then(|deadline| {
+            stage_dispatch_payload_at_deadline(
+                deadline,
+                &self.resources.scheduler,
+                self.resources.playback.epoch,
+                self.resources.backend.instrument_key_profile(),
+            )
+        });
         match self
             .resources
             .scheduler
@@ -392,6 +412,7 @@ impl ProductionDispatchTestHarness {
                 &self.target,
                 &mut self.resources,
                 &mut self.runtime,
+                staged,
             ),
             DispatchDecision::Wait { .. } | DispatchDecision::Finished => Ok(None),
         }

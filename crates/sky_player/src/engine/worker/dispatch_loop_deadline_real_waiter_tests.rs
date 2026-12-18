@@ -15,7 +15,7 @@ fn real_waiter_smoke_wakes_for_a_future_qpc_deadline() {
         .expect("real waiter deadline");
     let wake = super::super::wait_for_next_boundary(super::super::WaitBoundaryInput {
         deadline: super::super::WaitDeadline {
-            physical_target_qpc: Some(deadline_qpc),
+            physical_target_qpc: deadline_qpc,
             spin_threshold_ticks: harness.timing.effective_spin_threshold_ticks,
             qpc_clock: harness.resources.clock,
         },

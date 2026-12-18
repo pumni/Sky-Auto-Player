@@ -50,7 +50,10 @@ pub(crate) enum WaitBoundary {
 }
 
 pub(crate) struct WaitDeadline {
-    pub(crate) physical_target_qpc: Option<QpcTicks>,
+    /// Required physical target. Already-due waits keep the real QPC sampled
+    /// immediately before the wait; waiter-reported deadlines keep the target
+    /// the waiter was armed for. The two are never interchanged.
+    pub(crate) physical_target_qpc: QpcTicks,
     pub(crate) spin_threshold_ticks: DurationTicks,
     pub(crate) qpc_clock: QpcClock,
 }
@@ -84,17 +87,31 @@ pub(crate) fn record_wait_failure(
     *terminal_error = Some(wait_failure_message(failure));
 }
 
+#[cfg(test)]
 pub(crate) fn wait_for_next_boundary(context: WaitBoundaryInput<'_>) -> WaitBoundary {
+    wait_for_next_boundary_with_spin_once(context, || {})
+}
+
+/// Normal dispatch wait with a one-shot preparation callback.
+///
+/// The callback runs at most once inside the waiter's existing precision spin
+/// window, after the first interrupt-generation check and only while the
+/// physical target is still ahead. It may fill one local candidate slot; it
+/// never changes the wait outcome. A synthetic waiter result short-circuits the
+/// waiter, so it never runs the callback either.
+pub(crate) fn wait_for_next_boundary_with_spin_once<F: FnOnce()>(
+    context: WaitBoundaryInput<'_>,
+    spin_once: F,
+) -> WaitBoundary {
     let WaitBoundaryInput {
         deadline,
         signals,
         mutable,
     } = context;
     let WaitDeadline {
-        physical_target_qpc,
+        physical_target_qpc: target_qpc,
         spin_threshold_ticks,
         qpc_clock,
-        ..
     } = deadline;
     let WaitSignals { waiter, interrupt } = signals;
     let WaitMutable {
@@ -102,11 +119,6 @@ pub(crate) fn wait_for_next_boundary(context: WaitBoundaryInput<'_>) -> WaitBoun
         terminal_error,
     } = mutable;
 
-    let physical_target_qpc = match physical_target_qpc {
-        Some(target) => target,
-        None => return WaitBoundary::Exit,
-    };
-    let target_qpc = physical_target_qpc;
     let target_sample_ticks = match qpc_clock.now() {
         Ok(ticks) => ticks,
         Err(error) => {
@@ -117,7 +129,7 @@ pub(crate) fn wait_for_next_boundary(context: WaitBoundaryInput<'_>) -> WaitBoun
     if target_sample_ticks >= target_qpc {
         return WaitBoundary::Due {
             wait_result: None,
-            target_qpc: physical_target_qpc,
+            target_qpc,
             dispatch_qpc: target_sample_ticks,
             planned_wait_ticks: DurationTicks::ZERO,
         };
@@ -136,26 +148,34 @@ pub(crate) fn wait_for_next_boundary(context: WaitBoundaryInput<'_>) -> WaitBoun
         assert_eq!(target_qpc, expected_target_qpc);
         result
     } else {
-        waiter.wait_until_ticks_with_metrics_typed(
+        waiter.wait_until_ticks_with_metrics_typed_and_spin_once(
             qpc_clock,
             target_qpc,
             spin_threshold_ticks,
             interrupt,
+            spin_once,
         )
     };
     #[cfg(not(test))]
-    let wait_result = waiter.wait_until_ticks_with_metrics_typed(
+    let wait_result = waiter.wait_until_ticks_with_metrics_typed_and_spin_once(
         qpc_clock,
         target_qpc,
         spin_threshold_ticks,
         interrupt,
+        spin_once,
     );
     match wait_result.outcome {
         WaitOutcome::Deadline => {
-            let dispatch_qpc = wait_result.wake_qpc.unwrap_or(target_qpc);
+            let Some(dispatch_qpc) = wait_result
+                .wake_qpc
+                .filter(|wake_qpc| *wake_qpc >= target_qpc)
+            else {
+                record_wait_failure(WaitFailure::Clock, local_metrics, terminal_error);
+                return WaitBoundary::Exit;
+            };
             WaitBoundary::Due {
                 wait_result: Some(wait_result),
-                target_qpc: physical_target_qpc,
+                target_qpc,
                 dispatch_qpc,
                 planned_wait_ticks,
             }
@@ -176,7 +196,7 @@ pub(crate) fn wait_for_next_boundary(context: WaitBoundaryInput<'_>) -> WaitBoun
 mod tests {
     use super::{
         WaitBoundary, WaitBoundaryInput, WaitDeadline, WaitMutable, WaitSignals,
-        record_wait_failure, wait_for_next_boundary,
+        record_wait_failure, wait_for_next_boundary, wait_for_next_boundary_with_spin_once,
     };
     use crate::engine::shared::{SYSTEM_POWER_SUSPEND_PENDING, SystemPowerState};
     use crate::engine::telemetry::WorkerMetricsLocal;
@@ -191,7 +211,7 @@ mod tests {
     fn physical_wait_uses_the_frozen_precision_spin_threshold() {
         let source = include_str!("wait.rs");
         let body = source
-            .split("pub(crate) fn wait_for_next_boundary")
+            .split("pub(crate) fn wait_for_next_boundary_with_spin_once")
             .nth(1)
             .expect("admission wait implementation");
         assert!(body.contains("physical_target_qpc"));
@@ -206,7 +226,7 @@ mod tests {
     fn physical_wait_does_not_use_lease_deadline_or_heartbeat_arithmetic() {
         let source = include_str!("wait.rs");
         let body = source
-            .split("pub(crate) fn wait_for_next_boundary")
+            .split("pub(crate) fn wait_for_next_boundary_with_spin_once")
             .nth(1)
             .expect("wait implementation");
         assert!(!body.contains("lease_timeout_ticks"));
@@ -259,11 +279,9 @@ mod tests {
 
         let boundary = wait_for_next_boundary(WaitBoundaryInput {
             deadline: WaitDeadline {
-                physical_target_qpc: Some(
-                    epoch
-                        .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
-                        .expect("target"),
-                ),
+                physical_target_qpc: epoch
+                    .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
+                    .expect("target"),
                 spin_threshold_ticks: DurationTicks::from_raw(1),
                 qpc_clock,
             },
@@ -279,6 +297,255 @@ mod tests {
 
         assert!(matches!(boundary, WaitBoundary::Due { .. }));
         assert!(terminal_error.is_none());
+    }
+
+    #[test]
+    fn spin_once_callback_runs_inside_the_spin_window_before_the_deadline() {
+        let qpc_clock = QpcClock::initialize().expect("qpc clock");
+        let epoch = qpc_clock.now().expect("qpc epoch");
+        let spin_threshold_ticks = qpc_clock
+            .duration_from_us(200_000)
+            .expect("spin threshold conversion");
+        let target_qpc = epoch
+            .checked_add_duration(spin_threshold_ticks)
+            .and_then(|target| {
+                target.checked_add_duration(
+                    qpc_clock
+                        .duration_from_us(5_000)
+                        .expect("target offset conversion"),
+                )
+            })
+            .expect("future spin target");
+        let waiter = HybridWaiter::new();
+        let interrupt = OwnedEvent::new_auto_reset().expect("interrupt event");
+        let mut local_metrics = WorkerMetricsLocal::default();
+        let mut terminal_error = None;
+        let callback_clock = qpc_clock;
+        let mut callback_sample = None;
+        let mut callback_runs = 0_u32;
+
+        let boundary = wait_for_next_boundary_with_spin_once(
+            WaitBoundaryInput {
+                deadline: WaitDeadline {
+                    physical_target_qpc: target_qpc,
+                    spin_threshold_ticks,
+                    qpc_clock,
+                },
+                signals: WaitSignals {
+                    waiter: &waiter,
+                    interrupt: &interrupt,
+                },
+                mutable: WaitMutable {
+                    local_metrics: &mut local_metrics,
+                    terminal_error: &mut terminal_error,
+                },
+            },
+            || {
+                callback_runs += 1;
+                callback_sample = callback_clock.now().ok();
+            },
+        );
+
+        match boundary {
+            WaitBoundary::Due { dispatch_qpc, .. } => {
+                assert!(dispatch_qpc >= target_qpc);
+            }
+            _ => panic!("real waiter must reach the physical deadline"),
+        }
+        assert_eq!(
+            callback_runs, 1,
+            "the preparation callback runs at most once"
+        );
+        let callback_qpc = callback_sample.expect("callback QPC sample");
+        assert!(
+            callback_qpc < target_qpc,
+            "the callback runs while the physical target is still ahead"
+        );
+        assert!(
+            callback_qpc
+                >= sky_dispatch_win32::clock::QpcTicks::from_raw(
+                    target_qpc.as_u64() - spin_threshold_ticks.as_u64()
+                ),
+            "the callback runs inside the existing spin window"
+        );
+        assert!(terminal_error.is_none());
+    }
+
+    #[test]
+    fn spin_once_callback_is_skipped_when_the_wait_never_enters_the_spin_window() {
+        let qpc_clock = QpcClock::initialize().expect("qpc clock");
+        let epoch = qpc_clock.now().expect("qpc epoch");
+        let target_qpc = epoch
+            .checked_add_duration(
+                qpc_clock
+                    .duration_from_us(5_000)
+                    .expect("short deadline conversion"),
+            )
+            .expect("short deadline");
+        let waiter = HybridWaiter::new();
+        let interrupt = OwnedEvent::new_auto_reset().expect("interrupt event");
+        let mut local_metrics = WorkerMetricsLocal::default();
+        let mut terminal_error = None;
+        let mut callback_runs = 0_u32;
+
+        let boundary = wait_for_next_boundary_with_spin_once(
+            WaitBoundaryInput {
+                deadline: WaitDeadline {
+                    physical_target_qpc: target_qpc,
+                    spin_threshold_ticks: DurationTicks::ZERO,
+                    qpc_clock,
+                },
+                signals: WaitSignals {
+                    waiter: &waiter,
+                    interrupt: &interrupt,
+                },
+                mutable: WaitMutable {
+                    local_metrics: &mut local_metrics,
+                    terminal_error: &mut terminal_error,
+                },
+            },
+            || callback_runs += 1,
+        );
+
+        assert!(matches!(boundary, WaitBoundary::Due { .. }));
+        assert_eq!(
+            callback_runs, 0,
+            "a zero-length spin threshold never stages a candidate"
+        );
+        assert!(terminal_error.is_none());
+    }
+
+    #[test]
+    fn spin_once_callback_is_skipped_for_an_already_due_deadline() {
+        let qpc_clock = QpcClock::initialize().expect("qpc clock");
+        let epoch = qpc_clock.now().expect("qpc epoch");
+        let waiter = HybridWaiter::new();
+        let interrupt = OwnedEvent::new_auto_reset().expect("interrupt event");
+        let mut local_metrics = WorkerMetricsLocal::default();
+        let mut terminal_error = None;
+        let mut callback_runs = 0_u32;
+
+        let boundary = wait_for_next_boundary_with_spin_once(
+            WaitBoundaryInput {
+                deadline: WaitDeadline {
+                    physical_target_qpc: epoch,
+                    spin_threshold_ticks: qpc_clock
+                        .duration_from_us(1_000_000)
+                        .expect("spin threshold conversion"),
+                    qpc_clock,
+                },
+                signals: WaitSignals {
+                    waiter: &waiter,
+                    interrupt: &interrupt,
+                },
+                mutable: WaitMutable {
+                    local_metrics: &mut local_metrics,
+                    terminal_error: &mut terminal_error,
+                },
+            },
+            || callback_runs += 1,
+        );
+
+        match boundary {
+            WaitBoundary::Due { wait_result, .. } => {
+                assert!(
+                    wait_result.is_none(),
+                    "already-due work keeps the real pre-wait QPC sample"
+                );
+            }
+            _ => panic!("an already-due deadline returns Due immediately"),
+        }
+        assert_eq!(
+            callback_runs, 0,
+            "already-due work never arms a spin window"
+        );
+        assert!(terminal_error.is_none());
+    }
+
+    #[test]
+    fn spin_once_callback_does_not_run_for_an_early_interrupt() {
+        let qpc_clock = QpcClock::initialize().expect("qpc clock");
+        let epoch = qpc_clock.now().expect("qpc epoch");
+        let waiter = HybridWaiter::new();
+        let interrupt = OwnedEvent::new_auto_reset().expect("interrupt event");
+        assert!(interrupt.signal());
+        let mut local_metrics = WorkerMetricsLocal::default();
+        let mut terminal_error = None;
+        let mut callback_runs = 0_u32;
+
+        let boundary = wait_for_next_boundary_with_spin_once(
+            WaitBoundaryInput {
+                deadline: WaitDeadline {
+                    physical_target_qpc: epoch
+                        .checked_add_duration(
+                            qpc_clock
+                                .duration_from_us(1_000_000)
+                                .expect("interrupt deadline conversion"),
+                        )
+                        .expect("interrupt deadline"),
+                    spin_threshold_ticks: qpc_clock
+                        .duration_from_us(1_000_000)
+                        .expect("spin threshold conversion"),
+                    qpc_clock,
+                },
+                signals: WaitSignals {
+                    waiter: &waiter,
+                    interrupt: &interrupt,
+                },
+                mutable: WaitMutable {
+                    local_metrics: &mut local_metrics,
+                    terminal_error: &mut terminal_error,
+                },
+            },
+            || callback_runs += 1,
+        );
+
+        assert!(matches!(boundary, WaitBoundary::Interrupted(..)));
+        assert_eq!(
+            callback_runs, 0,
+            "an interrupt observed before the spin window never stages work"
+        );
+        assert!(terminal_error.is_none());
+    }
+
+    #[test]
+    fn spin_once_callback_interrupt_is_observed_before_the_deadline() {
+        let clock = QpcClock::initialize().expect("QPC clock");
+        let spin_threshold_ticks = clock.duration_from_us(500_000).expect("spin duration");
+        let target = clock
+            .now()
+            .expect("QPC now")
+            .checked_add_duration(spin_threshold_ticks)
+            .expect("future target");
+        let waiter = HybridWaiter::new();
+        let interrupt = OwnedEvent::new_auto_reset().expect("interrupt event");
+        let mut local_metrics = WorkerMetricsLocal::default();
+        let mut terminal_error = None;
+        let mut callback_runs = 0;
+        let boundary = wait_for_next_boundary_with_spin_once(
+            WaitBoundaryInput {
+                deadline: WaitDeadline {
+                    physical_target_qpc: target,
+                    spin_threshold_ticks,
+                    qpc_clock: clock,
+                },
+                signals: WaitSignals {
+                    waiter: &waiter,
+                    interrupt: &interrupt,
+                },
+                mutable: WaitMutable {
+                    local_metrics: &mut local_metrics,
+                    terminal_error: &mut terminal_error,
+                },
+            },
+            || {
+                callback_runs += 1;
+                assert!(interrupt.signal());
+            },
+        );
+        assert!(matches!(boundary, WaitBoundary::Interrupted(..)));
+        assert_eq!(callback_runs, 1);
+        assert_eq!(local_metrics.wait_interrupted_count, 1);
     }
 
     #[test]
@@ -303,11 +570,9 @@ mod tests {
 
         let boundary = wait_for_next_boundary(WaitBoundaryInput {
             deadline: WaitDeadline {
-                physical_target_qpc: Some(
-                    epoch
-                        .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
-                        .expect("target"),
-                ),
+                physical_target_qpc: epoch
+                    .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
+                    .expect("target"),
                 spin_threshold_ticks: DurationTicks::from_raw(1),
                 qpc_clock,
             },
@@ -345,11 +610,9 @@ mod tests {
 
         let boundary = wait_for_next_boundary(WaitBoundaryInput {
             deadline: WaitDeadline {
-                physical_target_qpc: Some(
-                    epoch
-                        .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
-                        .expect("target"),
-                ),
+                physical_target_qpc: epoch
+                    .checked_add_duration(DurationTicks::from_raw(deadline.as_u64()))
+                    .expect("target"),
                 spin_threshold_ticks: DurationTicks::from_raw(1),
                 qpc_clock,
             },

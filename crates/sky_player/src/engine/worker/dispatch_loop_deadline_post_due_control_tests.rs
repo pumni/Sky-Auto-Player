@@ -67,7 +67,7 @@ fn due_candidate_rechecks_stop_skip_focus_and_owner_before_sender() {
         );
         let boundary = super::super::wait_for_next_boundary(super::super::WaitBoundaryInput {
             deadline: super::super::WaitDeadline {
-                physical_target_qpc: Some(target_qpc),
+                physical_target_qpc: target_qpc,
                 spin_threshold_ticks: harness.timing.effective_spin_threshold_ticks,
                 qpc_clock: clock,
             },
@@ -83,10 +83,30 @@ fn due_candidate_rechecks_stop_skip_focus_and_owner_before_sender() {
         assert!(matches!(boundary, super::super::WaitBoundary::Due { .. }));
         drop(_waiter_override);
 
-        let candidate = harness
-            .evaluate_and_prepare_at_wake_for_test(wake_qpc, false)
-            .expect("direct post-wake preparation")
-            .expect("due Down candidate");
+        let staged = super::super::stage_dispatch_payload_at_deadline(
+            target_qpc,
+            &harness.resources.scheduler,
+            epoch,
+            harness.resources.backend.instrument_key_profile(),
+        )
+        .expect("forecast Down payload");
+        let (_, _, intent) = super::support::send_decision_at(&mut harness, wake_qpc, epoch);
+        let builds = super::super::PREPARED_PACKET_BUILD_COUNT.with(std::cell::Cell::get);
+        let candidate = super::super::prepare_dispatch_candidate(
+            intent,
+            false,
+            &harness.target,
+            &mut harness.resources,
+            &mut harness.runtime,
+            Some(staged),
+        )
+        .expect("direct post-wake preparation")
+        .expect("due Down candidate");
+        assert_eq!(
+            super::super::PREPARED_PACKET_BUILD_COUNT.with(std::cell::Cell::get),
+            builds,
+            "the matching payload is reused before the fresh gate"
+        );
         assert_eq!(candidate.source_action_index(), Some(6690));
 
         match change {

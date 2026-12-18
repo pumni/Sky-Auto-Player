@@ -434,7 +434,14 @@ fn production_direct_worker_mixed_widths_no_alloc() {
     let _foreground_reset = ForegroundOverrideReset;
     let clock = clock();
 
-    for width in [2_usize, 5, 15] {
+    for (width, stage_payload) in [
+        (2_usize, false),
+        (5, false),
+        (15, false),
+        (2, true),
+        (5, true),
+        (15, true),
+    ] {
         let up_width = width / 2;
         let down_width = width - up_width;
         let first_mask = (1_u16 << up_width) - 1;
@@ -486,9 +493,14 @@ fn production_direct_worker_mixed_widths_no_alloc() {
         wait_until(hold_floor.max(authored_target));
 
         let mixed_now = clock.now().expect("Mixed packet QPC");
-        let mixed_chord = harness.current_executor_chord_for_test();
+        let forecast_deadline = stage_payload.then_some(hold_floor.max(authored_target));
         enable_counting();
-        let outcome = prepare_and_dispatch(&mut harness, epoch, mixed_now, first_mask, mixed_chord);
+        let candidate = harness
+            .evaluate_and_prepare_after_wait_for_test(forecast_deadline, mixed_now, false)
+            .expect("prepare Mixed packet")
+            .expect("due Mixed packet");
+        harness.set_mock_sender_start_qpc_for_test(mixed_now);
+        let outcome = harness.dispatch_candidate_for_test(candidate, false);
         let allocations = disable_counting();
 
         assert_eq!(allocations, 0, "{width}-event Mixed packet allocated");

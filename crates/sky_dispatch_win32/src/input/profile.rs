@@ -209,19 +209,17 @@ impl MaterializedInstrumentKeyProfile {
     }
 
     #[cfg(windows)]
-    pub(crate) fn down_template(
+    pub(crate) fn up_templates(
         &self,
-        slot: usize,
-    ) -> windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT {
-        self.down_templates[slot]
+    ) -> &[windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT; MAX_KEYS] {
+        &self.up_templates
     }
 
     #[cfg(windows)]
-    pub(crate) fn up_template(
+    pub(crate) fn down_templates(
         &self,
-        slot: usize,
-    ) -> windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT {
-        self.up_templates[slot]
+    ) -> &[windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT; MAX_KEYS] {
+        &self.down_templates
     }
 }
 

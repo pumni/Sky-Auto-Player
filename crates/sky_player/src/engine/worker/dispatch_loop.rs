@@ -9,13 +9,15 @@ pub(crate) use super::admission::verify_final_down_admission;
 use super::admission::{
     FinalControlAdmission, MusicalPacketKind, final_control_precheck, verify_final_packet_admission,
 };
+#[cfg(test)]
+pub(crate) use super::wait::wait_for_next_boundary;
 use super::{
     CommandControl, CommandControlInput, CommandControlRuntime, CommandControlSignals,
     FinalControlSignals, FinalDownAdmissionResult, TargetStamp, WaitBoundary, WaitBoundaryInput,
     WaitDeadline, WaitMutable, WaitSignals, Worker, ensure_preflight_for_target, focus_matches,
     focus_matches_hwnd, load_target_stamp, process_command_control, publish_backend_counters,
     publish_backend_metrics, record_wait_failure, target_stamp_still_current,
-    wait_for_next_boundary,
+    wait_for_next_boundary_with_spin_once,
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::engine::test_support::PacketSenderAttemptEvidence;
@@ -986,12 +988,10 @@ pub(crate) fn prepare_dispatch_candidate(
     target: &SessionTarget,
     resources: &mut super::WorkerResources,
     runtime: &mut super::WorkerRuntime,
+    staged_payload: Option<StagedDispatchPayload>,
 ) -> Result<Option<DispatchCandidate>, String> {
     let up_mask = intent.up_mask();
-    let down_chord = intent.down_chord();
-    let down_mask = down_chord.map_or(0, |c| c.key_mask);
-    let has_down = down_mask != 0;
-    let packet_masks = sky_dispatch_win32::input::PhysicalPacket::new(up_mask, down_mask);
+    let has_down = intent.down_chord().is_some();
     let target_stamp = resources.target_stamp;
 
     // WorkerResources owns the target stamp captured at Armed. The session
@@ -1070,20 +1070,68 @@ pub(crate) fn prepare_dispatch_candidate(
         None
     };
 
-    let prepared_packet =
-        match sky_dispatch_win32::input::PreparedPhysicalPacket::try_new_with_profile(
-            packet_masks,
-            resources.backend.instrument_key_profile(),
-        ) {
-            Ok(p) => p,
-            Err(err) => return Err(format!("failed to prepare physical packet: {err}")),
-        };
+    let prepared_packet = match staged_payload {
+        Some(staged) if staged.intent == intent => staged.prepared_packet,
+        _ => build_prepared_packet(intent, resources.backend.instrument_key_profile())
+            .map_err(|err| format!("failed to prepare physical packet: {err}"))?,
+    };
 
     Ok(Some(DispatchCandidate {
         intent,
         prepared_packet,
         diagnostics,
     }))
+}
+
+/// One payload forecast for the scheduler's `Wait` deadline, prepared inside
+/// the waiter's existing spin window and retained only in the local dispatch
+/// loop iteration. It carries no scheduler cursor, admission or diagnostics.
+pub(crate) struct StagedDispatchPayload {
+    intent: sky_dispatch_core::executor::DispatchSendIntent,
+    prepared_packet: sky_dispatch_win32::input::PreparedPhysicalPacket,
+}
+
+/// The single physical packet builder used by forecast staging and the
+/// authoritative post-wake path.
+fn build_prepared_packet(
+    intent: sky_dispatch_core::executor::DispatchSendIntent,
+    profile: &sky_dispatch_win32::input::MaterializedInstrumentKeyProfile,
+) -> Result<
+    sky_dispatch_win32::input::PreparedPhysicalPacket,
+    sky_dispatch_win32::input::PacketPreparationError,
+> {
+    #[cfg(test)]
+    PREPARED_PACKET_BUILD_COUNT.with(|count| count.set(count.get() + 1));
+    let down_mask = intent.down_chord().map_or(0, |chord| chord.key_mask);
+    let masks = sky_dispatch_win32::input::PhysicalPacket::new(intent.up_mask(), down_mask);
+    sky_dispatch_win32::input::PreparedPhysicalPacket::try_new_with_profile(masks, profile)
+}
+
+/// Forecast one candidate for the `Wait` deadline inside the waiter's spin
+/// window. Only a scheduler `Send` whose packet builds successfully is kept.
+/// Arithmetic or packet-build errors leave the local slot empty and never
+/// record terminal state, cursor, metrics or retry.
+pub(crate) fn stage_dispatch_payload_at_deadline(
+    deadline_qpc: sky_dispatch_win32::clock::QpcTicks,
+    scheduler: &sky_dispatch_core::executor::DispatchExecutor,
+    epoch: sky_dispatch_win32::clock::QpcTicks,
+    profile: &sky_dispatch_win32::input::MaterializedInstrumentKeyProfile,
+) -> Option<StagedDispatchPayload> {
+    let sky_dispatch_core::executor::DispatchDecision::Send(intent) =
+        scheduler.evaluate_at(deadline_qpc, epoch).ok()?
+    else {
+        return None;
+    };
+    let prepared_packet = build_prepared_packet(intent, profile).ok()?;
+    Some(StagedDispatchPayload {
+        intent,
+        prepared_packet,
+    })
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static PREPARED_PACKET_BUILD_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 // Keep the live final-admission → deferred-send → scheduler-commit → journal-commit
@@ -1257,9 +1305,6 @@ pub(crate) fn dispatch_candidate(
         }
     }
 
-    let previous_sendinput_completion_qpc = runtime.last_physical_send_completion_qpc;
-    let previous_sender_completion_known = runtime.last_physical_send_completion_qpc.is_some();
-
     let physical_packet = candidate.packet();
     if resources.backend.session_release_owner_proof().is_none() {
         runtime.terminal_error = Some(
@@ -1274,6 +1319,8 @@ pub(crate) fn dispatch_candidate(
             expected_target.hwnd,
             expected_target.generation,
         );
+    let previous_sendinput_completion_qpc = runtime.last_physical_send_completion_qpc;
+    let previous_sender_completion_known = previous_sendinput_completion_qpc.is_some();
     if physical_packet.down_mask != 0 && send_result.evidence.attempts != 0 {
         // Record the physical attempt before optional attribution can fail.
         // The sender owns the syscall evidence; later diagnostics cannot undo it.
@@ -1281,41 +1328,31 @@ pub(crate) fn dispatch_candidate(
     }
 
     // Production carries only the execution intent into the sender. Optional
-    // timing attribution is projected here, while the executor still owns the
-    // selected Up slots and before completion commit can clear them.
+    // timing attribution is projected here from one compact checked traversal,
+    // while the executor still owns the selected Up slots and before
+    // completion commit can clear them. The strict observer already captured
+    // per-slot detail before transport.
     let mut diagnostic_structure_error = None;
-    let mut timing_unavailable_source_action_index = None;
+    let mut checked_up_source_action_index = None;
     let send_diagnostics = if let Some(diagnostics) = candidate.diagnostics {
         Some(diagnostics)
     } else {
         match resources
             .scheduler
-            .capture_send_diagnostics(candidate.intent, resources.playback.epoch)
+            .capture_send_attribution(candidate.intent, resources.playback.epoch)
         {
-            Ok(capture) => Some(capture.send),
-            Err(sky_dispatch_core::executor::DispatchSendDiagnosticsError::NominalTiming(_)) => {
-                // Preserve checked source identity when only nominal QPC
-                // attribution is unrepresentable. This lookup runs only on
-                // that exceptional path, never after a successful projection.
-                match resources
-                    .scheduler
-                    .first_up_source_action_index(physical_packet.up_mask)
-                {
-                    Ok(source_action_index) => {
-                        timing_unavailable_source_action_index = source_action_index;
-                    }
-                    Err(error) => diagnostic_structure_error = Some(error),
-                }
-                None
+            Ok(attribution) => {
+                checked_up_source_action_index = attribution.up_source_action_index;
+                attribution.timing.ok()
             }
-            Err(sky_dispatch_core::executor::DispatchSendDiagnosticsError::Structural(error)) => {
+            Err(error) => {
                 diagnostic_structure_error = Some(error);
                 None
             }
         }
     };
     let source_action_index = selected_source_action_index(candidate.intent, send_diagnostics)
-        .or(timing_unavailable_source_action_index);
+        .or(checked_up_source_action_index);
     let complete_transport_evidence = send_result.has_complete_evidence_for(physical_packet);
     let valid_sender_timing_evidence = send_result.has_valid_sender_timing_evidence();
     let healthy_completion_evidence = complete_transport_evidence
@@ -1348,36 +1385,32 @@ pub(crate) fn dispatch_candidate(
         });
     }
 
-    local_metrics.observe_precision_packet_result(
-        crate::engine::telemetry::metrics::PrecisionPacketTimingObservation {
-            sendinput_attempts: send_result.evidence.attempts,
-            healthy_completion: healthy_completion_evidence,
-            authored_target_qpc: send_diagnostics
-                .map(|diagnostics| diagnostics.timing_window.authored_target_qpc.as_u64()),
-            packet_not_before_qpc: candidate.intent.packet_not_before_qpc().as_u64(),
-            pre_call_qpc: send_result
-                .evidence
-                .started_ticks
-                .map(|ticks| ticks.as_u64()),
-            sendinput_completion_qpc: send_result
-                .evidence
-                .completed_ticks
-                .map(|ticks| ticks.as_u64()),
-            previous_sendinput_completion_qpc: previous_sendinput_completion_qpc
-                .map(|ticks| ticks.as_u64()),
-            previous_sender_completion_known,
-            transport_anomaly: !healthy_completion_evidence
-                || send_result.evidence.first_win32_error.is_some()
-                || send_result.evidence.last_win32_error.is_some()
-                || send_result.evidence.skipped_mask != 0
-                || send_result.evidence.attempts != 1
-                || send_result.evidence.started_ticks.is_none()
-                || send_result.evidence.completed_ticks.is_none()
-                || send_result.evidence.timing_error.is_some(),
-        },
-    );
+    let record_packet_metrics = |metrics: &mut super::WorkerMetricsLocal| {
+        metrics.observe_precision_packet_result(
+            crate::engine::telemetry::metrics::PrecisionPacketTimingObservation {
+                sendinput_attempts: send_result.evidence.attempts,
+                healthy_completion: healthy_completion_evidence,
+                authored_target_qpc: send_diagnostics
+                    .map(|diagnostics| diagnostics.timing_window.authored_target_qpc.as_u64()),
+                packet_not_before_qpc: candidate.intent.packet_not_before_qpc().as_u64(),
+                pre_call_qpc: send_result
+                    .evidence
+                    .started_ticks
+                    .map(|ticks| ticks.as_u64()),
+                sendinput_completion_qpc: send_result
+                    .evidence
+                    .completed_ticks
+                    .map(|ticks| ticks.as_u64()),
+                previous_sendinput_completion_qpc: previous_sendinput_completion_qpc
+                    .map(|ticks| ticks.as_u64()),
+                previous_sender_completion_known,
+                transport_anomaly: !healthy_completion_evidence,
+            },
+        );
+    };
 
     if send_result.evidence.attempts == 0 {
+        record_packet_metrics(local_metrics);
         if system_power.system_suspend_terminal() {
             runtime.terminal_trigger = Some(super::control::TerminalTrigger::SystemSuspend);
             return DispatchAttemptOutcome::Exit;
@@ -1395,6 +1428,7 @@ pub(crate) fn dispatch_candidate(
     }
 
     if !healthy_completion_evidence {
+        record_packet_metrics(local_metrics);
         runtime
             .terminal_trigger
             .get_or_insert(super::control::TerminalTrigger::SenderAnomaly);
@@ -1538,6 +1572,7 @@ pub(crate) fn dispatch_candidate(
     }
 
     let Some(completion_qpc) = send_result.evidence.completed_ticks else {
+        record_packet_metrics(local_metrics);
         runtime.terminal_error = Some(format!(
             "healthy SendInput evidence lost its completion QPC: {}",
             sender_failure_record(&candidate, &send_result, source_action_index),
@@ -1551,6 +1586,25 @@ pub(crate) fn dispatch_candidate(
     {
         hook.visit_startup_checkpoint(super::super::config::StartupCheckpoint::FirstDownCommitted);
     }
+    runtime.last_physical_send_completion_qpc = Some(completion_qpc);
+
+    let confirmed_up_mask = send_result.evidence.confirmed_mask & physical_packet.up_mask;
+    let confirmed_down_mask = send_result.evidence.confirmed_mask & physical_packet.down_mask;
+
+    // Close the scheduler/journal transaction before updating optional metrics.
+    // Keep the transport attempt in the metrics even if a commit fails.
+    let commit_result = match resources.scheduler.on_send_completed_at(
+        confirmed_up_mask,
+        confirmed_down_mask,
+        completion_qpc,
+    ) {
+        Ok(()) => resources
+            .backend
+            .commit_physical_packet(physical_packet.up_mask | physical_packet.down_mask)
+            .map_err(|error| format!("transport journal commit failed: {error}")),
+        Err(error) => Err(format!("scheduler completion commit failed: {error}")),
+    };
+    record_packet_metrics(local_metrics);
     let source_target =
         source_action_target(&candidate, send_diagnostics, resources.playback.epoch);
     if let (Some(started_qpc), Some((_, source_action_target_qpc))) =
@@ -1563,24 +1617,8 @@ pub(crate) fn dispatch_candidate(
             local_metrics,
         );
     }
-    runtime.last_physical_send_completion_qpc = Some(completion_qpc);
-
-    let confirmed_up_mask = send_result.evidence.confirmed_mask & physical_packet.up_mask;
-    let confirmed_down_mask = send_result.evidence.confirmed_mask & physical_packet.down_mask;
-
-    if let Err(error) = resources.scheduler.on_send_completed_at(
-        confirmed_up_mask,
-        confirmed_down_mask,
-        completion_qpc,
-    ) {
-        runtime.terminal_error = Some(format!("scheduler completion commit failed: {error}"));
-        return DispatchAttemptOutcome::Exit;
-    }
-    if let Err(error) = resources
-        .backend
-        .commit_physical_packet(physical_packet.up_mask | physical_packet.down_mask)
-    {
-        runtime.terminal_error = Some(format!("transport journal commit failed: {error}"));
+    if let Err(error) = commit_result {
+        runtime.terminal_error = Some(error);
         return DispatchAttemptOutcome::Exit;
     }
 
@@ -2308,6 +2346,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                 }
             };
 
+            let mut staged_payload = None;
             let intent = match decision {
                 sky_dispatch_core::executor::DispatchDecision::Finished => break,
                 sky_dispatch_core::executor::DispatchDecision::Send(intent) => {
@@ -2323,10 +2362,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                     intent
                 }
                 sky_dispatch_core::executor::DispatchDecision::Wait { deadline_qpc } => {
-                    let _ = pending_modifier_up_deadline_wake.take();
-                    if deadline_qpc <= now_ticks {
-                        continue;
-                    }
+                    pending_modifier_up_deadline_wake = None;
                     let control_signals = FinalControlSignals {
                         quit_requested,
                         skip_requested,
@@ -2388,21 +2424,35 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                         DurationTicks::ZERO
                     };
 
-                    match wait_for_next_boundary(WaitBoundaryInput {
-                        deadline: WaitDeadline {
-                            physical_target_qpc: Some(deadline_qpc),
-                            spin_threshold_ticks,
-                            qpc_clock,
+                    match wait_for_next_boundary_with_spin_once(
+                        WaitBoundaryInput {
+                            deadline: WaitDeadline {
+                                physical_target_qpc: deadline_qpc,
+                                spin_threshold_ticks,
+                                qpc_clock,
+                            },
+                            signals: WaitSignals {
+                                waiter: &resources.waiter,
+                                interrupt,
+                            },
+                            mutable: WaitMutable {
+                                local_metrics: &mut core.metrics,
+                                terminal_error: &mut core.runtime.terminal_error,
+                            },
                         },
-                        signals: WaitSignals {
-                            waiter: &resources.waiter,
-                            interrupt,
+                        || {
+                            // Forecast once inside the existing spin window.
+                            // Only a local payload slot is filled; errors leave
+                            // it empty and never touch admission, diagnostics,
+                            // cursor, metrics or retry state.
+                            staged_payload = stage_dispatch_payload_at_deadline(
+                                deadline_qpc,
+                                &resources.scheduler,
+                                resources.playback.epoch,
+                                resources.backend.instrument_key_profile(),
+                            );
                         },
-                        mutable: WaitMutable {
-                            local_metrics: &mut core.metrics,
-                            terminal_error: &mut core.runtime.terminal_error,
-                        },
-                    }) {
+                    ) {
                         WaitBoundary::Due {
                             wait_result,
                             target_qpc,
@@ -2425,25 +2475,14 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                                     None,
                                     &mut core.metrics,
                                 );
-                            if let Some(wait_result) = wait_result {
-                                core.runtime.last_dispatch_deadline_wake_qpc = wait_result.wake_qpc;
-                                core.runtime.last_dispatch_deadline_target_qpc = Some(target_qpc);
-                            } else {
-                                core.runtime.last_dispatch_deadline_wake_qpc = Some(dispatch_qpc);
-                                core.runtime.last_dispatch_deadline_target_qpc = Some(target_qpc);
-                            }
+                            core.runtime.last_dispatch_deadline_wake_qpc = Some(dispatch_qpc);
+                            core.runtime.last_dispatch_deadline_target_qpc = Some(target_qpc);
                             match evaluate_scheduler_action(
                                 &resources.scheduler,
                                 dispatch_qpc,
                                 resources.playback.epoch,
                             ) {
                                 Ok(sky_dispatch_core::executor::DispatchDecision::Send(intent)) => {
-                                    attribute_modifier_up_deadline_wake(
-                                        pending_modifier_up_deadline_wake.take(),
-                                        intent.up_mask(),
-                                        intent.up_not_before_qpc(),
-                                        &mut core.runtime,
-                                    );
                                     intent
                                 }
                                 Ok(sky_dispatch_core::executor::DispatchDecision::Wait {
@@ -2492,6 +2531,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                 target,
                 resources,
                 &mut core.runtime,
+                staged_payload,
             ) {
                 Ok(Some(candidate)) => candidate,
                 Ok(None) => {
@@ -2743,6 +2783,8 @@ mod tests {
     mod deadline_post_due_control;
     #[path = "../../dispatch_loop_deadline_real_waiter_tests.rs"]
     mod deadline_real_waiter;
+    #[path = "../../dispatch_loop_deadline_wake_evidence_tests.rs"]
+    mod deadline_wake_evidence;
     #[path = "../../dispatch_loop_diagnostic_separation_tests.rs"]
     mod diagnostic_separation;
     #[path = "../../dispatch_loop_direct_dispatch_tests.rs"]

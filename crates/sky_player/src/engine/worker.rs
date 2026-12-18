@@ -45,6 +45,7 @@ pub(crate) use dispatch_loop::validate_resume_prerequisites;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch_loop::{
     DispatchAttemptContext, DispatchControlSignals, dispatch_candidate, prepare_dispatch_candidate,
+    stage_dispatch_payload_at_deadline,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use dispatch_loop::{DispatchCandidate, DispatchOutcome};
@@ -74,7 +75,7 @@ pub(crate) use timing::{
 pub use wait::WaitObservation;
 pub(crate) use wait::{
     WaitBoundary, WaitBoundaryInput, WaitDeadline, WaitMutable, WaitSignals, record_wait_failure,
-    wait_for_next_boundary,
+    wait_for_next_boundary_with_spin_once,
 };
 
 use super::shared::SessionShared;

@@ -1,5 +1,35 @@
 # Historical source snapshots
 
+## Dispatch deadline preparation
+
+The [dispatch deadline preparation work order](https://github.com/pumni/Sky-Auto-Player/blob/369942284e1f1fd9a9d674d4feaf174bfdda96c4/docs/dispatch-deadline-preparation-plan.md)
+records the required wake-evidence baseline A, candidate B's one-shot
+spin-window payload staging and the no-send A/B results. Normal dispatch uses
+the staged payload path described in the [playback engine contract](playback-engine.md).
+A final-source mock rerun at `84c4bd09` and `36994228` kept equal requested and
+sent key counts with zero drops or anomalies; B had lower paired P99 wake-to-mock
+in 49 of 64 pairs.
+
+The owner kept candidate B and waived ReceiveOnly qualification for this branch.
+ReceiveOnly, physical SendInput, gameplay and release qualification remain
+**NOT RUN**; mock, lifecycle and assembly evidence do not establish native
+timing or gameplay improvement or merge/release readiness. G3 remains **OPEN**
+under [Playback verification](playback-verification.md).
+
+## Compact dispatch attribution and process QoS trial
+
+The [compact diagnostics work order](https://github.com/pumni/Sky-Auto-Player/blob/55569b7f3b81069af395faa2aa4661b59d0db3e4/docs/dispatch-compact-diagnostics-plan.md)
+records the migration to a single checked Up-slot traversal. The production
+sender consumes its aggregate, and the strict observer also reads per-slot
+evidence through that traversal. The [playback engine contract](playback-engine.md)
+describes the live behavior.
+
+The [retired process QoS trial](https://github.com/pumni/Sky-Auto-Player/blob/c279bf6526b950df151fbfe8c09f3b1591fef238/crates/sky_dispatch_win32/src/power.rs)
+had no playback or acceptance caller. Its mock adapter, state-restoration
+probes and mock tests exercised only the retired process-level overrides.
+The live per-thread guard retains its lifecycle smoke test and remains part
+of worker scheduling-resource teardown.
+
 ## PR #718 Rust-first tooling WP4 archive
 
 The pre-WP4 checkout at immutable source

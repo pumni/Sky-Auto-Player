@@ -181,6 +181,45 @@ impl HybridWaiter {
         spin_threshold_ticks: DurationTicks,
         interrupt: &OwnedEvent,
     ) -> WaitResult {
+        self.wait_until_ticks_with_spin_callback(
+            qpc_clock,
+            target_ticks,
+            spin_threshold_ticks,
+            interrupt,
+            None::<fn()>,
+        )
+    }
+
+    /// Same tick-domain wait with a one-shot callback invoked once inside the
+    /// precision spin window, while the physical target is still in the
+    /// future. The callback runs after the first interrupt-generation check,
+    /// so an already observed wake cannot stage work. A fresh QPC sample and
+    /// the existing interrupt classification run immediately after it.
+    pub fn wait_until_ticks_with_metrics_typed_and_spin_once<F: FnOnce()>(
+        &self,
+        qpc_clock: QpcClock,
+        target_ticks: QpcTicks,
+        spin_threshold_ticks: DurationTicks,
+        interrupt: &OwnedEvent,
+        spin_once: F,
+    ) -> WaitResult {
+        self.wait_until_ticks_with_spin_callback(
+            qpc_clock,
+            target_ticks,
+            spin_threshold_ticks,
+            interrupt,
+            Some(spin_once),
+        )
+    }
+
+    fn wait_until_ticks_with_spin_callback<F: FnOnce()>(
+        &self,
+        qpc_clock: QpcClock,
+        target_ticks: QpcTicks,
+        spin_threshold_ticks: DurationTicks,
+        interrupt: &OwnedEvent,
+        mut spin_once: Option<F>,
+    ) -> WaitResult {
         // Interrupts wake/replan only while the physical target is still in
         // the future. Once QPC reaches the target, this waiter returns
         // Deadline; final control/target/focus/lease admission decides
@@ -237,6 +276,9 @@ impl HybridWaiter {
                 }
             };
             if remaining_ticks <= spin_threshold_ticks.as_u64() {
+                let spin_window_start = target_ticks
+                    .as_u64()
+                    .saturating_sub(spin_threshold_ticks.as_u64());
                 let mut spin_iterations = 0_u32;
                 loop {
                     let now_ticks = match qpc_clock.now() {
@@ -268,17 +310,21 @@ impl HybridWaiter {
                         }
                         spin_iterations = spin_iterations.wrapping_add(1);
                     }
-                    let remaining_ticks =
-                        match target_ticks.as_u64().checked_sub(now_ticks.as_u64()) {
-                            Some(remaining) => remaining,
-                            None => {
-                                return WaitResult::failed(WaitFailure::Clock);
-                            }
-                        };
-                    if remaining_ticks > spin_threshold_ticks.as_u64() {
+                    if now_ticks.as_u64() < spin_window_start {
                         break;
                     }
                     spin_started_ticks.get_or_insert(now_ticks);
+                    if let Some(spin_once) = spin_once.take() {
+                        // The one-shot preparation callback runs at most once,
+                        // after the first generation check and only while the
+                        // physical target is still ahead. A fresh QPC sample
+                        // and the existing interrupt classification follow it
+                        // immediately, so a wake observed during the callback
+                        // takes the normal Due/interrupt path.
+                        spin_once();
+                        spin_iterations = 0;
+                        continue;
+                    }
                     std::hint::spin_loop();
                 }
                 continue;

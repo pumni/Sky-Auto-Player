@@ -65,10 +65,9 @@ A physical session binds one immutable target HWND, owner PID, retained process
 object, and process incarnation. The worker is the session's only physical
 writer. Recovery may take the journal only after that worker has joined.
 
-Pure **Control A** dispatch is the authoritative path for all Down, Up, and
-mixed packets. `ProcessQosPolicy` is pinned to **Default**; experimental B/C
-process QoS bit toggling, startup wake-error calibration, and adaptive pre-spin
-adjustments are not enabled in production. The production hybrid-waiter
+The same dispatch policy applies to Down, Up, and mixed packets. Playback uses
+Windows' default process QoS and a best-effort per-thread EcoQoS opt-out for
+the dispatch worker. The production hybrid-waiter
 pre-spin threshold is fixed at `1000 us` (`DEFAULT_SPIN_THRESHOLD_US`,
 `spin_threshold_source = "production_fixed_1000us"`), materialized once at
 worker admission to checked QPC ticks with no startup timer probe. The
@@ -83,6 +82,8 @@ against the staged HWND and retained owner identity. A packet with Down also
 requires an unpressed modifier set and a valid supervisor lease. The check
 uses a fresh foreground HWND/PID query and process-liveness proof. Cached focus
 state and callback notifications cannot grant admission.
+`SendInput` inserts into the Windows input stream. The preceding check and
+insertion are separate calls, so a foreground change can occur between them.
 
 When supervisor lease age checking is enabled, the current sender applies its
 lease proof to Up-only packets as well as Down-bearing packets. An expired or
@@ -129,21 +130,33 @@ the immutable `PreparedChord` slice (no duplicated per-slot origin metadata).
 Canonical eligibility selection (`select_at`) returns an execution-only
 `DispatchSendIntent`: selected masks, the actual completion-anchored Up floor,
 and (when present) the Down chord and its authored target. Checked diagnostic
-capture is separate from eligibility and validates active slots, source-chord
-ownership, and selected Up floors before projecting nominal timing. Production
-captures after the sender returns while the selected Up slots remain available.
+attribution is separate from eligibility and walks the selected active Up
+slots once in ascending slot order, validating masks, active slots, registered
+scan codes, source-chord ownership, and the selected Up floor while
+accumulating the first slot-order source index, the maximum release floor, the
+minimum nominal Up, and the hold-floor mask in the same pass. Down-only sends
+perform no Up traversal. Production calls the compact attribution path after
+the sender returns while the selected Up slots remain active; it builds no
+per-slot list and returns structural errors separately from timing results.
 If nominal Up arithmetic is unavailable, the send remains governed by its
 execution intent, optional Up attribution is omitted, and the existing timing
 arithmetic anomaly counter records the omission; a valid Down authored target
-and checked Up source identity remain available independently. A structural
-contradiction is terminal: before transport the observer path rejects it, and
-after transport Production records the attempt first and enters existing
-anomaly reconciliation and cleanup. A healthy chord uses one prepared packet
-and is never split across packets. When disjoint Up and Down obligations are
-due together, they may share a packet with every Up ordered before every Down.
-Authored Down order is retained, and each slot's eligible Up is tracked
-independently. Trace Up-floor and Down-floor fields are absent when their
-direction is absent from the packet.
+and checked Up source identity remain available independently. Structural
+validation covers every selected slot before nominal unavailability is
+reported, so a structural contradiction takes precedence over a nominal
+overflow. The strict observer captures per-slot detail from the same checked
+traversal before transport and rejects unavailable or structurally invalid
+attribution there. A structural contradiction is terminal: before transport
+the observer path rejects it, and after transport Production records the
+attempt first and enters existing anomaly reconciliation and cleanup. A
+healthy completion commits scheduler state and closes the in-flight transport
+journal before updating packet timing and lateness metrics. A
+healthy chord uses one prepared packet and is never split across packets.
+When disjoint Up and Down obligations are due together, they may share a
+packet with every Up ordered before every Down. Authored Down order is
+retained, and each slot's eligible Up is tracked independently. Trace Up-floor
+and Down-floor fields are absent when their direction is absent from the
+packet.
 
 If final modifier admission rejects the Down part of an already selected
 Mixed packet, the worker keeps its initialized Up prefix and its actual Up
@@ -173,13 +186,28 @@ its authored onset time after a fresh scheduler evaluation.
 
 When the worker evaluates the scheduler at the current QPC and receives
 `Wait { deadline_qpc }`, it performs pre-wait target, focus, and control
-admission and waits interruptibly on `deadline_qpc` without speculatively
-evaluating future deadlines or staging packet bytes across the wait:
+admission and waits interruptibly on `deadline_qpc`. Once the waiter enters
+the existing spin window, it can prepare one payload for the intent predicted
+at the deadline. The worker retains that payload only for this wait. Every
+dispatch wait carries a required physical target QPC; a wait that is already
+due uses the real QPC sampled immediately before the wait, which stays distinct
+from the wake QPC reported by the waiter.
 
 - On `Due` with an authoritative observed wake QPC `dispatch_qpc`, the worker
-  evaluates the scheduler directly at `dispatch_qpc`, builds one current
-  `PreparedPhysicalPacket` on the stack from all due Ups before any eligible
-  intact Down chord, and runs fresh final admission before `SendInput`.
+  evaluates the scheduler directly at `dispatch_qpc`. A matching complete
+  intent reuses the prepared payload. If the wake makes different work due,
+  the worker builds the current packet on the stack. The packet puts all due
+  Ups before any eligible intact Down chord and passes fresh final admission
+  before `SendInput`.
+  Packet construction checks for disjoint, in-range masks, then selects the
+  slot-indexed template tables once per packet and records the Up prefix length
+  as it writes the payload.
+- A `Deadline` result whose observed wake QPC is missing, or earlier than the
+  armed target, is contradictory clock evidence rather than a deadline. The
+  worker records one clock failure and exits without dispatching that decision;
+  the armed deadline is never substituted into the observed-wake position.
+  Modifier maintenance waits keep using a fresh QPC on the next pass to select
+  due work.
 - Interrupted or early wakes never send stale work; the worker processes
   lifecycle/control transitions and recalculates on the next iteration.
 - Already-due work is prepared and dispatched immediately without arming a
