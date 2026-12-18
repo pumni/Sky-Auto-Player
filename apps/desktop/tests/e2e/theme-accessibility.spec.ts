@@ -1375,11 +1375,12 @@ test('rendered control contrast, Switch visual cues, M15 child instant switch, a
         .locator('[data-slot="library-empty-playlists-create"]')
         .evaluate((el) => getComputedStyle(el).transitionDuration),
     ).toBe('0.12s');
-    expect(
-      await page
-        .locator('[data-slot="library-nav-item"][data-active="true"]')
-        .evaluate((el) => getComputedStyle(el).backgroundColor),
-    ).toBe(theme['--selection']);
+    const activeNav = page.locator('[data-slot="library-nav-item"][aria-current="page"]');
+    const hoveredNav = page.getByRole('button', { name: /^Liked Songs\b/ });
+    await hoveredNav.hover();
+    await expect(hoveredNav).toHaveCSS('background-color', theme['--row-hover']);
+    await expect(activeNav).toHaveCSS('background-color', theme['--selection']);
+    expect(theme['--row-hover']).not.toBe(theme['--selection']);
 
     // GlobalSearch uses a decorative shared boundary and identifiable rendered text/icon.
     const searchStyles = await resolvedGlobalSearchBoundary(page);
@@ -1429,6 +1430,13 @@ test('rendered control contrast, Switch visual cues, M15 child instant switch, a
     expect(
       await expectRenderedTextContrast(page, `${mode} playlist create dialog`),
     ).toBeGreaterThanOrEqual(4.5);
+    const playlistName = createDialog.getByRole('textbox', { name: 'Playlist name' });
+    await playlistName.press('Enter');
+    await expect(createDialog.getByRole('alert')).toHaveText('Enter a playlist name.');
+    await expect(playlistName).toHaveAttribute('aria-invalid', 'true');
+    const expectedErrorBorder = theme[mode === 'dark' ? '--danger-border' : '--destructive'];
+    await expect(playlistName).toHaveCSS('border-top-color', expectedErrorBorder);
+    expect(contrast(expectedErrorBorder, dialogMetrics.inputBg!)).toBeGreaterThanOrEqual(3);
     await page.keyboard.press('Escape');
     await expect(createDialog).toBeHidden();
 
@@ -1493,6 +1501,13 @@ test('rendered control contrast, Switch visual cues, M15 child instant switch, a
     await expect(page.locator('html')).toHaveAttribute('data-color-mode', mode);
     await page.keyboard.press('Escape');
     await expect(settings).toBeHidden();
+
+    await page.getByRole('row', { name: /Blue Bird/ }).click();
+    const timeline = page.getByRole('progressbar', { name: /Playback progress/ });
+    await expect(timeline).toHaveAttribute('aria-disabled', 'false');
+    const track = computedRgb(mode === 'dark' ? '#454749' : '#d5d7dc');
+    await expect(timeline).toHaveCSS('background-color', track);
+    expect(contrast(theme['--primary'], track)).toBeGreaterThanOrEqual(3);
   }
 });
 

@@ -189,12 +189,12 @@ body[data-resizing] [data-workbench-pane] {
 progress {
   border: 0;
   border-radius: 9999px;
-  background: var(--control-hover);
+  background: var(--timeline-track, var(--control-hover));
 }
 
 progress::-webkit-progress-bar {
   border-radius: inherit;
-  background: var(--control-hover);
+  background: var(--timeline-track, var(--control-hover));
 }
 
 progress::-webkit-progress-value {
@@ -469,7 +469,6 @@ html[data-color-mode='light'] {
   --scrim: #16181b;
 }
 
-/* Graphite chrome continues through the shell gutters instead of a separate titlebar strip. */
 @media (forced-colors: none) {
   html:is([data-palette='graphite'], [data-color-mode='light']) [data-app-shell] {
     background-color: var(--card);
@@ -488,6 +487,28 @@ html[data-color-mode='light'] {
 
   html[data-color-mode='light'] [data-workbench-pane]:not([data-presentation-mode='overlay']) {
     border-color: #e8e8ec;
+  }
+
+  @media (hover: hover) {
+    html:is([data-palette='graphite'], [data-color-mode='light'])
+      [data-workbench-nav-item][data-active='false']:hover:not(:active) {
+      background-color: var(--row-hover);
+    }
+  }
+
+  html[data-palette='graphite'][data-color-mode='dark']
+    input[data-slot='input'][aria-invalid='true'] {
+    border-color: var(--danger-border);
+  }
+
+  html[data-palette='graphite'][data-color-mode='dark']
+    [data-slot='player-timeline']
+    progress[aria-disabled='false'] {
+    --timeline-track: #454749;
+  }
+
+  html[data-color-mode='light'] [data-slot='player-timeline'] progress[aria-disabled='false'] {
+    --timeline-track: #d5d7dc;
   }
 }
 

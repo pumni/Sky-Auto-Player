@@ -6,8 +6,10 @@ import {
   SlidersHorizontal,
   Wifi,
 } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { EXTERNAL_URLS, openExternalUrl } from '../../platform/externalLinks';
+import { Button } from '../ui/button';
+import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
 import {
   ScrollAreaContent,
   ScrollAreaRoot,
@@ -15,8 +17,6 @@ import {
   ScrollAreaThumb,
   ScrollAreaViewport,
 } from '../ui/scroll-area';
-import { Button } from '../ui/button';
-import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
 
 interface PlaybackGuideDialogProps {
   open: boolean;
@@ -83,7 +83,7 @@ function PlaybackGuideContent() {
 
             <section className="mb-5" aria-labelledby="guide-performance">
               <GuideSectionHeading id="guide-performance" icon={Monitor}>
-                1. PC performance
+                PC performance
               </GuideSectionHeading>
               <p className="mb-2 mt-1">
                 Meet Sky’s recommended PC requirements and keep the game at a stable 60 FPS.
@@ -102,7 +102,7 @@ function PlaybackGuideContent() {
               aria-labelledby="guide-connection"
             >
               <GuideSectionHeading id="guide-connection" icon={Wifi}>
-                2. Network stability
+                Network stability
               </GuideSectionHeading>
               <p className="mb-2 mt-1">
                 Use Ethernet if possible. Avoid heavy uploads or downloads while playing. Test your
@@ -142,18 +142,18 @@ function PlaybackGuideContent() {
 
             <section className="border-t border-border pt-4" aria-labelledby="guide-settings">
               <GuideSectionHeading id="guide-settings" icon={SlidersHorizontal}>
-                3. Recommended playback settings
+                Recommended playback settings
               </GuideSectionHeading>
               <dl className="my-2 grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
-                <div className="rounded-pane border border-border bg-surface px-3 py-2">
+                <div className="rounded-pane border border-border bg-card px-3 py-2">
                   <dt className="text-xs leading-[18px] text-text-tertiary">Game FPS</dt>
                   <dd className="m-0 text-lg font-semibold leading-6 text-foreground">60 FPS</dd>
                 </div>
-                <div className="rounded-pane border border-border bg-surface px-3 py-2">
+                <div className="rounded-pane border border-border bg-card px-3 py-2">
                   <dt className="text-xs leading-[18px] text-text-tertiary">Target FPS</dt>
                   <dd className="m-0 text-lg font-semibold leading-6 text-foreground">60 FPS</dd>
                 </div>
-                <div className="rounded-pane border border-border bg-surface px-3 py-2">
+                <div className="rounded-pane border border-border bg-card px-3 py-2">
                   <dt className="text-xs leading-[18px] text-text-tertiary">Timing Margin</dt>
                   <dd className="m-0 text-lg font-semibold leading-6 text-foreground">0 µs</dd>
                 </div>
@@ -162,7 +162,7 @@ function PlaybackGuideContent() {
                 Use the English keyboard layout while playing. Composite-language input on Windows
                 adds latency to every keystroke.
               </p>
-              <p className="mb-0 mt-2 flex gap-2 rounded-pane border border-border bg-surface px-3 py-2.5 text-[13px] leading-5 text-text-secondary">
+              <p className="mb-0 mt-2 flex gap-2 rounded-pane border border-border bg-card px-3 py-2.5 text-[13px] leading-5 text-text-secondary">
                 <Info className="mt-0.5 size-4 shrink-0 text-accent-ink" aria-hidden="true" />
                 <span>
                   These settings worked best in testing so far. Multiplayer synchronization is still

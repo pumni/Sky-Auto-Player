@@ -321,7 +321,7 @@ function PlayerTransportTimeline({
         </span>
       </div>
       <progress
-        className={`col-start-2 row-start-1 block h-1 w-full self-center appearance-none overflow-hidden rounded-full border-0 bg-control-hover accent-primary aria-disabled:bg-control-hover ${transportStatus !== null ? 'opacity-0' : ''}`}
+        className={`col-start-2 row-start-1 block h-1 w-full self-center appearance-none overflow-hidden rounded-full border-0 accent-primary ${transportStatus !== null ? 'opacity-0' : ''}`}
         value={timelineSongExists ? currentUs : 0}
         max={timelineSongExists ? totalUs || 1 : 1}
         aria-label={progressLabel}
