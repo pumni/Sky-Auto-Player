@@ -7,7 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
-import { LibraryNavItem } from './LibraryNavItem';
+import { WorkbenchRailButton } from '../workbench/WorkbenchRailButton';
 
 interface PlaylistNavItemProps {
   playlist: LibraryPlaylistSummary;
@@ -31,29 +31,40 @@ export function PlaylistNavItem({
   return (
     <div
       data-slot="playlist-nav-item"
-      className={`group relative grid h-[var(--rail-item-size)] min-h-[var(--rail-item-size)] min-w-0 grid-cols-[minmax(0,1fr)_30px] items-center rounded-control border border-transparent transition-colors duration-fast motion-reduce:transition-none ${
-        active
-          ? 'border-overlay-border bg-selection forced-colors:border-[Highlight] forced-colors:bg-[Highlight]'
-          : 'hover:bg-control-hover'
-      }`}
-      data-active={active}
+      className="group relative h-[var(--rail-item-size)] min-h-[var(--rail-item-size)] min-w-0 rounded-control"
+      data-playlist-active={active}
     >
-      <LibraryNavItem
-        embedded
-        label={playlist.name}
-        active={active}
-        icon={<ListMusic className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />}
-        onSelect={onSelect}
+      <WorkbenchRailButton
+        density="navigation"
+        layout="navigation"
+        selected={active}
+        className="pr-8"
+        data-slot="library-nav-item"
+        type="button"
+        aria-current={active ? 'page' : undefined}
+        onClick={onSelect}
       >
-        {playlist.name}
-      </LibraryNavItem>
+        <span
+          data-slot="library-nav-icon"
+          className="grid size-[38px] place-items-center"
+          aria-hidden="true"
+        >
+          <ListMusic className="size-[var(--rail-icon-size)]" strokeWidth={1.6} />
+        </span>
+        <span
+          data-slot="library-nav-label"
+          className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap pl-1 pr-1"
+        >
+          {playlist.name}
+        </span>
+      </WorkbenchRailButton>
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
             <Button
               variant="ghost"
               size="icon-sm"
-              className="size-[30px] border-0 bg-transparent p-0 text-text-tertiary opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-[active=true]:opacity-100 aria-expanded:opacity-100 hover:bg-control-hover hover:text-foreground focus-visible:opacity-100"
+              className="absolute top-1/2 right-0 z-10 size-[30px] -translate-y-1/2 border-0 bg-transparent p-0 text-text-tertiary opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-[playlist-active=true]:opacity-100 aria-expanded:opacity-100 hover:bg-control-hover hover:text-foreground active:bg-transparent focus-visible:opacity-100"
               type="button"
               aria-label={`More actions for ${playlist.name}`}
               disabled={pending}

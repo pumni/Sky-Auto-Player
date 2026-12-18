@@ -1,23 +1,23 @@
 import { Activity, ChevronLeft, FileMusic } from 'lucide-react';
 import {
   lazy,
+  type ReactNode,
+  type RefObject,
   Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
-  type ReactNode,
-  type RefObject,
 } from 'react';
 import type { DesktopStoreHook, UtilityView } from '../../state/store';
-import { Button } from '../ui/button';
 import { Tabs, TabsContent } from '../ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
-import { RAIL_TOGGLE_CLASS } from '../workbench/workbenchGeometry';
+import { WorkbenchRailButton } from '../workbench/WorkbenchRailButton';
 import type { DiagnosticsTab } from './DiagnosticsView';
 import { SongDetailsView } from './SongDetailsView';
 import { UtilityHeader } from './UtilityHeader';
+
 const DiagnosticsView = lazy(() =>
   import('./DiagnosticsView').then(({ DiagnosticsView: component }) => ({ default: component })),
 );
@@ -34,10 +34,8 @@ function UtilityRailItem({ label, active, icon, onSelect }: UtilityRailItemProps
     <Tooltip>
       <TooltipTrigger
         render={
-          <Button
-            variant="ghost"
-            size="icon"
-            className="relative size-[var(--rail-item-size)] rounded-control border border-transparent bg-transparent p-0 text-text-secondary hover:bg-control-hover hover:text-foreground focus-visible:ring-offset-1 focus-visible:ring-offset-card aria-pressed:border-overlay-border aria-pressed:bg-selection aria-pressed:text-foreground aria-pressed:hover:bg-selection aria-pressed:forced-colors:border-[Highlight] aria-pressed:forced-colors:bg-[Highlight] aria-pressed:forced-colors:text-[HighlightText]"
+          <WorkbenchRailButton
+            selected={active}
             type="button"
             aria-label={label}
             aria-pressed={active}
@@ -222,19 +220,21 @@ export function UtilityPane({
           }
         }}
       >
-        <div className="mb-1 flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full items-center justify-end">
-          <Button
-            variant="ghost"
-            size="icon-sm"
+        <div className="mb-2 flex h-[var(--rail-item-size)] min-h-[var(--rail-item-size)] w-full items-center justify-end">
+          <WorkbenchRailButton
             ref={expandButtonRef}
-            className={`${RAIL_TOGGLE_CLASS} text-text-secondary hover:bg-control-hover hover:text-foreground`}
+            className="translate-y-1"
             type="button"
             aria-label="Expand Inspector"
             title="Expand Inspector"
             onClick={handleToggleCollapsed}
           >
-            <ChevronLeft className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
-          </Button>
+            <ChevronLeft
+              className="size-[var(--rail-icon-size)]"
+              strokeWidth={1.6}
+              aria-hidden="true"
+            />
+          </WorkbenchRailButton>
         </div>
         <div
           className="grid w-[var(--rail-item-size)] justify-items-center gap-1"

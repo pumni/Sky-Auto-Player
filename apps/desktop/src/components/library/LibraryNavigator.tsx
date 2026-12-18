@@ -10,7 +10,7 @@ import {
   ScrollAreaViewport,
 } from '../ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
-import { RAIL_TOGGLE_CLASS } from '../workbench/workbenchGeometry';
+import { WorkbenchRailButton } from '../workbench/WorkbenchRailButton';
 import { LibraryAddMenu } from './LibraryAddMenu';
 import { LibraryConfirmDialog } from './LibraryConfirmDialog';
 import { LibraryNavItem } from './LibraryNavItem';
@@ -51,22 +51,19 @@ function CollapsedPlaylistTile({
     <Tooltip>
       <TooltipTrigger
         render={
-          <Button
-            variant="ghost"
-            size="icon"
-            className="relative size-[var(--rail-item-size)] rounded-control border border-transparent bg-transparent p-0 hover:bg-control-hover focus-visible:ring-offset-1 focus-visible:ring-offset-card data-[active=true]:border-overlay-border data-[active=true]:bg-selection data-[active=true]:hover:bg-selection data-[active=true]:forced-colors:border-[Highlight] data-[active=true]:forced-colors:bg-[Highlight] data-[active=true]:forced-colors:text-[HighlightText]"
+          <WorkbenchRailButton
+            selected={active}
             type="button"
             aria-label={accessibleName}
             {...(active ? { 'aria-current': 'page' as const } : {})}
             data-playlist-id={id}
             data-slot="collapsed-playlist-tile"
-            data-active={active}
             onClick={onSelect}
           />
         }
       >
         <span
-          className="grid size-[28px] place-items-center rounded-control bg-surface text-xs font-semibold uppercase text-text-secondary"
+          className="grid size-full place-items-center text-xs font-semibold uppercase text-inherit"
           aria-hidden="true"
         >
           {monogram ? <span>{monogram}</span> : <ListMusic className="size-5" strokeWidth={1.6} />}
@@ -181,24 +178,31 @@ export function LibraryNavigator({
     >
       <div
         data-slot="library-navigator-heading"
-        className={`mb-1 flex h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] w-full min-w-0 items-center gap-1 ${collapsed ? '' : 'pr-1'}`}
+        className={`${collapsed ? 'mb-2' : 'mb-1'} flex w-full min-w-0 items-center gap-1 ${
+          collapsed
+            ? 'h-[var(--rail-item-size)] min-h-[var(--rail-item-size)]'
+            : 'h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] pr-1'
+        }`}
       >
-        <Button
+        <WorkbenchRailButton
           ref={toggleButtonRef}
-          variant="ghost"
-          size="icon-sm"
-          className={`${RAIL_TOGGLE_CLASS} border-0 bg-transparent !text-text-secondary hover:bg-control-hover hover:!text-foreground`}
+          density={collapsed ? 'rail' : 'toggle'}
+          className={collapsed ? 'translate-y-1' : undefined}
           type="button"
           aria-label={collapsed ? 'Expand library navigator' : 'Collapse library navigator'}
           title={collapsed ? 'Expand library navigator' : 'Collapse library navigator'}
           onClick={onToggleCollapsed}
         >
           {collapsed ? (
-            <ChevronRight className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
+            <ChevronRight
+              className="size-[var(--rail-icon-size)]"
+              strokeWidth={1.6}
+              aria-hidden="true"
+            />
           ) : (
             <ChevronLeft className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
           )}
-        </Button>
+        </WorkbenchRailButton>
         {!collapsed && (
           <h2 className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold leading-5 text-foreground">
             Your Library
@@ -313,16 +317,14 @@ export function LibraryNavigator({
                     <span className="sr-only" role="alert">
                       Couldn’t load playlists. {navigation.lastError ?? ''}
                     </span>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="grid size-10 place-items-center rounded-control border-0 bg-transparent text-text-secondary hover:bg-control-hover hover:text-foreground"
+                    <WorkbenchRailButton
+                      className="grid place-items-center"
                       type="button"
                       aria-label="Retry library navigation"
                       onClick={() => void useStore.getState().loadLibraryNavigation()}
                     >
                       <RefreshCw size={16} aria-hidden="true" />
-                    </Button>
+                    </WorkbenchRailButton>
                   </>
                 )}
                 {!navigationReady && navigation.loadState !== 'error' && (

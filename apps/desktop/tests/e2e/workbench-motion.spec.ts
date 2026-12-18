@@ -821,10 +821,10 @@ test('preserves focus, scroll, and Runtime secondary tab across toggles and alig
       centerFromRight: frame.right - bounds.x - bounds.width / 2,
     };
   });
-  expect(expandGeometry.width).toBe(32);
-  expect(expandGeometry.height).toBe(28);
-  expect(expandGeometry.topInset).toBeGreaterThanOrEqual(4);
-  expect(expandGeometry.rightInset).toBeGreaterThanOrEqual(7);
+  expect(expandGeometry.width).toBe(40);
+  expect(expandGeometry.height).toBe(40);
+  expect(expandGeometry.topInset).toBeGreaterThanOrEqual(1);
+  expect(expandGeometry.rightInset).toBeGreaterThanOrEqual(4);
   expect(Math.abs(expandGeometry.centerFromRight - 24)).toBeLessThanOrEqual(1);
   await expandInspector.click();
   await expect(page.locator('[data-pane="inspector"]')).not.toHaveAttribute(
