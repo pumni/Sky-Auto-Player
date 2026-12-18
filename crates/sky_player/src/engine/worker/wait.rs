@@ -211,7 +211,7 @@ mod tests {
     fn physical_wait_uses_the_frozen_precision_spin_threshold() {
         let source = include_str!("wait.rs");
         let body = source
-            .split("pub(crate) fn wait_for_next_boundary")
+            .split("pub(crate) fn wait_for_next_boundary_with_spin_once")
             .nth(1)
             .expect("admission wait implementation");
         assert!(body.contains("physical_target_qpc"));
@@ -226,7 +226,7 @@ mod tests {
     fn physical_wait_does_not_use_lease_deadline_or_heartbeat_arithmetic() {
         let source = include_str!("wait.rs");
         let body = source
-            .split("pub(crate) fn wait_for_next_boundary")
+            .split("pub(crate) fn wait_for_next_boundary_with_spin_once")
             .nth(1)
             .expect("wait implementation");
         assert!(!body.contains("lease_timeout_ticks"));
@@ -352,16 +352,20 @@ mod tests {
             }
             _ => panic!("real waiter must reach the physical deadline"),
         }
-        assert_eq!(callback_runs, 1, "the preparation callback runs at most once");
+        assert_eq!(
+            callback_runs, 1,
+            "the preparation callback runs at most once"
+        );
         let callback_qpc = callback_sample.expect("callback QPC sample");
         assert!(
             callback_qpc < target_qpc,
             "the callback runs while the physical target is still ahead"
         );
         assert!(
-            callback_qpc >= sky_dispatch_win32::clock::QpcTicks::from_raw(
-                target_qpc.as_u64() - spin_threshold_ticks.as_u64()
-            ),
+            callback_qpc
+                >= sky_dispatch_win32::clock::QpcTicks::from_raw(
+                    target_qpc.as_u64() - spin_threshold_ticks.as_u64()
+                ),
             "the callback runs inside the existing spin window"
         );
         assert!(terminal_error.is_none());
@@ -451,7 +455,10 @@ mod tests {
             }
             _ => panic!("an already-due deadline returns Due immediately"),
         }
-        assert_eq!(callback_runs, 0, "already-due work never arms a spin window");
+        assert_eq!(
+            callback_runs, 0,
+            "already-due work never arms a spin window"
+        );
         assert!(terminal_error.is_none());
     }
 
@@ -499,6 +506,46 @@ mod tests {
             "an interrupt observed before the spin window never stages work"
         );
         assert!(terminal_error.is_none());
+    }
+
+    #[test]
+    fn spin_once_callback_interrupt_is_observed_before_the_deadline() {
+        let clock = QpcClock::initialize().expect("QPC clock");
+        let spin_threshold_ticks = clock.duration_from_us(500_000).expect("spin duration");
+        let target = clock
+            .now()
+            .expect("QPC now")
+            .checked_add_duration(spin_threshold_ticks)
+            .expect("future target");
+        let waiter = HybridWaiter::new();
+        let interrupt = OwnedEvent::new_auto_reset().expect("interrupt event");
+        let mut local_metrics = WorkerMetricsLocal::default();
+        let mut terminal_error = None;
+        let mut callback_runs = 0;
+        let boundary = wait_for_next_boundary_with_spin_once(
+            WaitBoundaryInput {
+                deadline: WaitDeadline {
+                    physical_target_qpc: target,
+                    spin_threshold_ticks,
+                    qpc_clock: clock,
+                },
+                signals: WaitSignals {
+                    waiter: &waiter,
+                    interrupt: &interrupt,
+                },
+                mutable: WaitMutable {
+                    local_metrics: &mut local_metrics,
+                    terminal_error: &mut terminal_error,
+                },
+            },
+            || {
+                callback_runs += 1;
+                assert!(interrupt.signal());
+            },
+        );
+        assert!(matches!(boundary, WaitBoundary::Interrupted(..)));
+        assert_eq!(callback_runs, 1);
+        assert_eq!(local_metrics.wait_interrupted_count, 1);
     }
 
     #[test]

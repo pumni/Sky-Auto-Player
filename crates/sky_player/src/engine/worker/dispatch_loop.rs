@@ -991,10 +991,7 @@ pub(crate) fn prepare_dispatch_candidate(
     staged_payload: Option<StagedDispatchPayload>,
 ) -> Result<Option<DispatchCandidate>, String> {
     let up_mask = intent.up_mask();
-    let down_chord = intent.down_chord();
-    let down_mask = down_chord.map_or(0, |c| c.key_mask);
-    let has_down = down_mask != 0;
-    let packet_masks = sky_dispatch_win32::input::PhysicalPacket::new(up_mask, down_mask);
+    let has_down = intent.down_chord().is_some();
     let target_stamp = resources.target_stamp;
 
     // WorkerResources owns the target stamp captured at Armed. The session
@@ -1073,12 +1070,11 @@ pub(crate) fn prepare_dispatch_candidate(
         None
     };
 
-    let prepared_packet = reuse_staged_payload_if_intent_matches(
-        staged_payload,
-        intent,
-        packet_masks,
-        &resources.backend,
-    )?;
+    let prepared_packet = match staged_payload {
+        Some(staged) if staged.intent == intent => staged.prepared_packet,
+        _ => build_prepared_packet(intent, resources.backend.instrument_key_profile())
+            .map_err(|err| format!("failed to prepare physical packet: {err}"))?,
+    };
 
     Ok(Some(DispatchCandidate {
         intent,
@@ -1098,110 +1094,44 @@ pub(crate) struct StagedDispatchPayload {
 /// The single physical packet builder used by forecast staging and the
 /// authoritative post-wake path.
 fn build_prepared_packet(
-    packet_masks: sky_dispatch_win32::input::PhysicalPacket,
-    backend: &sky_dispatch_win32::input::TrackedKeyState,
-) -> Result<sky_dispatch_win32::input::PreparedPhysicalPacket, String> {
-    #[cfg(any(test, feature = "test-support"))]
-    record_staged_payload_build_for_test();
-    match sky_dispatch_win32::input::PreparedPhysicalPacket::try_new_with_profile(
-        packet_masks,
-        backend.instrument_key_profile(),
-    ) {
-        Ok(prepared) => Ok(prepared),
-        Err(err) => Err(format!("failed to prepare physical packet: {err}")),
-    }
+    intent: sky_dispatch_core::executor::DispatchSendIntent,
+    profile: &sky_dispatch_win32::input::MaterializedInstrumentKeyProfile,
+) -> Result<
+    sky_dispatch_win32::input::PreparedPhysicalPacket,
+    sky_dispatch_win32::input::PacketPreparationError,
+> {
+    #[cfg(test)]
+    PREPARED_PACKET_BUILD_COUNT.with(|count| count.set(count.get() + 1));
+    let down_mask = intent.down_chord().map_or(0, |chord| chord.key_mask);
+    let masks = sky_dispatch_win32::input::PhysicalPacket::new(intent.up_mask(), down_mask);
+    sky_dispatch_win32::input::PreparedPhysicalPacket::try_new_with_profile(masks, profile)
 }
 
 /// Forecast one candidate for the `Wait` deadline inside the waiter's spin
 /// window. Only a scheduler `Send` whose packet builds successfully is kept.
 /// Arithmetic or packet-build errors leave the local slot empty and never
 /// record terminal state, cursor, metrics or retry.
-pub(crate) fn stage_dispatch_payload_at_deadline(
+fn stage_dispatch_payload_at_deadline(
     deadline_qpc: sky_dispatch_win32::clock::QpcTicks,
     scheduler: &sky_dispatch_core::executor::DispatchExecutor,
     epoch: sky_dispatch_win32::clock::QpcTicks,
-    backend: &sky_dispatch_win32::input::TrackedKeyState,
+    profile: &sky_dispatch_win32::input::MaterializedInstrumentKeyProfile,
 ) -> Option<StagedDispatchPayload> {
     let sky_dispatch_core::executor::DispatchDecision::Send(intent) =
         scheduler.evaluate_at(deadline_qpc, epoch).ok()?
     else {
         return None;
     };
-    let down_mask = intent.down_chord().map_or(0, |chord| chord.key_mask);
-    let packet_masks =
-        sky_dispatch_win32::input::PhysicalPacket::new(intent.up_mask(), down_mask);
-    let prepared_packet = build_prepared_packet(packet_masks, backend).ok()?;
+    let prepared_packet = build_prepared_packet(intent, profile).ok()?;
     Some(StagedDispatchPayload {
         intent,
         prepared_packet,
     })
 }
 
-/// Reuse a staged payload only when the authoritative selector's full
-/// `DispatchSendIntent` equals the forecast one (Up mask/floor and Down chord
-/// plus authored target). Any other intent builds the current packet.
-pub(crate) fn reuse_staged_payload_if_intent_matches(
-    staged_payload: Option<StagedDispatchPayload>,
-    intent: sky_dispatch_core::executor::DispatchSendIntent,
-    packet_masks: sky_dispatch_win32::input::PhysicalPacket,
-    backend: &sky_dispatch_win32::input::TrackedKeyState,
-) -> Result<sky_dispatch_win32::input::PreparedPhysicalPacket, String> {
-    match staged_payload {
-        Some(staged) if staged.intent == intent => {
-            #[cfg(any(test, feature = "test-support"))]
-            record_staged_payload_reuse_for_test();
-            Ok(staged.prepared_packet)
-        }
-        Some(_stale) => {
-            #[cfg(any(test, feature = "test-support"))]
-            record_staged_payload_drop_for_test();
-            build_prepared_packet(packet_masks, backend)
-        }
-        None => build_prepared_packet(packet_masks, backend),
-    }
-}
-
-// Test-only accounting for the forecast staging path. The counters live on the
-// worker thread and are also compiled into `test-support` builds so the
-// integration allocation gate and the A/B measurement harness can read them
-// through `ProductionDispatchTestHarness`. They never reach a production
-// build, which is compiled without `test-support`.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 std::thread_local! {
-    static STAGED_PAYLOAD_BUILD_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static STAGED_PAYLOAD_REUSE_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static STAGED_PAYLOAD_DROP_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn record_staged_payload_build_for_test() {
-    STAGED_PAYLOAD_BUILD_COUNT.with(|count| count.set(count.get().saturating_add(1)));
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn record_staged_payload_reuse_for_test() {
-    STAGED_PAYLOAD_REUSE_COUNT.with(|count| count.set(count.get().saturating_add(1)));
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn record_staged_payload_drop_for_test() {
-    STAGED_PAYLOAD_DROP_COUNT.with(|count| count.set(count.get().saturating_add(1)));
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn reset_staged_payload_counts_for_test() {
-    STAGED_PAYLOAD_BUILD_COUNT.with(|count| count.set(0));
-    STAGED_PAYLOAD_REUSE_COUNT.with(|count| count.set(0));
-    STAGED_PAYLOAD_DROP_COUNT.with(|count| count.set(0));
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn staged_payload_counts_for_test() -> (u64, u64, u64) {
-    (
-        STAGED_PAYLOAD_BUILD_COUNT.with(std::cell::Cell::get),
-        STAGED_PAYLOAD_REUSE_COUNT.with(std::cell::Cell::get),
-        STAGED_PAYLOAD_DROP_COUNT.with(std::cell::Cell::get),
-    )
+    static PREPARED_PACKET_BUILD_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 // Keep the live final-admission → deferred-send → scheduler-commit → journal-commit
@@ -2522,7 +2452,7 @@ pub(super) fn dispatch(worker: &mut Worker<'_>) -> Result<(), Box<dyn Any + Send
                                 deadline_qpc,
                                 &resources.scheduler,
                                 resources.playback.epoch,
-                                &resources.backend,
+                                resources.backend.instrument_key_profile(),
                             );
                         },
                     ) {

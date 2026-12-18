@@ -181,12 +181,12 @@ impl HybridWaiter {
         spin_threshold_ticks: DurationTicks,
         interrupt: &OwnedEvent,
     ) -> WaitResult {
-        self.wait_until_ticks_with_metrics_typed_and_spin_once(
+        self.wait_until_ticks_with_spin_callback(
             qpc_clock,
             target_ticks,
             spin_threshold_ticks,
             interrupt,
-            || {},
+            None::<fn()>,
         )
     }
 
@@ -203,7 +203,23 @@ impl HybridWaiter {
         interrupt: &OwnedEvent,
         spin_once: F,
     ) -> WaitResult {
-        let mut spin_once = Some(spin_once);
+        self.wait_until_ticks_with_spin_callback(
+            qpc_clock,
+            target_ticks,
+            spin_threshold_ticks,
+            interrupt,
+            Some(spin_once),
+        )
+    }
+
+    fn wait_until_ticks_with_spin_callback<F: FnOnce()>(
+        &self,
+        qpc_clock: QpcClock,
+        target_ticks: QpcTicks,
+        spin_threshold_ticks: DurationTicks,
+        interrupt: &OwnedEvent,
+        mut spin_once: Option<F>,
+    ) -> WaitResult {
         // Interrupts wake/replan only while the physical target is still in
         // the future. Once QPC reaches the target, this waiter returns
         // Deadline; final control/target/focus/lease admission decides
@@ -306,32 +322,8 @@ impl HybridWaiter {
                         // immediately, so a wake observed during the callback
                         // takes the normal Due/interrupt path.
                         spin_once();
-                        let after_callback_ticks = match qpc_clock.now() {
-                            Ok(ticks) => ticks,
-                            Err(_) => {
-                                return WaitResult::failed(WaitFailure::Clock);
-                            }
-                        };
-                        if after_callback_ticks >= target_ticks {
-                            return deadline_wait_result_with_timer_evidence(
-                                spin_started_ticks,
-                                after_callback_ticks,
-                                timer_evidence,
-                            );
-                        }
-                        if self.event_wait_enabled
-                            && interrupt.signal_generation_relaxed() != observed_generation
-                        {
-                            return attach_timer_evidence(
-                                classify_interrupt_with_fresh_qpc(
-                                    qpc_clock,
-                                    spin_started_ticks,
-                                    target_ticks,
-                                    true,
-                                ),
-                                timer_evidence,
-                            );
-                        }
+                        spin_iterations = 0;
+                        continue;
                     }
                     std::hint::spin_loop();
                 }

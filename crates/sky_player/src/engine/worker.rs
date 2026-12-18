@@ -44,10 +44,7 @@ pub(crate) use dispatch_loop::apply_scheduler_resumable_lifecycle_transition_for
 pub(crate) use dispatch_loop::validate_resume_prerequisites;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch_loop::{
-    DispatchAttemptContext, DispatchControlSignals, StagedDispatchPayload, dispatch_candidate,
-    prepare_dispatch_candidate, reset_staged_payload_counts_for_test,
-    reuse_staged_payload_if_intent_matches, stage_dispatch_payload_at_deadline,
-    staged_payload_counts_for_test,
+    DispatchAttemptContext, DispatchControlSignals, dispatch_candidate, prepare_dispatch_candidate,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use dispatch_loop::{DispatchCandidate, DispatchOutcome};

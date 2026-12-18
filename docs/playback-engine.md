@@ -187,16 +187,19 @@ its authored onset time after a fresh scheduler evaluation.
 
 When the worker evaluates the scheduler at the current QPC and receives
 `Wait { deadline_qpc }`, it performs pre-wait target, focus, and control
-admission and waits interruptibly on `deadline_qpc` without speculatively
-evaluating future deadlines or staging packet bytes across the wait. Every
+admission and waits interruptibly on `deadline_qpc`. Once the waiter enters
+the existing spin window, it can prepare one payload for the intent predicted
+at the deadline. The worker retains that payload only for this wait. Every
 dispatch wait carries a required physical target QPC; a wait that is already
 due uses the real QPC sampled immediately before the wait, which stays distinct
 from the wake QPC reported by the waiter.
 
 - On `Due` with an authoritative observed wake QPC `dispatch_qpc`, the worker
-  evaluates the scheduler directly at `dispatch_qpc`, builds one current
-  `PreparedPhysicalPacket` on the stack from all due Ups before any eligible
-  intact Down chord, and runs fresh final admission before `SendInput`.
+  evaluates the scheduler directly at `dispatch_qpc`. A matching complete
+  intent reuses the prepared payload. If the wake makes different work due,
+  the worker builds the current packet on the stack. The packet puts all due
+  Ups before any eligible intact Down chord and passes fresh final admission
+  before `SendInput`.
   Packet construction checks for disjoint, in-range masks, then selects the
   slot-indexed template tables once per packet and records the Up prefix length
   as it writes the payload.

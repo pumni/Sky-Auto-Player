@@ -3,6 +3,60 @@ use super::support::{
     DispatchOutcome, OnsetChordInput, ProductionDispatchTestHarness, QpcTicks, TimelineTicks,
     qpc_offset, send_decision_at,
 };
+
+#[test]
+fn timely_down_mixed_and_up_each_build_once_and_commit_once() {
+    use sky_dispatch_win32::input::PhysicalPacket;
+
+    let chords = [
+        super::support::test_chord(1, 0, 0x15),
+        super::support::test_chord(2, 17_167, 0x16),
+    ];
+    let (mut harness, packets, _) =
+        super::replan_timing::timing_harness_without_focus(&chords, &[0, 0, 0]);
+    let epoch = harness.resources.playback.epoch;
+    for (at_us, expected) in [
+        (0, PhysicalPacket::new(0, 1)),
+        (17_167, PhysicalPacket::new(1, 2)),
+        (34_334, PhysicalPacket::new(2, 0)),
+    ] {
+        let due = super::support::target_at(&harness, epoch, at_us);
+        let before = super::super::PREPARED_PACKET_BUILD_COUNT.with(std::cell::Cell::get);
+        let staged = super::super::stage_dispatch_payload_at_deadline(
+            due,
+            &harness.resources.scheduler,
+            epoch,
+            harness.resources.backend.instrument_key_profile(),
+        )
+        .expect("payload at the physical deadline");
+        let (_, _, intent) = send_decision_at(&mut harness, due, epoch);
+        let candidate = super::super::prepare_dispatch_candidate(
+            intent,
+            false,
+            &harness.target,
+            &mut harness.resources,
+            &mut harness.runtime,
+            Some(staged),
+        )
+        .expect("prepare due packet")
+        .expect("admissible target");
+        assert_eq!(candidate.packet_masks(), expected);
+        assert_eq!(candidate.intent.packet_not_before_qpc(), due);
+        assert_eq!(
+            super::super::PREPARED_PACKET_BUILD_COUNT.with(std::cell::Cell::get),
+            before + 1
+        );
+        harness.set_mock_sender_start_qpc_for_test(due);
+        assert_eq!(
+            harness.dispatch_candidate_for_test(candidate, false),
+            DispatchOutcome::Dispatched
+        );
+    }
+    assert_eq!(packets.lock().expect("mock captures").len(), 3);
+    assert_eq!(harness.resources.scheduler.chord_cursor(), 2);
+    assert_eq!(harness.resources.backend.release_obligation_mask(), 0);
+}
+
 #[test]
 fn late_due_evaluates_newly_due_up_with_disjoint_down_directly() {
     use sky_dispatch_win32::wait::{WaitOutcome, WaitResult};
@@ -171,6 +225,14 @@ fn late_due_evaluates_newly_due_up_with_disjoint_down_directly() {
     let a_up_physical_target = a_down_completion
         .checked_add_duration(h_ticks)
         .expect("A H floor");
+    let staged = super::super::stage_dispatch_payload_at_deadline(
+        b2_authored,
+        &harness.resources.scheduler,
+        epoch,
+        harness.resources.backend.instrument_key_profile(),
+    )
+    .expect("forecast B2 Down before A is eligible for Up");
+    assert_eq!(staged.prepared_packet.packet().up_mask, 0);
     let late_wake_target = epoch
         .checked_add_duration(sky_dispatch_core::time::DurationTicks::from_raw(
             qpc_offset(&harness, 60_000).as_u64(),
@@ -233,10 +295,17 @@ fn late_due_evaluates_newly_due_up_with_disjoint_down_directly() {
     // observed QPC (`late_wake_qpc`). A's Up (+52.167ms) is now eligible and
     // disjoint from B2 (+42.5ms), so the worker builds Up A + Down B2
     // (Up-before-Down) in one packet, then C at the next evaluation.
-    let direct_mixed = harness
-        .evaluate_and_prepare_at_wake_for_test(late_wake_qpc, false)
-        .expect("post-wake direct evaluation")
-        .expect("expected post-wake Send(Up A + Down B2)");
+    let (_, _, intent) = send_decision_at(&mut harness, late_wake_qpc, epoch);
+    let direct_mixed = super::super::prepare_dispatch_candidate(
+        intent,
+        false,
+        &harness.target,
+        &mut harness.resources,
+        &mut harness.runtime,
+        Some(staged),
+    )
+    .expect("post-wake direct evaluation")
+    .expect("expected post-wake Send(Up A + Down B2)");
     assert_eq!(direct_mixed.source_action_index(), Some(6682));
     assert_eq!(
         direct_mixed.packet_masks(),
