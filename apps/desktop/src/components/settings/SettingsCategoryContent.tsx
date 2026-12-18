@@ -8,12 +8,7 @@ import { PlaybackSettings } from './PlaybackSettings';
 import { UpdateSettings } from './UpdateSettings';
 
 export type SettingsCategory =
-  | 'playback'
-  | 'appearance'
-  | 'diagnostics'
-  | 'updates'
-  | 'donate'
-  | 'about';
+  'playback' | 'appearance' | 'diagnostics' | 'updates' | 'donate' | 'about';
 
 export const SETTINGS_CATEGORIES: Array<{ id: SettingsCategory; label: string }> = [
   { id: 'playback', label: 'Playback' },

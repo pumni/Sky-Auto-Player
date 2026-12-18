@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.5/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -19,25 +19,12 @@
     ]
   },
   "formatter": {
-    "enabled": true,
     "indentStyle": "space",
-    "indentWidth": 2,
-    "lineWidth": 100,
-    "lineEnding": "lf",
-    "bracketSpacing": true,
-    "trailingNewline": true
+    "lineWidth": 100
   },
   "javascript": {
     "formatter": {
-      "quoteStyle": "single",
-      "jsxQuoteStyle": "double",
-      "semicolons": "always",
-      "trailingCommas": "all",
-      "arrowParentheses": "always",
-      "quoteProperties": "asNeeded",
-      "operatorLinebreak": "after",
-      "attributePosition": "auto",
-      "bracketSpacing": true
+      "quoteStyle": "single"
     }
   },
   "css": {
@@ -45,31 +32,46 @@
       "tailwindDirectives": true
     },
     "formatter": {
-      "quoteStyle": "single",
-      "indentStyle": "space",
-      "indentWidth": 2,
-      "lineWidth": 100,
-      "lineEnding": "lf"
+      "quoteStyle": "single"
     },
     "linter": {
       "enabled": false
     }
   },
   "linter": {
-    "enabled": true,
     "rules": {
-      "preset": "recommended",
       "a11y": "off",
+      "complexity": {
+        "noAdjacentSpacesInRegex": "error",
+        "noExtraBooleanCast": "error",
+        "noUselessCatch": "error",
+        "noUselessEscapeInRegex": "error"
+      },
       "correctness": {
         "noComponentHookFactories": "off",
+        "noUnusedPrivateClassMembers": "error",
         "useExhaustiveDependencies": "off",
+        "useHookAtTopLevel": "off",
         "usePlaywrightValidDescribeCallback": "off"
       },
       "suspicious": {
+        "noCatchAssign": "error",
+        "noControlCharactersInRegex": "error",
+        "noIrregularWhitespace": "error",
+        "noPrototypeBuiltins": "error",
+        "noUnassignedVariables": "error",
+        "noUselessEscapeInString": "error",
+        "noUselessRegexBackrefs": "error",
         "useIterableCallbackReturn": "off"
       },
       "style": {
-        "noNonNullAssertion": "off"
+        "noNonNullAssertion": "off",
+        "useErrorCause": {
+          "level": "error",
+          "options": {
+            "requireCatchParameter": false
+          }
+        }
       }
     },
     "domains": {

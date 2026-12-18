@@ -101,20 +101,18 @@ test('five transport controls keep geometry at desktop and Chromium fallback siz
     const beforeTools = await readRightDockGeometry(page);
     expect(beforeTools).not.toBeNull();
     if (beforeTools) {
-      expect(beforeTools.autoPlay.x).toBeLessThan(beforeTools.profile.x);
-      expect(beforeTools.profile.x).toBeLessThan(beforeTools.utility.x);
-      expect(
-        Math.max(
-          beforeTools.autoPlay.centerY,
-          beforeTools.profile.centerY,
-          beforeTools.utility.centerY,
-        ) -
-          Math.min(
-            beforeTools.autoPlay.centerY,
-            beforeTools.profile.centerY,
-            beforeTools.utility.centerY,
-          ),
-      ).toBeLessThanOrEqual(1);
+      const { autoPlay, profile, utility } = beforeTools;
+      expect(autoPlay).toBeDefined();
+      expect(profile).toBeDefined();
+      expect(utility).toBeDefined();
+      if (autoPlay && profile && utility) {
+        expect(autoPlay.x).toBeLessThan(profile.x);
+        expect(profile.x).toBeLessThan(utility.x);
+        expect(
+          Math.max(autoPlay.centerY, profile.centerY, utility.centerY) -
+            Math.min(autoPlay.centerY, profile.centerY, utility.centerY),
+        ).toBeLessThanOrEqual(1);
+      }
     }
 
     await page.getByRole('row', { name: /Blue Bird/ }).click();
@@ -131,7 +129,7 @@ test('five transport controls keep geometry at desktop and Chromium fallback siz
       expect(afterSelection.visibleControls.Next).toBeDefined();
       expect(afterSelection.visibleControls.Stop).toBeDefined();
     }
-    if (beforeTools && afterSelection) {
+    if (beforeTools?.autoPlay && afterSelection) {
       expect(beforeTools.autoPlay.x).toBeGreaterThanOrEqual(
         afterSelection.controls.x + afterSelection.controls.width - 1,
       );
@@ -771,6 +769,7 @@ test('natural Auto Play keeps a newly browsed Library source during its handoff'
           clickAtMs: number | null;
           clickTrusted: boolean | null;
           clickDetail: number | null;
+          handoffAtClick?: string | null;
           completedAtMs: number | null;
           durationMs: number | null;
           headingText: string | null;
@@ -812,6 +811,7 @@ test('natural Auto Play keeps a newly browsed Library source during its handoff'
           clickAtMs: number | null;
           clickTrusted: boolean | null;
           clickDetail: number | null;
+          handoffAtClick?: string | null;
           completedAtMs: number | null;
           durationMs: number | null;
           headingText: string | null;

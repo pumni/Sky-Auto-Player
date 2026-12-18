@@ -461,7 +461,7 @@ async function expectCaptionHover(
     };
   });
   expect(rest.background).toBe('rgba(0, 0, 0, 0)');
-  expect(rest.foreground).toBe('rgb(179, 181, 184)');
+  expect(rest.foreground).toBe('rgb(174, 176, 180)');
   expect(rest.borderWidth).toBe('0px');
   expect(rest.borderRadius).toBe('0px');
   expect(rest.boxShadow).toBe('none');
@@ -475,17 +475,17 @@ test('Graphite caption roles preserve their hover states over full safe hit targ
   await page.goto('/?mockPlaybackDurationMs=120000&mockUpdateState=current');
   const minimize = page.getByRole('button', { name: 'Minimize window' });
   await expect(minimize).toHaveAccessibleName('Minimize window');
-  await expectCaptionHover(page, minimize, 'rgb(48, 49, 50)', 'rgb(226, 228, 232)');
+  await expectCaptionHover(page, minimize, 'rgb(48, 49, 50)', 'rgb(214, 216, 220)');
 
   const maximize = page.getByRole('button', { name: 'Maximize window' });
   await expect(maximize).toHaveAccessibleName('Maximize window');
-  await expectCaptionHover(page, maximize, 'rgba(0, 0, 0, 0)', 'rgb(179, 181, 184)');
+  await expectCaptionHover(page, maximize, 'rgba(0, 0, 0, 0)', 'rgb(174, 176, 180)');
   await maximize.click();
 
   const restore = page.getByRole('button', { name: 'Restore window' });
   await expect(restore).toBeVisible();
   await expect(restore).toHaveAccessibleName('Restore window');
-  await expectCaptionHover(page, restore, 'rgba(0, 0, 0, 0)', 'rgb(179, 181, 184)');
+  await expectCaptionHover(page, restore, 'rgba(0, 0, 0, 0)', 'rgb(174, 176, 180)');
   await restore.click();
   const restoredMaximize = page.getByRole('button', { name: 'Maximize window' });
   await expect(restoredMaximize).toBeVisible();

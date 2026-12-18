@@ -178,7 +178,7 @@ export function LibraryNavigator({
     >
       <div
         data-slot="library-navigator-heading"
-        className={`${collapsed ? 'mb-2' : 'mb-1'} flex w-full min-w-0 items-center gap-1 ${
+        className={`${collapsed ? 'mb-2' : 'mb-3'} flex w-full min-w-0 items-center gap-1 ${
           collapsed
             ? 'h-[var(--rail-item-size)] min-h-[var(--rail-item-size)]'
             : 'h-[var(--pane-header-height)] min-h-[var(--pane-header-height)] pr-1'

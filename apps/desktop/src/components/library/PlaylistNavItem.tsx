@@ -64,7 +64,7 @@ export function PlaylistNavItem({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="absolute top-1/2 right-0 z-10 size-[30px] -translate-y-1/2 border-0 bg-transparent p-0 text-text-tertiary opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-[playlist-active=true]:opacity-100 aria-expanded:opacity-100 hover:bg-control-hover hover:text-foreground active:bg-transparent focus-visible:opacity-100"
+              className="absolute top-1/2 right-0 z-10 size-[30px] -translate-y-1/2 border-0 bg-transparent p-0 text-text-tertiary opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-data-[playlist-active=true]:opacity-100 aria-expanded:opacity-100 hover:bg-transparent hover:text-foreground active:bg-transparent focus-visible:opacity-100"
               type="button"
               aria-label={`More actions for ${playlist.name}`}
               disabled={pending}

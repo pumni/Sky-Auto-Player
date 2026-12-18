@@ -26,13 +26,7 @@ import type {
 export type LoadState = 'idle' | 'loading' | 'ready' | 'fatal';
 
 export type PlaybackUiState =
-  | 'idle'
-  | 'starting'
-  | 'playing'
-  | 'paused'
-  | 'stopping'
-  | 'finished'
-  | 'failed';
+  'idle' | 'starting' | 'playing' | 'paused' | 'stopping' | 'finished' | 'failed';
 
 export type TransportOperation =
   | null
@@ -252,10 +246,7 @@ export const DETAIL_CACHE_LIMIT = 64;
 export const AUTO_PLAY_HANDOFF_MS = 450;
 
 export type PlaybackIssueKind =
-  | 'recoverable_status'
-  | 'playback_failure'
-  | 'target_failure'
-  | 'conflict';
+  'recoverable_status' | 'playback_failure' | 'target_failure' | 'conflict';
 
 export interface PlaybackIssuePresentation {
   kind: PlaybackIssueKind;

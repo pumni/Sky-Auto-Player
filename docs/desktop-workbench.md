@@ -53,8 +53,9 @@ at 600 px or 45 vw, an inline elapsed/progress/total timeline row, and inline st
 keeps song title, playback status, test-mode label, timeline, and centered transport visible while
 removing the decorative note glyph. The test-mode label uses “Test mode” in both wide and compact layouts; confirmed active sessions
 announce “Test mode: no keyboard input is sent.” while prepared dry-run intent announces
-“Prepared for Test mode: no keyboard input will be sent.” The timeline uses the semantic
-control-hover track color.
+“Prepared for Test mode: no keyboard input will be sent.” With a song selected, the timeline uses
+`#454749` in Graphite Dark and `#D5D7DC` in Light for the unfilled track. The elapsed fill uses
+`--primary`. An unavailable timeline uses `--control-hover`.
 
 Playback confirmation (`PlaybackAdmission.tsx`) preserves native decision order, primary CTA
 (`use_recommended` when offered, otherwise `proceed`), initial focus, and `Not now` cancellation,
@@ -90,9 +91,12 @@ vertical insets and a fixed 16 px line height center the label within the hover 
 remains the hit target. Both hover treatments respect reduced motion and forced colors.
 Library and collapsed Inspector rails share
 the 48 px rail geometry with 40 px targets, 24 px glyphs centered at 24 px, a stable leading Library
-toggle anchor and persistent primary-item Tooltip DOM identity, and a selection surface without a
-selected border. Primary Library labels and song counts retain their DOM and grid positions but switch
-paint visibility and accessibility exposure together at the collapsed-state boundary. Visible text
+toggle anchor and persistent primary-item Tooltip DOM identity. The Library heading and its following
+gap retain a 48 px combined height in both states so primary rows stay vertically anchored during
+pane motion. In Graphite Dark and Light, rail
+items use the neutral `--selection` fill when selected and the subtler `--row-hover` fill when
+unselected and hovered. Primary Library labels and song counts retain their DOM and grid positions
+but switch paint visibility and accessibility exposure together at the collapsed-state boundary. Visible text
 uses full opacity throughout pane motion; collapsed text is not painted and the button retains its
 explicit accessible name. The animated pane width provides the visual transition without fading text
 through insufficient contrast. All shared layout dimensions project from `workbenchGeometry.ts` via CSS custom properties.
@@ -313,6 +317,9 @@ content canvas (`--surface` `#FFFFFF`) sits lighter than surrounding chrome (`--
 Main text uses `#202020`. Selected rows use neutral `#E4E5E7`, and playing rows use indigo-tinted
 `#E9EEFA`. The six dark palettes and Light appearance are checked against the semantic role pairs in
 `apps/desktop/tests/e2e/theme-accessibility.spec.ts`.
+
+Invalid text inputs in Graphite Dark use the opaque `--danger-border` alongside the validation
+message. Light uses its solid `--destructive` border.
 
 ## Hybrid window caption
 

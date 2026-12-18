@@ -83,11 +83,12 @@ describe('SettingsCategoryContent', () => {
 
   it('previews the active appearance separately from the saved dark palette', async () => {
     const { store, bootstrap, settings } = await initializedStore();
+    const darkSettings = { ...settings, appearance_mode: 'dark' as const };
     const { rerender, container } = render(
       <SettingsCategoryContent
         category="appearance"
         bootstrap={bootstrap}
-        settings={settings}
+        settings={darkSettings}
         useStore={store}
       />,
     );
@@ -105,7 +106,7 @@ describe('SettingsCategoryContent', () => {
       <SettingsCategoryContent
         category="appearance"
         bootstrap={bootstrap}
-        settings={{ ...settings, appearance_mode: 'light' }}
+        settings={{ ...darkSettings, appearance_mode: 'light' }}
         useStore={store}
       />,
     );

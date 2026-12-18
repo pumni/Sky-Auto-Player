@@ -226,14 +226,27 @@ describe('shared palette geometry boundary', () => {
 
     const themes = readFileSync(resolve(process.cwd(), 'src/styles/globals.css'), 'utf8');
     const paletteRules = [...themes.matchAll(/([^{}]*data-palette[^{}]*)\{([^{}]*)\}/g)];
-    const tokenRules = paletteRules.filter(
-      (rule) => !(rule[1]?.includes('[data-app-shell]') ?? false),
+    const tokenRules = paletteRules.filter((rule) =>
+      /^html\[data-palette='[\w-]+'\]$/.test(rule[1]?.trim() ?? ''),
     );
     const shellChromeRules = paletteRules.filter(
       (rule) => rule[1]?.includes('[data-app-shell]') ?? false,
     );
     expect(tokenRules).toHaveLength(6);
     expect(shellChromeRules).toHaveLength(2);
+    const componentColorRules = paletteRules.filter(
+      (rule) => !tokenRules.includes(rule) && !shellChromeRules.includes(rule),
+    );
+    for (const [, , declarations = ''] of componentColorRules) {
+      for (const declaration of declarations
+        .split(';')
+        .map((part) => part.trim())
+        .filter(Boolean)) {
+        expect(declaration).toMatch(
+          /^(?:background-color|border-color|--timeline-track):\s*[^{}]+$/,
+        );
+      }
+    }
     for (const paletteRule of tokenRules) {
       const selector = paletteRule[1];
       const declarations = paletteRule[2];

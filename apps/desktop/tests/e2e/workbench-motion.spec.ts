@@ -116,7 +116,6 @@ function startFrameObservation(
   action?: FrameObservationAction,
 ): {
   ready: () => Promise<void>;
-  frames: Promise<FrameSample[]>;
   waitForAction: () => Promise<FrameObservationResult>;
 } {
   const token = `${Date.now()}-${Math.random()}`;
@@ -183,7 +182,10 @@ function startFrameObservation(
               ? {
                   playState: activeFlexBasisAnimation.playState,
                   currentTime: typeof currentTime === 'number' ? currentTime : null,
-                  endTime: effect?.getComputedTiming().endTime ?? null,
+                  endTime: (() => {
+                    const endTime = effect?.getComputedTiming().endTime;
+                    return typeof endTime === 'number' ? endTime : null;
+                  })(),
                 }
               : null,
             actionObserved,

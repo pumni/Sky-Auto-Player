@@ -12,9 +12,9 @@ registry or a second component package.
 - `@base-ui/react` 1.9.0
 - `@axe-core/playwright` 4.14.0 for the pinned Add Songs browser review
 - `class-variance-authority` 0.7.1 and `cn` 0.5.2
-- `react` and `react-dom` 19.3.1 with `@types/react` 19.3.0
-- `typescript` 7.0.2
-- `vite` 8.3.4
+- `react` and `react-dom` 19.3.1 with `@types/react` 19.3.4
+- `typescript` 7.1.2
+- `vite` 8.4.4 with `@vitejs/plugin-react` 6.3.1 and `@rolldown/plugin-babel` 0.3.2
 
 The exact package versions are pinned in `apps/desktop/package.json` and `apps/desktop/bun.lock`.
 The shadcn CLI is an authoring tool only and is not a desktop runtime dependency. WP1 used the
@@ -82,7 +82,7 @@ React components remain typed against the published React and Base UI declaratio
 module shims, `any` casts, `@ts-ignore`, or relaxed compiler options to bypass type errors.
 
 The UI uses the typed desktop bridge and application state. Imports from `@tauri-apps/**` stay
-inside `src/bridge/` and `src/platform/`, enforced by the existing Biome/ESLint boundary checks.
+inside `src/bridge/` and `src/platform/`, enforced by Biome's import boundary check.
 Frontend presentation does not own native playback authority, settings schemas, Windows `SendInput`,
 focus qualification, or cleanup behavior. Playback pause commands carry the frontend-observed pause
 generation, and the native status, acknowledgment, and playback event projections expose the current
@@ -105,12 +105,13 @@ Run from `apps/desktop/` with the pinned Bun version:
 ```powershell
 bun install --frozen-lockfile
 bun run typecheck
+bun run typecheck:playwright
 bun run lint
 bun run test
 bun run build:web
 bun run test:e2e
 ```
 
-`bun run check` runs typecheck, Biome and ESLint, format checking, tooling contract tests, Vitest,
+`bun run check` runs app and Playwright typechecks, Biome and ESLint, format checking, tooling contract tests, Vitest,
 and the production web build. The root CI and Rust validation contracts remain in
 `docs/ci-validation-topology.md` and `docs/rust-toolchain-policy.md`.

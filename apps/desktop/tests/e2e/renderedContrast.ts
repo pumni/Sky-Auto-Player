@@ -16,12 +16,8 @@ export function collectRenderedTextContrast(): RenderedTextContrast[] {
     if (value === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
     const channels = value.match(/[\d.]+/g)?.map(Number) ?? [];
     if (channels.length < 3) throw new Error(`Cannot parse computed color: ${value}`);
-    return {
-      r: channels[0],
-      g: channels[1],
-      b: channels[2],
-      a: channels[3] ?? 1,
-    };
+    const [r = 0, g = 0, b = 0, a = 1] = channels;
+    return { r, g, b, a };
   };
 
   const composite = (front: Color, back: Color): Color => {
@@ -39,11 +35,11 @@ export function collectRenderedTextContrast(): RenderedTextContrast[] {
     `rgb(${Math.round(color.r)}, ${Math.round(color.g)}, ${Math.round(color.b)})`;
 
   const luminance = (color: Color) => {
-    const linear = [color.r, color.g, color.b].map((channel) => {
+    const [r = 0, g = 0, b = 0] = [color.r, color.g, color.b].map((channel) => {
       const value = channel / 255;
       return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
     });
-    return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+    return r * 0.2126 + g * 0.7152 + b * 0.0722;
   };
 
   const ratio = (first: Color, second: Color) => {

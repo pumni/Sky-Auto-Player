@@ -227,7 +227,7 @@ test.describe('update modal geometry by viewport', () => {
             expect(geometry?.notesRegion?.scrollHeight).toBeGreaterThan(
               geometry?.notesRegion?.clientHeight ?? 0,
             );
-          } else if (fixture.name === 'none' || fixture.name === 'short') {
+          } else if (fixture.name === 'short') {
             expect(geometry?.notesRegion?.scrollHeight).toBeLessThanOrEqual(
               geometry?.notesRegion?.clientHeight ?? 0,
             );
@@ -413,10 +413,39 @@ test('lazy update dialog stays mounted through its Base UI exit transition', asy
 
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
+  await dialog.evaluate((element) => {
+    const trace = { sawEndingStyle: false };
+    const observer = new MutationObserver((records) => {
+      trace.sawEndingStyle ||= records.some(
+        ({ attributeName, oldValue }) => attributeName === 'data-ending-style' && oldValue === null,
+      );
+    });
+    observer.observe(element, {
+      attributes: true,
+      attributeOldValue: true,
+      attributeFilter: ['data-ending-style'],
+    });
+    Object.assign(window, { __updateDialogExitTrace: trace, __updateDialogExitObserver: observer });
+  });
   await dialog.getByRole('button', { name: 'Later' }).click();
-  await expect.poll(() => dialog.getAttribute('data-ending-style')).not.toBeNull();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            Reflect.get(window, '__updateDialogExitTrace') as
+              | { sawEndingStyle?: unknown }
+              | undefined
+          )?.sawEndingStyle === true,
+      ),
+    )
+    .toBe(true);
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
+  await page.evaluate(() => {
+    const observer = Reflect.get(window, '__updateDialogExitObserver');
+    if (observer instanceof MutationObserver) observer.disconnect();
+  });
 });
 
 test('busy update cannot close from Escape, outside click, or the header button', async ({

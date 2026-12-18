@@ -34,42 +34,46 @@ async function eslintLint(source, filePath) {
   return (await eslint.lintText(source, { filePath }))[0];
 }
 
-test('Biome and ESLint reject Tauri imports outside bridge and platform adapters', async () => {
-  const invalid = `import { invoke } from '@tauri-apps/api/core';
-export function invalidImport() { return invoke('get_state'); }
-`;
+test('Biome rejects Tauri imports outside bridge and platform adapters', async () => {
+  const invalidCases = [
+    `import { invoke } from '@tauri-apps/api/core';\nexport function invalidImport() { return invoke('get_state'); }\n`,
+    `import * as tauriApi from '@tauri-apps/api';\nexport const api = tauriApi;\n`,
+    `import type { InvokeArgs } from '@tauri-apps/api/core';\nexport type Args = InvokeArgs;\n`,
+    `import { openUrl } from '@tauri-apps/plugin-opener';\nexport const opener = openUrl;\n`,
+  ];
   const allowed = `import { invoke } from '@tauri-apps/api/core';
 export function platformAdapter() { return invoke('get_state'); }
 `;
 
-  await withFixture(resolve(desktopRoot, 'src/components'), invalid, async (file, relativePath) => {
-    const biome = biomeLint(relativePath);
-    assert.notEqual(biome.status, 0, biome.output);
-    assert.match(biome.output, /noRestrictedImports/);
-    const lint = await eslintLint(invalid, file);
-    assert.ok(lint.messages.some((message) => message.ruleId === 'no-restricted-imports'));
+  for (const invalid of invalidCases) {
+    await withFixture(
+      resolve(desktopRoot, 'src/components'),
+      invalid,
+      async (_file, relativePath) => {
+        const biome = biomeLint(relativePath);
+        assert.notEqual(biome.status, 0, biome.output);
+        assert.match(biome.output, /noRestrictedImports/);
+      },
+    );
+  }
+
+  await withFixture(resolve(desktopRoot, 'src/platform'), allowed, async (_file, relativePath) => {
+    assert.equal(biomeLint(relativePath).status, 0);
   });
 
-  await withFixture(resolve(desktopRoot, 'src/platform'), allowed, async (file, relativePath) => {
+  await withFixture(resolve(desktopRoot, 'src/bridge'), allowed, async (_file, relativePath) => {
     assert.equal(biomeLint(relativePath).status, 0);
-    const lint = await eslintLint(allowed, file);
-    assert.equal(lint.errorCount, 0);
-    assert.equal(lint.warningCount, 0);
   });
 });
 
-test('Biome and ESLint reject conditional React Hooks', async () => {
+test('ESLint rejects conditional React Hooks', async () => {
   const invalid = `import { useEffect } from 'react';
 export function invalidHook({ enabled }) {
   if (enabled) useEffect(() => {}, []);
   return null;
 }
 `;
-  await withFixture(resolve(desktopRoot, 'src/components'), invalid, async (file, relativePath) => {
-    const biome = biomeLint(relativePath);
-    assert.notEqual(biome.status, 0);
-    assert.match(biome.output, /useHookAtTopLevel/);
-
+  await withFixture(resolve(desktopRoot, 'src/components'), invalid, async (file) => {
     const lint = await eslintLint(invalid, file);
     assert.ok(lint.messages.some((message) => message.ruleId === 'react-hooks/rules-of-hooks'));
   });
@@ -94,7 +98,11 @@ export function InvalidRender() {
 
 test('generated bridge files remain excluded from both linter gates', async () => {
   const generated = `import { invoke } from '@tauri-apps/api/core';
-export const generated = invoke('get_state');
+import { useEffect } from 'react';
+export function generated({ enabled }) {
+  if (enabled) useEffect(() => {}, []);
+  return invoke('get_state');
+}
 `;
   const parent = resolve(desktopRoot, 'src/bridge/generated');
   const parentExisted = existsSync(parent);
@@ -109,7 +117,7 @@ export const generated = invoke('get_state');
       const lint = await eslintLint(generated, file);
       assert.equal(lint.errorCount, 0);
       assert.equal(
-        lint.messages.some((message) => message.ruleId === 'no-restricted-imports'),
+        lint.messages.some((message) => message.ruleId === 'react-hooks/rules-of-hooks'),
         false,
       );
     });

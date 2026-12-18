@@ -42,14 +42,15 @@ export function WorkbenchRailButton({
   className,
   density = 'rail',
   layout = 'icon',
-  selected = false,
+  selected,
   ...props
 }: WorkbenchRailButtonProps) {
   return (
     <Button
       variant="ghost"
       size={buttonSize[density]}
-      data-active={selected}
+      data-workbench-nav-item={selected !== undefined ? '' : undefined}
+      data-active={selected ?? false}
       className={cn(
         stateClasses[layout],
         densityClasses[density],

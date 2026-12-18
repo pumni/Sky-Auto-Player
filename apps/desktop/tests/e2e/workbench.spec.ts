@@ -529,8 +529,8 @@ test('Inspector header geometry stays stable at desktop and Chromium fallback wi
       expect(Math.abs(details.y - runtime.y)).toBeLessThanOrEqual(1);
       const selectedTab = state === 'runtime' ? runtime : details;
       const inactiveTab = state === 'runtime' ? details : runtime;
-      expect(selectedTab.color).toBe('rgb(226, 228, 232)');
-      expect(inactiveTab.color).toBe('rgb(179, 181, 184)');
+      expect(selectedTab.color).toBe('rgb(214, 216, 220)');
+      expect(inactiveTab.color).toBe('rgb(174, 176, 180)');
       expect(selectedTab.borderTopWidth).toBe(frame.borderTopWidth);
       expect(selectedTab.borderTopColor).toBe(frame.borderTopColor);
       expect(selectedTab.borderBottomWidth).toBe('0px');

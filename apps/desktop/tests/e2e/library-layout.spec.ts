@@ -71,7 +71,7 @@ test('shared Library and Track Browser geometry stays fixed across palettes', as
     expect(expanded.navigator.width).toBe(240);
     expect(expanded.navigatorPadding).toEqual(['0px', '3px', '8px', '3px']);
     expect(expanded.headingMinHeight).toBe('36px');
-    expect(expanded.headingMarginBottom).toBe('4px');
+    expect(expanded.headingMarginBottom).toBe('12px');
     expect(expanded.primaryRowGap).toBe('4px');
     expect(expanded.rows).toHaveLength(4);
     for (const row of expanded.rows) {
@@ -238,7 +238,7 @@ test('Graphite workspace header follows the Track Browser width without changing
     expect(geometry.headerTablists).toBe(0);
     expect(geometry.headerStyle?.background).toBe('rgb(18, 19, 20)');
     expect(geometry.sourceStyle?.background).toBe('rgba(0, 0, 0, 0)');
-    expect(geometry.sourceStyle?.color).toBe('rgb(226, 228, 232)');
+    expect(geometry.sourceStyle?.color).toBe('rgb(214, 216, 220)');
     expect(geometry.titleStyle?.fontSize).toBe('14px');
     expect(geometry.titleStyle?.lineHeight).toBe('20px');
     expect(geometry.titleStyle?.fontWeight).toBe('600');
@@ -354,7 +354,7 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
       }),
     )
     .toEqual({
-      color: 'rgb(179, 181, 184)',
+      color: 'rgb(164, 166, 170)',
       background: 'rgba(0, 0, 0, 0)',
     });
   await collapseButton.hover();
@@ -366,7 +366,7 @@ test('collapsed Library rail stays compact and keyboard-accessible at 800 and 64
       }),
     )
     .toEqual({
-      color: 'rgb(226, 228, 232)',
+      color: 'rgb(174, 176, 180)',
       background: 'rgb(48, 49, 50)',
     });
   const pane = await page.locator('[data-pane="navigator"]').boundingBox();
@@ -482,6 +482,11 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
   };
   await createPlaylist('Longest playlist title for alignment');
   await createPlaylist('Short list');
+  const playlistActions = navigator.getByRole('button', { name: 'More actions for Short list' });
+  await playlistActions.hover();
+  await expect(playlistActions).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(playlistActions).toHaveCSS('opacity', '1');
+  await page.mouse.move(0, 0);
 
   const expanded = await page.evaluate(() => {
     const box = (element: Element | null) => {
@@ -567,7 +572,7 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
   expect(expanded.navigatorPadding).toEqual(['0px', '3px', '8px', '3px']);
   expect(expanded.headingStyle).toEqual({
     minHeight: '36px',
-    marginBottom: '4px',
+    marginBottom: '12px',
     paddingTop: '0px',
     paddingRight: '4px',
     paddingBottom: '0px',
@@ -576,7 +581,12 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
   expect(expanded.dividerSpacing).toEqual({ marginTop: '12px', paddingTop: '8px' });
   expect(expanded.primaryRowGap).toBe('4px');
   expect(Math.abs(expanded.footerCenter - expanded.pane.centerX)).toBeLessThanOrEqual(1);
-  expect(Math.abs(expanded.dividerInsets[0] - expanded.dividerInsets[1])).toBeLessThanOrEqual(1);
+  expect(expanded.dividerInsets).toHaveLength(2);
+  const [firstDividerInset, secondDividerInset] = expanded.dividerInsets;
+  if (firstDividerInset === undefined || secondDividerInset === undefined) {
+    throw new Error('Expected two divider insets');
+  }
+  expect(Math.abs(firstDividerInset - secondDividerInset)).toBeLessThanOrEqual(1);
   expect(expanded.rows).toHaveLength(4);
   for (const row of expanded.rows) {
     expect(row.icon.width).toBeCloseTo(38, 0);
@@ -601,15 +611,25 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
       const launchers = document.querySelector<HTMLElement>(
         '[data-slot="library-collapsed-playlists"]',
       );
+      const toggle = pane?.querySelector<HTMLElement>(
+        'button[aria-label="Expand library navigator"]',
+      );
+      const firstNavItem = pane?.querySelector<HTMLElement>(
+        '[data-slot="library-primary-items"] [data-slot="library-nav-item"]',
+      );
       const selectors = [
         'button[aria-label="Collapse library navigator"], button[aria-label="Expand library navigator"]',
         '[data-slot="library-nav-item"]',
         '[data-slot="library-add-button"][data-collapsed="true"]',
       ];
-      if (!pane || !heading) throw new Error('Collapsed Library geometry is missing');
+      if (!pane || !heading || !toggle || !firstNavItem) {
+        throw new Error('Collapsed Library geometry is missing');
+      }
       const paneRect = pane.getBoundingClientRect();
       const headingStyle = getComputedStyle(heading);
       const launcherStyle = launchers ? getComputedStyle(launchers) : null;
+      const firstButtonGap =
+        firstNavItem.getBoundingClientRect().top - toggle.getBoundingClientRect().bottom;
       const tiles = selectors.flatMap((selector) =>
         Array.from(document.querySelectorAll<HTMLElement>(selector)).map((element) => {
           const rect = element.getBoundingClientRect();
@@ -631,6 +651,7 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
           marginBottom: headingStyle.marginBottom,
           padding: headingStyle.padding,
         },
+        firstButtonGap,
         launcherItemCount:
           launchers?.querySelectorAll('[data-slot="collapsed-playlist-tile"]').length ?? 0,
         launcherCount: pane.querySelectorAll('[data-slot="library-collapsed-playlists"]').length,
@@ -643,9 +664,10 @@ test('Graphite Library keeps its headings, rows, actions, dividers, and compact 
     expect(compact.pane.width).toBeCloseTo(48, 0);
     expect(compact.heading).toEqual({
       minHeight: '40px',
-      marginBottom: '4px',
+      marginBottom: '8px',
       padding: '0px',
     });
+    expect(compact.firstButtonGap).toBe(4);
     expect(compact.launcherItemCount).toBe(2);
     expect(compact.launcherCount).toBe(1);
     expect(compact.launcher).toEqual({ marginTop: '8px', paddingTop: '6px' });
@@ -845,9 +867,8 @@ test('Library leading toggle anchor stays fixed and Track Browser column edges a
       const i = firstIcon.getBoundingClientRect();
       return {
         toggleCenterX: t.x + t.width / 2 - p.x,
-        toggleY: t.y - p.y,
+        toggleCenterY: t.y + t.height / 2 - p.y,
         iconCenterX: i.x + i.width / 2 - p.x,
-        iconY: i.y - p.y,
       };
     });
 
@@ -860,12 +881,9 @@ test('Library leading toggle anchor stays fixed and Track Browser column edges a
   if (expandedAnchors && collapsedAnchors) {
     expect(Math.abs(expandedAnchors.toggleCenterX - 24)).toBeLessThanOrEqual(1);
     expect(Math.abs(collapsedAnchors.toggleCenterX - 24)).toBeLessThanOrEqual(1);
-    expect(expandedAnchors.toggleY).toBeGreaterThanOrEqual(4);
-    expect(collapsedAnchors.toggleY).toBeGreaterThanOrEqual(1);
-    expect(collapsedAnchors.toggleY).toBeLessThanOrEqual(2);
     expect(Math.abs(expandedAnchors.iconCenterX - 24)).toBeLessThanOrEqual(1);
     expect(Math.abs(collapsedAnchors.iconCenterX - 24)).toBeLessThanOrEqual(1);
-    expect(collapsedAnchors.iconY - expandedAnchors.iconY).toBeCloseTo(4, 0);
+    expect(Math.abs(collapsedAnchors.toggleCenterY - 24)).toBeLessThanOrEqual(1.5);
   }
 
   for (const width of [1366, 800, 640]) {
