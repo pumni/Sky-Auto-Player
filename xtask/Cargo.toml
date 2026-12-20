@@ -23,7 +23,7 @@ sky_app_core.workspace = true
 sky_windows_security.workspace = true
 toml = "1.1.8"
 url.workspace = true
-walkdir = "2.5"
+walkdir = "3.1"
 zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
